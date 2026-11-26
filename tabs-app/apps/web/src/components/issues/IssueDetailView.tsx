@@ -11,6 +11,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Thread } from "../../types";
+import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
 import { ReactionBar } from "../git/PullRequestReactionBar";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -72,6 +73,7 @@ export function IssueDetailView({
     queryFn: () => api.issues.linkedThreads(selected),
     retry: false,
   });
+  useLinkedThreadRefresh(api, true, linked.refetch);
   const changeThreadLink = async (
     threadId: ThreadId,
     next: IssueRef | null,

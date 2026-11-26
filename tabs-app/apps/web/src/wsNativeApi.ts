@@ -297,6 +297,37 @@ export function createWsNativeApi(options?: {
     });
   }
 
+  const linkedThreadRefreshListeners = new Set<() => void>();
+  let linkedThreadRefreshesSupported: boolean | undefined;
+  let stopLinkedThreadRefreshes: (() => void) | undefined;
+  const emitLinkedThreadRefresh = () => {
+    for (const callback of linkedThreadRefreshListeners) callback();
+  };
+  const startLinkedThreadRefreshes = () => {
+    if (stopLinkedThreadRefreshes || linkedThreadRefreshListeners.size === 0) return;
+    if (linkedThreadRefreshesSupported === undefined) return;
+    if (linkedThreadRefreshesSupported) {
+      stopLinkedThreadRefreshes = transport.subscribeRpc(
+        WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
+        () => ({}),
+        Schema.decodeUnknownSync(Schema.Number),
+        emitLinkedThreadRefresh,
+        (error) => console.error("Linked thread refresh stream failed", error),
+      );
+    } else {
+      const timer = window.setInterval(emitLinkedThreadRefresh, 10_000);
+      stopLinkedThreadRefreshes = () => window.clearInterval(timer);
+    }
+  };
+  const configureLinkedThreadRefreshes = (config: ServerConfig) => {
+    const supported = config.environment.capabilities.linkedThreadRefreshes === true;
+    if (linkedThreadRefreshesSupported === supported) return;
+    linkedThreadRefreshesSupported = supported;
+    stopLinkedThreadRefreshes?.();
+    stopLinkedThreadRefreshes = undefined;
+    startLinkedThreadRefreshes();
+  };
+
   let streamConfig: ServerConfigUpdatedPayload | null = null;
   let workspaceProviders = singleton ? (latestV2Providers?.providers ?? []) : [];
   transport.subscribeRpc<ServerConfigStreamEvent>(
@@ -305,6 +336,7 @@ export function createWsNativeApi(options?: {
     Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
+        configureLinkedThreadRefreshes(event.config);
         streamConfig = {
           issues: event.config.issues,
           providers: (workspaceProviders = mergeProviderWorkspaceSnapshots(
@@ -664,6 +696,19 @@ export function createWsNativeApi(options?: {
       preview: (input) => transport.request(WS_METHODS.pullRequestsPreview, input),
       invalidate: (input) =>
         transport.request(WS_METHODS.pullRequestsInvalidate, input).then(() => undefined),
+      linkedThreads: (input) => transport.request(WS_METHODS.pullRequestsLinkedThreads, input),
+      reportState: (input) =>
+        transport.request(WS_METHODS.pullRequestsReportState, input).then(() => undefined),
+      subscribeLinkedThreadRefreshes: (callback) => {
+        linkedThreadRefreshListeners.add(callback);
+        startLinkedThreadRefreshes();
+        return () => {
+          linkedThreadRefreshListeners.delete(callback);
+          if (linkedThreadRefreshListeners.size > 0) return;
+          stopLinkedThreadRefreshes?.();
+          stopLinkedThreadRefreshes = undefined;
+        };
+      },
       reviewGuide: (input) => transport.request(WS_METHODS.pullRequestsReviewGuide, input),
       generateReviewGuide: (input) =>
         transport.request(WS_METHODS.pullRequestsGenerateReviewGuide, input),
@@ -785,6 +830,7 @@ export function createWsNativeApi(options?: {
         const config = await transport.request<ServerConfig>(WS_METHODS.serverGetConfig, {
           workspaceSnapshotsOnDemand: true,
         });
+        configureLinkedThreadRefreshes(config);
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, config);
         return { ...config, providers: workspaceProviders };
       },

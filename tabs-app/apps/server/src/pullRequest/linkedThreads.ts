@@ -1,13 +1,18 @@
 import {
   legacyThreadPullRequestKey,
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
   normalizeThreadPullRequestKey,
   threadPullRequestKeysEqual,
 } from "@tabs/shared/threadPullRequests";
 import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
+  type OrchestrationV2DomainEvent,
+  type ThreadId,
   type ThreadPullRequestKey,
 } from "@tabs/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -74,3 +79,68 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
       }),
   ),
 );
+
+/** Classify projection changes separately from activity that only changes row order. */
+export function makeLinkedThreadsChangeDetector() {
+  const views = new Map<ThreadId, string | null>();
+  const activeAt = new Map<ThreadId, number>();
+  const rememberView = (threadId: ThreadId, view: string | null) => {
+    views.delete(threadId);
+    views.set(threadId, view);
+    if (views.size > 4_096) {
+      const oldest = views.keys().next().value;
+      if (oldest !== undefined) {
+        views.delete(oldest);
+        activeAt.delete(oldest);
+      }
+    }
+  };
+  const newerActivity = (threadId: ThreadId, at: DateTime.Utc) => {
+    const previous = activeAt.get(threadId);
+    const millis = DateTime.toEpochMillis(at);
+    if (previous === undefined || millis <= previous) return false;
+    activeAt.set(threadId, millis);
+    return true;
+  };
+
+  return (event: OrchestrationV2DomainEvent): "changed" | "reordered" | null => {
+    if (!event.type.startsWith("thread.")) {
+      return !views.has(event.threadId) || newerActivity(event.threadId, event.occurredAt)
+        ? "reordered"
+        : null;
+    }
+    if (!("lineage" in event.payload)) return null;
+    const thread = event.payload;
+    const keys =
+      thread.pullRequests === undefined && thread.linkedPullRequest
+        ? [threadPullRequestKeyOf(legacyThreadPullRequestKey(thread.linkedPullRequest))]
+        : visibleThreadPullRequests(thread.pullRequests ?? [])
+            .map(threadPullRequestKeyOf)
+            .toSorted();
+    const issue = thread.linkedIssue ?? null;
+    const settled =
+      thread.settledOverride === "settled" ||
+      (thread.settledOverride !== "active" && thread.settledAt !== null);
+    const view =
+      thread.deletedAt !== null || thread.lineage.sideChat || (keys.length === 0 && issue === null)
+        ? null
+        : JSON.stringify([
+            keys,
+            issue,
+            thread.title,
+            thread.projectId,
+            thread.archivedAt !== null,
+            settled,
+          ]);
+    const known = views.has(event.threadId) || event.type === "thread.created";
+    const previous = views.get(event.threadId) ?? null;
+    if (event.type === "thread.deleted") views.delete(event.threadId);
+    else rememberView(event.threadId, view);
+    if (view === null) activeAt.delete(event.threadId);
+    if (!known || view !== previous) {
+      if (view !== null) activeAt.set(event.threadId, DateTime.toEpochMillis(thread.updatedAt));
+      return "changed";
+    }
+    return newerActivity(event.threadId, thread.updatedAt) ? "reordered" : null;
+  };
+}

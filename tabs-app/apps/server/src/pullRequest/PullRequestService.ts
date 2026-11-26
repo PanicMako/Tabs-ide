@@ -8,6 +8,7 @@ import {
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -75,6 +76,8 @@ import {
   type PullRequestLabelChangeInput,
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
+  type PullRequestReportStateInput,
+  type ThreadPullRequestKey,
   type PullRequestSubmitReviewInput,
   PullRequestStack,
   PullRequestSummary,
@@ -211,6 +214,8 @@ const LIST_CACHE_TTL = Duration.seconds(30);
  */
 const DETAIL_CACHE_TTL = Duration.seconds(60);
 const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
+const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
+
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 /**
@@ -294,6 +299,16 @@ export class PullRequestService extends Context.Service<
       Scope.Scope
     >;
     readonly subscribeRefreshes: Stream.Stream<number>;
+    readonly subscribeLinkedThreadRefreshes: Stream.Stream<number>;
+    readonly notifyLinkedThreadsChanged: Effect.Effect<void>;
+    readonly subscribeStateChanges: Effect.Effect<
+      Stream.Stream<ThreadPullRequestKey>,
+      never,
+      Scope.Scope
+    >;
+    readonly reportState: (
+      input: PullRequestReportStateInput,
+    ) => Effect.Effect<void, PullRequestError>;
     readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
     readonly changeBreakdown: (
       input: PullRequestRef,
@@ -779,6 +794,8 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 export const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const pullRequestRefreshes = yield* SubscriptionRef.make(0);
+  const linkedThreadRefreshes = yield* SubscriptionRef.make(0);
+  const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
   const registry = yield* PullRequestProviderRegistry.PullRequestProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
@@ -1055,6 +1072,16 @@ export const make = Effect.gen(function* () {
       host: project.host,
       repository: project.repository,
     };
+  });
+
+  const canonicalSyncKey = Effect.fn("PullRequestService.canonicalSyncKey")(function* (
+    reference: PullRequestRef,
+  ) {
+    const project = yield* requireProject(reference);
+    return pullRequestSyncKey(
+      { ...reference, host: project.host, repository: project.repository },
+      project.project.repositoryIdentity,
+    );
   });
 
   /**
@@ -3384,6 +3411,73 @@ export const make = Effect.gen(function* () {
     if (next.updatedAt !== current.updatedAt) return next.updatedAt > current.updatedAt;
     return (next.observedAt ?? -Infinity) >= (current.observedAt ?? -Infinity);
   };
+  type StateReading = { readonly state: PullRequestState; readonly isDraft?: boolean | undefined };
+  const reportedStates = new Map<string, StateReading & { readonly at: number }>();
+  const detailStates = new Map<
+    string,
+    StateReading & { readonly updatedAt: string; readonly observedAt?: number | undefined }
+  >();
+
+  function rememberState<A>(readings: Map<string, A>, key: string, reading: A) {
+    readings.delete(key);
+    if (readings.size >= REF_EPOCH_CAPACITY) {
+      const oldest = readings.keys().next().value;
+      if (oldest !== undefined) readings.delete(oldest);
+    }
+    readings.set(key, reading);
+  }
+
+  function signalStateChange(reference: PullRequestRef) {
+    return canonicalSyncKey(reference).pipe(
+      Effect.flatMap((key) => (key === null ? Effect.void : PubSub.publish(stateChanges, key))),
+    );
+  }
+
+  const reportState: PullRequestService["Service"]["reportState"] = ({
+    reference,
+    state,
+    isDraft,
+  }) =>
+    Effect.gen(function* () {
+      const key = yield* canonicalSyncKey(reference);
+      if (key === null) return;
+      const now = yield* Clock.currentTimeMillis;
+      const scope = JSON.stringify(key);
+      const previous = reportedStates.get(scope);
+      if (
+        previous?.state === state &&
+        previous.isDraft === isDraft &&
+        now - previous.at < REPORTED_STATE_DEDUPE_MS
+      ) {
+        return;
+      }
+      rememberState(reportedStates, scope, { state, isDraft, at: now });
+      yield* PubSub.publish(stateChanges, key);
+    });
+
+  const noteDetailState = (input: PullRequestRef, summary: PullRequestSummary) =>
+    Effect.suspend(() => {
+      const scope = refScope(input);
+      const previous = detailStates.get(scope);
+      if (
+        previous &&
+        ((previous.state === "merged" && summary.state !== "merged") ||
+          previous.updatedAt > summary.updatedAt ||
+          (previous.updatedAt === summary.updatedAt &&
+            (previous.observedAt ?? -Infinity) > (summary.observedAt ?? -Infinity)))
+      )
+        return Effect.void;
+      rememberState(detailStates, scope, {
+        state: summary.state,
+        isDraft: summary.isDraft,
+        updatedAt: summary.updatedAt,
+        observedAt: summary.observedAt,
+      });
+      return previous?.state !== summary.state || previous?.isDraft !== summary.isDraft
+        ? signalStateChange(input).pipe(Effect.ignore)
+        : Effect.void;
+    });
+
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Record the summary from a host or cache read, not the stale value
@@ -3394,7 +3488,9 @@ export const make = Effect.gen(function* () {
       Effect.tap((value) => {
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
         return shouldReplaceHeldSummary(key, summary)
-          ? lastGoodSummary.record(key, summary)
+          ? noteDetailState(input, summary).pipe(
+              Effect.andThen(lastGoodSummary.record(key, summary)),
+            )
           : Effect.void;
       }),
     );
@@ -3722,6 +3818,17 @@ export const make = Effect.gen(function* () {
     stack: credentialCached(stack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
+    reportState,
+    subscribeStateChanges: PubSub.subscribe(stateChanges).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
+    notifyLinkedThreadsChanged: SubscriptionRef.update(
+      linkedThreadRefreshes,
+      (revision) => revision + 1,
+    ),
+    subscribeLinkedThreadRefreshes: SubscriptionRef.changes(linkedThreadRefreshes).pipe(
+      Stream.filter((revision) => revision > 0),
     ),
     subscribeRefreshes: SubscriptionRef.changes(pullRequestRefreshes).pipe(
       Stream.filter((revision) => revision > 0),

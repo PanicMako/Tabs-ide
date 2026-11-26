@@ -20,7 +20,7 @@ import { GitEnvironmentLive } from "./git/Layers/GitEnvironment.ts";
 import { GitCommandError as LegacyGitCommandError } from "./git/Errors.ts";
 import {
   CoreWsRpcGroup,
-  PullRequestChangeBreakdownRpcGroup,
+  PullRequestReviewRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
@@ -1621,9 +1621,19 @@ const layerWsRpc = (
         }),
       ),
     ),
-    PullRequestChangeBreakdownRpcGroup.toLayer(
+    PullRequestReviewRpcGroup.toLayer(
       Effect.map(PullRequestService.PullRequestService, (pullRequests) =>
-        PullRequestChangeBreakdownRpcGroup.of({
+        PullRequestReviewRpcGroup.of({
+          [WS_METHODS.pullRequestsReportState]: (input) =>
+            observeRpcEffect(WS_METHODS.pullRequestsReportState, pullRequests.reportState(input), {
+              "rpc.aggregate": "pull-requests",
+            }),
+          [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () =>
+            observeRpcStream(
+              WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
+              pullRequests.subscribeLinkedThreadRefreshes,
+              { "rpc.aggregate": "pull-requests" },
+            ),
           [WS_METHODS.pullRequestsFilterOptions]: (input) =>
             observeRpcEffect(
               WS_METHODS.pullRequestsFilterOptions,

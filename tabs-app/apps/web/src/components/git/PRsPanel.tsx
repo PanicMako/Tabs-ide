@@ -109,6 +109,7 @@ import { useReviewGuide } from "./useReviewGuide";
 import { pullRequestLinkTarget, pullRequestRefFromUrl } from "./pullRequestLinkTarget";
 import { groupPullRequestRows } from "./pullRequestListGroups";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
+import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
 import { countViewed } from "./pullRequestFilesViewed.logic";
 import { Checkbox } from "../ui/checkbox";
 import { findThreadsForPullRequest } from "@tabs/shared/threadPullRequests";
@@ -451,6 +452,48 @@ function GitPRsPanel({
     refetchOnWindowFocus: false,
   });
   const openPullRequestUrl = detailQuery.data?.pullRequest?.url ?? null;
+  const linkedThreadReference = useMemo(() => {
+    if (expandedPrNumber === null || openPullRequestUrl === null) return null;
+    const listed = serviceListQuery.data?.entries.find((entry) => entry.url === openPullRequestUrl);
+    return listed
+      ? {
+          projectId: listed.projectId,
+          host: listed.host,
+          repository: listed.repository,
+          number: listed.number,
+        }
+      : pullRequestRefFromUrl(panelProjectId, openPullRequestUrl, expandedPrNumber);
+  }, [expandedPrNumber, openPullRequestUrl, panelProjectId, serviceListQuery.data]);
+  const linkedThreadsEnabled =
+    api !== null && linkedThreadReference !== null && detailTab === "summary";
+  const linkedThreads = useQuery({
+    queryKey: [
+      "environment",
+      environmentId ?? "primary",
+      "git",
+      "pull-request-linked-threads",
+      linkedThreadReference,
+    ],
+    queryFn: () => api!.pullRequests.linkedThreads(linkedThreadReference!),
+    enabled: linkedThreadsEnabled,
+    retry: false,
+  });
+  useLinkedThreadRefresh(api, linkedThreadsEnabled, linkedThreads.refetch);
+  const loadedState = detailQuery.isPlaceholderData
+    ? undefined
+    : detailQuery.data?.pullRequest?.state;
+  const loadedDraft = detailQuery.data?.pullRequest?.isDraft;
+  useEffect(() => {
+    if (!api || !linkedThreadReference || !loadedState) return;
+    // The hosted sync worker rechecks the state against the forge before updating any threads.
+    void api.pullRequests
+      .reportState?.({
+        reference: linkedThreadReference,
+        state: loadedState,
+        ...(loadedDraft === undefined ? {} : { isDraft: loadedDraft }),
+      })
+      .catch(() => undefined);
+  }, [api, linkedThreadReference, loadedState, loadedDraft]);
   const suggestionTarget = (() => {
     try {
       if (openPullRequestUrl === null) return { host: undefined, repository: "" };
@@ -1405,6 +1448,7 @@ function GitPRsPanel({
                                   }}
                                   reviewThreads={detailQuery.data.pullRequest.reviewThreads ?? []}
                                   threads={threads}
+                                  linked={linkedThreads.data?.threads}
                                   environmentId={environmentId}
                                   onOpenThread={(target) => {
                                     if (target.environmentId) {

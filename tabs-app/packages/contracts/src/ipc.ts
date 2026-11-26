@@ -59,6 +59,8 @@ import type {
   PullRequestFilterOptions,
   PullRequestFilterOptionsInput,
   PullRequestInvalidateInput,
+  PullRequestLinkedThreadsResult,
+  PullRequestReportStateInput,
   PullRequestSetFilesViewedInput,
   PullRequestReactionInput,
   PullRequestPreview,
@@ -2177,6 +2179,9 @@ export interface EnvironmentApi {
     updateComment: (input: PullRequestCommentUpdateInput) => Promise<void>;
     /** Drops what the server holds for pull requests, so the next read asks the host again. */
     invalidate: (input: PullRequestInvalidateInput) => Promise<void>;
+    linkedThreads: (input: PullRequestRef) => Promise<PullRequestLinkedThreadsResult>;
+    reportState: (input: PullRequestReportStateInput) => Promise<void>;
+    subscribeLinkedThreadRefreshes: (callback: () => void) => () => void;
     /** Which files of a change request the reader has cleared, as the host remembers them. */
     filterOptions: (input: PullRequestFilterOptionsInput) => Promise<PullRequestFilterOptions>;
     getChangeBreakdown: (input: PullRequestRef) => Promise<PullRequestChangeBreakdown>;

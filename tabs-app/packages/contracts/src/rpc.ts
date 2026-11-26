@@ -213,6 +213,7 @@ import {
   PullRequestFilterOptions,
   PullRequestFilterOptionsInput,
   PullRequestInvalidateInput,
+  PullRequestReportStateInput,
   PullRequestListInput,
   PullRequestListResult,
   PullRequestListStatsInput,
@@ -749,7 +750,9 @@ export const WS_METHODS = {
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsInvalidate: "pullRequests.invalidate",
+  pullRequestsReportState: "pullRequests.reportState",
   pullRequestsSubscribeRefreshes: "pullRequests.subscribeRefreshes",
+  pullRequestsSubscribeLinkedThreadRefreshes: "pullRequests.subscribeLinkedThreadRefreshes",
   pullRequestsReviewerCandidates: "pullRequests.reviewerCandidates",
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
@@ -1374,6 +1377,22 @@ const WsPullRequestsInvalidateRpc = Rpc.make(WS_METHODS.pullRequestsInvalidate, 
   success: Schema.Void,
   error: PullRequestRpcError,
 });
+
+const WsPullRequestsReportStateRpc = Rpc.make(WS_METHODS.pullRequestsReportState, {
+  payload: PullRequestReportStateInput,
+  success: Schema.Void,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsSubscribeLinkedThreadRefreshesRpc = Rpc.make(
+  WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
+  {
+    payload: Schema.Struct({}),
+    success: NonNegativeInt,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  },
+);
 
 const WsPullRequestsSubscribeRefreshesRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeRefreshes, {
   payload: Schema.Struct({}),
@@ -2883,13 +2902,15 @@ export const ObservabilityRpcGroup = RpcGroup.make(WsServerCheckOtlpEndpointRpc)
   RpcScopeAuthorization,
 );
 
-export const PullRequestChangeBreakdownRpcGroup = RpcGroup.make(
+export const PullRequestReviewRpcGroup = RpcGroup.make(
   WsPullRequestsChangeBreakdownRpc,
   WsPullRequestsFilterOptionsRpc,
+  WsPullRequestsReportStateRpc,
+  WsPullRequestsSubscribeLinkedThreadRefreshesRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = CoreWsRpcGroup.merge(
-  PullRequestChangeBreakdownRpcGroup,
+  PullRequestReviewRpcGroup,
   ObservabilityRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
