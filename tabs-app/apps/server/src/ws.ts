@@ -22,6 +22,7 @@ import {
   CoreWsRpcGroup,
   PullRequestReviewRpcGroup,
   PreviewControlsRpcGroup,
+  TerminalObservationRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
@@ -248,7 +249,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
+import { terminalOutputStream, withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as SessionSearch from "./sessionSearch/SessionSearchService.ts";
@@ -1681,6 +1682,23 @@ const layerWsRpc = (
             }),
         });
       }),
+    ),
+    TerminalObservationRpcGroup.toLayer(
+      Effect.map(TerminalManager.TerminalManager, (terminalManager) =>
+        TerminalObservationRpcGroup.of({
+          [WS_METHODS.terminalObserve]: (input) =>
+            observeRpcStream(
+              WS_METHODS.terminalObserve,
+              terminalOutputStream(
+                (listener, registerCleanup) =>
+                  terminalManager.observeStream(input, listener, registerCleanup),
+                (listener, registerCleanup) =>
+                  terminalManager.observeStream(input, listener, registerCleanup, true),
+              ),
+              { "rpc.aggregate": "terminal" },
+            ),
+        }),
+      ),
     ),
     CoreWsRpcGroup.toLayer(
       Effect.gen(function* () {

@@ -338,6 +338,7 @@ import type {
 } from "./server.ts";
 import type {
   TerminalAttachInput,
+  TerminalObserveInput,
   TerminalAttachStreamEvent,
   TerminalClearInput,
   TerminalCloseInput,
@@ -2078,6 +2079,11 @@ export interface EnvironmentApi {
       options?: {
         onResubscribe?: () => void;
       },
+    ) => () => void;
+    observe: (
+      input: typeof TerminalObserveInput.Encoded,
+      callback: (event: TerminalAttachStreamEvent) => void,
+      options?: { onError?: (error: Error) => void },
     ) => () => void;
     write: (input: typeof TerminalWriteInput.Encoded) => Promise<void>;
     resize: (input: typeof TerminalResizeInput.Encoded) => Promise<void>;

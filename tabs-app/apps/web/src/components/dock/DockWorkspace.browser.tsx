@@ -82,7 +82,7 @@ function telemetry(status = "healthy", sampledAt = Date.now()): ResourceTelemetr
 }
 const api = {
   terminal: {
-    attach: vi.fn(
+    observe: vi.fn(
       (input: { terminalId: string }, callback: (event: TerminalAttachStreamEvent) => void) => {
         listeners[input.terminalId] = callback;
         callback({

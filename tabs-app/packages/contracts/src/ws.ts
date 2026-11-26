@@ -92,6 +92,7 @@ import {
   TerminalClearInput,
   TerminalCloseInput,
   TerminalEvent,
+  TerminalObserveInput,
   TerminalOpenInput,
   TerminalResizeInput,
   TerminalRestartInput,
@@ -343,6 +344,7 @@ export const WS_METHODS = {
   reviewGetDiffPreview: "review.getDiffPreview",
   reviewGetBranchCommits: "review.getBranchCommits",
   terminalAttach: "terminal.attach",
+  terminalObserve: "terminal.observe",
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
   terminalList: "terminal.list",
@@ -611,6 +613,7 @@ const WebSocketRequestBody = Schema.Union([
 
   // Terminal methods
   tagRequestBody(WS_METHODS.terminalOpen, TerminalOpenInput),
+  tagRequestBody(WS_METHODS.terminalObserve, TerminalObserveInput),
   tagRequestBody(WS_METHODS.terminalList, Schema.Struct({})),
   tagRequestBody(WS_METHODS.terminalWrite, TerminalWriteInput),
   tagRequestBody(WS_METHODS.terminalResize, TerminalResizeInput),

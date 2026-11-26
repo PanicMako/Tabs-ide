@@ -41,6 +41,7 @@ import {
   type TerminalEvent,
   TerminalEvent as TerminalEventSchema,
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
+  type TerminalAttachStreamEvent,
   ResourceTelemetrySnapshot,
   type OrchestrationReadModel,
   ScheduledTaskListResult,
@@ -276,6 +277,50 @@ export function createWsNativeApi(options?: {
 
   const transport = options?.transport ?? new WsTransport();
 
+  let terminalObservationSupported: boolean | undefined;
+  const subscribeTerminalStream = (
+    method: typeof WS_METHODS.terminalAttach | typeof WS_METHODS.terminalObserve,
+    input: object,
+    callback: (event: TerminalAttachStreamEvent) => void,
+    onError?: (error: Error) => void,
+  ) => {
+    // The terminal can be opened moments after this view first subscribes.
+    let stop: (() => void) | null = null;
+    let closed = false;
+    let attempt = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const decode = Schema.decodeUnknownSync(TerminalAttachStreamEventSchema);
+    const connect = () => {
+      const useLegacyAttach =
+        method === WS_METHODS.terminalObserve && terminalObservationSupported === false;
+      stop = transport.subscribeRpc(
+        useLegacyAttach ? WS_METHODS.terminalAttach : method,
+        () => (useLegacyAttach ? { ...input, restartIfNotRunning: false } : input),
+        decode,
+        (event) => {
+          attempt = 0;
+          callback(event);
+        },
+        (error) => {
+          stop?.();
+          stop = null;
+          if (closed) return;
+          if (attempt >= MAX_TERMINAL_ATTACH_RETRIES) {
+            onError?.(error);
+            return;
+          }
+          retry = setTimeout(connect, Math.min(2_000, 150 * 2 ** attempt++));
+        },
+      );
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      stop?.();
+    };
+  };
+
   const subscribePreviewStream = <T>(
     method: string,
     input: () => unknown,
@@ -359,6 +404,8 @@ export function createWsNativeApi(options?: {
     Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
+        terminalObservationSupported =
+          event.config.environment.capabilities.terminalObservation === true;
         configureLinkedThreadRefreshes(event.config);
         streamConfig = {
           issues: event.config.issues,
@@ -582,39 +629,10 @@ export function createWsNativeApi(options?: {
           unsubscribeRpc();
         };
       },
-      attach: (input, callback) => {
-        // A view often subscribes a moment before the terminal it shows has
-        // been opened; the server then rejects the stream. Retry with backoff
-        // instead of leaving the view stuck on "stopped" with no output or PID.
-        let stop: (() => void) | null = null;
-        let closed = false;
-        let attempt = 0;
-        let retry: ReturnType<typeof setTimeout> | undefined;
-        const decode = Schema.decodeUnknownSync(TerminalAttachStreamEventSchema);
-        const connect = () => {
-          stop = transport.subscribeRpc(
-            WS_METHODS.terminalAttach,
-            () => input,
-            decode,
-            (event) => {
-              attempt = 0;
-              callback(event);
-            },
-            () => {
-              stop?.();
-              stop = null;
-              if (closed || attempt >= MAX_TERMINAL_ATTACH_RETRIES) return;
-              retry = setTimeout(connect, Math.min(2_000, 150 * 2 ** attempt++));
-            },
-          );
-        };
-        connect();
-        return () => {
-          closed = true;
-          clearTimeout(retry);
-          stop?.();
-        };
-      },
+      attach: (input, callback) =>
+        subscribeTerminalStream(WS_METHODS.terminalAttach, input, callback),
+      observe: (input, callback, options) =>
+        subscribeTerminalStream(WS_METHODS.terminalObserve, input, callback, options?.onError),
       onMetadata: () => () => {},
     },
     projects: {
@@ -853,6 +871,7 @@ export function createWsNativeApi(options?: {
         const config = await transport.request<ServerConfig>(WS_METHODS.serverGetConfig, {
           workspaceSnapshotsOnDemand: true,
         });
+        terminalObservationSupported = config.environment.capabilities.terminalObservation === true;
         configureLinkedThreadRefreshes(config);
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, config);
         return { ...config, providers: workspaceProviders };

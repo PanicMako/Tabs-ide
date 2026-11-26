@@ -72,7 +72,7 @@ The collector connection check, issue reactions, PR change breakdown, test-file 
 ## Remaining product work
 
 - PR review still differs in some host capabilities. Repository sign-in, app access, starred repositories, and exact branch refresh behavior also remain open.
-- Preview now applies tab appearance and zoom, supports hard reload and selective cache or cookie clearing, and reports profile choices per connection. Full profile clearing uses local Electron IPC. Stop is available for listening processes owned by a Tabs terminal on macOS or Linux. Windows and external servers remain open. Terminal observation and some live output subscription behavior remain open.
+- Preview now applies tab appearance and zoom, supports hard reload and selective cache or cookie clearing, and reports profile choices per connection. Full profile clearing uses local Electron IPC. Stop is available for listening processes owned by a Tabs terminal on macOS or Linux. Windows and external servers remain open. The Dock now uses a read-only terminal stream with bounded buffering and snapshot resync. Older servers use the existing attach route with restart disabled. Live command-output subscriptions are still separate work.
 
 - Direct peer-environment linking remains open, along with machine-wide policy enforcement for settings and provider limits.
 - Projects still need provider coverage beyond Codex and Claude, aggregate per-turn checkpoints, task-folder retention, and approvals for custom layout commands. Source control still needs issue hosts beyond GitHub and Linear, richer issue actions, and the remaining review and branch diagnostics behavior.
@@ -95,7 +95,7 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 ## Contract inventory during implementation
 ### Named WebSocket methods
 
-259 T3 · 386 Tabs · 212 shared · 47 T3-only
+259 T3 · 387 Tabs · 213 shared · 46 T3-only
 
 - `agentFeedback.answerRequest`
 - `device.easAccount`, `device.simlockIdentity`
@@ -110,7 +110,6 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 - `server.getNpmRelease`, `server.getStorageCleanupReport`, `server.listTextGeneratorModels`, `server.prepareTriage`, `server.runStorageCleanup`
 - `sourceControl.appAccess`, `sourceControl.signInCancel`, `sourceControl.signInStart`, `sourceControl.signInWait`, `sourceControl.star`, `sourceControl.starred`
 - `subscribeVcsBranch`
-- `terminal.observe`
 - `vcs.refreshBranch`
 - `workspace.approveLayoutCommands`, `workspace.layoutCommands`
 

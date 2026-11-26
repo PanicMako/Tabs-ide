@@ -47,6 +47,7 @@ export function reduceDockOutput(
   if (event.type === "activity") return { ...previous, label: event.label };
   if (event.type === "cleared") return { ...previous, text: "" };
   if (event.type === "exited") return { ...previous, pid: null, exitCode: event.exitCode };
+  if (event.type === "closed") return { ...previous, pid: null };
   if (event.type === "error") return { ...previous, error: event.message };
   return previous;
 }
@@ -68,16 +69,34 @@ export function useDockOutput(
     let timer: ReturnType<typeof setTimeout> | null = null;
     const buffer = retained.current;
     const stops = (JSON.parse(ids) as string[]).map((terminalId) =>
-      api.terminal.attach({ threadId, terminalId, restartIfNotRunning: false }, (event) => {
-        if (!alive) return;
-        buffer[terminalId] = reduceDockOutput(buffer[terminalId], event);
-        if (event.type === "exited" || event.type === "error") setOutput({ ...buffer });
-        if (timer === null)
-          timer = setTimeout(() => {
-            timer = null;
-            if (alive) setOutput({ ...buffer });
-          }, 80);
-      }),
+      api.terminal.observe(
+        { threadId, terminalId },
+        (event) => {
+          if (!alive) return;
+          buffer[terminalId] = reduceDockOutput(buffer[terminalId], event);
+          if (event.type === "exited" || event.type === "closed" || event.type === "error") {
+            setOutput({ ...buffer });
+          }
+          if (timer === null) {
+            timer = setTimeout(() => {
+              timer = null;
+              if (alive) setOutput({ ...buffer });
+            }, 80);
+          }
+        },
+        {
+          onError: (error) => {
+            if (!alive) return;
+            buffer[terminalId] = reduceDockOutput(buffer[terminalId], {
+              type: "error",
+              threadId,
+              terminalId,
+              message: error.message,
+            });
+            setOutput({ ...buffer });
+          },
+        },
+      ),
     );
     return () => {
       alive = false;
