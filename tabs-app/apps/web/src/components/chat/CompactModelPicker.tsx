@@ -9,6 +9,7 @@ import {
   applyClaudePromptEffortPrefix,
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentValue,
+  isReasoningSelectDescriptor,
 } from "@tabs/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import type { VariantProps } from "class-variance-authority";
@@ -17,6 +18,8 @@ import { memo, useId, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
 import { useSettingsViewState } from "~/state/scopedStateStore";
+import { useSettings } from "../../hooks/useSettings";
+import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { getProviderSnapshot } from "../../providerModels";
 import type { ProviderPickerKind } from "../../session-logic";
 import { Button, type buttonVariants } from "../ui/button";
@@ -75,6 +78,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   onOpenChange?: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
+  const effortDisplay = useSettings((settings) => settings.effortDisplay);
   const [, updateSettingsViewState] = useSettingsViewState();
   const [internalOpen, setInternalOpen] = useState(false);
   const triggerId = useId();
@@ -119,6 +123,12 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
     props.prompt ?? "",
     props.modelOptions,
     props.onPromptChange !== undefined,
+  );
+
+  const effort = describeEffort(
+    traits.descriptors.find(isReasoningSelectDescriptor),
+    effortDisplay,
+    traits.ultrathinkPromptControlled ? "ultrathink" : undefined,
   );
 
   const choose = (row: ModelRow) => {
@@ -185,6 +195,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
             size="sm"
             variant={props.triggerVariant ?? "ghost"}
             aria-label={`${props.ariaLabel ?? "Model"}: ${selectedName}`}
+            aria-description={effort?.label}
             data-model-picker-trigger="true"
             disabled={props.disabled}
             className={cn(
@@ -203,7 +214,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
               props.activeProviderIconClassName,
             )}
           />
-          <span className="min-w-0 truncate">{selectedName}</span>
+          <span className="min-w-0 truncate">
+            {selectedName}
+            {effort && !effort.bars ? ` · ${effort.label}` : ""}
+          </span>
+          {effort?.bars && <ComposerEffortBars {...effort.bars} label={effort.label} />}
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
         </span>
       </PopoverTrigger>

@@ -246,7 +246,7 @@ export function GeneralSettings() {
               className="no-drag cursor-pointer"
               onClick={async () => {
                 const confirmed = await confirm(
-                  "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Assistant output, New threads, and Confirmations.",
+                  "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Reasoning effort display, Assistant output, New threads, and Confirmations.",
                 );
                 if (confirmed) {
                   setTheme("system");
@@ -255,6 +255,7 @@ export function GeneralSettings() {
                     timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
                     mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
                     diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
+                    effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
                     enableAssistantStreaming: DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
                     responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
                     defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
@@ -489,6 +490,36 @@ export function GeneralSettings() {
               ]}
               aria-label="Reduced motion"
             />
+          }
+        />
+        <SettingsRow
+          title="Reasoning effort display"
+          description="Show the selected reasoning level next to the model as a name or as bars."
+          resetAction={
+            settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+              <SettingResetButton
+                label="reasoning effort display"
+                onClick={() =>
+                  updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.effortDisplay}
+              onValueChange={(value) => {
+                if (value === "label" || value === "bars") updateSettings({ effortDisplay: value });
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label="Reasoning effort display">
+                <SelectValue>{settings.effortDisplay === "bars" ? "Bars" : "Word"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="label">Word</SelectItem>
+                <SelectItem value="bars">Bars</SelectItem>
+              </SelectPopup>
+            </Select>
           }
         />
         <SettingsRow

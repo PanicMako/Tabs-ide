@@ -74,6 +74,7 @@ import {
   sortModelsByDefaultSequence,
 } from "../../modelOrdering";
 import { collectReasoningChoices, formatThinkingHeaderWords } from "../../reasoningOrdering";
+import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { getActiveFontCombo } from "../../lib/themes";
 import { getStoredFontPreferences, useTheme } from "../../hooks/useTheme";
 
@@ -797,11 +798,11 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   }, [activeTab, accounts, providerOptions]);
   const HeadingIcon = activeTab === "pinned" ? PinIcon : accountIconFor(activeTab);
 
-  const triggerLabel = useMemo(() => {
+  const triggerDisplay = useMemo(() => {
     const selected = getProviderModels(props.providers, props.provider).find(
       (model) => model.slug === props.model,
     );
-    if (!selected) return "Select model";
+    if (!selected) return { label: "Select model", effort: null };
     const selectedDescriptors = getProviderOptionDescriptors({
       caps: selected.capabilities ?? EMPTY_CAPABILITIES,
       selections: props.modelOptions,
@@ -810,26 +811,25 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       (descriptor) =>
         descriptor.type === "boolean" && (descriptor.id === "fastMode" || descriptor.id === "fast"),
     );
-    const reasoning =
-      activeTab === props.provider
-        ? activePrimarySelect
-        : selectedDescriptors.find((descriptor) => descriptor.type === "select");
+    const reasoning = selectedDescriptors.find(isReasoningSelectDescriptor);
+    const effort = describeEffort(
+      reasoning,
+      settings.effortDisplay,
+      props.provider === "claudeAgent" && isClaudeUltrathinkPrompt(props.prompt)
+        ? "ultrathink"
+        : undefined,
+    );
     const parts = [selected.name];
-    if (fast?.currentValue === true) {
-      parts.push("Fast");
-    } else if (reasoning?.type === "select") {
-      const value = getProviderOptionCurrentValue(reasoning);
-      const label = reasoning.options.find((o) => o.id === value)?.label;
-      if (label) parts.push(label);
-    }
-    return parts.join(" · ");
+    if (effort && !effort.bars) parts.push(effort.label);
+    if (fast?.currentValue === true) parts.push("Fast");
+    return { label: parts.join(" · "), effort };
   }, [
     props.providers,
     props.provider,
     props.model,
     props.modelOptions,
-    activeTab,
-    activePrimarySelect,
+    props.prompt,
+    settings.effortDisplay,
   ]);
 
   const activeColorIndex = useMemo(
@@ -863,6 +863,11 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
           <Button
             size="sm"
             aria-label={props.ariaLabel}
+            aria-description={
+              !props.labelOverride && (props.ariaLabel || triggerDisplay.effort?.bars)
+                ? triggerDisplay.effort?.label
+                : undefined
+            }
             data-model-picker-trigger="true"
             disabled={props.disabled}
             variant="ghost"
@@ -874,7 +879,12 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         }
       >
         <ActiveIcon aria-hidden="true" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{props.labelOverride ?? triggerLabel}</span>
+        <span className="min-w-0 flex-1 truncate">
+          {props.labelOverride ?? triggerDisplay.label}
+        </span>
+        {!props.labelOverride && triggerDisplay.effort?.bars && (
+          <ComposerEffortBars {...triggerDisplay.effort.bars} label={triggerDisplay.effort.label} />
+        )}
         <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
       </MenuTrigger>
       <MenuPopup
