@@ -301,7 +301,13 @@ import type {
   WorkspaceScanFoldersResult,
 } from "./workspaceFolders.ts";
 import type { TaskFolder } from "./workspaceTaskFolder.ts";
-import type { AssetCreateUrlInput, AssetCreateUrlResult } from "./assets.ts";
+import type {
+  AssetCreateUrlInput,
+  AssetCreateUrlResult,
+  AttachmentCreateUploadUrlInput,
+  AttachmentCreateUploadUrlResult,
+  AttachmentDeleteInput,
+} from "./assets.ts";
 import type {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
@@ -2123,6 +2129,10 @@ export interface EnvironmentApi {
   };
   assets: {
     createUrl: (input: AssetCreateUrlInput) => Promise<AssetCreateUrlResult>;
+    createAttachmentUploadUrl: (
+      input: AttachmentCreateUploadUrlInput,
+    ) => Promise<AttachmentCreateUploadUrlResult>;
+    deletePendingAttachment: (input: AttachmentDeleteInput) => Promise<void>;
     persistChatAttachments: (
       input: PersistChatAttachmentsInput,
     ) => Promise<PersistChatAttachmentsResult>;

@@ -1418,6 +1418,13 @@ export function createWsNativeApi(options?: {
         );
         return { ...result, relativeUrl: transport.resolveHttpUrl(result.relativeUrl) };
       },
+      createAttachmentUploadUrl: async (input) => {
+        const result = await transport.request<
+          import("@tabs/contracts").AttachmentCreateUploadUrlResult
+        >(WS_METHODS.attachmentsCreateUploadUrl, input);
+        return { ...result, relativeUrl: transport.resolveHttpUrl(result.relativeUrl) };
+      },
+      deletePendingAttachment: (input) => transport.request(WS_METHODS.attachmentsDelete, input),
       persistChatAttachments: (input) =>
         transport.request(WS_METHODS.assetsPersistChatAttachments, input),
     },

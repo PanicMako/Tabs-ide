@@ -1,5 +1,7 @@
 import type { UserInputQuestion } from "@tabs/contracts";
 
+const noAttachments = new Set<string>();
+
 export interface PendingUserInputDraftAnswer {
   selectedOptionLabel?: string;
   selectedOptionValue?: string;
@@ -59,26 +61,31 @@ export function setPendingUserInputCustomAnswer(
 export function buildPendingUserInputAnswers(
   questions: ReadonlyArray<UserInputQuestion>,
   draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+  attachedQuestionIds: ReadonlySet<string> = noAttachments,
 ): Record<string, string> | null {
-  const answers: Record<string, string> = {};
+  const answers: Array<readonly [string, string]> = [];
 
   for (const question of questions) {
     const answer = resolvePendingUserInputAnswer(draftAnswers[question.id]);
-    if (!answer) {
+    if (!answer && !attachedQuestionIds.has(question.id)) {
       return null;
     }
-    answers[question.id] = answer;
+    answers.push([question.id, answer ?? ""]);
   }
 
-  return answers;
+  return Object.fromEntries(answers);
 }
 
 export function countAnsweredPendingUserInputQuestions(
   questions: ReadonlyArray<UserInputQuestion>,
   draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+  attachedQuestionIds: ReadonlySet<string> = noAttachments,
 ): number {
   return questions.reduce((count, question) => {
-    return resolvePendingUserInputAnswer(draftAnswers[question.id]) ? count + 1 : count;
+    return resolvePendingUserInputAnswer(draftAnswers[question.id]) ||
+      attachedQuestionIds.has(question.id)
+      ? count + 1
+      : count;
   }, 0);
 }
 
@@ -97,6 +104,7 @@ export function derivePendingUserInputProgress(
   questions: ReadonlyArray<UserInputQuestion>,
   draftAnswers: Record<string, PendingUserInputDraftAnswer>,
   questionIndex: number,
+  attachedQuestionIds: ReadonlySet<string> = noAttachments,
 ): PendingUserInputProgress {
   const normalizedQuestionIndex =
     questions.length === 0 ? 0 : Math.max(0, Math.min(questionIndex, questions.length - 1));
@@ -104,7 +112,11 @@ export function derivePendingUserInputProgress(
   const activeDraft = activeQuestion ? draftAnswers[activeQuestion.id] : undefined;
   const resolvedAnswer = resolvePendingUserInputAnswer(activeDraft);
   const customAnswer = activeDraft?.customAnswer ?? "";
-  const answeredQuestionCount = countAnsweredPendingUserInputQuestions(questions, draftAnswers);
+  const answeredQuestionCount = countAnsweredPendingUserInputQuestions(
+    questions,
+    draftAnswers,
+    attachedQuestionIds,
+  );
   const isLastQuestion =
     questions.length === 0 ? true : normalizedQuestionIndex >= questions.length - 1;
 
@@ -118,7 +130,9 @@ export function derivePendingUserInputProgress(
     usingCustomAnswer: customAnswer.trim().length > 0,
     answeredQuestionCount,
     isLastQuestion,
-    isComplete: buildPendingUserInputAnswers(questions, draftAnswers) !== null,
-    canAdvance: Boolean(resolvedAnswer),
+    isComplete: answeredQuestionCount === questions.length,
+    canAdvance: Boolean(
+      resolvedAnswer || (activeQuestion && attachedQuestionIds.has(activeQuestion.id)),
+    ),
   };
 }

@@ -58,7 +58,7 @@ export interface ComposerLayoutProps {
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
   /** Opens the file picker (images and files). */
-  readonly onAttach: () => void;
+  readonly onAttach?: (() => void) | undefined;
   /** Opens the send-later picker; undefined while there is nothing to send. */
   readonly onSchedule?: (() => void) | undefined;
 }
@@ -224,7 +224,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
   }, [reducedMotion]);
 
   // Attach takes any file, not only images.
-  const attachButton = (
+  const attachButton = props.onAttach ? (
     <button
       type="button"
       className="composer-icon-button"
@@ -234,7 +234,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
     >
       <PaperclipIcon className="size-4" aria-hidden="true" />
     </button>
-  );
+  ) : null;
   // Send later stays hoverable while it can't be used, so the tooltip can say why, instead of
   // a dead disabled button that gives no feedback at all.
   const canSendLater = props.onSchedule !== undefined;

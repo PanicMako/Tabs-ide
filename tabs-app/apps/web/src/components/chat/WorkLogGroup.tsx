@@ -4,6 +4,7 @@ import {
   CircleAlertIcon,
   EllipsisIcon,
   EyeIcon,
+  FileTextIcon,
   GlobeIcon,
   InfoIcon,
   type LucideIcon,
@@ -12,8 +13,11 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react";
+import type { EnvironmentId } from "@tabs/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
 
+import { environmentApi } from "../../connection/environmentApiRegistry";
 import type { WorkLogEntry } from "../../session-logic";
 import { cn } from "~/lib/utils";
 import { AnimatedHeight } from "../AnimatedHeight";
@@ -92,9 +96,65 @@ function stepFailure(entry: WorkLogEntry): string | null {
   return reason;
 }
 
+function QuestionAttachmentLink({
+  attachment,
+  environmentId,
+}: {
+  attachment: NonNullable<WorkLogEntry["questionAttachments"]>[number]["attachments"][number];
+  environmentId?: EnvironmentId | undefined;
+}) {
+  const asset = useQuery({
+    queryKey: [
+      "question-attachment",
+      environmentId,
+      attachment.id,
+      attachment.name,
+      attachment.mimeType,
+    ],
+    queryFn: async () =>
+      (await environmentApi(environmentId)).assets.createUrl({
+        resource: {
+          _tag: "attachment",
+          attachmentId: attachment.id,
+          fileName: attachment.name,
+          mimeType: attachment.mimeType,
+          disposition: "attachment",
+        },
+      }),
+    staleTime: 45 * 60_000,
+    refetchInterval: 45 * 60_000,
+    retry: 1,
+  });
+  const label = (
+    <>
+      <FileTextIcon className="size-3 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{attachment.name}</span>
+    </>
+  );
+  const className =
+    "inline-flex max-w-full items-center gap-1 rounded-[var(--radius-control)] border border-border/70 px-1.5 py-0.5 text-xs";
+  return asset.data ? (
+    <a
+      className={cn(className, "hover:bg-muted hover:underline")}
+      href={asset.data.relativeUrl}
+      download={attachment.name}
+      target="_blank"
+      rel="noreferrer"
+      title={attachment.name}
+    >
+      {label}
+    </a>
+  ) : (
+    <span className={cn(className, "text-muted-foreground")} title={attachment.name}>
+      {label}
+    </span>
+  );
+}
+
 const WorkStep = memo(function WorkStep(props: {
   readonly entry: WorkLogEntry;
   readonly active: boolean;
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   const { entry, active } = props;
   const kind = workStepKind(entry);
@@ -145,6 +205,21 @@ const WorkStep = memo(function WorkStep(props: {
             </span>
           )}
         </div>
+        {entry.questionAttachments?.map(({ question, attachments }) => (
+          <div key={attachments[0]?.id ?? question} className="mt-1.5">
+            <p className="text-xs text-muted-foreground">{question}</p>
+            <ul className="mt-1 flex flex-wrap gap-1.5" aria-label="Question attachments">
+              {attachments.map((attachment) => (
+                <li key={attachment.id} className="min-w-0">
+                  <QuestionAttachmentLink
+                    attachment={attachment}
+                    environmentId={props.environmentId}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
         {failure && (
           <button
             type="button"
@@ -193,6 +268,7 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
   readonly onToggle: () => void;
   /** True only for the latest group while the agent is still working. */
   readonly active: boolean;
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   const { entries, expanded, onToggle, active } = props;
   const hidden = expanded ? 0 : Math.max(0, entries.length - VISIBLE_STEPS);
@@ -268,6 +344,7 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
             <WorkStep
               key={`work-step:${entry.id}`}
               entry={entry}
+              environmentId={props.environmentId}
               active={active && index === visible.length - 1 && entry.tone !== "error"}
             />
           ))}

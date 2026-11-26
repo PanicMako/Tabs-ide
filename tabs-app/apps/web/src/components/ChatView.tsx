@@ -177,6 +177,16 @@ import {
   type PendingUserInputDraftAnswer,
 } from "../pendingUserInput";
 import {
+  addQuestionAttachments,
+  emptyQuestionAttachmentDraft,
+  filesForQuestion,
+  pruneQuestionAttachments,
+  updateQuestionAttachments,
+  uploadQuestionAttachments,
+  useQuestionAttachmentDrafts,
+  type QuestionAttachmentDraft,
+} from "./chat/questionAttachmentDrafts";
+import {
   markThreadVisitedInAtoms,
   setThreadBranchInAtoms,
   setThreadErrorInAtoms,
@@ -824,6 +834,8 @@ export default function ChatView({
   const composerCardRef = useRef<HTMLDivElement>(null);
   const composerFooterRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentPickerTarget = useRef<string | null>(null);
+  const questionResponsesInFlight = useRef(new Set<string>());
   const composerFormHeightRef = useRef(0);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -1881,6 +1893,37 @@ export default function ChatView({
     [threadActivities],
   );
   const activePendingUserInput = pendingUserInputs[0] ?? null;
+  const environmentCapabilities =
+    serverConfigQuery.data?.environment.capabilities ??
+    (environmentId === undefined || serverConfig?.environment.environmentId === environmentId
+      ? serverConfig?.environment.capabilities
+      : undefined);
+  const questionAttachmentsSupported =
+    environmentCapabilities?.questionAttachments === true &&
+    environmentCapabilities?.attachmentUploads === true;
+  const questionAttachmentDraft = useQuestionAttachmentDrafts((state) =>
+    activePendingUserInput
+      ? (state[projectionKey]?.[activePendingUserInput.requestId] ?? emptyQuestionAttachmentDraft)
+      : emptyQuestionAttachmentDraft,
+  );
+  const attachedQuestionIds = useMemo(
+    () =>
+      new Set(
+        questionAttachmentsSupported
+          ? Object.entries(questionAttachmentDraft)
+              .filter(([, files]) => files.length > 0)
+              .map(([id]) => id)
+          : [],
+      ),
+    [questionAttachmentDraft, questionAttachmentsSupported],
+  );
+  useEffect(() => {
+    if (loadedProjectionKey !== projectionKey) return;
+    pruneQuestionAttachments(
+      projectionKey,
+      new Set(pendingUserInputs.map((input) => input.requestId)),
+    );
+  }, [loadedProjectionKey, pendingUserInputs, projectionKey]);
   const threadActivityStatus: WindowTitleStatus =
     pendingApprovals.length > 0
       ? "needs-approval"
@@ -1916,22 +1959,47 @@ export default function ChatView({
             activePendingUserInput.questions,
             activePendingDraftAnswers,
             activePendingQuestionIndex,
+            attachedQuestionIds,
           )
         : null,
-    [activePendingDraftAnswers, activePendingQuestionIndex, activePendingUserInput],
+    [
+      activePendingDraftAnswers,
+      activePendingQuestionIndex,
+      activePendingUserInput,
+      attachedQuestionIds,
+    ],
   );
   const activePendingResolvedAnswers = useMemo(
     () =>
       activePendingUserInput
-        ? buildPendingUserInputAnswers(activePendingUserInput.questions, activePendingDraftAnswers)
+        ? buildPendingUserInputAnswers(
+            activePendingUserInput.questions,
+            activePendingDraftAnswers,
+            attachedQuestionIds,
+          )
         : null,
-    [activePendingDraftAnswers, activePendingUserInput],
+    [activePendingDraftAnswers, activePendingUserInput, attachedQuestionIds],
   );
   const activePendingIsResponding = activePendingUserInput
     ? respondingUserInputRequestIds.includes(activePendingUserInput.requestId)
     : false;
   const activePendingAllowsCustomAnswer =
     activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
+  const activePendingQuestion = activePendingProgress?.activeQuestion;
+  const canAttachToQuestion =
+    questionAttachmentsSupported &&
+    activePendingQuestion != null &&
+    activePendingAllowsCustomAnswer &&
+    !activePendingIsResponding &&
+    pendingApprovals.length === 0;
+  const activeQuestionAttachments = activePendingQuestion
+    ? filesForQuestion(questionAttachmentDraft, activePendingQuestion.id)
+    : [];
+  const currentAttachmentTarget = JSON.stringify([
+    projectionKey,
+    activePendingUserInput?.requestId,
+    activePendingQuestion?.id,
+  ]);
   const activeProposedPlan = useMemo(() => {
     if (!latestTurnSettled) {
       return null;
@@ -2423,11 +2491,6 @@ export default function ChatView({
           (run) => run.contextStartRunId === currentContextStartRunId && run.startedAt !== null,
         ) ?? false);
 
-  const environmentCapabilities =
-    serverConfigQuery.data?.environment.capabilities ??
-    (environmentId === undefined || serverConfig?.environment.environmentId === environmentId
-      ? serverConfig?.environment.capabilities
-      : undefined);
   const freshSessionAvailable =
     isServerThread &&
     environmentCapabilities?.freshContext === true &&
@@ -4243,10 +4306,17 @@ export default function ChatView({
     if (!activeThreadId || files.length === 0) return;
 
     if (pendingUserInputs.length > 0) {
-      toastManager.add({
-        type: "error",
-        title: "Attach files after answering plan questions.",
-      });
+      if (!canAttachToQuestion || !activePendingUserInput || !activePendingQuestion) {
+        toastManager.add({ type: "error", title: "This question cannot accept attachments." });
+        return;
+      }
+      const requestId = activePendingUserInput.requestId;
+      const existing =
+        useQuestionAttachmentDrafts.getState()[projectionKey]?.[requestId] ??
+        emptyQuestionAttachmentDraft;
+      const next = addQuestionAttachments(existing, activePendingQuestion.id, files);
+      updateQuestionAttachments(projectionKey, requestId, () => next.draft);
+      setThreadError(activeThreadId, next.error);
       return;
     }
 
@@ -5169,31 +5239,64 @@ export default function ChatView({
   );
 
   const onRespondToUserInput = useCallback(
-    async (requestId: ApprovalRequestId, answers: Record<string, unknown>) => {
+    async (
+      requestId: ApprovalRequestId,
+      answers: Record<string, unknown>,
+      questionIds: readonly string[],
+      draft: QuestionAttachmentDraft,
+    ) => {
       const api = threadApi;
       if (!api || !activeThreadId) return;
 
+      const responseKey = JSON.stringify([projectionKey, requestId]);
+      const inFlight = questionResponsesInFlight.current;
+      if (inFlight.has(responseKey)) return;
+      inFlight.add(responseKey);
       setRespondingUserInputRequestIds((existing) =>
         existing.includes(requestId) ? existing : [...existing, requestId],
       );
-      await api.orchestration
-        .dispatchCommand({
+      let uploaded: Awaited<ReturnType<typeof uploadQuestionAttachments>> | undefined;
+      let sent = false;
+      try {
+        setStoreThreadError(activeThreadId, null, environmentId);
+        if (questionIds.some((id) => filesForQuestion(draft, id).length > 0)) {
+          if (!questionAttachmentsSupported)
+            throw new Error("This environment does not support question attachments.");
+          uploaded = await uploadQuestionAttachments(api.assets, questionIds, draft);
+          if (useQuestionAttachmentDrafts.getState()[projectionKey]?.[requestId] !== draft) {
+            throw new Error("The question changed while uploading attachments.");
+          }
+        }
+        sent = true;
+        await api.orchestration.dispatchCommand({
           type: "runtime-request.respond",
           commandId: newCommandId(),
           threadId: activeThreadId,
           requestId: requestId as any,
           answers,
-        })
-        .catch((err: unknown) => {
-          setStoreThreadError(
-            activeThreadId,
-            err instanceof Error ? err.message : "Failed to submit user input.",
-            environmentId,
-          );
+          ...(uploaded ? { attachmentsByQuestionId: uploaded.attachmentsByQuestionId } : {}),
         });
-      setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
+        if (uploaded) void uploaded.release();
+      } catch (err) {
+        if (uploaded && !sent) void uploaded.release();
+        setStoreThreadError(
+          activeThreadId,
+          err instanceof Error ? err.message : "Failed to submit user input.",
+          environmentId,
+        );
+      } finally {
+        inFlight.delete(responseKey);
+        setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
+      }
     },
-    [activeThreadId, environmentId, setStoreThreadError, threadApi],
+    [
+      activeThreadId,
+      environmentId,
+      projectionKey,
+      questionAttachmentsSupported,
+      setStoreThreadError,
+      threadApi,
+    ],
   );
 
   const setActivePendingUserInputQuestionIndex = useCallback(
@@ -5263,21 +5366,30 @@ export default function ChatView({
   );
 
   const onAdvanceActivePendingUserInput = useCallback(() => {
-    if (!activePendingUserInput || !activePendingProgress) {
+    if (!activePendingUserInput || !activePendingProgress || activePendingIsResponding) {
       return;
     }
     if (activePendingProgress.isLastQuestion) {
       if (activePendingResolvedAnswers) {
-        void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
+        void onRespondToUserInput(
+          activePendingUserInput.requestId,
+          activePendingResolvedAnswers,
+          activePendingUserInput.questions.map((question) => question.id),
+          questionAttachmentDraft,
+        );
       }
       return;
     }
-    setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
+    if (activePendingProgress.canAdvance) {
+      setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
+    }
   }, [
+    activePendingIsResponding,
     activePendingProgress,
     activePendingResolvedAnswers,
     activePendingUserInput,
     onRespondToUserInput,
+    questionAttachmentDraft,
     setActivePendingUserInputQuestionIndex,
   ]);
 
@@ -6523,8 +6635,9 @@ export default function ChatView({
     <MotionEnter key="pending-user-input" className="border-b border-border/65 bg-muted/20">
       <ComposerPendingUserInputPanel
         pendingUserInputs={pendingUserInputs}
-        respondingRequestIds={respondingRequestIds}
+        respondingRequestIds={respondingUserInputRequestIds}
         answers={activePendingDraftAnswers}
+        attachedQuestionIds={attachedQuestionIds}
         questionIndex={activePendingQuestionIndex}
         onSelectOption={onSelectActivePendingUserInputOption}
         onAdvance={onAdvanceActivePendingUserInput}
@@ -6543,6 +6656,50 @@ export default function ChatView({
   ) : null;
   const composerAttachmentsSlot = (
     <>
+      {!isComposerApprovalState &&
+        activePendingUserInput &&
+        activePendingQuestion &&
+        activeQuestionAttachments.length > 0 && (
+          <ul className="mb-2.5 flex flex-wrap gap-2" aria-label="Attachments for this question">
+            {activeQuestionAttachments.map((attachment) => (
+              <li
+                key={attachment.id}
+                data-shape="control"
+                className="flex max-w-64 items-center gap-2 border border-border/80 bg-background px-2.5 py-2 text-xs"
+              >
+                <FileTextIcon
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1 truncate" title={attachment.name}>
+                  {attachment.name}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={activePendingIsResponding}
+                  aria-label={`Remove ${attachment.name}`}
+                  onClick={() =>
+                    updateQuestionAttachments(
+                      projectionKey,
+                      activePendingUserInput.requestId,
+                      (draft) => ({
+                        ...draft,
+                        [activePendingQuestion.id]: filesForQuestion(
+                          draft,
+                          activePendingQuestion.id,
+                        ).filter((file) => file.id !== attachment.id),
+                      }),
+                    )
+                  }
+                >
+                  <XIcon aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       {!isComposerApprovalState &&
         pendingUserInputs.length === 0 &&
         composerPreviewAnnotations.length > 0 && (
@@ -6733,6 +6890,7 @@ export default function ChatView({
         disabled={
           isConnecting ||
           isComposerApprovalState ||
+          activePendingIsResponding ||
           (activePendingProgress !== null && !activePendingAllowsCustomAnswer)
         }
       />
@@ -7064,9 +7222,12 @@ export default function ChatView({
           className="hidden"
           onChange={(event) => {
             if (event.target.files && event.target.files.length > 0) {
-              addComposerImages(Array.from(event.target.files));
+              if (attachmentPickerTarget.current === currentAttachmentTarget) {
+                addComposerImages(Array.from(event.target.files));
+              }
               event.target.value = "";
             }
+            attachmentPickerTarget.current = null;
           }}
         />
         {freshSessionArmed && (
@@ -7205,7 +7366,14 @@ export default function ChatView({
               ],
               onOpenAll: () => openRightPanelSurface("queue"),
             }}
-            onAttach={() => fileInputRef.current?.click()}
+            onAttach={
+              pendingUserInputs.length === 0 || canAttachToQuestion
+                ? () => {
+                    attachmentPickerTarget.current = currentAttachmentTarget;
+                    fileInputRef.current?.click();
+                  }
+                : undefined
+            }
             onSchedule={
               !isComposerApprovalState &&
               pendingUserInputs.length === 0 &&

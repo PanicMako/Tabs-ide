@@ -12,6 +12,7 @@ interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
   respondingRequestIds: ApprovalRequestId[];
   answers: Record<string, PendingUserInputDraftAnswer>;
+  attachedQuestionIds?: ReadonlySet<string>;
   questionIndex: number;
   onSelectOption: (questionId: string, optionLabel: string, optionValue?: string) => void;
   onAdvance: () => void;
@@ -21,6 +22,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   pendingUserInputs,
   respondingRequestIds,
   answers,
+  attachedQuestionIds,
   questionIndex,
   onSelectOption,
   onAdvance,
@@ -35,6 +37,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       prompt={activePrompt}
       isResponding={respondingRequestIds.includes(activePrompt.requestId)}
       answers={answers}
+      {...(attachedQuestionIds ? { attachedQuestionIds } : {})}
       questionIndex={questionIndex}
       onSelectOption={onSelectOption}
       onAdvance={onAdvance}
@@ -46,6 +49,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   prompt,
   isResponding,
   answers,
+  attachedQuestionIds,
   questionIndex,
   onSelectOption,
   onAdvance,
@@ -53,22 +57,33 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   prompt: PendingUserInput;
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
+  attachedQuestionIds?: ReadonlySet<string>;
   questionIndex: number;
   onSelectOption: (questionId: string, optionLabel: string, optionValue?: string) => void;
   onAdvance: () => void;
 }) {
-  const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
+  const progress = derivePendingUserInputProgress(
+    prompt.questions,
+    answers,
+    questionIndex,
+    attachedQuestionIds,
+  );
   const activeQuestion = progress.activeQuestion;
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const onAdvanceRef = useRef(onAdvance);
+  useEffect(() => {
+    onAdvanceRef.current = onAdvance;
+  }, [onAdvance]);
 
   // Clear auto-advance timer on unmount
   useEffect(() => {
     return () => {
       if (autoAdvanceTimerRef.current !== null) {
         window.clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
       }
     };
-  }, []);
+  }, [activeQuestion?.id]);
 
   const selectOptionAndAutoAdvance = useCallback(
     (questionId: string, optionLabel: string, optionValue?: string) => {
@@ -78,10 +93,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       }
       autoAdvanceTimerRef.current = window.setTimeout(() => {
         autoAdvanceTimerRef.current = null;
-        onAdvance();
+        onAdvanceRef.current();
       }, 200);
     },
-    [onSelectOption, onAdvance],
+    [onSelectOption],
   );
 
   // Keyboard shortcut: number keys 1-9 select corresponding option and auto-advance.

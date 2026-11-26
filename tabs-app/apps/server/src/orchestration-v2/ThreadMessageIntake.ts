@@ -6,7 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -78,12 +82,13 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
   if (claimedPaths.length === 0) return;
   const config = yield* ServerConfig.ServerConfig;
   const retained = new Set(
-    accepted.map((attachment) =>
-      resolveAttachmentPath({
+    accepted.flatMap((attachment) => {
+      const path = resolveAttachmentPath({
         attachmentsDir: config.attachmentsDir,
         attachment,
-      }),
-    ),
+      });
+      return path === null ? [] : [path, `${path}.txt`];
+    }),
   );
   yield* AttachmentClaims.releaseClaimedAttachments(
     claimedPaths.filter((path) => !retained.has(path)),
@@ -97,7 +102,42 @@ const dispatchCommandUnlocked = Effect.fn("ThreadMessageIntake.dispatchCommand")
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
-    yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
+    const incoming = Object.values(incomingByQuestionId).flat();
+    yield* AttachmentClaims.validateAttachmentLimits(incoming);
+    const threadSegment = toSafeThreadAttachmentSegment(command.threadId);
+    if (
+      incoming.some(
+        (attachment) =>
+          !AttachmentClaims.attachmentIsPendingUpload(attachment) &&
+          (threadSegment === null ||
+            parseThreadSegmentFromAttachmentId(attachment.id) !== threadSegment),
+      )
+    ) {
+      return yield* new AttachmentClaims.AttachmentClaimError({
+        message: "Question attachments must be new uploads or belong to this thread.",
+      });
+    }
+    if (new Set(incoming.map((attachment) => attachment.id)).size !== incoming.length) {
+      return yield* new AttachmentClaims.AttachmentClaimError({
+        message: "Duplicate attachment ids are not allowed.",
+      });
+    }
+    const { runtimeRequests } = yield* threads
+      .getThreadRecords(command.threadId, ["runtimeRequests"], {
+        runtimeRequestStatuses: ["pending"],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new AttachmentClaims.AttachmentClaimError({
+              message: "Failed to read the question.",
+              cause,
+            }),
+        ),
+      );
+    const answersByMessage =
+      runtimeRequests.find((request) => request.id === command.requestId)?.responseCapability
+        .type === "message";
     // Claims accumulate across questions, so all of preparation shares one
     // rollback boundary: any failure before dispatch removes every new copy.
     const claimedPaths: string[] = [];
@@ -114,21 +154,25 @@ const dispatchCommandUnlocked = Effect.fn("ThreadMessageIntake.dispatchCommand")
           enumerable: true,
         });
       }
-      const answers = yield* appendUserInputAttachmentPaths({
-        answers: command.answers ?? {},
-        attachmentsByQuestionId,
-        attachmentsDir: config.attachmentsDir,
-      }).pipe(
-        Effect.mapError(
-          (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.issue }),
-        ),
-      );
-      return { answers, attachmentsByQuestionId };
+      // Live providers keep their native answer protocols. A message-backed
+      // prompt already has the usual provider turn attachment pipeline.
+      const providerAnswers = answersByMessage
+        ? (command.answers ?? {})
+        : yield* appendUserInputAttachmentPaths({
+            answers: command.answers ?? {},
+            attachmentsByQuestionId,
+            attachmentsDir: config.attachmentsDir,
+          }).pipe(
+            Effect.mapError(
+              (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.issue }),
+            ),
+          );
+      return { providerAnswers, attachmentsByQuestionId };
     }).pipe(Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimedPaths)));
     return yield* threads
       .dispatch({
         ...command,
-        answers: prepared.answers,
+        answers: prepared.providerAnswers,
         attachmentsByQuestionId: prepared.attachmentsByQuestionId,
       })
       .pipe(

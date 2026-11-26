@@ -1326,6 +1326,16 @@ export function applyThreadProjection(
       existing?.activities,
       activitiesFromTurnItems(
         (projection.visibleTurnItems ?? []).map((row) => row.item as Record<string, unknown>),
+        new Set(
+          (projection.runtimeRequests ?? [])
+            .filter(
+              (request) =>
+                request.kind === "user_input" &&
+                request.status === "pending" &&
+                request.responseCapability.type !== "not_resumable",
+            )
+            .map((request) => request.id),
+        ),
       ),
     ),
     queuedRuns,

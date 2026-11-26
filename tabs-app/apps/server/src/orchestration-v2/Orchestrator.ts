@@ -7557,6 +7557,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      const approvalTurnItem = context.item;
+      const questionAttachments = command.attachmentsByQuestionId ?? {};
+      const attached = Object.entries(questionAttachments).filter(
+        ([, attachments]) => attachments.length > 0,
+      );
+      const attachableQuestionIds = new Set(
+        approvalTurnItem?.type === "user_input_request"
+          ? approvalTurnItem.questions
+              .filter((question) => question.allowCustomAnswer !== false)
+              .map((question) => question.id)
+          : [],
+      );
+      if (
+        attached.length > 0 &&
+        (runtimeRequest.kind !== "user_input" ||
+          command.decision === "decline" ||
+          command.decision === "cancel" ||
+          attached.some(([id]) => !attachableQuestionIds.has(id)))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Attachments can only be sent with the answers to questions that accept them.",
+        });
+      }
+
       const now = yield* DateTime.now;
       const resolvedRequest = {
         ...runtimeRequest,
@@ -7606,7 +7632,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const approvalTurnItem = context.item;
       if (approvalTurnItem !== undefined) {
         yield* emitEvent({
           type: "turn-item.updated",
@@ -7627,7 +7652,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   questionAnswer: {
                     requestId: command.requestId,
                     answers: command.answers ?? {},
-                    attachmentsByQuestionId: command.attachmentsByQuestionId ?? {},
+                    attachmentsByQuestionId: questionAttachments,
                     questionTextById: Object.fromEntries(
                       approvalTurnItem.questions.map((question) => [
                         question.id,
@@ -7656,6 +7681,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         for (const question of approvalTurnItem.questions) {
           const answer = command.answers?.[question.id];
           if (typeof answer !== "string" || answer.trim().length === 0) {
+            if (
+              Object.hasOwn(questionAttachments, question.id) &&
+              questionAttachments[question.id]?.length
+            ) {
+              replies.push(question.question);
+              continue;
+            }
             if (question.required === false) continue;
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -7713,7 +7745,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             messageId: MessageId.make(`async-answer:${command.requestId}`),
             text: replies.join("\n\n"),
-            attachments: [],
+            attachments: attached.flatMap(([, attachments]) => attachments),
             createdBy: "user",
             creationSource: "server",
             dispatchMode,

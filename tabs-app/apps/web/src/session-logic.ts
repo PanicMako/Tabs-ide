@@ -1,5 +1,8 @@
 import {
   ApprovalRequestId,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  UserInputAttachments,
   isToolLifecycleItemType,
   type OrchestrationLatestTurn,
   type OrchestrationThreadActivity,
@@ -12,6 +15,7 @@ import {
   type ThreadId,
   type TurnId,
 } from "@tabs/contracts";
+import * as Schema from "effect/Schema";
 
 import type {
   ChatMessage,
@@ -68,6 +72,10 @@ export interface WorkLogEntry {
   taskType?: string;
   toolName?: string;
   usage?: unknown;
+  questionAttachments?: ReadonlyArray<{
+    question: string;
+    attachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+  }>;
 }
 
 interface DerivedWorkLogEntry extends WorkLogEntry {
@@ -319,7 +327,7 @@ function parseUserInputQuestions(
           };
         })
         .filter((option): option is UserInputQuestion["options"][number] => option !== null);
-      if (options.length === 0) {
+      if (options.length === 0 && question.allowCustomAnswer === false) {
         return null;
       }
       return {
@@ -550,6 +558,7 @@ function isPlanBoundaryToolActivity(activity: OrchestrationThreadActivity): bool
 }
 
 const MAX_WORK_LOG_DETAIL_LENGTH = 32_768;
+const isUserInputAttachments = Schema.is(UserInputAttachments);
 
 function boundToolDetail(detail: string): string {
   if (detail.length <= MAX_WORK_LOG_DETAIL_LENGTH) {
@@ -577,6 +586,21 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     activityKind: activity.kind,
   };
   const itemType = extractWorkLogItemType(payload);
+  const attachmentHistory = payload?.attachmentsByQuestionId;
+  if (activity.kind === "user-input.resolved" && isUserInputAttachments(attachmentHistory)) {
+    const questionText = payload?.questionTextById;
+    const labels =
+      questionText && typeof questionText === "object"
+        ? (questionText as Record<string, unknown>)
+        : null;
+    const groups = Object.entries(attachmentHistory).flatMap(([id, attachments]) => {
+      const question = labels?.[id];
+      return attachments.length
+        ? [{ question: typeof question === "string" ? question : id, attachments }]
+        : [];
+    });
+    if (groups.length) entry.questionAttachments = groups;
+  }
   const requestKind = extractWorkLogRequestKind(payload);
   if (payload && typeof payload.detail === "string" && payload.detail.length > 0) {
     const detail = stripTrailingExitCode(payload.detail).output;
