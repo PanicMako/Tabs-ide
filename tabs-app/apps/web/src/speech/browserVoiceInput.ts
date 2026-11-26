@@ -38,6 +38,7 @@ export function createBrowserVoiceInputPlatform(input: {
     readonly provider: CloudSpeechProvider;
     readonly model: CloudSpeechModelId | null;
   } | null;
+  readonly getStreamingEnabled: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
@@ -48,6 +49,7 @@ export function createBrowserVoiceInputPlatform(input: {
   const canSend = () => true;
   return createBrowserPcmCapture(input, async (options) => {
     const recordingOptions = input.getTranscriptionOptions();
+    const streamingEnabled = input.getStreamingEnabled();
     const cloud = input.getCloudProvider?.() ?? null;
     const transcribe = async (uri: string, { signal }: VoiceTranscriptionOptions) => {
       try {
@@ -109,18 +111,15 @@ export function createBrowserVoiceInputPlatform(input: {
           recordingOptions.speechLanguage,
         )
       : "auto";
-    const locale =
-      !status.supportsStreaming &&
-      status.supportsTranslation &&
-      recordingOptions.speechTranslateToEnglish
-        ? "en"
-        : language;
-    if (!status.supportsStreaming && !status.supportsBufferedStreaming) {
-      return { locale, transcribe };
+    const nativeStreaming = status.supportsStreaming && streamingEnabled;
+    const batchLocale =
+      status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
+    if (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming) {
+      return { locale: batchLocale, transcribe };
     }
     const url = await runSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
     return {
-      locale,
+      locale: nativeStreaming ? language : batchLocale,
       transcribe,
       streaming: openSpeechStream({
         url,

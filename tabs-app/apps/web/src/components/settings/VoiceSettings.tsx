@@ -127,6 +127,10 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const microphoneValue =
     preferredMicrophone?.kind === "device" ? preferredMicrophone.deviceId : "default";
   const status = catalog.status;
+  const canStream =
+    settings.voiceTranscriptionProvider === "local" &&
+    status?.supported === true &&
+    status.supportsStreaming === true;
 
   return (
     <div className="flex flex-col gap-7">
@@ -251,6 +255,22 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
               onCheckedChange={(checked) =>
                 void updateSettings({ speechRemoveFillerWords: checked })
               }
+            />
+          }
+        />
+        <SettingsRow
+          title="Streaming transcription"
+          description={
+            canStream
+              ? "Transcribe while recording, or turn this off to transcribe after stopping."
+              : "Available for local transcription models that support live results."
+          }
+          control={
+            <Switch
+              aria-label="Streaming transcription"
+              disabled={!canStream}
+              checked={settings.speechStreaming}
+              onCheckedChange={(checked) => void updateSettings({ speechStreaming: checked })}
             />
           }
         />

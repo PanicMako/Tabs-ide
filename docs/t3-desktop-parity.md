@@ -82,6 +82,8 @@ The collector connection check, issue reactions, PR change breakdown, test-file 
 
 Tabs now has the initial multi-repository lifecycle. It chooses repositories before first send, uses a matching base branch or the repository’s default, preserves task folder identity across retries, and displays each checkout’s uncommitted, branch and commit changes. Regular single-checkout cleanup skips the task root. An existing task can add an eligible repository from Changes, retaining the branch and existing checkouts. T3 also groups turn changes and rewind by repository, records which repository owns each pull request, and removes eligible checkouts as one task. Those paths remain open in Tabs.
 
+Tabs already supports a preferred microphone order. Voice settings now also let users turn live transcription off for local models and transcribe after recording stops. T3’s singular microphone key is a legacy fallback for its ordered setting.
+
 The audit compares source behavior and named interfaces. A green fixture proves the tested input and outcome. Live accounts, provider version differences, Windows/Linux desktop integration and assistive-technology behavior require their own validation.
 
 ## How to check the contract comparison
@@ -127,9 +129,9 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 
 ### Top-level client settings
 
-87 T3 · 114 Tabs · 77 shared · 10 T3-only
+87 T3 · 115 Tabs · 78 shared · 9 T3-only
 
-`boringSidebarEnabled`, `boringSidebarMultilineRows`, `htmlPreviewWidth`, `language`, `pullRequestLinksOpenInApp`, `sideThreadOpenTarget`, `speechStreaming`, `threadDetailsItems`, `threadDetailsUsageEnabled`, `voiceMicrophone`
+`boringSidebarEnabled`, `boringSidebarMultilineRows`, `htmlPreviewWidth`, `language`, `pullRequestLinksOpenInApp`, `sideThreadOpenTarget`, `threadDetailsItems`, `threadDetailsUsageEnabled`, `voiceMicrophone`
 
 ### Top-level server settings
 

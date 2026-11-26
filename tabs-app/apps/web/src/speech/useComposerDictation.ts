@@ -147,6 +147,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
     let controller: VoiceInputController;
     const platform = createBrowserVoiceInputPlatform({
       prepared,
+      getStreamingEnabled: () => latest.current.clientSettings.speechStreaming,
       getCloudProvider: () => {
         const settings = latest.current.clientSettings;
         return settings.voiceTranscriptionProvider === "local"
