@@ -50,6 +50,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { ensureNativeApi } from "../../nativeApi";
 import { useConfirm } from "../../hooks/useConfirm";
 import { toastManager } from "../ui/toast";
 import { cn } from "../../lib/utils";
@@ -527,6 +528,9 @@ export function BrowserProfilesSettings() {
 
     setDeletingProfileId(profile.id);
     try {
+      if (window.desktopBridge?.clearBrowserProfileData) {
+        await ensureNativeApi().preview.clearProfile({ profileId: profile.id });
+      }
       for (const project of projects) {
         const current = shellState.projectSettingsByProjectId[project.id];
         if (!current) continue;
@@ -541,7 +545,6 @@ export function BrowserProfilesSettings() {
           removeBrowserProfileAssignments(settings, profile.id),
         );
       }
-      await window.desktopBridge?.clearBrowserProfileData?.({ profileId: profile.id });
       const nextProfiles = profiles.filter((p) => p.id !== profile.id);
       updateSettings({ browserProfiles: nextProfiles });
       toastManager.add({
@@ -569,9 +572,7 @@ export function BrowserProfilesSettings() {
 
     setClearingProfileId(profile.id);
     try {
-      if (window.desktopBridge?.clearBrowserProfileData) {
-        await window.desktopBridge.clearBrowserProfileData({ profileId: profile.id });
-      }
+      await ensureNativeApi().preview.clearProfile({ profileId: profile.id });
       toastManager.add({
         type: "success",
         title: "Session data cleared",

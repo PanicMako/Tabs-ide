@@ -10,7 +10,7 @@
  */
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BrowserProfileId } from "./browserProfile.ts";
+import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
@@ -176,6 +176,8 @@ export const PreviewSessionSnapshot = Schema.Struct({
    * switching would require tearing the guest down and losing page state.
    */
   profileId: Schema.optional(BrowserProfileId),
+  colorScheme: Schema.optional(PreviewAppearancePreference),
+  zoomFactor: Schema.optional(PreviewZoomFactor),
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
@@ -226,6 +228,33 @@ export const PreviewResizeInput = Schema.Struct({
 });
 export type PreviewResizeInput = typeof PreviewResizeInput.Type;
 
+export const PreviewClearData = Schema.Literals(["cookies", "cache"]);
+export type PreviewClearData = typeof PreviewClearData.Type;
+
+const PreviewAdjustmentRequest = Schema.Struct({
+  colorScheme: Schema.optional(PreviewAppearancePreference),
+  zoomFactor: Schema.optional(PreviewZoomFactor),
+  hardReload: Schema.optional(Schema.Boolean),
+  clear: Schema.optional(PreviewClearData),
+});
+
+export const PreviewAdjustInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  ...PreviewAdjustmentRequest.fields,
+});
+export type PreviewAdjustInput = typeof PreviewAdjustInput.Type;
+
+export const PreviewReportProfilesInput = Schema.Struct({
+  profiles: Schema.Array(BrowserProfile).check(Schema.isMaxLength(BROWSER_PROFILE_MAX_COUNT)),
+  defaultProfileId: BrowserProfileId,
+  recordingFrameRate: Schema.optional(Schema.Literals([30, 60])),
+});
+export type PreviewReportProfilesInput = typeof PreviewReportProfilesInput.Type;
+
+export const PreviewClearProfileInput = Schema.Struct({ profileId: BrowserProfileId });
+export type PreviewClearProfileInput = typeof PreviewClearProfileInput.Type;
+
 export const PreviewCloseInput = Schema.Struct({
   threadId: ThreadId,
   tabId: Schema.optional(PreviewTabId),
@@ -272,6 +301,7 @@ const PreviewResizedEvent = Schema.Struct({
   ...PreviewEventBaseSchema.fields,
   type: Schema.Literal("resized"),
   snapshot: PreviewSessionSnapshot,
+  request: Schema.optional(PreviewAdjustmentRequest),
 });
 
 const PreviewFailedEvent = Schema.Struct({
@@ -301,12 +331,15 @@ export type PreviewEvent = typeof PreviewEvent.Type;
  * A localhost server detected by the port scanner. Used to populate the
  * "Local" recommendations in the empty-state of the preview panel.
  */
+const LocalServerPort = PositiveInt.check(Schema.isLessThan(65536));
+
 export const DiscoveredLocalServer = Schema.Struct({
   host: TrimmedNonEmptyString,
-  port: Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThan(65536)),
+  port: LocalServerPort,
   url: Url,
   processName: Schema.NullOr(TrimmedNonEmptyString),
-  pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
+  pid: Schema.NullOr(PositiveInt),
+  canStop: Schema.optional(Schema.Literal(true)),
   terminal: Schema.NullOr(
     Schema.Struct({
       threadId: ThreadId,
@@ -315,6 +348,29 @@ export const DiscoveredLocalServer = Schema.Struct({
   ),
 });
 export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
+
+export const PreviewStopLocalServerInput = Schema.Struct({
+  threadId: ThreadId,
+  pid: PositiveInt,
+  port: LocalServerPort,
+});
+export type PreviewStopLocalServerInput = typeof PreviewStopLocalServerInput.Type;
+
+export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopLocalServerError>()(
+  "PreviewStopLocalServerError",
+  { reason: Schema.Literals(["not-found", "unsupported", "signal-failed"]) },
+) {
+  override get message() {
+    switch (this.reason) {
+      case "not-found":
+        return "This listener could not be verified as a running server started in this thread's terminal.";
+      case "unsupported":
+        return "Stopping discovered servers is unavailable on this host.";
+      case "signal-failed":
+        return "Tabs could not stop the local server.";
+    }
+  }
+}
 
 export const DiscoveredLocalServerList = Schema.Struct({
   servers: Schema.Array(DiscoveredLocalServer),

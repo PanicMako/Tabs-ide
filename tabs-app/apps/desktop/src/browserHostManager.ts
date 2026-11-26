@@ -573,7 +573,14 @@ export class BrowserHostManager {
 
   async ensureSession(input: DesktopBrowserHostEnsureSessionInput): Promise<void> {
     const key = this.sessionKey(input.projectId, input.sessionId);
-    const partition = input.partition ?? `persist:tabs-browser:${input.projectId}`;
+    const partition =
+      input.partition ??
+      (input.profileId
+        ? deriveBrowserPartition({
+            profileId: input.profileId,
+            ephemeral: input.profileId === "incognito",
+          })
+        : `persist:tabs-browser:${input.projectId}`);
     const existing = this.sessions.get(key);
     if (existing) {
       if (input.taskId) {
@@ -788,7 +795,11 @@ export class BrowserHostManager {
     }
   }
 
-  async clearSessionData(projectId: string, sessionId?: string): Promise<void> {
+  async clearSessionData(
+    projectId: string,
+    sessionId?: string,
+    clear?: "cookies" | "cache",
+  ): Promise<void> {
     const browserSession = this.sessions.get(this.sessionKey(projectId, sessionId));
     if (!browserSession) {
       throw new Error("Browser session is not available.");
@@ -797,18 +808,22 @@ export class BrowserHostManager {
     const storageSession = browserSession.view.webContents.session;
     await storageSession.closeAllConnections();
     await storageSession.clearData({
-      dataTypes: [
-        "cache",
-        "cookies",
-        "fileSystems",
-        "indexedDB",
-        "localStorage",
-        "serviceWorkers",
-        "webSQL",
-      ],
+      dataTypes: clear
+        ? [clear]
+        : [
+            "cache",
+            "cookies",
+            "fileSystems",
+            "indexedDB",
+            "localStorage",
+            "serviceWorkers",
+            "webSQL",
+          ],
     });
-    storageSession.flushStorageData();
-    await storageSession.cookies.flushStore();
+    if (clear !== "cache") {
+      storageSession.flushStorageData();
+      await storageSession.cookies.flushStore();
+    }
     if (browserSession.currentUrl) {
       await this.loadUrl(browserSession, browserSession.currentUrl);
     }
@@ -1245,7 +1260,7 @@ export class BrowserHostManager {
     const session = this.sessions.get(this.sessionKey(input.projectId, input.sessionId));
     if (!session) return;
     const requested = Number.isFinite(input.zoomFactor) ? input.zoomFactor : 1;
-    session.zoomFactor = Math.min(2, Math.max(0.5, Math.round(requested * 10) / 10));
+    session.zoomFactor = Math.min(5, Math.max(0.25, requested));
     const windowZoom = this.getWindow()?.webContents?.getZoomFactor() ?? 1;
     session.view.webContents.setZoomFactor(windowZoom * session.zoomFactor);
     this.emitState(session);

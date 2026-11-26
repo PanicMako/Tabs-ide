@@ -371,6 +371,9 @@ import type {
 import * as Schema from "effect/Schema";
 import type {
   DiscoveredLocalServerList,
+  PreviewAdjustInput,
+  PreviewClearData,
+  PreviewClearProfileInput,
   PreviewCloseInput,
   PreviewEvent,
   PreviewListInput,
@@ -378,8 +381,10 @@ import type {
   PreviewNavigateInput,
   PreviewOpenInput,
   PreviewRefreshInput,
+  PreviewReportProfilesInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
+  PreviewStopLocalServerInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
@@ -1716,7 +1721,9 @@ export interface DesktopBridge {
     sessionId?: string | undefined;
     partition?: string | undefined;
   }) => Promise<void>;
-  clearBrowserSessionData: (input: DesktopBrowserHostControlInput) => Promise<void>;
+  clearBrowserSessionData: (
+    input: DesktopBrowserHostControlInput & { clear?: PreviewClearData },
+  ) => Promise<void>;
   clearBrowserProfileData: (input: { profileId: string }) => Promise<void>;
   openBrowserProfileLoginWindow: (input: { profileId: string; url?: string }) => Promise<void>;
   getBrowserProfileDomains: (input: { profileId: string }) => Promise<BrowserProfileDomainInfo[]>;
@@ -2314,6 +2321,10 @@ export interface EnvironmentApi {
     open: (input: typeof PreviewOpenInput.Encoded) => Promise<PreviewSessionSnapshot>;
     navigate: (input: typeof PreviewNavigateInput.Encoded) => Promise<PreviewSessionSnapshot>;
     resize: (input: typeof PreviewResizeInput.Encoded) => Promise<PreviewSessionSnapshot>;
+    adjust: (input: typeof PreviewAdjustInput.Encoded) => Promise<PreviewSessionSnapshot>;
+    clearProfile: (input: typeof PreviewClearProfileInput.Encoded) => Promise<void>;
+    reportProfiles: (input: typeof PreviewReportProfilesInput.Encoded) => Promise<void>;
+    stopLocalServer: (input: typeof PreviewStopLocalServerInput.Encoded) => Promise<void>;
     refresh: (input: typeof PreviewRefreshInput.Encoded) => Promise<void>;
     close: (input: typeof PreviewCloseInput.Encoded) => Promise<void>;
     list: (input: typeof PreviewListInput.Encoded) => Promise<PreviewListResult>;

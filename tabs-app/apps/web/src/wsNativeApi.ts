@@ -29,6 +29,9 @@ import {
   type ServerConfig,
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
+  DiscoveredLocalServerList,
+  PreviewAutomationStreamEvent,
+  PreviewEvent,
   ServerConfigStreamEvent,
   ServerConfigUpdatedPayload,
   ServerProviderUpdatedPayload,
@@ -272,6 +275,26 @@ export function createWsNativeApi(options?: {
   if (singleton && instance) return instance.api;
 
   const transport = options?.transport ?? new WsTransport();
+
+  const subscribePreviewStream = <T>(
+    method: string,
+    input: () => unknown,
+    decode: (value: unknown) => T,
+    callback: (value: T) => void,
+    options?: { onResubscribe?: () => void },
+  ) => {
+    const stop = transport.subscribeRpc(method, input, decode, callback, () => undefined);
+    if (!options?.onResubscribe) return stop;
+    let connected = false;
+    const stopOpen = transport.onOpen(() => {
+      if (connected) options.onResubscribe?.();
+      connected = true;
+    });
+    return () => {
+      stop();
+      stopOpen();
+    };
+  };
   const activeWelcomeListeners = singleton
     ? welcomeListeners
     : new Set<(payload: WsWelcomePayload) => void>();
@@ -1443,50 +1466,48 @@ export function createWsNativeApi(options?: {
       open: (input) => transport.request(WS_METHODS.previewOpen, input),
       navigate: (input) => transport.request(WS_METHODS.previewNavigate, input),
       resize: (input) => transport.request(WS_METHODS.previewResize, input),
+      adjust: (input) => transport.request(WS_METHODS.previewAdjust, input),
+      clearProfile: async (input) => {
+        const bridge = window.desktopBridge;
+        if (!bridge?.clearBrowserProfileData) {
+          throw new Error("Browser profile data can only be cleared in the desktop app.");
+        }
+        await bridge.clearBrowserProfileData(input);
+      },
+      reportProfiles: (input) => transport.request(WS_METHODS.previewReportProfiles, input),
+      stopLocalServer: (input) => transport.request(WS_METHODS.previewStopLocalServer, input),
       refresh: (input) => transport.request(WS_METHODS.previewRefresh, input),
       close: (input) => transport.request(WS_METHODS.previewClose, input),
       list: (input) => transport.request(WS_METHODS.previewList, input),
       reportStatus: (input) => transport.request(WS_METHODS.previewReportStatus, input),
       automation: {
-        connect: (input, callback, options) => {
-          const unsubscribe = transport.subscribe(WS_CHANNELS.previewAutomationEvent, (message) =>
-            callback(message.data),
-          );
-          let connectedOnce = false;
-          const unsubscribeOpen = transport.onOpen(() => {
-            if (connectedOnce) options?.onResubscribe?.();
-            connectedOnce = true;
-            void transport
-              .request(WS_METHODS.previewAutomationConnect, input, { timeoutMs: null })
-              .catch(() => undefined);
-          });
-          return () => {
-            unsubscribeOpen();
-            unsubscribe();
-          };
-        },
+        connect: (input, callback, options) =>
+          subscribePreviewStream(
+            WS_METHODS.previewAutomationConnect,
+            () => input,
+            Schema.decodeUnknownSync(PreviewAutomationStreamEvent),
+            callback,
+            options,
+          ),
         respond: (input) => transport.request(WS_METHODS.previewAutomationRespond, input),
         focusHost: (input) => transport.request(WS_METHODS.previewAutomationFocusHost, input),
       },
-      onEvent: (callback) =>
-        transport.subscribe(WS_CHANNELS.previewEvent, (message) => callback(message.data)),
-      subscribePorts: (callback, options) => {
-        const unsubscribe = transport.subscribe(WS_CHANNELS.discoveredLocalServers, (message) =>
-          callback(message.data),
-        );
-        let subscribedOnce = false;
-        const unsubscribeOpen = transport.onOpen(() => {
-          if (subscribedOnce) options?.onResubscribe?.();
-          subscribedOnce = true;
-          void transport
-            .request(WS_METHODS.subscribeDiscoveredLocalServers, {}, { timeoutMs: null })
-            .catch(() => undefined);
-        });
-        return () => {
-          unsubscribeOpen();
-          unsubscribe();
-        };
-      },
+      onEvent: (callback, options) =>
+        subscribePreviewStream(
+          WS_METHODS.subscribePreviewEvents,
+          () => ({}),
+          Schema.decodeUnknownSync(PreviewEvent),
+          callback,
+          options,
+        ),
+      subscribePorts: (callback, options) =>
+        subscribePreviewStream(
+          WS_METHODS.subscribeDiscoveredLocalServers,
+          () => ({}),
+          Schema.decodeUnknownSync(DiscoveredLocalServerList),
+          callback,
+          options,
+        ),
     },
     agentSessions: {
       scan: () => transport.request(WS_METHODS.agentSessionsScan, {}),

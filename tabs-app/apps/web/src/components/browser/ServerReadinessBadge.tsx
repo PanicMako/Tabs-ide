@@ -1,18 +1,22 @@
 import { ReadinessProbeGate } from "./readinessProbeGate";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2Icon,
   ExternalLinkIcon,
   RadioIcon,
   RefreshCwIcon,
   ServerIcon,
+  SquareIcon,
   WifiOffIcon,
 } from "lucide-react";
-import type { EnvironmentId } from "@tabs/contracts";
+import type { DiscoveredLocalServer, EnvironmentId } from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import { toastManager } from "../ui/toast";
+import { showCustomConfirm } from "../../lib/customConfirm";
+import { environmentApi } from "../../connection/environmentApiRegistry";
 import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
 
 export type {
@@ -63,6 +67,30 @@ export function ServerReadinessBadge({
   const [probeResult, setProbeResult] = useState<ServerProbeResult>({ state: "probing" });
   const [autoReload, setAutoReload] = useState(true);
   const [probing, setProbing] = useState(false);
+  const stopping = useRef(false);
+
+  const stopServer = async (server: DiscoveredLocalServer) => {
+    if (stopping.current || server.pid === null || !server.terminal) return;
+    stopping.current = true;
+    try {
+      if (!(await showCustomConfirm(`Stop the local server on port ${server.port}?`))) return;
+      const api = await environmentApi(environmentId);
+      await api.preview.stopLocalServer({
+        pid: server.pid,
+        port: server.port,
+        threadId: server.terminal.threadId,
+      });
+      toastManager.add({ type: "success", title: `Stop requested for port ${server.port}` });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: `Could not stop the server on port ${server.port}`,
+        description: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      stopping.current = false;
+    }
+  };
   const probeGate = useRef(new ReadinessProbeGate()).current;
 
   const discoveredServers = useDiscoveredLocalServers({
@@ -205,23 +233,30 @@ export function ServerReadinessBadge({
             {discoveredServers.map((server) => {
               const isCurrent = server.port === Number(currentPort);
               return (
-                <MenuItem
-                  key={`${server.host}:${server.port}`}
-                  onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
-                  className="flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <CheckCircle2Icon
-                      className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
-                    />
-                    <span className="font-mono font-medium">{server.port}</span>
-                    <span className="text-[10px] text-muted-foreground">
-                      ({server.processName || "server"}
-                      {server.pid ? ` · pid ${server.pid}` : ""})
-                    </span>
-                  </div>
-                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
-                </MenuItem>
+                <Fragment key={`${server.host}:${server.port}`}>
+                  <MenuItem
+                    onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
+                    className="flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2Icon
+                        className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
+                      />
+                      <span className="font-mono font-medium">{server.port}</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        ({server.processName || "server"}
+                        {server.pid ? ` · pid ${server.pid}` : ""})
+                      </span>
+                    </div>
+                    <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                  </MenuItem>
+                  {server.canStop && window.desktopBridge && (
+                    <MenuItem onClick={() => void stopServer(server)}>
+                      <SquareIcon aria-hidden="true" className="size-3" />
+                      Stop server on port {server.port}
+                    </MenuItem>
+                  )}
+                </Fragment>
               );
             })}
           </>

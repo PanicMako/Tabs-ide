@@ -302,6 +302,7 @@ import {
 import {
   DiscoveredLocalServerList,
   ConfiguredLocalServerUrls,
+  PreviewAdjustInput,
   PreviewCloseInput,
   PreviewError,
   PreviewEvent,
@@ -310,8 +311,11 @@ import {
   PreviewNavigateInput,
   PreviewOpenInput,
   PreviewRefreshInput,
+  PreviewReportProfilesInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
+  PreviewStopLocalServerError,
+  PreviewStopLocalServerInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
@@ -602,6 +606,9 @@ export const WS_METHODS = {
   previewOpen: "preview.open",
   previewNavigate: "preview.navigate",
   previewResize: "preview.resize",
+  previewAdjust: "preview.adjust",
+  previewReportProfiles: "preview.reportProfiles",
+  previewStopLocalServer: "preview.stopLocalServer",
   previewRefresh: "preview.refresh",
   previewClose: "preview.close",
   previewList: "preview.list",
@@ -1956,6 +1963,22 @@ const WsPreviewResizeRpc = Rpc.make(WS_METHODS.previewResize, {
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsPreviewAdjustRpc = Rpc.make(WS_METHODS.previewAdjust, {
+  payload: PreviewAdjustInput,
+  success: PreviewSessionSnapshot,
+  error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewReportProfilesRpc = Rpc.make(WS_METHODS.previewReportProfiles, {
+  payload: PreviewReportProfilesInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
+  payload: PreviewStopLocalServerInput,
+  error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
+});
+
 const WsPreviewRefreshRpc = Rpc.make(WS_METHODS.previewRefresh, {
   payload: PreviewRefreshInput,
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
@@ -2765,7 +2788,6 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsTerminalCloseRpc,
   WsSubscribeTerminalEventsRpc,
   WsSubscribeTerminalMetadataRpc,
-  WsPreviewOpenRpc,
   WsPreviewNavigateRpc,
   WsPreviewResizeRpc,
   WsPreviewRefreshRpc,
@@ -2909,7 +2931,15 @@ export const PullRequestReviewRpcGroup = RpcGroup.make(
   WsPullRequestsSubscribeLinkedThreadRefreshesRpc,
 ).middleware(RpcScopeAuthorization);
 
+export const PreviewControlsRpcGroup = RpcGroup.make(
+  WsPreviewOpenRpc,
+  WsPreviewAdjustRpc,
+  WsPreviewReportProfilesRpc,
+  WsPreviewStopLocalServerRpc,
+).middleware(RpcScopeAuthorization);
+
 export const WsRpcGroup = CoreWsRpcGroup.merge(
+  PreviewControlsRpcGroup,
   PullRequestReviewRpcGroup,
   ObservabilityRpcGroup,
   ThreadForceStopRpcGroup,

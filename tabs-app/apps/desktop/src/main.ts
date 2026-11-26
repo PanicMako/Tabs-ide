@@ -4681,9 +4681,14 @@ function registerIpcHandlers(): void {
     ) {
       return;
     }
+    const clear = (input as { clear?: unknown }).clear;
+    if (clear !== undefined && clear !== "cookies" && clear !== "cache") {
+      throw new Error("Invalid browser data type.");
+    }
     await browserHostManager.clearSessionData(
       (input as { projectId: string }).projectId,
       readBrowserSessionId(input),
+      clear,
     );
   });
 

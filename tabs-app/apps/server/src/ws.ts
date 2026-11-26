@@ -21,6 +21,7 @@ import { GitCommandError as LegacyGitCommandError } from "./git/Errors.ts";
 import {
   CoreWsRpcGroup,
   PullRequestReviewRpcGroup,
+  PreviewControlsRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
@@ -69,6 +70,7 @@ import {
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+  type PreviewReportProfilesInput,
   type AuthEnvironmentScope,
   type ScheduledTaskListResult,
   AuthSessionId,
@@ -1648,6 +1650,37 @@ const layerWsRpc = (
             ),
         }),
       ),
+    ),
+    PreviewControlsRpcGroup.toLayer(
+      Effect.gen(function* () {
+        const previewManager = yield* PreviewManager.PreviewManager;
+        const portDiscovery = yield* PortScanner.PortDiscovery;
+        const currentSessionId = currentSession.sessionId;
+        // The Electron profile catalog belongs to the reporting connection.
+        let previewProfiles: PreviewReportProfilesInput | undefined;
+        return PreviewControlsRpcGroup.of({
+          [WS_METHODS.previewOpen]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.previewOpen,
+              previewManager.open(input, previewProfiles, currentSessionId),
+              { "rpc.aggregate": "preview" },
+            ),
+          [WS_METHODS.previewAdjust]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.previewAdjust,
+              previewManager.adjust(input, currentSessionId),
+              { "rpc.aggregate": "preview" },
+            ),
+          [WS_METHODS.previewReportProfiles]: (input) =>
+            Effect.sync(() => {
+              previewProfiles = input;
+            }),
+          [WS_METHODS.previewStopLocalServer]: (input) =>
+            observeRpcEffect(WS_METHODS.previewStopLocalServer, portDiscovery.stopServer(input), {
+              "rpc.aggregate": "preview",
+            }),
+        });
+      }),
     ),
     CoreWsRpcGroup.toLayer(
       Effect.gen(function* () {
@@ -4341,10 +4374,6 @@ const layerWsRpc = (
               ),
               { "rpc.aggregate": "terminal" },
             ),
-          [WS_METHODS.previewOpen]: (input) =>
-            observeRpcEffect(WS_METHODS.previewOpen, previewManager.open(input), {
-              "rpc.aggregate": "preview",
-            }),
           [WS_METHODS.previewNavigate]: (input) =>
             observeRpcEffect(WS_METHODS.previewNavigate, previewManager.navigate(input), {
               "rpc.aggregate": "preview",

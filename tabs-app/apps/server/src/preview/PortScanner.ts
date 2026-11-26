@@ -18,6 +18,8 @@
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
+  PreviewStopLocalServerError,
+  type PreviewStopLocalServerInput,
   ThreadId,
   type DiscoveredLocalServer,
 } from "@tabs/contracts";
@@ -85,10 +87,14 @@ export class PortDiscovery extends Context.Service<
       listener: (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly retain: Effect.Effect<void, never, Scope.Scope>;
+    readonly stopServer: (
+      input: PreviewStopLocalServerInput,
+    ) => Effect.Effect<void, PreviewStopLocalServerError>;
     readonly registerTerminalProcesses: (input: {
       readonly threadId: string;
       readonly terminalId: string;
       readonly processIds: ReadonlyArray<number>;
+      readonly terminalPid?: number | undefined;
     }) => Effect.Effect<void>;
     readonly unregisterTerminal: (input: {
       readonly threadId: string;
@@ -123,6 +129,7 @@ interface ScannerState {
     {
       readonly owner: TerminalProcessOwner;
       readonly processIds: ReadonlySet<number>;
+      readonly terminalPid: number | undefined;
     }
   >;
   readonly retainCount: number;
@@ -216,6 +223,7 @@ const projectWebProbeSnapshot = (
 export const parseLsofOutput = (
   raw: string,
   terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner> = new Map(),
+  stoppablePids: ReadonlySet<number> = new Set(),
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<string, DiscoveredLocalServer>();
   let pid: number | null = null;
@@ -248,6 +256,7 @@ export const parseLsofOutput = (
         processName,
         pid,
         terminal: pid === null ? null : (terminalByProcessId.get(pid) ?? null),
+        ...(pid !== null && stoppablePids.has(pid) ? { canStop: true } : {}),
       });
     }
   }
@@ -309,6 +318,7 @@ const serversEqual = (
       a.url !== b.url ||
       a.processName !== b.processName ||
       a.pid !== b.pid ||
+      a.canStop !== b.canStop ||
       a.terminal?.threadId !== b.terminal?.threadId ||
       a.terminal?.terminalId !== b.terminal?.terminalId
     ) {
@@ -503,9 +513,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   ) {
     const state = yield* Ref.get(stateRef);
     const terminalByProcessId = new Map<number, TerminalProcessOwner>();
+    const stoppablePids = new Set<number>();
     for (const registration of state.terminalProcesses.values()) {
       for (const processId of registration.processIds) {
         terminalByProcessId.set(processId, registration.owner);
+        if (registration.terminalPid !== undefined && processId !== registration.terminalPid) {
+          stoppablePids.add(processId);
+        }
       }
     }
     if (hostPlatform === "win32") {
@@ -536,7 +550,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         outputMode: "truncate",
       })
       .pipe(
-        Effect.map((result) => parseLsofOutput(result.stdout, terminalByProcessId)),
+        Effect.map((result) => parseLsofOutput(result.stdout, terminalByProcessId, stoppablePids)),
         Effect.orElseSucceed(() => null),
       );
     if (lsofResult !== null) return yield* probeWebServers(lsofResult, configuredUrls);
@@ -640,7 +654,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         if (processIds.size === 0) {
           terminalProcesses.delete(key);
         } else {
-          terminalProcesses.set(key, { owner, processIds });
+          terminalProcesses.set(key, { owner, processIds, terminalPid: input.terminalPid });
         }
         return { ...state, terminalProcesses };
       });
@@ -656,7 +670,119 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     });
   });
 
+  const stopServer: PortDiscovery["Service"]["stopServer"] = Effect.fn("PortDiscovery.stopServer")(
+    function* (input) {
+      if (hostPlatform !== "darwin" && hostPlatform !== "linux") {
+        return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+      }
+      if (!Number.isSafeInteger(input.pid) || input.pid <= 1 || input.pid === process.pid) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      const ownedListener = ({ terminalProcesses }: ScannerState) =>
+        [...terminalProcesses.values()].find(
+          (registration) =>
+            registration.owner.threadId === input.threadId &&
+            registration.terminalPid !== undefined &&
+            registration.terminalPid !== input.pid &&
+            registration.processIds.has(input.pid),
+        );
+
+      const registration = ownedListener(yield* Ref.get(stateRef));
+      if (registration?.terminalPid === undefined) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      // Recheck socket ownership without probing HTTP or accepting fallback ports.
+      const socketLookup = yield* Effect.tryPromise({
+        try: (signal) =>
+          runProcess(
+            "lsof",
+            [
+              "-a",
+              "-p",
+              String(input.pid),
+              `-iTCP:${input.port}`,
+              "-sTCP:LISTEN",
+              "-P",
+              "-n",
+              "-F",
+              "pn",
+            ],
+            {
+              signal,
+              timeoutMs: LSOF_TIMEOUT_MS,
+              maxBufferBytes: 64 * 1024,
+              allowNonZeroExit: true,
+            },
+          ),
+        catch: () => new PreviewStopLocalServerError({ reason: "unsupported" }),
+      });
+      if (
+        socketLookup.code !== 0 ||
+        socketLookup.timedOut ||
+        socketLookup.stdoutTruncated ||
+        !parseLsofOutput(socketLookup.stdout).some(
+          (listener) => listener.pid === input.pid && listener.port === input.port,
+        )
+      ) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      // The registration is only a hint. Check current ancestry all the way to
+      // this Tabs backend before sending one positive-PID signal.
+      const processTable = yield* Effect.tryPromise({
+        try: (signal) =>
+          runProcess("ps", ["-axo", "pid=,ppid="], {
+            signal,
+            timeoutMs: 1_000,
+            maxBufferBytes: 1024 * 1024,
+          }),
+        catch: () => new PreviewStopLocalServerError({ reason: "unsupported" }),
+      });
+      if (processTable.code !== 0 || processTable.timedOut || processTable.stdoutTruncated) {
+        return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+      }
+      const parents = new Map<number, number>();
+      for (const line of processTable.stdout.split("\n")) {
+        const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+        if (match) parents.set(Number(match[1]), Number(match[2]));
+      }
+      const seen = new Set<number>();
+      let child: number | undefined = input.pid;
+      while (child !== undefined && child !== registration.terminalPid && !seen.has(child)) {
+        seen.add(child);
+        child = parents.get(child);
+      }
+      if (child !== registration.terminalPid || parents.get(child) !== process.pid) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      const current = ownedListener(yield* Ref.get(stateRef));
+      if (
+        !current ||
+        current.terminalPid !== registration.terminalPid ||
+        current.owner.terminalId !== registration.owner.terminalId
+      ) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      yield* Effect.try({
+        try: () => {
+          try {
+            process.kill(input.pid, "SIGTERM");
+          } catch (cause) {
+            if ((cause as NodeJS.ErrnoException).code !== "ESRCH") throw cause;
+          }
+        },
+        catch: () => new PreviewStopLocalServerError({ reason: "signal-failed" }),
+      });
+      yield* pollTick();
+    },
+  );
+
   return PortDiscovery.of({
+    stopServer,
     scan: scanOnce,
     subscribe,
     retain,

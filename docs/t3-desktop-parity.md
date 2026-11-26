@@ -67,12 +67,12 @@ Source entry points for the comparison include the T3 user guides for [the compo
 
 ## Latest worktree delivery
 
-The collector connection check, issue reactions, PR change breakdown, test-file filter alignment, issue templates, PR and issue suggestions, and the effort display setting, workflow MCP controls, and linked PR updates were added after the verification listed above. They are ready for manual validation in the isolated Tabs worktree. Issue reactions use the authenticated tracker account and check that a comment belongs to the selected issue before changing it. The collector check uses the draft URL, sends an empty OTLP payload, and leaves earlier results hidden after the URL changes.
+The collector connection check, issue reactions, PR change breakdown, test-file filter alignment, issue templates, PR and issue suggestions, and the effort display setting, workflow MCP controls, linked PR updates, and preview controls were added after the verification listed above. They are ready for manual validation in the isolated Tabs worktree. Issue reactions use the authenticated tracker account and check that a comment belongs to the selected issue before changing it. The collector check uses the draft URL, sends an empty OTLP payload, and leaves earlier results hidden after the URL changes.
 
 ## Remaining product work
 
 - PR review still differs in some host capabilities. Repository sign-in, app access, starred repositories, and exact branch refresh behavior also remain open.
-- Preview still needs resizing and profile reporting, clearing browser profiles, and stopping the local server from the browser panel. Terminal observation and some live output subscription behavior remain open.
+- Preview now applies tab appearance and zoom, supports hard reload and selective cache or cookie clearing, and reports profile choices per connection. Full profile clearing uses local Electron IPC. Stop is available for listening processes owned by a Tabs terminal on macOS or Linux. Windows and external servers remain open. Terminal observation and some live output subscription behavior remain open.
 
 - Direct peer-environment linking remains open, along with machine-wide policy enforcement for settings and provider limits.
 - Projects still need provider coverage beyond Codex and Claude, aggregate per-turn checkpoints, task-folder retention, and approvals for custom layout commands. Source control still needs issue hosts beyond GitHub and Linear, richer issue actions, and the remaining review and branch diagnostics behavior.
@@ -93,7 +93,7 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 ## Contract inventory during implementation
 ### Named WebSocket methods
 
-259 T3 · 383 Tabs · 209 shared · 50 T3-only
+259 T3 · 386 Tabs · 212 shared · 47 T3-only
 
 - `agentFeedback.answerRequest`
 - `device.easAccount`, `device.simlockIdentity`
@@ -102,7 +102,7 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 - `mcpApps.callTool`, `mcpApps.readResource`, `mcpApps.toolInfo`, `mcpApps.updateModelContext`
 - `orchestration.getThreadLinkMetadata`, `orchestration.getThreadTitles`, `orchestration.getWorktreeThreadIds`, `orchestration.searchThreadStream`, `orchestration.stopWorkflow`, `orchestration.subscribeCommandOutput`
 - `peerLinks.answerRequest`, `peerLinks.link`, `peerLinks.list`, `peerLinks.names`, `peerLinks.pairClient`, `peerLinks.pairLink`, `peerLinks.subscribeThread`, `peerLinks.threadHistoryPage`, `peerLinks.threadItem`, `peerLinks.unlink`
-- `preview.adjust`, `preview.clearProfile`, `preview.reportProfiles`, `preview.stopLocalServer`
+- `preview.clearProfile`
 - `projects.createFromThread`, `projects.listIgnoredFiles`
 - `provider.auth.removeMethod`
 - `server.getNpmRelease`, `server.getStorageCleanupReport`, `server.listTextGeneratorModels`, `server.prepareTriage`, `server.runStorageCleanup`

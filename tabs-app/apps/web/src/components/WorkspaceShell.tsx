@@ -8489,31 +8489,36 @@ function DesktopBrowserChrome(props: {
     },
   });
 
-  const clearBrowserData = useCallback(async () => {
-    if (!bridge || clearingBrowserData) return;
-    // In-app dialog, never a native one (see CLAUDE.md).
-    const confirmed = await showCustomConfirm(
-      "Clear cookies, cache, and site storage for this browser session? This will sign you out of sites using the same browser profile.",
-    );
-    if (!confirmed) return;
-    setClearingBrowserData(true);
-    try {
-      await bridge.clearBrowserSessionData(sessionArg);
-      toastManager.add({
-        type: "success",
-        title: "Browser data cleared",
-        description: "Cookies, cache, and site storage were cleared and the page was reloaded.",
-      });
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: "Could not clear browser data",
-        description: cause instanceof Error ? cause.message : String(cause),
-      });
-    } finally {
-      setClearingBrowserData(false);
-    }
-  }, [bridge, clearingBrowserData, sessionArg]);
+  const clearBrowserData = useCallback(
+    async (clear?: "cookies" | "cache") => {
+      if (!bridge || clearingBrowserData) return;
+      const data = clear ?? "cookies, cache, and site storage";
+      const confirmed = await showCustomConfirm(
+        clear === "cache"
+          ? "Clear the cache for this browser profile?"
+          : `Clear ${data} for this browser profile? This will sign you out of sites using the same profile.`,
+      );
+      if (!confirmed) return;
+      setClearingBrowserData(true);
+      try {
+        await bridge.clearBrowserSessionData({ ...sessionArg, ...(clear ? { clear } : {}) });
+        toastManager.add({
+          type: "success",
+          title: "Browser data cleared",
+          description: "The browser data was cleared and the page was reloaded.",
+        });
+      } catch (cause) {
+        toastManager.add({
+          type: "error",
+          title: "Could not clear browser data",
+          description: cause instanceof Error ? cause.message : String(cause),
+        });
+      } finally {
+        setClearingBrowserData(false);
+      }
+    },
+    [bridge, clearingBrowserData, sessionArg],
+  );
   const captureScreenshot = useCallback(async () => {
     if (!bridge || capturingScreenshot) return;
     setCapturingScreenshot(true);
@@ -8907,11 +8912,21 @@ function DesktopBrowserChrome(props: {
                         <MenuSeparator />
                         <MenuItem
                           disabled={clearingBrowserData}
+                          onClick={() => void clearBrowserData("cookies")}
+                        >
+                          Clear cookies
+                        </MenuItem>
+                        <MenuItem
+                          disabled={clearingBrowserData}
+                          onClick={() => void clearBrowserData("cache")}
+                        >
+                          Clear cache
+                        </MenuItem>
+                        <MenuItem
+                          disabled={clearingBrowserData}
                           onClick={() => void clearBrowserData()}
                         >
-                          {clearingBrowserData
-                            ? "Clearing browser data…"
-                            : "Clear cookies and cache"}
+                          {clearingBrowserData ? "Clearing browser data…" : "Clear all site data"}
                         </MenuItem>
                       </MenuPopup>
                     </Menu>
