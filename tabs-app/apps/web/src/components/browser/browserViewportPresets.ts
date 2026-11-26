@@ -45,7 +45,7 @@ export function formatBrowserViewportLabel(state: BrowserViewportState): string 
 
 export const BROWSER_ZOOM_MIN = 0.5;
 export const BROWSER_ZOOM_MAX = 2;
-const BROWSER_ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+const BROWSER_ZOOM_STEPS = [0.5, 0.7, 0.8, 0.9, 1, 1.1, 1.3, 1.5, 1.8, 2] as const;
 
 /** Step zoom through the same stops Chromium uses, instead of drifting by 0.1. */
 export function stepBrowserZoom(current: number, direction: 1 | -1): number {

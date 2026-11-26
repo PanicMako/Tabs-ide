@@ -1,6 +1,8 @@
 import "../index.css";
 import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
+import { clientSettingsAtom } from "../state/settings";
 import ChatMarkdown from "./ChatMarkdown";
 
 it("draws $$ formulas, inline and as a block", async () => {
@@ -29,6 +31,46 @@ it("leaves single dollar signs, such as prices and shell variables, as plain tex
   }
 });
 
+it("renders single-dollar and TeX delimiters without consuming prices or code", async () => {
+  const text = [
+    "It costs $5-$10. Use $x^2$ and \\(y_1\\), then read \`$literal$\`.",
+    "",
+    "\\[",
+    "\\frac{a}{b}",
+    "\\]",
+    "",
+    "~~~math",
+    "c^2",
+    "~~~",
+  ].join("\n");
+  const view = await render(<ChatMarkdown text={text} cwd={undefined} />);
+  try {
+    expect(view.container.querySelectorAll(".katex")).toHaveLength(4);
+    expect(view.container.querySelectorAll(".katex-display")).toHaveLength(2);
+    expect(view.container.querySelectorAll(".katex-mathml math")).toHaveLength(4);
+    expect(view.container.textContent).toContain("It costs $5-$10.");
+    expect(view.container.querySelector("code")?.textContent).toBe("$literal$");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each(["|x|", "\\|x\\|"])(
+  "typesets %s inside table cells without displacing their neighbor",
+  async (formula) => {
+    const text = `| Formula | Meaning |\n| --- | --- |\n| $${formula}$ | magnitude |`;
+    const view = await render(<ChatMarkdown text={text} cwd={undefined} />);
+    try {
+      const cells = view.container.querySelectorAll("td");
+      expect(cells).toHaveLength(2);
+      expect(cells[0]?.querySelector("annotation")?.textContent).toBe(formula);
+      expect(cells[1]?.textContent).toBe("magnitude");
+    } finally {
+      await view.unmount();
+    }
+  },
+);
+
 it("shows a broken formula as text instead of failing the message", async () => {
   const view = await render(
     <ChatMarkdown text={"Oops $$\\notacommand{x$$ done"} cwd={undefined} />,
@@ -37,6 +79,34 @@ it("shows a broken formula as text instead of failing the message", async () => 
     expect(view.container.textContent).toContain("done");
   } finally {
     await view.unmount();
+  }
+});
+
+it("typesets finished formulas while leaving incomplete math fences as source", async () => {
+  const text = "$x^2$\n\n> ~~~math\n> y^2\n> ~~~\n\n````math\nz^2\n```";
+  const view = await render(<ChatMarkdown text={text} cwd={undefined} isStreaming />);
+  try {
+    expect(view.container.querySelectorAll(".katex")).toHaveLength(2);
+    expect(view.container.querySelector('[data-language="math"]')?.textContent).toContain("z^2");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("leaves formulas in Markdown when math rendering is disabled", async () => {
+  const previous = appAtomRegistry.get(clientSettingsAtom);
+  appAtomRegistry.set(clientSettingsAtom, { ...previous, mathRenderingEnabled: false });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <ChatMarkdown text={"The formula is $x^2$."} cwd={undefined} />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    expect(view.container.querySelector(".katex")).toBeNull();
+    expect(view.container.textContent).toBe("The formula is $x^2$.");
+  } finally {
+    await view.unmount();
+    appAtomRegistry.set(clientSettingsAtom, previous);
   }
 });
 

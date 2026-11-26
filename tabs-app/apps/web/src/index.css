@@ -1587,6 +1587,12 @@ label:has(> select#reasoning-effort) select {
   word-break: break-word;
 }
 
+.chat-markdown .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .chat-markdown > :first-child {
   margin-top: 0;
 }

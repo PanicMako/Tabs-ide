@@ -2042,7 +2042,7 @@ it("recovers a scoped legacy draft in its owner before attachment upload and sch
   expect(useMessageQueueStore.getState().queueByThread[thread]).toEqual([]);
 });
 
-it("retries an uncertain direct send with the original identity, mode, provider and attachment", async () => {
+it("retries an uncertain fresh send with the original identity, mode, provider and attachment", async () => {
   const { migrateLocalQueueToServer } = await import("./messageQueueStore");
   const threadId = ThreadId.makeUnsafe("direct-recovery");
   const attachment = {
@@ -2060,6 +2060,7 @@ it("retries an uncertain direct send with the original identity, mode, provider 
     text: "retained direct",
     createdAt: new Date().toISOString(),
     dispatchMode: "start_immediately",
+    freshContext: true,
     modelSelection: selection,
     attachments: [attachment],
   });
@@ -2082,6 +2083,7 @@ it("retries an uncertain direct send with the original identity, mode, provider 
   expect(dispatchCommand.mock.calls[1]?.[0]).toMatchObject({
     messageId: "direct-identity",
     dispatchMode: { type: "start_immediately" },
+    freshContext: true,
     modelSelection: selection,
   });
   expect(useMessageQueueStore.getState().queueByThread[threadId]).toEqual([]);

@@ -7,12 +7,19 @@ import { scopedThreadKey, scopeThreadRef } from "@tabs/client-runtime/environmen
 import { rememberThreadScrollTop } from "./ChatView.logic";
 
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_WS_METHODS,
   type MessageId,
   type OrchestrationReadModel,
   type ProjectId,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  RunId,
+  ProviderDriverKind,
   type ServerConfig,
+  type TaskFolder,
   type ThreadId,
+  type WorkspaceListFoldersResult,
   type WsWelcomePayload,
   WS_METHODS,
   OrchestrationSessionStatus,
@@ -21,7 +28,7 @@ import {
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -74,6 +81,12 @@ interface TestFixture {
   snapshot: OrchestrationReadModel;
   serverConfig: ServerConfig;
   welcome: WsWelcomePayload;
+  pullRequests?: PullRequestListResult;
+  lookupPullRequest?: Pick<PullRequestListEntry, "number" | "title" | "url" | "state">;
+  threadFind?: (body: WsRequestEnvelope["body"]) => unknown;
+  workspaceFolders?: WorkspaceListFoldersResult;
+  taskFolder?: TaskFolder;
+  invalidateFirstTaskFolderReply?: boolean;
 }
 
 let fixture: TestFixture;
@@ -510,11 +523,74 @@ function createSnapshotWithLongProposedPlan(): OrchestrationReadModel {
 
 function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   const tag = body._tag;
+  if (tag === ORCHESTRATION_V2_WS_METHODS.forceStopThread) {
+    return { outcome: "shared", sharedWithThreadIds: ["another-thread"] };
+  }
+  if (
+    tag === ORCHESTRATION_V2_WS_METHODS.searchThread ||
+    tag === ORCHESTRATION_V2_WS_METHODS.getThreadFindContext
+  )
+    return fixture.threadFind?.(body);
+  if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && body.freshContext === true) {
+    return { sequence: fixture.snapshot.snapshotSequence + 1 };
+  }
   if (tag === ORCHESTRATION_WS_METHODS.getSnapshot) {
     return fixture.snapshot;
   }
   if (tag === WS_METHODS.serverGetConfig) {
     return fixture.serverConfig;
+  }
+  if (tag === WS_METHODS.workspaceListFolders) return fixture.workspaceFolders ?? { folders: [] };
+  if (tag === WS_METHODS.workspaceTaskFolder) return fixture.taskFolder ?? null;
+  if (tag === WS_METHODS.workspaceCreateTaskFolder && fixture.workspaceFolders) {
+    if (fixture.taskFolder) return fixture.taskFolder;
+    const projectPath = "/worktrees/task/project";
+    const repositoryPaths = body.repositoryPaths as ReadonlyArray<string>;
+    const taskFolder: TaskFolder = {
+      root: "/worktrees/task",
+      anchor: "/repo",
+      projectId: body.projectId as ProjectId,
+      threadId: body.threadId as ThreadId,
+      projectRoot: "/repo/project",
+      projectPath,
+      projectIsWorktree: fixture.workspaceFolders.projectIsRepository ?? true,
+      branch: body.branch as string,
+      repositories: repositoryPaths.map((repositoryPath) => {
+        const name = repositoryPath.split("/").at(-1) ?? repositoryPath;
+        return {
+          repositoryPath,
+          name,
+          worktreePath: `${projectPath}/${name}`,
+          baseRef: (body.baseRef as string | undefined) ?? "main",
+        };
+      }),
+    };
+    fixture.taskFolder = taskFolder;
+    return fixture.invalidateFirstTaskFolderReply ? null : taskFolder;
+  }
+  if (tag === WS_METHODS.gitCreateWorktree) {
+    return { worktree: { branch: body.newBranch, path: "/worktrees/single" } };
+  }
+  if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && fixture.workspaceFolders) {
+    if (
+      body.type === "thread.create" &&
+      !fixture.snapshot.threads.some(({ id }) => id === body.threadId)
+    ) {
+      const template = createEmptyThreadSnapshot().threads[0]!;
+      fixture.snapshot = {
+        ...fixture.snapshot,
+        threads: [
+          {
+            ...template,
+            id: body.threadId as ThreadId,
+            branch: body.branch as string,
+            worktreePath: body.worktreePath as string,
+            session: null,
+          },
+        ],
+      };
+    }
+    return { sequence: fixture.snapshot.snapshotSequence + 1 };
   }
   if (tag === WS_METHODS.gitListBranches) {
     return {
@@ -544,6 +620,21 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
       behindCount: 0,
       pr: null,
     };
+  }
+  if (tag === WS_METHODS.pullRequestsList) {
+    return (
+      fixture.pullRequests ?? {
+        viewers: {},
+        providers: [],
+        entries: [],
+        errors: [],
+        truncated: false,
+        nextCursors: {},
+      }
+    );
+  }
+  if (tag === WS_METHODS.pullRequestsDetail && body.number === fixture.lookupPullRequest?.number) {
+    return fixture.lookupPullRequest;
   }
   if (tag === WS_METHODS.projectsSearchEntries) {
     return {
@@ -913,6 +1004,579 @@ describe("ChatView browser behavior (full app)", () => {
 
   afterEach(() => {
     document.body.innerHTML = "";
+  });
+
+  it("starts a chat in the chosen repositories of a plain workspace", async () => {
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [
+            { name: "API", path: "/repo/project/api", state: "git" },
+            { name: "Web", path: "/repo/project/web", state: "git" },
+            { name: "Docs", path: "/repo/project/docs", state: "plain" },
+            { name: "Vendor", path: "/repo/project/vendor", state: "git", worktreeEligible: false },
+          ],
+        };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    const repositories = page.getByRole("button", { name: /Repositories in the new worktree/ });
+    await expect.element(repositories).toHaveTextContent("2 repositories");
+    await repositories.click();
+    const api = page.getByRole("checkbox", { name: /^API/ });
+    const web = page.getByRole("checkbox", { name: /^Web/ });
+    await expect.element(api).toBeChecked();
+    await expect.element(web).toBeChecked();
+    expect(page.getByRole("checkbox", { name: /Docs|Vendor/ }).query()).toBeNull();
+    await api.click();
+    await page.getByRole("textbox", { name: "Base branch" }).fill("release");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(repositories).toHaveTextContent("1 repository");
+
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Update the frontend");
+    await userEvent.click(await waitForSendButton());
+    const taskRequest = () =>
+      wsRequests.find((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder);
+    await expect.poll(taskRequest).toMatchObject({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      repositoryPaths: ["/repo/project/web"],
+      baseRef: "release",
+    });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/task/project",
+        branch: taskRequest()?.branch,
+      });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        text: "Update the frontend",
+      });
+  });
+
+  it("keeps the message in a plain-workspace draft with no selected repository", async () => {
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [{ name: "Web", path: "/repo/project/web", state: "git" }],
+        };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    await page.getByRole("button", { name: /Repositories in the new worktree/ }).click();
+    await page.getByRole("checkbox", { name: /^Web/ }).click();
+    await userEvent.keyboard("{Escape}");
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this prompt");
+    await userEvent.click(await waitForSendButton());
+
+    await expect.element(page.getByText(/Select at least one Git repository/)).toBeVisible();
+    expect(editor.textContent).toBe("Keep this prompt");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === WS_METHODS.workspaceCreateTaskFolder || request.type === "thread.create",
+      ),
+    ).toBe(false);
+  });
+
+  it("retries task-folder creation with the same branch when the first reply is unusable", async () => {
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(PROJECT_ID, THREAD_ID, { envMode: "worktree" });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        const repositoryPath = "/repo/project/web";
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [{ name: "Web", path: repositoryPath, state: "git" }],
+        };
+        current.invalidateFirstTaskFolderReply = true;
+      },
+    });
+
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Resume the first send");
+    await userEvent.click(await waitForSendButton());
+
+    const createRequests = () =>
+      wsRequests.filter((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder);
+    await expect.poll(createRequests).toHaveLength(1);
+    await expect.element(page.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+    await userEvent.click(await waitForSendButton());
+
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/task/project",
+        branch: createRequests()[0]?.branch,
+      });
+    expect(createRequests()).toEqual([createRequests()[0], createRequests()[0]]);
+  });
+
+  it("uses the existing worktree action for the project repository alone", async () => {
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(PROJECT_ID, THREAD_ID, { branch: "main" });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = { projectIsRepository: true, folders: [] };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Update the project");
+    await userEvent.click(await waitForSendButton());
+
+    await expect
+      .poll(() => wsRequests.find((request) => request._tag === WS_METHODS.gitCreateWorktree))
+      .toMatchObject({
+        cwd: "/repo/project",
+        branch: "main",
+      });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/single",
+      });
+    expect(
+      wsRequests.some((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder),
+    ).toBe(false);
+  });
+
+  it("opens current-provider usage limits without sending an agent message", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: fixture.serverConfig.providers.map((provider) =>
+            provider.driver === "codex"
+              ? {
+                  ...provider,
+                  usageLimits: {
+                    checkedAt: NOW_ISO,
+                    windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+                  },
+                }
+              : provider,
+          ),
+        };
+      },
+    });
+    const locator = page.getByTestId("composer-editor");
+    await expect.element(locator, { timeout: 20_000 }).toBeVisible();
+    const editor = locator.element();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/usage-l");
+    await expect
+      .poll(() =>
+        mounted.host.querySelector(
+          '[data-composer-item-id="provider-slash-command:codex:usage-limits"]',
+        ),
+      )
+      .not.toBeNull();
+    await userEvent.keyboard("{Enter}");
+    const limits = page.getByRole("dialog", { name: "Usage limits" });
+    await expect.element(limits).toBeVisible();
+    await expect.element(limits.getByText("75% left")).toBeVisible();
+    expect(editor.textContent?.trim()).toBe("");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === "orchestration.dispatchCommand" &&
+          JSON.stringify(request).includes("message.dispatch"),
+      ),
+    ).toBe(false);
+  });
+
+  it("finds older conversation messages beyond the loaded transcript", async () => {
+    const match = {
+      sourceThreadId: THREAD_ID,
+      sourceItemId: "older-item",
+      messageId: "older-message",
+      role: "assistant",
+      snippet: "Earlier response about the solar logger. A second Solar LOGGER!",
+      occurrenceCount: 2,
+    };
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+        };
+        fixture.threadFind = (body) =>
+          body._tag === ORCHESTRATION_V2_WS_METHODS.searchThread
+            ? { matches: body.query === "solar logger" ? [match] : [], truncated: false }
+            : {
+                items: [
+                  {
+                    sourceThreadId: match.sourceThreadId,
+                    sourceItemId: match.sourceItemId,
+                    visibility: "local",
+                    position: 1,
+                    item: {
+                      id: match.sourceItemId,
+                      messageId: match.messageId,
+                      threadId: match.sourceThreadId,
+                      type: "assistant_message",
+                      text: "Earlier response about the **solar logger**. A second Solar **LOGGER**!",
+                    },
+                  },
+                ],
+              };
+      },
+    });
+    await waitForServerConfigToApply();
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+    );
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("solar logger");
+    const earlier = page.getByRole("region", { name: "Earlier conversation messages" });
+    await expect.element(earlier).toHaveTextContent(match.snippet);
+    const currentMatch = () => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+    await expect.poll(currentMatch).toBe("solar logger");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(currentMatch).toBe("Solar LOGGER");
+    expect(
+      wsRequests.filter(
+        (request) => request._tag === ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+      ),
+    ).toHaveLength(1);
+    expect(mounted.host.querySelector('[data-message-id="older-message"]')).toBeNull();
+    expect(wsRequests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.searchThread,
+          threadId: THREAD_ID,
+          query: "solar logger",
+        }),
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+          threadId: THREAD_ID,
+          sourceItemId: "older-item",
+        }),
+      ]),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(earlier).not.toBeInTheDocument();
+  });
+
+  it("offers the Codex goal command while typing and inserts it on selection", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: fixture.serverConfig.providers.map((provider) =>
+            provider.driver === "codex"
+              ? {
+                  ...provider,
+                  slashCommands: [
+                    {
+                      name: "goal",
+                      description: "Set a goal Codex keeps working toward until it is done",
+                    },
+                  ],
+                }
+              : provider,
+          ),
+        };
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/goa");
+    const goal = mounted.host.querySelector.bind(
+      mounted.host,
+      '[data-composer-item-id="provider-slash-command:codex:goal"]',
+    );
+    await expect.poll(() => goal()?.textContent).toContain("Set a goal Codex keeps working toward");
+    expect(editor.getAttribute("aria-activedescendant")).toBe(goal()?.id);
+    expect(goal()?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe("/goal");
+    expect(goal()).toBeNull();
+  });
+
+  it.each([
+    { provider: "Codex", version: null, explicitQueue: false, controlsGoal: true },
+    { provider: "Codex", version: null, explicitQueue: true, controlsGoal: false },
+    { provider: "OpenCode", version: "2.2.5", explicitQueue: false, controlsGoal: true },
+    { provider: "OpenCode", version: "2.2.5", explicitQueue: true, controlsGoal: false },
+    { provider: "OpenCode", version: "2.0.18", explicitQueue: false, controlsGoal: false },
+  ])(
+    "routes a busy $provider goal ($version, explicit Queue $explicitQueue)",
+    async ({ provider, version, explicitQueue, controlsGoal }) => {
+      await using mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
+        configureFixture(fixture) {
+          if (provider === "Codex") return;
+          fixture.serverConfig = {
+            ...fixture.serverConfig,
+            providers: fixture.serverConfig.providers.map((entry) =>
+              entry.driver === "codex"
+                ? { ...entry, driver: ProviderDriverKind.make("opencode"), version }
+                : entry,
+            ),
+          };
+        },
+      });
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      const text = "/goal improve the branch review";
+      await userEvent.keyboard(text);
+      if (explicitQueue) {
+        await page.getByRole("button", { name: "Queue", exact: true }).click();
+      } else {
+        await userEvent.keyboard("{Enter}");
+      }
+      const dispatched = () =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "message.dispatch" &&
+            request.text === text,
+        );
+      await expect.poll(dispatched).toBeDefined();
+      if (controlsGoal) expect(dispatched()).toHaveProperty("deliveryIntent", "steer");
+      else expect(dispatched()).not.toHaveProperty("deliveryIntent");
+      expect(mounted.host.querySelector('[data-chat-composer-form="true"]')).not.toBeNull();
+    },
+  );
+
+  it.each([
+    { viewport: DEFAULT_VIEWPORT, command: "/mo", draft: "", compact: false },
+    {
+      viewport: { name: "narrow", width: 570, height: 1_100 },
+      command: "/model",
+      draft: "Keep this draft ",
+      compact: true,
+    },
+  ])("opens the model picker with $command in the $viewport.name composer", async (testCase) => {
+    await using mounted = await mountChatView({
+      viewport: testCase.viewport,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+    });
+    const editor = await waitForComposerEditor();
+    const card = () => mounted.host.querySelector('[data-chat-composer-card="true"]');
+    await expect
+      .poll(() => card()?.getAttribute("data-compact") ?? null)
+      .toBe(testCase.compact ? "true" : null);
+    await userEvent.click(editor);
+    await userEvent.keyboard(testCase.draft + testCase.command);
+    const command = () => mounted.host.querySelector('[data-composer-item-id="slash:model"]');
+    await expect.poll(() => command()?.textContent).toContain("Switch response model");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe(testCase.draft.trim());
+    const picker = () =>
+      mounted.host.querySelector(
+        '[data-chat-composer-form="true"] [data-model-picker-trigger="true"]',
+      );
+    await expect.poll(() => picker()?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && "text" in request,
+      ),
+    ).toBe(false);
+  });
+
+  it("still selects a named Codex model directly with a /model argument", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/model gpt-5.3-co");
+    const model = () =>
+      mounted.host.querySelector('[data-composer-item-id="model:codex:gpt-5.3-codex"]');
+    await expect.poll(() => model()?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe("");
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.codex?.model).toBe(
+      "gpt-5.3-codex",
+    );
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && "text" in request,
+      ),
+    ).toBe(false);
+  });
+
+  it("completes project pull requests by title and inserts an agent-readable link", async () => {
+    const pullRequest: PullRequestListEntry = {
+      projectId: PROJECT_ID,
+      projectTitle: "Project",
+      repository: "tabs/example",
+      provider: "github",
+      host: "github.com",
+      number: 42,
+      title: "Restore keyboard focus",
+      url: "https://github.com/tabs/example/pull/42",
+      author: null,
+      headBranch: "fix/focus",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      mergeability: "unknown",
+      additions: 0,
+      deletions: 0,
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+      viewerReviewRequested: false,
+      labels: [],
+    };
+    const oldPullRequest = {
+      number: 329,
+      title: "Extract the command parser",
+      url: "https://github.com/tabs/example/pull/329",
+      state: "merged",
+    } as const;
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.pullRequests = {
+          entries: [pullRequest],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        };
+        fixture.lookupPullRequest = oldPullRequest;
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Review #focus");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) => request._tag === WS_METHODS.pullRequestsList && request.query === "focus",
+        ),
+      )
+      .toMatchObject({ projectId: PROJECT_ID });
+    const option = () => mounted.host.querySelector('[data-composer-item-id="pull-request:42"]');
+    await expect.poll(() => option()?.textContent).toContain(pullRequest.title);
+    expect(editor.getAttribute("aria-activedescendant")).toBe(option()?.id);
+    await userEvent.keyboard("{Tab}");
+    const draft = () => useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt;
+    await expect.poll(draft).toBe(`Review [#42](${pullRequest.url}) `);
+    expect(option()).toBeNull();
+
+    await userEvent.keyboard("and #329");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) => request._tag === WS_METHODS.pullRequestsDetail && request.number === 329,
+        ),
+      )
+      .toMatchObject({ projectId: PROJECT_ID, repository: "tabs/example", host: "github.com" });
+    await expect
+      .poll(
+        () => mounted.host.querySelector('[data-composer-item-id="pull-request:329"]')?.textContent,
+      )
+      .toContain(oldPullRequest.title);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(draft)
+      .toBe(`Review [#42](${pullRequest.url}) and [#329](${oldPullRequest.url}) `);
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+          request.type === "message.dispatch",
+      ),
+    ).toBe(false);
+  });
+
+  it("arms /clear without losing the draft and disables compaction until the arm is cancelled", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide", width: 1600, height: 1100 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "fresh-session-history" as MessageId,
+        targetText: "A previous conversation stays visible.",
+      }),
+    });
+    const editor = await waitForComposerEditor();
+    const oldMessage = page.getByText("A previous conversation stays visible.");
+    const banner = page.getByText("Your next message starts a fresh session.", { exact: false });
+    await expect.element(oldMessage).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this draft");
+    const toggle = page.getByRole("button", { name: "Toggle workspace actions" });
+    if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
+    await page
+      .getByRole("tablist", { name: "Workspace sections" })
+      .getByRole("tab", { name: "Agents" })
+      .click();
+    const compact = page.getByRole("button", { name: "Compact", exact: true });
+    await expect.element(compact).toBeEnabled();
+    await page.getByRole("button", { name: "Fresh session", exact: true }).click();
+    await expect.element(banner).toBeVisible();
+    await expect.element(compact).toBeDisabled();
+    expect(editor.textContent?.trim()).toBe("Keep this draft");
+    await page.getByRole("button", { name: "Keep current session" }).click();
+    await expect.element(banner).not.toBeInTheDocument();
+    await expect.element(compact).toBeEnabled();
+    expect(editor.textContent?.trim()).toBe("Keep this draft");
+
+    await toggle.click();
+    await userEvent.click(editor);
+    const selectAll = isMacPlatform(navigator.platform)
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}";
+    await userEvent.keyboard(`${selectAll}{Backspace}/clear`);
+    const clear = () => mounted.host.querySelector('[data-composer-item-id="slash:clear"]');
+    await expect.poll(() => clear()?.textContent).toContain("Start a fresh session");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(banner).toBeVisible();
+    await expect.element(oldMessage).toBeVisible();
+    await userEvent.keyboard("Fresh prompt");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.text === "Fresh prompt",
+        ),
+      )
+      .toMatchObject({ freshContext: true, threadId: THREAD_ID });
   });
 
   it("gives the composer's model picker a hook the shortcuts can open", async () => {
@@ -1528,6 +2192,56 @@ describe("ChatView browser behavior (full app)", () => {
     } finally {
       await mounted.cleanup();
     }
+  });
+
+  it("force-stops the same confirmed run on a second stop click", async () => {
+    const runId = RunId.make("force-stop-fixture-run");
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-force-stop" as MessageId,
+      targetText: "force stop target",
+      sessionStatus: "running",
+    });
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) => ({ ...thread, activeRunId: runId })),
+      },
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          environment: {
+            environmentId: BROWSER_ENVIRONMENT_ID,
+            label: "Browser test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: 2,
+            capabilities: { repositoryIdentity: false, freshContext: true, threadForceStop: true },
+          },
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    await page.getByRole("button", { name: "Stop generation", exact: true }).click();
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "run.interrupt",
+        ),
+      )
+      .toMatchObject({ threadId: THREAD_ID, runId, holdQueue: true });
+    await page.getByRole("button", { name: "Force stop session", exact: true }).click();
+    await expect
+      .poll(() =>
+        wsRequests.find((request) => request._tag === ORCHESTRATION_V2_WS_METHODS.forceStopThread),
+      )
+      .toMatchObject({ threadId: THREAD_ID, runId });
+    await expect
+      .element(page.getByText("The shared provider remains available to other threads."))
+      .toBeVisible();
+    expect(mounted.host.querySelector('[aria-label="Force stop session"]')).toBeNull();
   });
 
   it("keeps the new thread selected after clicking the new-thread button", async () => {

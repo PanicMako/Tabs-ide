@@ -1,9 +1,18 @@
+import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
 import type {
   ThreadId,
   DesktopBrowserSessionState,
   PreviewAnnotationPayload,
 } from "@tabs/contracts";
 import { BrowserFindBar } from "./BrowserFindBar";
+import { useBrowserShortcuts } from "~/hooks/useBrowserShortcuts";
+import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { useThreadTerminalState } from "~/state/terminal";
+import {
+  BROWSER_ZOOM_MIN,
+  BROWSER_ZOOM_MAX,
+  stepBrowserZoom,
+} from "../../browser/browserViewportPresets";
 import { PREVIEW_FIND_EVENT } from "~/lib/previewFind";
 import {
   ArrowLeft,
@@ -64,6 +73,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   scope: string;
 }) {
   const threadTarget = useActiveProjectTarget(threadId);
+  const terminalOpen = useThreadTerminalState(threadId ?? null)?.terminalOpen ?? false;
   // When no thread-specific target is found (e.g. new-thread view) but the
   // surface has an external URL (e.g. a PR link), fall back to the globally
   // active project so we can still spin up a BrowserView.
@@ -94,6 +104,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   // Only a tab that had no page when it appeared starts with the default zoom and appearance;
   // a restored tab keeps whatever it already had.
   const startedAsNewTab = useRef(!surface.url);
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const defaultZoom = useSettings((s) => s.browserDefaultZoomFactor);
   const defaultAppearance = useSettings((s) => s.browserDefaultAppearance);
   const defaultProfileId = useSettings((s) => s.browserDefaultProfileId);
@@ -130,6 +141,8 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   const editing = useRef(false);
   const controller = useRef<CompanionBrowserSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const addressField = useRef<HTMLInputElement>(null);
   const update = useCompanionSurfaceStore((store) => store.update);
   const command = useCallback((operation: () => Promise<unknown> | undefined) => {
     editing.current = false;
@@ -269,17 +282,48 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   const closeFind = () => {
     setFindOpen(false);
     void bridge?.stopFindInBrowser?.(args);
+    addressField.current?.focus({ preventScroll: true });
   };
-  // Cmd/Ctrl+Alt+F asks the browser tab that is on screen to open its find bar.
-  useEffect(() => {
-    const open = () => {
-      if (!host.current || host.current.offsetParent === null) return;
-      setFindOpen(true);
-      setFindTick((tick) => tick + 1);
-    };
-    window.addEventListener(PREVIEW_FIND_EVENT, open);
-    return () => window.removeEventListener(PREVIEW_FIND_EVENT, open);
+  const openFind = useCallback(() => {
+    if (!host.current?.getClientRects().length) return;
+    setFindOpen(true);
+    setFindTick((tick) => tick + 1);
   }, []);
+  useEffect(() => {
+    window.addEventListener(PREVIEW_FIND_EVENT, openFind);
+    return () => window.removeEventListener(PREVIEW_FIND_EVENT, openFind);
+  }, [openFind]);
+
+  const reload = () => command(() => bridge?.reloadBrowserSession(args));
+  const zoom = (direction: -1 | 0 | 1) =>
+    command(() =>
+      bridge?.setBrowserZoomFactor({
+        ...args,
+        zoomFactor: direction === 0 ? 1 : stepBrowserZoom(state.zoomFactor, direction),
+      }),
+    );
+  const onKeyDown = useBrowserShortcuts({
+    root,
+    projectId: target?.projectId,
+    sessionId,
+    terminalOpen,
+    handle: (shortcut) => {
+      if (shortcut === "preview.toggle") {
+        useRightPanelStore.getState().closePanel();
+      } else if (shortcut === "preview.focusUrl") {
+        const input = addressField.current;
+        input?.focus({ preventScroll: true });
+        input?.select();
+      } else if (bridge && ready) {
+        if (shortcut === "preview.refresh") reload();
+        if (shortcut === "preview.zoomIn") zoom(1);
+        if (shortcut === "preview.zoomOut") zoom(-1);
+        if (shortcut === "preview.resetZoom") zoom(0);
+        if (shortcut === "preview.find" && bridge.findInBrowser) openFind();
+      }
+      return true;
+    },
+  });
   const external = async () => {
     const api = await environmentApi(target?.environmentId ?? null);
     await api.shell.openExternal(state.currentUrl ?? address);
@@ -292,11 +336,12 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     );
   if (!started)
     return (
-      <div className="companion-workspace">
+      <div ref={root} className="companion-workspace" onKeyDown={onKeyDown}>
         <BrowserStartPage
           surfaceId={surface.id}
           projectName={target.projectName}
           homeUrl={settings?.browser.defaultUrl}
+          addressField={addressField}
           onStart={(url) => {
             initialUrl.current = url;
             setAddress(url);
@@ -308,7 +353,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     );
   const failure = error ?? state.lastError ?? state.transientError;
   return (
-    <div className="companion-workspace">
+    <div ref={root} className="companion-workspace" onKeyDown={onKeyDown}>
       <div className="companion-toolbar companion-browser-toolbar" aria-label="Browser navigation">
         <button
           type="button"
@@ -333,7 +378,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           className="companion-icon-button"
           aria-label="Reload page"
           disabled={!ready}
-          onClick={() => command(() => bridge?.reloadBrowserSession(args))}
+          onClick={reload}
         >
           <RotateCcw
             size={15}
@@ -344,11 +389,14 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-card px-2.5"
           onSubmit={(event) => {
             event.preventDefault();
-            command(() => controller.current?.navigate(resolveOmniboxInput(address)));
+            command(() =>
+              controller.current?.navigate(resolveOmniboxInput(address, searchTemplate)),
+            );
           }}
         >
           <Globe size={13} className="shrink-0 text-muted-foreground" />
           <input
+            ref={addressField}
             aria-label="Browser URL"
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none"
@@ -414,38 +462,19 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                 <MenuItem
                   aria-label="Zoom out"
                   className="companion-icon-button"
-                  disabled={!ready || state.zoomFactor <= 0.3}
-                  onClick={() =>
-                    command(() =>
-                      bridge?.setBrowserZoomFactor({
-                        ...args,
-                        zoomFactor: Math.max(0.25, state.zoomFactor - 0.1),
-                      }),
-                    )
-                  }
+                  disabled={!ready || state.zoomFactor <= BROWSER_ZOOM_MIN}
+                  onClick={() => zoom(-1)}
                 >
                   −
                 </MenuItem>
-                <MenuItem
-                  aria-label="Reset browser zoom"
-                  onClick={() =>
-                    command(() => bridge?.setBrowserZoomFactor({ ...args, zoomFactor: 1 }))
-                  }
-                >
+                <MenuItem aria-label="Reset browser zoom" onClick={() => zoom(0)}>
                   {Math.round(state.zoomFactor * 100)}%
                 </MenuItem>
                 <MenuItem
                   aria-label="Zoom in"
                   className="companion-icon-button"
-                  disabled={!ready || state.zoomFactor >= 3}
-                  onClick={() =>
-                    command(() =>
-                      bridge?.setBrowserZoomFactor({
-                        ...args,
-                        zoomFactor: Math.min(3, state.zoomFactor + 0.1),
-                      }),
-                    )
-                  }
+                  disabled={!ready || state.zoomFactor >= BROWSER_ZOOM_MAX}
+                  onClick={() => zoom(1)}
                 >
                   +
                 </MenuItem>

@@ -101,6 +101,12 @@ export const TabsProjectFile = Schema.Struct({
         'How a new worktree populates git submodules: "recursive", "top-level", or "none".',
     }),
   ),
+  ignoreRepositories: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        'Project-relative repository paths to omit from discovery, such as "vendor/big".',
+    }),
+  ),
   scripts: Schema.optionalKey(
     Schema.Array(TabsProjectFileScript)
       .annotate({

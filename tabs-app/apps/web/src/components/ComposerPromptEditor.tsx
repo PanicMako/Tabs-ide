@@ -25,6 +25,7 @@ import {
   KEY_ARROW_UP_COMMAND,
   KEY_DOWN_COMMAND,
   KEY_ENTER_COMMAND,
+  KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   COMMAND_PRIORITY_HIGH,
   KEY_BACKSPACE_COMMAND,
@@ -55,6 +56,7 @@ import {
   useState,
   type ClipboardEventHandler,
   type ReactElement,
+  type ReactNode,
   type Ref,
 } from "react";
 
@@ -772,11 +774,13 @@ export interface ComposerPromptEditorHandle {
 }
 
 interface ComposerPromptEditorProps {
+  suggestions?: { listId: string; activeOptionId?: string | undefined } | undefined;
   value: string;
   cursor: number;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   disabled: boolean;
   placeholder: string;
+  placeholderSuffix?: ReactNode;
   className?: string;
   historyMessages?: ReadonlyArray<ComposerPromptHistoryMessage> | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
@@ -788,7 +792,7 @@ interface ComposerPromptEditorProps {
     terminalContextIds: string[],
   ) => void;
   onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
+    key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab",
     event: KeyboardEvent,
   ) => boolean;
   onCitationSubmitAndSend?: () => void;
@@ -811,7 +815,7 @@ function ComposerCommandKeyPlugin(props: {
     terminalContextIds: string[],
   ) => void;
   onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
+    key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab",
     event: KeyboardEvent,
   ) => boolean;
 }) {
@@ -837,7 +841,7 @@ function ComposerCommandKeyPlugin(props: {
 
   useEffect(() => {
     const handleCommand = (
-      key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
+      key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab",
       event: KeyboardEvent | null,
     ): boolean => {
       if (!event) {
@@ -922,6 +926,11 @@ function ComposerCommandKeyPlugin(props: {
       (event) => handleCommand("Enter", event),
       COMMAND_PRIORITY_HIGH,
     );
+    const unregisterEscape = editor.registerCommand(
+      KEY_ESCAPE_COMMAND,
+      (event) => handleCommand("Escape", event),
+      COMMAND_PRIORITY_HIGH,
+    );
     const unregisterTab = editor.registerCommand(
       KEY_TAB_COMMAND,
       (event) => handleCommand("Tab", event),
@@ -932,6 +941,7 @@ function ComposerCommandKeyPlugin(props: {
       unregisterArrowDown();
       unregisterArrowUp();
       unregisterEnter();
+      unregisterEscape();
       unregisterTab();
     };
   }, [editor, props]);
@@ -1101,11 +1111,13 @@ function ComposerInlineTokenBackspacePlugin() {
 }
 
 function ComposerPromptEditorInner({
+  suggestions,
   value,
   cursor,
   terminalContexts,
   disabled,
   placeholder,
+  placeholderSuffix,
   className,
   historyMessages,
   onRemoveTerminalContext,
@@ -1370,6 +1382,9 @@ function ComposerPromptEditorInner({
                 )}
                 data-testid="composer-editor"
                 aria-placeholder={placeholder}
+                aria-autocomplete="list"
+                aria-controls={suggestions?.listId}
+                aria-activedescendant={suggestions?.activeOptionId}
                 placeholder={<span />}
                 onPaste={onPaste}
               />
@@ -1378,6 +1393,7 @@ function ComposerPromptEditorInner({
               terminalContexts.length > 0 ? null : (
                 <div className="pointer-events-none absolute inset-0 text-[14px] leading-relaxed text-muted-foreground/35">
                   {placeholder}
+                  {placeholderSuffix}
                 </div>
               )
             }
@@ -1408,11 +1424,13 @@ export const ComposerPromptEditor = forwardRef<
   ComposerPromptEditorProps
 >(function ComposerPromptEditor(
   {
+    suggestions,
     value,
     cursor,
     terminalContexts,
     disabled,
     placeholder,
+    placeholderSuffix,
     className,
     historyMessages,
     onRemoveTerminalContext,
@@ -1443,11 +1461,13 @@ export const ComposerPromptEditor = forwardRef<
   return (
     <LexicalComposer key={COMPOSER_EDITOR_HMR_KEY} initialConfig={initialConfig}>
       <ComposerPromptEditorInner
+        suggestions={suggestions}
         value={value}
         cursor={cursor}
         terminalContexts={terminalContexts}
         disabled={disabled}
         placeholder={placeholder}
+        placeholderSuffix={placeholderSuffix}
         {...(historyMessages !== undefined ? { historyMessages } : {})}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}

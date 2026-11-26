@@ -68,7 +68,14 @@ const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry
   type: "emit_inbound",
   frame: {
     type: "sdk.event",
-    event: { id: `evt_${type.replaceAll(".", "")}0000`, created: 1, type, data, ...durable },
+    event: {
+      id: `evt_${type.replaceAll(".", "")}0000`,
+      created: 1,
+      type,
+      data,
+      ...durable,
+      ...(type.startsWith("rpc.") ? { location: { directory: WORK } } : {}),
+    },
   },
 });
 const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
@@ -313,7 +320,12 @@ const colorForm = {
  */
 const resumed = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean; readonly supervised?: boolean },
+  options?: {
+    readonly external?: boolean;
+    readonly supervised?: boolean;
+    readonly version?: string;
+    readonly initialGoal?: unknown;
+  },
 ) =>
   Effect.gen(function* () {
     const runtime = yield* openCode2ReplayRuntime(
@@ -322,6 +334,9 @@ const resumed = (
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
+        ...(options?.version === "2.2.5"
+          ? [out("rpc.call", "<any>"), reply("rpc.call", { output: options.initialGoal ?? null })]
+          : []),
         ...(options?.supervised === true
           ? [
               out("agent.list", "<any>"),
@@ -332,7 +347,10 @@ const resumed = (
           : []),
         ...entries,
       ]),
-      options?.external === undefined ? undefined : { external: options.external },
+      {
+        ...(options?.external === undefined ? {} : { external: options.external }),
+        ...(options?.version === undefined ? {} : { version: options.version }),
+      },
     );
     const thread = yield* runtime.resumeThread({
       providerThread: providerThread(yield* DateTime.now),
@@ -398,6 +416,122 @@ const history = {
 };
 
 describe("OpenCode2 adapter", () => {
+  it.effect("reads native OpenCode goal state and settles the show command without a prompt", () =>
+    Effect.gen(function* () {
+      const initialGoal = { objective: "Ship review", status: "paused", rounds: 2 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          out("rpc.call", "<any>"),
+          reply("rpc.call", {
+            output: { ...initialGoal, status: "complete", rounds: 3, reason: "Verified" },
+          }),
+        ],
+        { version: "2.2.5", initialGoal },
+      );
+      assert.equal(runtime.providerSession.capabilities.turns.supportsNativeGoals, true);
+      assert.deepInclude(thread.goal, { objective: "Ship review", status: "paused", checks: 2 });
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((row) => row.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal" } });
+      const rows = yield* Fiber.join(events);
+      const goal = rows.findLast((row) => row.type === "provider_thread.updated")?.providerThread
+        .goal;
+      assert.deepInclude(goal, { status: "complete", checks: 3, lastCheck: "Verified" });
+      assert.deepInclude(rows.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds a native OpenCode goal across executions until it is complete", () =>
+    Effect.gen(function* () {
+      const goal = { objective: "Ship review", status: "active", rounds: 1 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("rpc.opencode.goal.changed", { sessionID: SESSION, goal }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("rpc.call", "<any>"),
+          reply("rpc.call", { output: goal }),
+          event("session.execution.started", { sessionID: SESSION }),
+          event("rpc.opencode.goal.changed", {
+            sessionID: SESSION,
+            goal: { ...goal, status: "complete", rounds: 2 },
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { version: "2.2.5" },
+      );
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((row) => row.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const rows = yield* Fiber.join(events);
+      const latest = rows.findLast((row) => row.type === "provider_thread.updated");
+      assert.deepInclude(latest?.providerThread.goal, { status: "complete", checks: 2 });
+      assert.deepInclude(rows.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("settles a native OpenCode goal pause without waiting for a model execution", () =>
+    Effect.gen(function* () {
+      const goal = { objective: "Ship review", status: "active", rounds: 1 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("command.list", "<any>"),
+          reply("command.list", { location: { directory: WORK }, data: [{ name: "goal" }] }),
+          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+          reply("message.list", { data: [], cursor: {} }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          reply("session.command", null),
+          event("rpc.opencode.goal.changed", {
+            sessionID: SESSION,
+            goal: { ...goal, status: "paused" },
+          }),
+        ],
+        { version: "2.2.5", initialGoal: goal },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal pause" } });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("completes native OpenCode goal clear when no goal is set", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("command.list", "<any>"),
+          reply("command.list", { location: { directory: WORK }, data: [{ name: "goal" }] }),
+          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+          reply("message.list", { data: [], cursor: {} }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "clear" }),
+          reply("session.command", {
+            status: 500,
+            body: { _tag: "CommandExecutionError", command: "goal", message: "No goal is set." },
+          }),
+        ],
+        { version: "2.2.5" },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal clear" } });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("switches the session's model and variant before a turn that changed them", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([

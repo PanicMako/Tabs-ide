@@ -924,7 +924,6 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                   terminalLabels={{
                     [DEFAULT_THREAD_TERMINAL_ID]: providerActionSession.providerName,
                   }}
-                  onSplitTerminal={() => {}}
                   onNewTerminal={() => {}}
                   onActiveTerminalChange={() => {}}
                   onCloseTerminal={closeProviderAction}

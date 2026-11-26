@@ -796,6 +796,7 @@ export const layer: Layer.Layer<
             activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
             expectedStatus: input.writeIfRunCurrent.expectedStatus,
             events: finalization.events,
+            effects: finalization.effects,
           });
           if (!result.committed) {
             return;
@@ -940,10 +941,12 @@ export const layer: Layer.Layer<
             attemptId: input.attempt.id,
             providerThreadId: input.providerThread.id,
           };
+          const subscription =
+            input.session.subscribeEventsForRun?.(input.run.id) ?? input.session.subscribeEvents;
           const eventSubscription =
-            input.session.subscribeEvents === undefined
+            subscription === undefined
               ? { events: input.session.events, close: Effect.void }
-              : yield* input.session.subscribeEvents;
+              : yield* subscription;
           const inheritedBackgroundTurnItems = yield* (
             input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
           ).pipe(
@@ -1005,6 +1008,14 @@ export const layer: Layer.Layer<
                     }),
                 openRunOwnedSubagents: openSubagents,
                 terminal,
+                ...(input.shouldFinalizeRun === undefined
+                  ? {}
+                  : {
+                      writeIfRunCurrent: {
+                        activeAttemptId: input.attempt.id,
+                        expectedStatus: "running" as const,
+                      },
+                    }),
                 failureItemPersisted: terminal.status === "failed",
                 refreshAfterTurn,
               }).pipe(
@@ -1221,6 +1232,19 @@ export const layer: Layer.Layer<
                 const isRootProviderThreadUpdate =
                   event.type === "provider_thread.updated" &&
                   event.providerThread.id === input.providerThread.id;
+                const settlingProviderTurn =
+                  event.type === "provider_turn.updated" &&
+                  event.providerTurn.runAttemptId === input.attempt.id &&
+                  isTerminalProviderTurnStatus(event.providerTurn.status)
+                    ? event.providerTurn.id
+                    : undefined;
+                const preTerminalRootEvent =
+                  input.shouldFinalizeRun !== undefined &&
+                  !rootTerminalAlreadySeen &&
+                  ((event.type === "provider_turn.updated" &&
+                    event.providerTurn.runAttemptId === input.attempt.id) ||
+                    (event.type === "message.updated" && event.message.runId === input.run.id) ||
+                    (event.type === "turn_item.updated" && event.turnItem.runId === input.run.id));
                 const storedEvents = yield* providerEventIngestor.ingestNormalized({
                   analyticsContext: {
                     modelSelection: input.modelSelection,
@@ -1250,7 +1274,18 @@ export const layer: Layer.Layer<
                             expectedStatus: "running" as const,
                           },
                         }
-                    : {}),
+                    : preTerminalRootEvent
+                      ? {
+                          writeIfRunCurrent: {
+                            runId: input.run.id,
+                            activeAttemptId: input.attempt.id,
+                            expectedStatus: "running" as const,
+                            ...(settlingProviderTurn === undefined
+                              ? {}
+                              : { supersededTurnId: settlingProviderTurn }),
+                          },
+                        }
+                      : {}),
                 });
                 storedEventCount = storedEvents.length;
                 if (
@@ -1511,13 +1546,13 @@ export const layer: Layer.Layer<
   }),
 );
 
-function makeInterruptResultTurnItem(input: {
+export function makeInterruptResultTurnItem(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2Shape;
   readonly run: OrchestrationV2Run;
   readonly rootNode: OrchestrationV2ExecutionNode;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly completedAt: DateTime.Utc;
-}): OrchestrationV2TurnItem {
+}): Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_result" }> {
   return {
     id: input.idAllocator.derive.runSignalTurnItem({
       runId: input.run.id,

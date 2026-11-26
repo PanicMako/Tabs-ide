@@ -112,6 +112,7 @@ const make = Effect.gen(function* () {
         branch: shell.branch,
         worktreePath: shell.worktreePath,
         linkedPullRequest: shell.linkedPullRequest,
+        ...(shell.linkedIssue === undefined ? {} : { linkedIssue: shell.linkedIssue }),
         pullRequests: shell.pullRequests ? [...shell.pullRequests] : [],
         latestTurn: null,
         createdAt: toIso(shell.createdAt),

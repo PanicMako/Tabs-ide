@@ -12,6 +12,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { trackedWorkspaceExtraRoots } from "../workspace/WorkspaceFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2RuntimePolicy as ProviderAdapterV2RuntimePolicyType,
@@ -96,6 +98,7 @@ export const layerFromProjectStore: Layer.Layer<
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
@@ -103,35 +106,64 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
+        const project =
+          input.thread.worktreePath === null
+            ? yield* projects.get(input.thread.projectId).pipe(
+                Effect.mapError(
+                  (cause) =>
                     new RuntimePolicyResolveError({
                       projectId: input.thread.projectId,
                       providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
+                      cause,
                     }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+                ),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () =>
+                      Effect.fail(
+                        new RuntimePolicyResolveError({
+                          projectId: input.thread.projectId,
+                          providerInstanceId: input.modelSelection.instanceId,
+                          cause: "Project not found.",
+                        }),
+                      ),
+                    onSome: Effect.succeed,
+                  }),
+                ),
+              )
+            : undefined;
+        let extraRoots: ReadonlyArray<string> = [];
+        if (project !== undefined && project.trackedFolders.length > 0) {
+          extraRoots = yield* Effect.promise(() =>
+            trackedWorkspaceExtraRoots(project.workspaceRoot, project.trackedFolders),
+          );
+        } else if (input.thread.worktreePath !== null && Option.isSome(taskFolders)) {
+          const task = yield* taskFolders.value
+            .findByPath(input.thread.projectId, input.thread.worktreePath)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new RuntimePolicyResolveError({
+                    projectId: input.thread.projectId,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    cause,
+                  }),
+              ),
+            );
+          if (task?.projectPath === input.thread.worktreePath) {
+            extraRoots = yield* Effect.promise(() =>
+              trackedWorkspaceExtraRoots(
+                task.projectPath,
+                task.repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name })),
+              ),
+            );
+          }
+        }
         return ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
-          cwd,
+          cwd: input.thread.worktreePath ?? project?.workspaceRoot ?? null,
+          ...(extraRoots.length === 0 ? {} : { extraRoots }),
         });
       }),
     });

@@ -1,3 +1,4 @@
+import type { ProviderMcpSignInError } from "@tabs/contracts";
 import type { OrchestrationV2HistoricalMessage } from "@tabs/contracts";
 import {
   ChatAttachment,
@@ -48,6 +49,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
+  extraRoots: Schema.optional(Schema.Array(Schema.String)),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   reasoningEffort: Schema.optional(Schema.String),
@@ -379,6 +381,13 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
+  readonly promptSuggestionsEnabled?: Effect.Effect<boolean>;
+  readonly publishPromptSuggestion?: (
+    threadId: ThreadId,
+    runId: RunId,
+    completedAtMs: number,
+    text: string,
+  ) => Effect.Effect<void>;
   /** Native thread to activate while an eager adapter opens its provider process. */
   readonly initialNativeThreadId?: string;
   /** Preserves provider item identity across eager activation of a persisted thread. */
@@ -484,6 +493,17 @@ export interface ProviderAdapterV2HistoricalContext {
 }
 
 export interface ProviderAdapterV2SessionRuntime {
+  readonly mcpSignIn?: {
+    readonly start: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly server: string;
+    }) => Effect.Effect<{ readonly authorizationUrl: string | null }, ProviderMcpSignInError>;
+    readonly complete: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly server: string;
+      readonly callbackUrl: string;
+    }) => Effect.Effect<void, ProviderMcpSignInError>;
+  };
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
@@ -495,6 +515,9 @@ export interface ProviderAdapterV2SessionRuntime {
    * Adapter runtimes may omit this and expose only their single-consumer event stream.
    */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEventsForRun?: (
+    runId: RunId,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   /**
    * Adapters whose native runtime can hold pending work outside an active
    * turn (for example Claude background tasks and their wake turns) report it
@@ -547,6 +570,12 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /** True when this scope only borrows a process also used by other runtime sessions. */
+  readonly sharesProcessOutsideSession?: boolean;
+  /** Optional exact native turn operation for a runtime that cannot safely be closed. */
+  readonly forceStopTurn?: (
+    input: ProviderAdapterV2InterruptInput,
+  ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

@@ -14,6 +14,7 @@ import {
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2PromptSuggestionUpdate,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadProjection,
@@ -24,6 +25,7 @@ import {
   type OrchestrationV2Subagent,
   type ContextMenuItem,
   type NativeApi,
+  DatabaseStorageStatus,
   type ServerConfig,
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
@@ -40,6 +42,7 @@ import {
   type OrchestrationReadModel,
   ScheduledTaskListResult,
   TeammatesSnapshot,
+  WorkflowRunsUpdate,
 } from "@tabs/contracts";
 import { providerUsageSnapshots } from "./providerUsageSnapshots";
 import * as Schema from "effect/Schema";
@@ -570,6 +573,15 @@ export function createWsNativeApi(options?: {
     },
     filesystem: {
       browse: (input) => transport.request(WS_METHODS.filesystemBrowse, input),
+      getMetadata: (input) => transport.request(WS_METHODS.filesystemGetMetadata, input),
+    },
+    workspace: {
+      listFolders: (input) => transport.request(WS_METHODS.workspaceListFolders, input),
+      scanFolders: (input) => transport.request(WS_METHODS.workspaceScanFolders, input),
+      createTaskFolder: (input) => transport.request(WS_METHODS.workspaceCreateTaskFolder, input),
+      addTaskFolderRepository: (input) =>
+        transport.request(WS_METHODS.workspaceAddTaskFolderRepository, input),
+      taskFolder: (input) => transport.request(WS_METHODS.workspaceTaskFolder, input),
     },
     repositories: {
       clone: async (input) => {
@@ -598,6 +610,15 @@ export function createWsNativeApi(options?: {
     },
     maintenance: {
       inspectStorage: () => transport.request("storage.inspect", {}),
+      subscribeDatabaseStorage: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.serverGetDatabaseStorage,
+          () => ({}),
+          Schema.decodeUnknownSync(Schema.NullOr(DatabaseStorageStatus)),
+          callback,
+          onError,
+        ),
+      reclaimDatabaseSpace: () => transport.request(WS_METHODS.serverReclaimDatabaseSpace, {}),
       cleanStorage: (ids) => transport.request("storage.clean", { ids }),
       inspectWorktrees: (cwd) => transport.request("worktrees.inspect", { cwd }),
       removeWorktree: (cwd, path) =>
@@ -632,6 +653,9 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.pullRequestsReferenceCandidates, input),
       updateComment: (input) =>
         transport.request(WS_METHODS.pullRequestsUpdateComment, input).then(() => undefined),
+      filterOptions: (input) => transport.request(WS_METHODS.pullRequestsFilterOptions, input),
+      getChangeBreakdown: (input) =>
+        transport.request(WS_METHODS.pullRequestsChangeBreakdown, input),
       filesViewed: (input) => transport.request(WS_METHODS.pullRequestsFilesViewed, input),
       setFilesViewed: (input) =>
         transport.request(WS_METHODS.pullRequestsSetFilesViewed, input).then(() => undefined),
@@ -783,6 +807,7 @@ export function createWsNativeApi(options?: {
       removeKeybinding: (input) => transport.request(WS_METHODS.serverRemoveKeybinding, input),
       getSettings: () => transport.request(WS_METHODS.serverGetSettings),
       updateSettings: (patch) => transport.request(WS_METHODS.serverUpdateSettings, { patch }),
+      checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
       mutateProviderInstance: (providerInstanceMutation) =>
         transport.request(WS_METHODS.serverUpdateSettings, {
           patch: {},
@@ -889,6 +914,29 @@ export function createWsNativeApi(options?: {
       setSoul: (input) => transport.request(WS_METHODS.teammatesSoulSet, input),
       generateProfile: (input) => transport.request(WS_METHODS.teammatesProfileGenerate, input),
     },
+    providerMcpSignIn: {
+      start: (input) => transport.request(WS_METHODS.providerMcpSignInStart, input),
+      complete: (input) => transport.request(WS_METHODS.providerMcpSignInComplete, input),
+    },
+    workflows: {
+      subscribe: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.workflowsSubscribe,
+          () => ({ changes: true }),
+          Schema.decodeUnknownSync(WorkflowRunsUpdate),
+          callback,
+          onError,
+        ),
+      get: (input) => transport.request(WS_METHODS.workflowsGet, input),
+      answer: (input) => transport.request(WS_METHODS.workflowsAnswer, input),
+      resume: (input) => transport.request(WS_METHODS.workflowsResume, input),
+      cancel: (input) => transport.request(WS_METHODS.workflowsCancel, input),
+      start: (input) => transport.request(WS_METHODS.workflowsStart, input),
+      hooks: () => transport.request(WS_METHODS.workflowsHooks, {}),
+      getDefinitions: () => transport.request(WS_METHODS.workflowsGetDefinition, {}),
+      saveDefinition: (input) => transport.request(WS_METHODS.workflowsSaveDefinition, input),
+      deleteDefinition: (input) => transport.request(WS_METHODS.workflowsDeleteDefinition, input),
+    },
     scheduledTasks: {
       list: () => transport.request(WS_METHODS.scheduledTasksList, {}),
       subscribe: (callback, onError) =>
@@ -988,6 +1036,15 @@ export function createWsNativeApi(options?: {
               ? { defaultThreadEnvMode: normalized.defaultThreadEnvMode }
               : {}),
             ...(normalized.scripts !== undefined ? { scripts: normalized.scripts } : {}),
+            ...(normalized.trackedFolders !== undefined
+              ? { trackedFolders: normalized.trackedFolders }
+              : {}),
+            ...(normalized.trackFolders !== undefined
+              ? { trackFolders: normalized.trackFolders }
+              : {}),
+            ...(normalized.untrackFolders !== undefined
+              ? { untrackFolders: normalized.untrackFolders }
+              : {}),
             ...(normalized.force !== undefined ? { force: normalized.force } : {}),
           });
         }
@@ -1010,6 +1067,12 @@ export function createWsNativeApi(options?: {
         transport.request(ORCHESTRATION_V2_WS_METHODS.getNativeChildWork, input),
       getOlderSettledThreads: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, input),
+      searchThread: (input, options) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.searchThread, input, options),
+      getThreadFindContext: (input, options) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFindContext, input, options),
+      forceStopThread: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.forceStopThread, input),
       getThreadProjection: async (input) => {
         const complete = (projection: OrchestrationV2ThreadProjection) =>
           !(projection.turnItems ?? []).some(hasOmittedBodies) &&
@@ -1075,6 +1138,14 @@ export function createWsNativeApi(options?: {
           },
         );
       },
+      subscribePromptSuggestion: (input, callback) =>
+        transport.subscribeRpc(
+          ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
+          () => input,
+          Schema.decodeUnknownSync(OrchestrationV2PromptSuggestionUpdate),
+          callback,
+          () => callback({ suggestion: null }),
+        ),
       subscribeThread: (input, callback, options) => {
         let lastSeenSequence: number | undefined =
           "afterSequence" in input && typeof input.afterSequence === "number"
@@ -1262,6 +1333,22 @@ export function createWsNativeApi(options?: {
       persistChatAttachments: (input) =>
         transport.request(WS_METHODS.assetsPersistChatAttachments, input),
     },
+    issues: {
+      trackers: (input) => transport.request(WS_METHODS.issuesTrackers, input),
+      connectLinear: (input) => transport.request(WS_METHODS.issuesConnectLinear, input),
+      list: (input) => transport.request(WS_METHODS.issuesList, input),
+      resolveUrl: (input) => transport.request(WS_METHODS.issuesResolveUrl, input),
+      detail: (input) => transport.request(WS_METHODS.issuesDetail, input),
+      linkedThreads: (input) => transport.request(WS_METHODS.issuesLinkedThreads, input),
+      comments: (input) => transport.request(WS_METHODS.issuesComments, input),
+      candidates: (input) => transport.request(WS_METHODS.issuesCandidates, input),
+      templates: (input) => transport.request(WS_METHODS.issuesTemplates, input),
+      create: (input) => transport.request(WS_METHODS.issuesCreate, input),
+      update: (input) => transport.request(WS_METHODS.issuesUpdate, input),
+      comment: (input) => transport.request(WS_METHODS.issuesComment, input),
+      setState: (input) => transport.request(WS_METHODS.issuesSetState, input),
+      setReaction: (input) => transport.request(WS_METHODS.issuesReact, input),
+    },
     sourceControl: {
       lookupRepository: async () => {
         throw new Error("Unsupported in web");
@@ -1285,10 +1372,9 @@ export function createWsNativeApi(options?: {
       onStatus: () => () => {},
     } as any,
     review: {
-      getDiffPreview: async () => {
-        throw new Error("Unsupported in web");
-      },
-    } as any,
+      getDiffPreview: (input) => transport.request(WS_METHODS.reviewGetDiffPreview, input),
+      getBranchCommits: (input) => transport.request(WS_METHODS.reviewGetBranchCommits, input),
+    },
     device: {
       list: (input) => transport.request(WS_METHODS.deviceList, input),
       configure: (input) => transport.request(WS_METHODS.deviceConfigure, input),

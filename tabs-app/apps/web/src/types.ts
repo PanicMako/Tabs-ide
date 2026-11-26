@@ -1,7 +1,9 @@
 import type {
   EnvironmentId,
+  IssueRef,
   ModelSelection,
   OrchestrationLatestTurn,
+  OrchestrationV2ProviderGoal,
   OrchestrationProposedPlanId,
   OrchestrationSessionStatus,
   OrchestrationThreadActivity,
@@ -44,9 +46,12 @@ export const DEFAULT_THREAD_TERMINAL_ID = "default";
 export const MAX_TERMINALS_PER_GROUP = 4;
 export type ProjectScript = ContractProjectScript;
 
+export type TerminalSplitDirection = "horizontal" | "vertical";
+
 export interface ThreadTerminalGroup {
   id: string;
   terminalIds: string[];
+  splitDirection?: TerminalSplitDirection;
 }
 
 export interface ChatImageAttachment {
@@ -76,6 +81,7 @@ export interface ChatMessage {
   createdAt: string;
   completedAt?: string | undefined;
   streaming: boolean;
+  freshContext?: boolean;
 }
 
 export interface ProposedPlan {
@@ -123,6 +129,7 @@ export interface Project {
 }
 
 export interface Thread {
+  goal?: OrchestrationV2ProviderGoal | null;
   isSubagent?: boolean;
   /** A side chat: a hidden fork that lives in its parent's right panel, never in thread lists. */
   isSideChat?: boolean;
@@ -157,6 +164,7 @@ export interface Thread {
   pinnedAt?: string | null;
   pinOrderKey?: string | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null;
+  linkedIssue?: IssueRef | null;
   pullRequests?: ThreadPullRequestLink[];
   titleRegeneration?: ThreadTitleRegeneration | null;
   branch: string | null;

@@ -16,12 +16,13 @@ export function FileTagChipContent(props: {
   label: string;
   theme: "light" | "dark";
   selectable?: boolean;
+  kind?: "file" | "directory" | undefined;
 }) {
   return (
     <>
       <VscodeEntryIcon
         pathValue={props.path}
-        kind={inferEntryKindFromPath(props.path)}
+        kind={props.kind ?? inferEntryKindFromPath(props.path)}
         theme={props.theme}
         className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME}
       />

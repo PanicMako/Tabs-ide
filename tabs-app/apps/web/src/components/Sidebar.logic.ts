@@ -19,6 +19,7 @@ type SidebarThreadSortInput = Pick<Thread, "createdAt" | "updatedAt" | "messages
 
 export interface ThreadStatusPill {
   label:
+    | "Goal"
     | "Working"
     | "Connecting"
     | "Completed"
@@ -34,6 +35,7 @@ const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
   "Pending Approval": 5,
   "Awaiting Input": 4,
   Working: 3,
+  Goal: 3,
   Connecting: 3,
   "Plan Ready": 2,
   Completed: 1,
@@ -41,7 +43,7 @@ const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
 
 type ThreadStatusInput = Pick<
   Thread,
-  "interactionMode" | "latestTurn" | "lastVisitedAt" | "proposedPlans" | "session"
+  "interactionMode" | "latestTurn" | "lastVisitedAt" | "proposedPlans" | "session" | "goal"
 >;
 
 export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">): boolean {
@@ -143,7 +145,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.session?.status === "running") {
     return {
-      label: "Working",
+      label: thread.goal?.status === "active" ? "Goal" : "Working",
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,

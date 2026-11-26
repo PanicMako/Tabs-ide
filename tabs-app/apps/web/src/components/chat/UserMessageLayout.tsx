@@ -1,3 +1,4 @@
+import { userPromptParagraphs } from "@tabs/shared/userPromptText";
 import { useRef, type ReactNode } from "react";
 import { useScrollRail } from "./useScrollRail";
 import "./user-message.css";
@@ -39,12 +40,9 @@ export function UserMessageLayout({
 
 /** Paragraph layout is display-only: the message and copy action retain their source text. */
 export function UserPromptText({ text }: { text: string }) {
-  const paragraphs = text
-    .replace(/^(?:[\t ]*\r?\n)+|(?:\r?\n[\t ]*)+$/g, "")
-    .split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/);
   return (
-    <div className="user-prompt-prose">
-      {paragraphs.map((paragraph, index) => (
+    <div data-chat-find-text className="user-prompt-prose">
+      {userPromptParagraphs(text).map((paragraph, index) => (
         <p key={index}>{paragraph}</p>
       ))}
     </div>

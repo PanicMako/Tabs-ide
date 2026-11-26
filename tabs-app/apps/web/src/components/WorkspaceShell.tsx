@@ -65,6 +65,8 @@ import { playScreenEnter, type ScreenPart } from "../lib/motion";
 import { useSurfaceMotionSettings } from "../panelAnimations";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
 import { BrowserToolbar } from "./browser/BrowserToolbar";
+import { BrowserFindBar } from "./agents/companion/BrowserFindBar";
+import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { BrowserViewPanel } from "./browser/BrowserViewPanel";
 import { showCustomConfirm } from "../lib/customConfirm";
 import { useOpenExtensionToolRequests } from "../extensionToolRequests";
@@ -72,6 +74,7 @@ import { PageErrorsChip, pageErrorAnnotation } from "./browser/PageErrorsChip";
 import {
   BROWSER_DEVICE_PRESETS,
   formatBrowserViewportLabel,
+  stepBrowserZoom,
 } from "./browser/browserViewportPresets";
 import { ExtensionToolSurface } from "./ExtensionToolSurface";
 import { useInstalledExtensions } from "../state/extensions";
@@ -138,6 +141,9 @@ import {
 } from "../lib/projectSurfaceCoordinator";
 import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
+import { IssuesDialog } from "./issues/IssuesDialog";
+import { issueAgentPrompt, issueRef } from "./issues/issueLogic";
+import type { IssueDetail, IssueRef } from "@tabs/contracts";
 
 import {
   ArrowDownIcon,
@@ -163,6 +169,7 @@ import {
   GlobeIcon,
   HelpCircleIcon,
   HistoryIcon,
+  ListTodoIcon,
   Maximize2Icon,
   MinusIcon,
   Minimize2Icon,
@@ -236,6 +243,8 @@ import { useAutoRefreshModelsOnStartup } from "../hooks/useAutoRefreshModelsOnSt
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { composerDraftActions } from "../state/composerDrafts";
 import { useUnreadNotificationCount } from "../stores/notificationStore";
+import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
+import { resolveOmniboxInput } from "./agents/companion/browserOmnibox";
 import { useSettings } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
 import { useAppClosing } from "../hooks/useAppClosing";
@@ -373,6 +382,7 @@ import {
   DEFAULT_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   type Project,
+  type TerminalSplitDirection,
   type Thread,
 } from "../types";
 import { type ProjectBrowserToolState } from "../workspaceShellStore";
@@ -419,7 +429,7 @@ import { clearThreadUndo, keyEndsThreadUndo, takeThreadUndo } from "~/lib/thread
 import { applyUsageCommand } from "~/state/usage";
 import { useThemeStudioStore } from "~/stores/themeStudioStore";
 import { isUsageCommand } from "~/state/usageCommands";
-import { runRightPanelCommand } from "~/stores/rightPanelStore";
+import { runRightPanelCommand, useRightPanelStore } from "~/stores/rightPanelStore";
 import { CodeGlyphIcon } from "./CodeGlyphIcon";
 import { DockUfoIcon } from "./DockUfoIcon";
 import { BrowserPlanetIcon } from "./BrowserPlanetIcon";
@@ -1007,6 +1017,22 @@ function normalizeBrowserUrl(rawUrl: string): string {
   return `https://${trimmed}`;
 }
 
+function resolveBrowserAddressBar(value: string, searchTemplate: string): string | null {
+  const input = value.trim();
+  if (!input) return null;
+  if (input === "about:blank") return input;
+  try {
+    return resolveOmniboxInput(input, searchTemplate);
+  } catch (error) {
+    toastManager.add({
+      type: "error",
+      title: "Could not open address",
+      description: error instanceof Error ? error.message : "Check the address and try again.",
+    });
+    return null;
+  }
+}
+
 function isSameWebUrl(urlA: string | null | undefined, urlB: string | null | undefined): boolean {
   if (!urlA || !urlB) return false;
   const normA = normalizeBrowserUrl(urlA).replace(/\/+$/, "");
@@ -1144,6 +1170,7 @@ function ProjectTabs(props: {
   onActivatePendingTab: (pendingId: string) => void;
   onClosePendingTab: (pendingId: string) => void;
   showSettings?: boolean;
+  issuesControl?: ReactNode;
   onOpenSettings?: () => void;
   hasToolbar?: boolean;
   showWelcome?: boolean;
@@ -1361,6 +1388,7 @@ function ProjectTabs(props: {
       {props.showSettings ? (
         <div className="no-drag mb-1 flex shrink-0 items-center gap-1">
           <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+          {props.issuesControl}
           <TeammateDock />
           <TitlebarNotificationBell
             {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
@@ -1398,6 +1426,7 @@ function ProjectToolBar(props: {
   activeProjectId?: ProjectId | null;
   onSelectTool: (toolId: string) => void;
   onOpenSettings: () => void;
+  issuesControl?: ReactNode;
 }) {
   const { toolbarStyle } = useSettings();
   const activeIndex = props.availableTools.findIndex((t) => t.id === props.activeToolId);
@@ -1522,6 +1551,7 @@ function ProjectToolBar(props: {
       </div>
       <div className="flex items-center gap-2">
         <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+        {props.issuesControl}
         <TeammateDock />
         <Button
           type="button"
@@ -8357,6 +8387,11 @@ function DesktopBrowserChrome(props: {
 }) {
   const api = readNativeApi();
   const bridge = window.desktopBridge;
+  const root = useRef<HTMLDivElement>(null);
+  const addressField = useRef<HTMLInputElement>(null);
+  const pendingAddressFocus = useRef(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findTick, setFindTick] = useState(0);
 
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const recordingSessionId = props.sessionId ?? props.sessionState.sessionId;
@@ -8397,6 +8432,63 @@ function DesktopBrowserChrome(props: {
   const sessionArg = props.sessionId
     ? { projectId: props.projectId, sessionId: props.sessionId }
     : { projectId: props.projectId };
+  const focusAddress = () => {
+    const input = addressField.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
+    } else {
+      pendingAddressFocus.current = true;
+      props.setIsChromeExpanded(true);
+    }
+  };
+  useLayoutEffect(() => {
+    const input = addressField.current;
+    if (!input || !pendingAddressFocus.current) return;
+    pendingAddressFocus.current = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [props.isChromeExpanded]);
+
+  const reload = (ignoreCache = false) =>
+    void bridge?.reloadBrowserSession({ ...sessionArg, ignoreCache });
+  const closeFind = () => {
+    setFindOpen(false);
+    void bridge?.stopFindInBrowser?.(sessionArg);
+    focusAddress();
+  };
+  const onKeyDown = useBrowserShortcuts({
+    root,
+    projectId: props.projectId,
+    sessionId: props.sessionId ?? "browser",
+    handle: (shortcut) => {
+      if (shortcut === "preview.focusUrl") {
+        focusAddress();
+        return true;
+      }
+      if (!bridge || shortcut === "preview.toggle") return false;
+      if (shortcut === "preview.refresh") {
+        reload();
+      } else if (shortcut === "preview.find") {
+        if (!bridge.findInBrowser) return false;
+        setFindOpen(true);
+        setFindTick((tick) => tick + 1);
+      } else {
+        void bridge.setBrowserZoomFactor({
+          ...sessionArg,
+          zoomFactor:
+            shortcut === "preview.resetZoom"
+              ? 1
+              : stepBrowserZoom(
+                  props.sessionState.zoomFactor,
+                  shortcut === "preview.zoomIn" ? 1 : -1,
+                ),
+        });
+      }
+      return true;
+    },
+  });
+
   const clearBrowserData = useCallback(async () => {
     if (!bridge || clearingBrowserData) return;
     // In-app dialog, never a native one (see CLAUDE.md).
@@ -8568,6 +8660,8 @@ function DesktopBrowserChrome(props: {
 
   return (
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       className={cn(
         "relative flex h-full min-h-0 flex-col",
         props.isChromeExpanded ? "gap-2 pt-2" : "",
@@ -8633,9 +8727,7 @@ function DesktopBrowserChrome(props: {
               canGoForward={props.sessionState.canGoForward}
               onBack={() => void bridge?.goBackBrowserSession(sessionArg)}
               onForward={() => void bridge?.goForwardBrowserSession(sessionArg)}
-              onReload={(ignoreCache) =>
-                void bridge?.reloadBrowserSession({ ...sessionArg, ignoreCache })
-              }
+              onReload={reload}
               loading={props.sessionState.loading}
               onStop={
                 bridge?.stopBrowserSession
@@ -8669,12 +8761,13 @@ function DesktopBrowserChrome(props: {
                     }
                   />
                   <Input
+                    ref={addressField}
                     className="h-8 min-w-0 flex-1 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
                     value={props.draftUrl}
                     onChange={(event) => props.setDraftUrl(event.target.value)}
                     onFocus={(event) => event.currentTarget.select()}
-                    placeholder="Enter a URL"
-                    aria-label={`${props.title} URL`}
+                    placeholder="Search or enter address"
+                    aria-label={`${props.title} search or address`}
                   />
                   <ServerReadinessBadge
                     compact
@@ -9083,6 +9176,20 @@ function DesktopBrowserChrome(props: {
           props.toolbarTarget,
         )
       ) : null}
+      {findOpen && bridge?.findInBrowser && (
+        <BrowserFindBar
+          find={(text, direction) =>
+            bridge.findInBrowser!({
+              ...sessionArg,
+              text,
+              forward: direction.forward,
+              findNext: direction.next,
+            })
+          }
+          onClose={closeFind}
+          focusTick={findTick}
+        />
+      )}
       <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
         {props.children}
         {pendingAnnotation ? (
@@ -9154,6 +9261,7 @@ function DesktopBrowserTool(props: {
   runningProcessIds?: ReadonlyArray<string> | undefined;
   onRunProcess?: ((processId: string) => void) | undefined;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const startupOverlayMotionRef = useGsapEnter<HTMLDivElement>("backdrop");
   const [api, setBrowserEnvironmentApi] = useState<Awaited<
     ReturnType<typeof environmentApi>
@@ -9532,8 +9640,9 @@ function DesktopBrowserTool(props: {
   }, []);
 
   const submitDraftUrl = useCallback(() => {
-    setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl));
-  }, [draftUrl, props.project.id, setBrowserCurrentUrl]);
+    const destination = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (destination) setBrowserCurrentUrl(props.project.id, destination);
+  }, [draftUrl, props.project.id, searchTemplate, setBrowserCurrentUrl]);
 
   if (!bridge || !hostState.available) {
     return (
@@ -9685,6 +9794,7 @@ function EmbeddedBrowserTool(props: {
   runningProcessIds?: ReadonlyArray<string> | undefined;
   onRunProcess?: ((processId: string) => void) | undefined;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const api = readNativeApi();
   const browserState = useAtomValue(workspaceShellAtom, (state) => {
     const sessionExisting =
@@ -9715,6 +9825,10 @@ function EmbeddedBrowserTool(props: {
     [],
   );
   const [draftUrl, setDraftUrl] = useState(browserState.currentUrl);
+  const submitDraftUrl = () => {
+    const destination = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (destination) setBrowserCurrentUrl(props.project.id, destination);
+  };
   const [embedBlocked, setEmbedBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -9778,17 +9892,12 @@ function EmbeddedBrowserTool(props: {
                 onChange={(event) => setDraftUrl(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
-                  setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl));
+                  submitDraftUrl();
                 }}
-                placeholder="Enter a URL"
+                placeholder="Search or enter address"
+                aria-label="Search or enter address"
               />
-              <Button
-                type="button"
-                size="xs"
-                onClick={() =>
-                  setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl))
-                }
-              >
+              <Button type="button" size="xs" onClick={submitDraftUrl}>
                 Go
               </Button>
             </div>
@@ -10048,6 +10157,7 @@ export function DesktopCustomEmbedTool(props: {
   partitionProfile?: string | undefined;
   sessionId: string;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const api = readNativeApi();
   const bridge = window.desktopBridge;
   const projectSettings = useProjectWorkspaceSettings(props.project.id);
@@ -10127,8 +10237,8 @@ export function DesktopCustomEmbedTool(props: {
     [setBrowserScopedState],
   );
   const submitDraftUrl = () => {
-    const nextUrl = normalizeBrowserUrl(draftUrl);
-    if (!nextUrl || nextUrl.length === 0) return;
+    const nextUrl = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (!nextUrl) return;
     setBrowserSessionUrl(props.project.id, props.sessionId, nextUrl);
     if (bridge && hostState.available && !props.resumeLastVisitedPage) {
       void bridge
@@ -10797,7 +10907,6 @@ function CustomProcessTool(props: {
           ]}
           activeTerminalGroupId={`group-${props.process.id}`}
           focusRequestId={props.focusRequestId}
-          onSplitTerminal={() => {}}
           onNewTerminal={() => {}}
           onActiveTerminalChange={props.onActivateTerminal}
           onCloseTerminal={props.onCloseTerminal}
@@ -12114,6 +12223,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const routeTerminalState = useThreadTerminalState(routeThreadId ?? null);
   const terminalOpen = routeTerminalState?.terminalOpen ?? false;
+  useEffect(() => {
+    void window.desktopBridge
+      ?.setBrowserShortcuts?.(keybindings, terminalOpen)
+      .catch(() => undefined);
+  }, [keybindings, terminalOpen]);
 
   const handleCreateProject = useCallback(
     async (initializeGit = false) => {
@@ -12572,10 +12686,12 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      const panel = useRightPanelStore.getState();
       const command = resolveShortcutCommand(event, keybindings, {
         context: {
           terminalFocus: isTerminalFocused(),
           terminalOpen,
+          previewOpen: panel.isOpen && !panel.choosingSurface && panel.activeTab === "browser",
           shellChromeFocus: document.hasFocus(),
         },
       });
@@ -12634,6 +12750,18 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             projects.some((project) => project.id === candidate),
         );
         if (projectId) workspaceShellActions.openProject(projectId as never);
+        return;
+      }
+      if (command === "preview.toggle") {
+        if (activeTool?.kind !== "agents") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (panel.isOpen && !panel.choosingSurface && panel.activeTab === "browser") {
+          panel.closePanel();
+        } else {
+          panel.openPanel("browser");
+        }
         return;
       }
       if (command === "preview.find") {
@@ -12776,6 +12904,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     openPendingTab,
     navigate,
     handleNewThread,
+    activeTool?.kind,
     activeProject?.environmentId,
     workspaceState.session.activeProjectId,
     settings.defaultThreadEnvMode,
@@ -12885,11 +13014,14 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     },
     [gitTerminalThreadId, storeSetTerminalHeight],
   );
-  const splitGitTerminal = useCallback(() => {
-    if (!gitTerminalThreadId) return;
-    storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`);
-    setShellTerminalFocusRequestId((value) => value + 1);
-  }, [gitTerminalThreadId, storeSplitTerminal]);
+  const splitGitTerminal = useCallback(
+    (direction: TerminalSplitDirection) => {
+      if (!gitTerminalThreadId) return;
+      storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`, direction);
+      setShellTerminalFocusRequestId((value) => value + 1);
+    },
+    [gitTerminalThreadId, storeSplitTerminal],
+  );
   const createNewGitTerminal = useCallback(() => {
     if (!gitTerminalThreadId) return;
     storeNewTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`);
@@ -13037,11 +13169,14 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     },
     [serverThreadId, storeSetTerminalHeight],
   );
-  const splitServerTerminal = useCallback(() => {
-    if (!serverThreadId) return;
-    storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`);
-    setShellTerminalFocusRequestId((value) => value + 1);
-  }, [serverThreadId, storeSplitTerminal]);
+  const splitServerTerminal = useCallback(
+    (direction: TerminalSplitDirection) => {
+      if (!serverThreadId) return;
+      storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`, direction);
+      setShellTerminalFocusRequestId((value) => value + 1);
+    },
+    [serverThreadId, storeSplitTerminal],
+  );
   const createNewServerTerminal = useCallback(() => {
     if (!serverThreadId) return;
     storeNewTerminal(serverThreadId, `terminal-${randomUUID()}`);
@@ -13581,7 +13716,6 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
                   activeProjectSettings.serverPresets.find((preset) => preset.id === terminalId)
                     ?.label ?? "Terminal",
               }}
-              onSplitTerminal={splitServerTerminal}
               onNewTerminal={createNewServerTerminal}
               onActiveTerminalChange={activateServerTerminal}
               onCloseTerminal={closeServerTerminal}
@@ -14157,6 +14291,10 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const { confirm: confirmToolClose, confirmDialog: toolCloseDialog } = useConfirm();
   const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [issueProject, setIssueProject] = useState<{
+    project: Project & { environmentId: EnvironmentId };
+    initialIssue: IssueRef | null;
+  } | null>(null);
   const [toolToKeep, setToolToKeep] = useState<WorkspaceToolActionTarget | null>(null);
   const requestKeepTool = (id: string) =>
     setToolToKeep(availableTools.find((tool) => tool.id === id) ?? null);
@@ -14337,6 +14475,79 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     }
   };
 
+  const issuesControl =
+    activeProject?.environmentId && !isActivePendingTab ? (
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+        onClick={() => {
+          const environmentId = activeProject.environmentId;
+          if (!environmentId) return;
+          const thread =
+            activeTool?.kind === "agents" &&
+            threads.find(
+              (candidate) =>
+                candidate.id === routeThreadId &&
+                candidate.environmentId === environmentId &&
+                candidate.projectId === activeProject.id,
+            );
+          setIssueProject({
+            project: { ...activeProject, environmentId },
+            initialIssue: thread ? (thread.linkedIssue ?? null) : null,
+          });
+        }}
+      >
+        <ListTodoIcon aria-hidden="true" /> Issues
+      </Button>
+    ) : null;
+
+  const openIssueThread = async (
+    project: Project & { environmentId: EnvironmentId },
+    threadId: ThreadId,
+  ) => {
+    setActiveProject(project.id);
+    setActiveTool(project.id, "agents");
+    workspaceShellActions.rememberThread(project.id, threadId);
+    agentsLayoutActions.openInActivePane(
+      projectUiStateKey(project.environmentId, project.id),
+      threadId,
+    );
+    await navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: project.environmentId, threadId },
+    });
+    setIssueProject(null);
+  };
+
+  const startIssueThread = async (
+    project: Project & { environmentId: EnvironmentId },
+    issue: IssueDetail,
+  ) => {
+    const api = await environmentApi(project.environmentId);
+    const threadId = newThreadId();
+    await api.orchestration.dispatchCommand({
+      type: "thread.create",
+      commandId: newCommandId(),
+      threadId,
+      projectId: project.id,
+      title: `${issue.displayKey} ${issue.title}`,
+      modelSelection:
+        project.defaultModelSelection ?? makeAppModelSelection("codex", DEFAULT_MODEL),
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      linkedIssue: issueRef(issue),
+    });
+    createScopedComposerDraftActions(project.environmentId).setPrompt(
+      threadId,
+      issueAgentPrompt(issue),
+    );
+    await openIssueThread(project, threadId);
+  };
+
   return (
     <QuickActionsHost execute={runQuickAction} disabled={quickActionDisabled}>
       <div
@@ -14345,6 +14556,41 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       >
         {toolCloseDialog}
         <TemporaryClipboard open={clipboardOpen} onOpenChange={setClipboardOpen} />
+        {issueProject && (
+          <IssuesDialog
+            projectId={issueProject.project.id}
+            environmentId={issueProject.project.environmentId}
+            projectName={issueProject.project.name}
+            initialIssue={issueProject.initialIssue}
+            threads={threads.filter(
+              (thread) =>
+                thread.projectId === issueProject.project.id &&
+                thread.environmentId === issueProject.project.environmentId,
+            )}
+            onClose={() => setIssueProject(null)}
+            onOpenThread={(threadId, projectId) => {
+              const environmentId = issueProject.project.environmentId;
+              const target = projects.find(
+                (project) => project.id === projectId && project.environmentId === environmentId,
+              );
+              return openIssueThread(
+                target ? { ...target, environmentId } : issueProject.project,
+                threadId,
+              );
+            }}
+            onStartAgent={(issue) => startIssueThread(issueProject.project, issue)}
+            onLinkThread={async (threadId, linkedIssue, expectedLinkedIssue) => {
+              const api = await environmentApi(issueProject.project.environmentId);
+              await api.orchestration.dispatchCommand({
+                type: "thread.metadata.update",
+                commandId: newCommandId(),
+                threadId,
+                linkedIssue,
+                expectedLinkedIssue,
+              });
+            }}
+          />
+        )}
         <SessionSearchPanel
           runInTerminal={
             activeProject ? (command) => runQuickAction("scratch-terminal", command) : undefined
@@ -14421,6 +14667,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
               onCloseTool={(id) => void requestCloseTool(id)}
               onKeepTool={requestKeepTool}
               onOpenSettings={openSettings}
+              issuesControl={issuesControl}
             />
           ) : null
         ) : (
@@ -14480,6 +14727,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
                 !isSettingsSurfaceActive && Boolean(activeProject) && availableTools.length <= 1
               }
               onOpenSettings={openSettings}
+              issuesControl={issuesControl}
               showWelcome={isWelcomeSurface}
               hasToolbar={
                 !isSettingsSurfaceActive && Boolean(activeProject) && availableTools.length >= 2
@@ -14498,6 +14746,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
                 onCloseTool={(id) => void requestCloseTool(id)}
                 onKeepTool={requestKeepTool}
                 onOpenSettings={openSettings}
+                issuesControl={issuesControl}
               />
             ) : null}
           </>

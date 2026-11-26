@@ -4,6 +4,14 @@ import { describe, expect, it } from "vitest";
 import ChatMarkdown from "./ChatMarkdown";
 
 describe("ChatMarkdown Features", () => {
+  it("renders fenced math without interpreting dollar prices as formulas", () => {
+    const markup = renderToStaticMarkup(
+      <ChatMarkdown text={"Costs $5 or $10.\n\n```math\nx^2 + 1\n```"} cwd={undefined} />,
+    );
+    expect(markup).toContain("Costs $5 or $10.");
+    expect(markup).toContain('class="katex"');
+  });
+
   describe("GitHub Alert Callouts", () => {
     it("renders [!NOTE] as a styled note callout", () => {
       const html = renderToStaticMarkup(

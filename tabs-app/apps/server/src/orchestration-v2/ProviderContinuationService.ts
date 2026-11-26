@@ -18,7 +18,10 @@ function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
 }
 
 function currentDelegatedCompletionDelivery(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "messages" | "runs" | "providerTurns"
+  >,
   completion: NonNullable<
     ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
   >,
@@ -30,6 +33,7 @@ function currentDelegatedCompletionDelivery(
   );
   if (
     sourceRun?.delegatedCompletion?.disposition !== "open" ||
+    sourceRun.contextStartRunId !== projection.thread.contextStartRunId ||
     delivery === null ||
     delivery === undefined ||
     delivery.generation !== completion.generation ||
@@ -158,10 +162,13 @@ export const layer = Layer.effectDiscard(
           threadId: request.threadId,
           messageId,
           text: request.detail ?? CONTINUATION_MESSAGE_TEXT,
-          notification: request.notification ?? {
-            source: { kind: "background_task" },
-            outcome: "updated",
-            summary: "Background activity updated",
+          notification: {
+            ...(request.notification ?? {
+              source: { kind: "background_task" },
+              outcome: "updated",
+              summary: "Background activity updated",
+            }),
+            sourceProviderThreadId: request.providerThreadId,
           },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },

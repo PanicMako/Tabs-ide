@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { cloneElement, useState, type ReactElement } from "react";
 
 import { useGitApi } from "./gitApiContext";
+import { PullRequestChangeBreakdownRows } from "./PullRequestChangeBreakdown";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 
 const STATE_LABEL = { open: "Open", closed: "Closed", merged: "Merged" } as const;
@@ -15,9 +16,11 @@ const STATE_LABEL = { open: "Open", closed: "Closed", merged: "Merged" } as cons
 export function PullRequestLinkPreview({
   link,
   reference,
+  environmentId,
 }: {
   link: ReactElement;
   reference: PullRequestRef;
+  environmentId?: string | undefined;
 }) {
   const api = useGitApi();
   const [open, setOpen] = useState(false);
@@ -25,6 +28,7 @@ export function PullRequestLinkPreview({
     queryKey: [
       "git",
       "pull-request-preview",
+      environmentId ?? "primary",
       reference.projectId,
       reference.host ?? null,
       reference.repository,
@@ -58,6 +62,13 @@ export function PullRequestLinkPreview({
                 {new Date(preview.createdAt).toLocaleDateString()}
               </time>
             </div>
+            {open ? (
+              <PullRequestChangeBreakdownRows
+                api={api}
+                environmentId={environmentId}
+                reference={reference}
+              />
+            ) : null}
           </div>
         </PreviewCardPopup>
       ) : null}

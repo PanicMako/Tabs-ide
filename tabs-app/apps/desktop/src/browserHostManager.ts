@@ -2,7 +2,16 @@ import { BrowserInputGuard } from "./browserInputGuard";
 import { findInPage, stopFindInPage, type BrowserFindResult } from "./browserFind";
 import { BrowserComparisonController } from "./browserComparisonController";
 import { runBrowserReproduction } from "./browserReproductionRunner";
-import type { BrowserReproductionStep } from "@tabs/contracts";
+import type {
+  BrowserReproductionStep,
+  DesktopBrowserShortcutEvent,
+  ResolvedKeybindingsConfig,
+} from "@tabs/contracts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  isBrowserShortcutCommand,
+  resolveShortcutCommand,
+} from "@tabs/shared/keybindings";
 import * as FS from "node:fs/promises";
 import * as Path from "node:path";
 import { JourneyRecorder } from "./journeyRecorder";
@@ -426,6 +435,8 @@ export class BrowserHostManager {
   // WebContentsView alive — switching tabs shows/hides instead of reloading.
   private readonly sessions = new Map<string, BrowserSession>();
   private activeKey: string | null = null;
+  private shortcuts: ResolvedKeybindingsConfig = DEFAULT_RESOLVED_KEYBINDINGS;
+  private terminalOpen = false;
   private readonly observedProfileSessions = new WeakSet<Session>();
   private readonly observedAutomationSessions = new WeakSet<Session>();
   private readonly recentlyClosedTabs = new Map<string, RecentlyClosedTab[]>();
@@ -1188,7 +1199,8 @@ export class BrowserHostManager {
     }
 
     if (this.activeKey === key) {
-      this.attachSession(session);
+      // A bounds update for an attached page can come from typing in its own toolbar.
+      this.attachSession(session, !mainWindow?.contentView.children.includes(session.view));
       session.view.setBounds(session.bounds);
     }
   }
@@ -2609,7 +2621,56 @@ export class BrowserHostManager {
     });
   }
 
-  private attachSession(session: BrowserSession): void {
+  setShortcuts(shortcuts: ResolvedKeybindingsConfig, terminalOpen: boolean): void {
+    this.shortcuts = shortcuts;
+    this.terminalOpen = terminalOpen;
+  }
+
+  private forwardShortcut(
+    session: BrowserSession,
+    event: Electron.Event,
+    input: Electron.Input,
+  ): void {
+    if (
+      this.activeKey !== session.key ||
+      input.type !== "keyDown" ||
+      input.isAutoRepeat ||
+      input.isComposing
+    ) {
+      return;
+    }
+    const window = this.getWindow();
+    if (!window || window.isDestroyed() || !window.contentView.children.includes(session.view)) {
+      return;
+    }
+
+    const isMac = process.platform === "darwin";
+    const command = resolveShortcutCommand(
+      {
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        altKey: input.alt,
+        shiftKey: input.shift,
+      },
+      this.shortcuts,
+      isMac ? "MacIntel" : process.platform,
+      { isMac, previewFocus: true, previewOpen: true, terminalOpen: this.terminalOpen },
+    );
+    if (!isBrowserShortcutCommand(command)) return;
+    if (command === "preview.toggle" && !session.sessionId.startsWith("agents-surface-")) return;
+
+    event.preventDefault();
+    if (command === "preview.focusUrl" || command === "preview.find") window.webContents.focus();
+    window.webContents.send("desktop:browser-host:shortcut", {
+      command,
+      projectId: session.projectId,
+      sessionId: session.sessionId,
+    } satisfies DesktopBrowserShortcutEvent);
+  }
+
+  private attachSession(session: BrowserSession, focus = true): void {
     if (this.comparisons.active && !session.sessionId.startsWith("comparison-")) return;
     if (session.pictureInPictureWindow && !session.pictureInPictureWindow.isDestroyed()) {
       return;
@@ -2624,7 +2685,13 @@ export class BrowserHostManager {
         window.contentView.addChildView(session.view);
       }
     }
-    if (!session.sessionId.startsWith("comparison-")) session.view.webContents.focus?.();
+    if (
+      focus &&
+      window.contentView.children.includes(session.view) &&
+      !session.sessionId.startsWith("comparison-")
+    ) {
+      session.view.webContents.focus?.();
+    }
   }
 
   private detachSession(session: BrowserSession): void {
@@ -2656,24 +2723,27 @@ export class BrowserHostManager {
         movementX?: number;
         movementY?: number;
       },
-    ) => {
-      if (session.dispatchingAgentInput || session.inputGuard?.consume(input)) return;
+    ): boolean => {
+      if (session.dispatchingAgentInput || session.inputGuard?.consume(input)) return false;
       // Chromium emits stationary hover updates when native surfaces move or attach.
-      if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0) return;
+      if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0) return false;
       session.controlEpoch = (session.controlEpoch ?? 0) + 1;
       session.controller = "human";
       session.userRetained = true;
       if (session.humanControlTimer) clearTimeout(session.humanControlTimer);
       this.emitState(session);
-      if (session.humanControlLocked) return;
+      if (session.humanControlLocked) return true;
       session.humanControlTimer = setTimeout(() => {
         session.humanControlTimer = null;
         if (session.controller !== "human") return;
         session.controller = "none";
         this.emitState(session);
       }, 750);
+      return true;
     };
-    contents.on("before-input-event", markHumanControl);
+    contents.on("before-input-event", (event, input) => {
+      if (markHumanControl(event, input)) this.forwardShortcut(session, event, input);
+    });
     contents.on("before-mouse-event", markHumanControl);
     contents.on("will-navigate", (event, url) => {
       const currentUrl = contents.getURL();

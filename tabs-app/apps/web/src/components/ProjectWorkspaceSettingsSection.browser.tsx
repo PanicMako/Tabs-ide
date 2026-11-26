@@ -19,6 +19,16 @@ vi.mock("../state/extensions", () => {
   return { useInstalledExtensions: () => empty, refreshExtensions: vi.fn(async () => {}) };
 });
 vi.mock("./ProjectFavicon", () => ({ ProjectFavicon: () => null }));
+vi.mock("~/connection/environmentApiRegistry", () => ({
+  environmentApi: async () => ({
+    workspace: {
+      scanFolders: async () => ({ folders: [] }),
+      listFolders: async () => ({
+        folders: [{ name: "API", path: "/workspace/packages/api", state: "git", discovered: true }],
+      }),
+    },
+  }),
+}));
 initializeWorkspaceShellState();
 let id: ProjectId;
 let sequence = 0;
@@ -95,6 +105,11 @@ it("cancels without changing settings and restores a confirmed hide after rehydr
   let fixture = await mount();
   try {
     const toggle = page.getByRole("switch", { name: "Toggle Agents", exact: true });
+    await expect
+      .element(
+        page.getByRole("list", { name: "Project folders" }).getByText("/workspace/packages/api"),
+      )
+      .toBeVisible();
     await toggle.click();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect.element(toggle).toHaveAttribute("aria-checked", "true");

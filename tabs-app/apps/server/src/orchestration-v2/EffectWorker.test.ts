@@ -100,6 +100,8 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
+        subscribePromptSuggestion: () => Effect.die("unused prompt suggestion"),
+        prepareForceStop: () => Effect.die("unused force stop"),
         shutdown: Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeed(Option.none()),

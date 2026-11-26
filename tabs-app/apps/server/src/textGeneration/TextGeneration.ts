@@ -80,6 +80,7 @@ export interface BranchNameGenerationResult {
 }
 
 export interface ThreadTitleGenerationInput {
+  policy?: TextGenerationPolicy | undefined;
   linkedContext?: string | undefined;
   cwd: string;
   message: string;

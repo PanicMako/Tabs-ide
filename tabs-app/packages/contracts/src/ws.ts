@@ -1,3 +1,5 @@
+import { OtlpEndpointCheckInput } from "./server.ts";
+import { ProviderMcpSignInCompleteInput, ProviderMcpSignInStartInput } from "./provider.ts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import {
@@ -104,7 +106,14 @@ import {
   ProjectWriteFileInput,
 } from "./project.ts";
 import { AssetCreateUrlInput } from "./assets.ts";
-import { FilesystemBrowseInput } from "./filesystem.ts";
+import { FilesystemBrowseInput, FilesystemGetMetadataInput } from "./filesystem.ts";
+import {
+  WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceCreateTaskFolderInput,
+  WorkspaceListFoldersInput,
+  WorkspaceScanFoldersInput,
+  WorkspaceTaskFolderInput,
+} from "./workspaceFolders.ts";
 import { OpenInEditorInput } from "./editor.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ProviderConsumeResetCreditInput } from "./providerUsageLimits.ts";
@@ -255,6 +264,12 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   shellOpenInEditor: "shell.openInEditor",
   filesystemBrowse: "filesystem.browse",
+  filesystemGetMetadata: "filesystem.getMetadata",
+  workspaceListFolders: "workspace.listFolders",
+  workspaceScanFolders: "workspace.scanFolders",
+  workspaceCreateTaskFolder: "workspace.createTaskFolder",
+  workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
+  workspaceTaskFolder: "workspace.taskFolder",
   assetsCreateUrl: "assets.createUrl",
   gitAbortOperation: "git.abortOperation",
   gitAmendCommit: "git.amendCommit",
@@ -323,6 +338,7 @@ export const WS_METHODS = {
   vcsRemoveWorktree: "vcs.removeWorktree",
   vcsSwitchRef: "vcs.switchRef",
   reviewGetDiffPreview: "review.getDiffPreview",
+  reviewGetBranchCommits: "review.getBranchCommits",
   terminalAttach: "terminal.attach",
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
@@ -343,6 +359,8 @@ export const WS_METHODS = {
   previewResize: "preview.resize",
   serverCloneRepository: "server.cloneRepository",
   serverDiscoverSourceControl: "server.discoverSourceControl",
+  providerMcpSignInStart: "provider.mcpSignIn.start",
+  providerMcpSignInComplete: "provider.mcpSignIn.complete",
   serverGetConfig: "server.getConfig",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
@@ -362,12 +380,27 @@ export const WS_METHODS = {
   serverGetBackgroundPolicy: "server.getBackgroundPolicy",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateSettings: "server.updateSettings",
+  serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverBatchUpsertKeybindings: "server.batchUpsertKeybindings",
   serverBatchRemoveKeybindings: "server.batchRemoveKeybindings",
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
+  issuesTrackers: "issues.trackers",
+  issuesConnectLinear: "issues.connectLinear",
+  issuesList: "issues.list",
+  issuesResolveUrl: "issues.resolveUrl",
+  issuesDetail: "issues.detail",
+  issuesLinkedThreads: "issues.linkedThreads",
+  issuesCandidates: "issues.candidates",
+  issuesTemplates: "issues.templates",
+  issuesComments: "issues.comments",
+  issuesCreate: "issues.create",
+  issuesUpdate: "issues.update",
+  issuesComment: "issues.comment",
+  issuesSetState: "issues.setState",
+  issuesReact: "issues.react",
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlPublishRepository: "sourceControl.publishRepository",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -498,6 +531,15 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectsReadFile, ProjectReadFileInput),
   tagRequestBody(WS_METHODS.projectsWriteFile, ProjectWriteFileInput),
   tagRequestBody(WS_METHODS.filesystemBrowse, FilesystemBrowseInput),
+  tagRequestBody(WS_METHODS.filesystemGetMetadata, FilesystemGetMetadataInput),
+  tagRequestBody(WS_METHODS.workspaceListFolders, WorkspaceListFoldersInput),
+  tagRequestBody(WS_METHODS.workspaceScanFolders, WorkspaceScanFoldersInput),
+  tagRequestBody(WS_METHODS.workspaceCreateTaskFolder, WorkspaceCreateTaskFolderInput),
+  tagRequestBody(
+    WS_METHODS.workspaceAddTaskFolderRepository,
+    WorkspaceAddTaskFolderRepositoryInput,
+  ),
+  tagRequestBody(WS_METHODS.workspaceTaskFolder, WorkspaceTaskFolderInput),
 
   // Shell methods
   tagRequestBody(WS_METHODS.shellOpenInEditor, OpenInEditorInput),
@@ -588,6 +630,8 @@ const WebSocketRequestBody = Schema.Union([
   ),
 
   // Server meta
+  tagRequestBody(WS_METHODS.providerMcpSignInStart, ProviderMcpSignInStartInput),
+  tagRequestBody(WS_METHODS.providerMcpSignInComplete, ProviderMcpSignInCompleteInput),
   tagRequestBody(WS_METHODS.serverGetConfig, Schema.Struct({})),
   tagRequestBody(
     WS_METHODS.serverRefreshProviders,
@@ -602,6 +646,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverBatchRemoveKeybindings, ServerBatchRemoveKeybindingsInput),
   tagRequestBody(WS_METHODS.serverRemoveKeybinding, KeybindingRule),
   tagRequestBody(WS_METHODS.serverGetSettings, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.serverCheckOtlpEndpoint, OtlpEndpointCheckInput),
   tagRequestBody(WS_METHODS.serverUpdateSettings, Schema.Struct({ patch: ServerSettingsPatch })),
   tagRequestBody(WS_METHODS.serverDiscoverSourceControl, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverCloneRepository, SourceControlCloneRepositoryInput),

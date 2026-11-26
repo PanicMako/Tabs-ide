@@ -17,7 +17,7 @@ import {
   isClaudeUltrathinkPrompt,
   isReasoningSelectDescriptor,
 } from "@tabs/shared/model";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { modelPickerJumpIndexFromCommand, resolveShortcutCommand } from "~/keybindings";
 import { MODEL_PICKER_SHORTCUT_CONTEXT, stepProviderTab } from "~/lib/modelPickerNav";
 import { useKeybindings } from "~/state/settings";
@@ -149,6 +149,8 @@ interface FusedModelPickerProps {
   side?: "top" | "bottom" | "left" | "right";
   sideOffset?: number;
   alignOffset?: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 function getCleanModelName(name: string, activeTab: ProviderPickerKind | "pinned" | null): string {
@@ -180,9 +182,22 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       : activeThemeId === "tabs-monotone"
         ? [{ hex: "#e5e5e5", rgb: "229, 229, 229" }]
         : THEME_COLORS;
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = props.open ?? internalOpen;
+  const onOpenChange = props.onOpenChange ?? setInternalOpen;
+  const triggerId = useId();
   const [selectedTab, setSelectedTab] = useState<ProviderPickerKind | "pinned" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const setIsOpen = useCallback(
+    (open: boolean) => {
+      onOpenChange(open);
+      if (!open) {
+        setSelectedTab(null);
+        setSearchQuery("");
+      }
+    },
+    [onOpenChange],
+  );
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -722,7 +737,15 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     // Capture phase, so these keys never reach the app-wide tab and tool shortcuts underneath.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activeTab, filteredModels, isOpen, keybindings, providerOptions, setModelAndOptions]);
+  }, [
+    activeTab,
+    filteredModels,
+    isOpen,
+    keybindings,
+    providerOptions,
+    setIsOpen,
+    setModelAndOptions,
+  ]);
 
   // Group filtered models hierarchically by subProvider or provider name
   const groupedModels = useMemo(() => {
@@ -833,17 +856,9 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   const showSearch = models.length > 6 || searchQuery.length > 0;
 
   return (
-    <Menu
-      open={isOpen}
-      onOpenChange={(open) => {
-        setIsOpen(open);
-        if (!open) {
-          setSelectedTab(null);
-          setSearchQuery("");
-        }
-      }}
-    >
+    <Menu open={isOpen} triggerId={triggerId} onOpenChange={setIsOpen}>
       <MenuTrigger
+        id={triggerId}
         render={
           <Button
             size="sm"

@@ -105,6 +105,7 @@ interface ChatHeaderProps {
   /** Latest context-window snapshot for the conversation, shown in the Agents pane. */
   contextUsage?: ContextWindowSnapshot | null | undefined;
   onCompactContext?: (() => void) | undefined;
+  onFreshSession?: (() => void) | undefined;
   compactDisabled?: boolean | undefined;
   compactDisabledReason?: string | null | undefined;
   /** Seeds the composer with an Overmind goal before the conversation exists. */
@@ -825,6 +826,7 @@ export const ChatHeader = memo(function ChatHeader({
   agentWorkflow,
   contextUsage,
   onCompactContext,
+  onFreshSession,
   compactDisabled,
   compactDisabledReason,
   onStartOvermind,
@@ -1198,6 +1200,7 @@ export const ChatHeader = memo(function ChatHeader({
             <WorkspacePullRequests
               links={pullRequestLinks}
               cwd={isGitRepo ? gitCwd : null}
+              projectId={projectId}
               summary={checkoutPr ?? undefined}
               details={pullRequest.data?.pullRequest}
               unavailable={pullRequest.isError || pullRequest.isPlaceholderData}
@@ -1269,6 +1272,7 @@ export const ChatHeader = memo(function ChatHeader({
           <WorkspaceContextUsage
             context={contextUsage}
             onCompact={onCompactContext}
+            onFreshSession={onFreshSession}
             compactDisabled={compactDisabled}
             compactDisabledReason={compactDisabledReason}
           />

@@ -4,6 +4,7 @@ import {
   ServerConfig,
   EnvironmentId,
   type OrchestrationReadModel,
+  type RunId,
 } from "@tabs/contracts";
 import { Schema } from "effect";
 import { createModelCapabilities } from "@tabs/shared/model";
@@ -52,7 +53,10 @@ export function withBrowserEnvironment(config: ServerConfig) {
       platform: { os: "linux", arch: "x64" },
       serverVersion: "2.0.0",
       orchestrationProtocolVersion: 2,
-      capabilities: { repositoryIdentity: false },
+      capabilities: {
+        freshContext: true,
+        ...(config.environment?.capabilities ?? { repositoryIdentity: false }),
+      },
     },
     auth: {
       policy: "loopback-browser",
@@ -69,7 +73,7 @@ export function withBrowserEnvironment(config: ServerConfig) {
   });
 }
 
-function threadShell(thread: OrchestrationReadModel["threads"][number]) {
+function threadShell(thread: OrchestrationReadModel["threads"][number] & { activeRunId?: RunId }) {
   return {
     ...thread,
     createdBy: "user",
@@ -78,8 +82,8 @@ function threadShell(thread: OrchestrationReadModel["threads"][number]) {
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread.id },
     forkedFrom: null,
     activeProviderThreadId: null,
-    latestRunId: null,
-    activeRunId: null,
+    latestRunId: thread.activeRunId ?? null,
+    activeRunId: thread.activeRunId ?? null,
     status: thread.session?.status === "running" ? "running" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
@@ -104,9 +108,32 @@ function shellSnapshot(snapshot: OrchestrationReadModel) {
 function projection(snapshot: OrchestrationReadModel, threadId: unknown) {
   const thread = snapshot.threads.find((thread) => thread.id === threadId);
   if (!thread) throw new Error(`Unknown fixture thread: ${String(threadId)}`);
+  const shell = threadShell(thread);
+  const userMessage = thread.messages.findLast((message) => message.role === "user");
   return {
-    thread: threadShell(thread),
-    runs: [],
+    thread: shell,
+    runs:
+      shell.activeRunId && userMessage
+        ? [
+            {
+              id: shell.activeRunId,
+              threadId: shell.id,
+              ordinal: 1,
+              providerInstanceId: shell.providerInstanceId,
+              modelSelection: shell.modelSelection,
+              providerThreadId: null,
+              userMessageId: userMessage.id,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: userMessage.createdAt,
+              startedAt: userMessage.createdAt,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ]
+        : [],
     attempts: [],
     nodes: [],
     subagents: [],

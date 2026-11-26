@@ -17,6 +17,7 @@ import { SettingsSectionHeader } from "./SettingsLayout";
 import { NewWorktreeSettings } from "./NewWorktreeSettings";
 import { ArchivedThreadsSettings } from "./ArchivedThreadsSettings";
 import { WorkspaceCleanupSection } from "./WorkspaceCleanupSection";
+import { DatabaseStorageSettings } from "./DatabaseStorageSettings";
 import { WorkspaceMaintenanceView, maintenanceBytes } from "./WorkspaceMaintenanceView";
 
 export default function WorkspaceMaintenanceSettings() {
@@ -102,7 +103,7 @@ export default function WorkspaceMaintenanceSettings() {
     <div className="workspace-maintenance space-y-6" aria-busy={busy}>
       <SettingsSectionHeader
         title="Worktrees & Storage"
-        description="Manage isolated checkouts and reclaim old application logs on this computer."
+        description="Manage isolated checkouts and application storage."
         actions={
           <Button
             variant="outline"
@@ -205,6 +206,7 @@ export default function WorkspaceMaintenanceSettings() {
         retentionDays={cleanup.logsAfterDays}
         onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
       />
+      <DatabaseStorageSettings />
       {confirmDialog}
     </div>
   );

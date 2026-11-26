@@ -137,6 +137,21 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Awaiting Input", pulse: false });
   });
 
+  it("labels a running goal while keeping approvals visible", () => {
+    const thread = {
+      ...baseThread,
+      goal: { status: "active" as const, objective: "Review the changes" },
+    };
+    expect(
+      resolveThreadStatusPill({ thread, hasPendingApprovals: false, hasPendingUserInput: false })
+        ?.label,
+    ).toBe("Goal");
+    expect(
+      resolveThreadStatusPill({ thread, hasPendingApprovals: true, hasPendingUserInput: false })
+        ?.label,
+    ).toBe("Pending Approval");
+  });
+
   it("falls back to working when the thread is actively running without blockers", () => {
     expect(
       resolveThreadStatusPill({

@@ -91,6 +91,7 @@ export interface InterfaceStudyTopBarProps {
   onClosePendingTab: (pendingId: string) => void;
   onSelectTool: (toolId: string) => void;
   onOpenSettings: () => void;
+  issuesControl?: React.ReactNode;
 }
 
 export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
@@ -553,6 +554,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
       <div className="no-drag flex items-center gap-1.5 shrink-0 self-center">
         {/* Portal target for browser back/forward/refresh */}
         <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+        {props.issuesControl}
 
         {/* Quick Search */}
         <button

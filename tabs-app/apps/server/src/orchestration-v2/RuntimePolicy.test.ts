@@ -1,3 +1,6 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
@@ -6,6 +9,7 @@ import {
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
+  type TaskFolder,
   ThreadId,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
@@ -16,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 
@@ -76,40 +81,45 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
     },
   }) as ProviderInstance;
 
-const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
-  Layer.provide(
-    Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-      getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
-      listInstances: Effect.succeed([]),
-      listUnavailable: Effect.succeed([]),
-      streamChanges: Stream.empty,
-      subscribeChanges: Effect.never,
-    }),
-  ),
-  Layer.provide(
-    Layer.mock(ProjectStore.ProjectStoreV2)({
-      get: () =>
-        Effect.succeed(
-          Option.some({
-            projectId,
-            title: "Project",
-            workspaceRoot: "/project-root",
-            defaultModelSelection: null,
-            defaultThreadEnvMode: null,
-            autoPull: false,
-            faviconPath: null,
-            projectIcon: null,
-            scripts: [],
-            createdAt: "2026-06-21T00:00:00.000Z",
-            updatedAt: "2026-06-21T00:00:00.000Z",
-            deletedAt: null,
-          }),
-        ),
-    }),
-  ),
-);
+const makeRuntimeTestLayer = (
+  workspaceRoot = "/project-root",
+  trackedFolders: ProjectStore.ProjectRow["trackedFolders"] = [],
+) =>
+  RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(
+      Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+        getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+        listInstances: Effect.succeed([]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.empty,
+        subscribeChanges: Effect.never,
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: () =>
+          Effect.succeed(
+            Option.some({
+              projectId,
+              title: "Project",
+              workspaceRoot,
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+              autoPull: false,
+              faviconPath: null,
+              projectIcon: null,
+              scripts: [],
+              trackedFolders,
+              createdAt: "2026-06-21T00:00:00.000Z",
+              updatedAt: "2026-06-21T00:00:00.000Z",
+              deletedAt: null,
+            }),
+          ),
+      }),
+    ),
+  );
 
-it.layer(layerTest)("RuntimePolicyV2", (it) => {
+it.layer(makeRuntimeTestLayer())("RuntimePolicyV2", (it) => {
   it.effect("uses the project root for local-checkout threads", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -154,3 +164,89 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 });
+
+it.live(
+  "applies tracked roots to the local checkout and keeps single-repo worktrees isolated",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const temporary = yield* Effect.acquireRelease(
+          Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "tabs-runtime-roots-"))),
+          (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
+        );
+        const base = yield* Effect.promise(() => fs.realpath(temporary));
+        const workspaceRoot = path.join(base, "project");
+        const sibling = path.join(base, "sibling");
+        yield* Effect.promise(() => Promise.all([fs.mkdir(workspaceRoot), fs.mkdir(sibling)]));
+        const layer = makeRuntimeTestLayer(workspaceRoot, [{ path: sibling, name: "Sibling" }]);
+        const resolved = yield* Effect.gen(function* () {
+          const policy = yield* RuntimePolicy.RuntimePolicyV2;
+          const now = yield* DateTime.now;
+          const local = yield* policy.resolve({
+            thread: makeThread({ now, worktreePath: null }),
+            modelSelection,
+          });
+          const worktree = yield* policy.resolve({
+            thread: makeThread({ now, worktreePath: "/worktree" }),
+            modelSelection,
+          });
+          return { local, worktree };
+        }).pipe(Effect.provide(layer));
+        assert.deepEqual(resolved.local.extraRoots, [sibling]);
+        assert.isUndefined(resolved.worktree.extraRoots);
+      }),
+    ),
+);
+
+it.live("resolves the latest task-folder repositories when the thread starts another turn", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const temporary = yield* Effect.acquireRelease(
+        Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "tabs-runtime-task-roots-"))),
+        (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
+      );
+      const root = yield* Effect.promise(() => fs.realpath(temporary));
+      const projectPath = path.join(root, "project");
+      const worktreePath = path.join(root, "sibling");
+      yield* Effect.promise(() => Promise.all([fs.mkdir(projectPath), fs.mkdir(worktreePath)]));
+      const thread = makeThread({ now: yield* DateTime.now, worktreePath: projectPath });
+      let folder: TaskFolder = {
+        projectId,
+        threadId: thread.id,
+        root,
+        anchor: "/workspace",
+        projectRoot: "/workspace/project",
+        projectPath,
+        branch: "task",
+        projectIsWorktree: true,
+        repositories: [],
+      };
+      const layer = makeRuntimeTestLayer().pipe(
+        Layer.provide(
+          Layer.mock(TaskFolders.TaskFolders)({
+            findByPath: () => Effect.sync(() => folder),
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        assert.isUndefined((yield* policy.resolve({ thread, modelSelection })).extraRoots);
+        folder = {
+          ...folder,
+          repositories: [
+            {
+              name: "Sibling",
+              repositoryPath: "/workspace/sibling",
+              worktreePath,
+              baseRef: "main",
+            },
+          ],
+        };
+        assert.deepEqual((yield* policy.resolve({ thread, modelSelection })).extraRoots, [
+          worktreePath,
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);

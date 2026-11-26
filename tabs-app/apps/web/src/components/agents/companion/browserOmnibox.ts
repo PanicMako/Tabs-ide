@@ -1,26 +1,44 @@
 import type { CompanionWorkspace } from "~/stores/companionSurfaceStore";
 import { normalizeCompanionUrl } from "./browserSession";
 
-const SEARCH_URL = "https://www.google.com/search?q=";
+import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
+import {
+  fillSearchUrlTemplate,
+  normalizePreviewUrl,
+  resolveSearchUrlTemplate,
+} from "@tabs/shared/preview";
 
 /** Whether the text is meant as an address rather than a search. */
 function looksLikeAddress(input: string): boolean {
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(input) || input.startsWith("//")) return true;
   if (/\s/.test(input)) return false;
-  if (/^https?:\/\//i.test(input) || input.startsWith("//")) return true;
   if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(?:[/?#]|$)/i.test(input)) return true;
   if (/^[^\s/:?#]+:\d+(?:[/?#]|$)/.test(input)) return true;
   // A dot followed by a plausible top-level label: "example.com", "docs.rs/serde".
   return /^[^\s/?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(input);
 }
 
-/** Turns what someone typed into the omnibox into a page to load. Bare ports open localhost. */
-export function resolveOmniboxInput(value: string): string {
-  const input = value.trim();
-  if (!input) throw new Error("Enter a website, a localhost port or a search.");
+function resolveAddress(input: string): string | null {
   if (/^:?\d{2,5}$/.test(input))
     return normalizeCompanionUrl(`localhost:${input.replace(":", "")}`);
-  if (looksLikeAddress(input)) return normalizeCompanionUrl(input);
-  return `${SEARCH_URL}${encodeURIComponent(input)}`;
+  if (
+    /^(about|blob|chrome|data|file|ftp|javascript|mailto|sms|ssh|tel|view-source|ws|wss):\S/i.test(
+      input,
+    )
+  ) {
+    throw new Error("Use an HTTP or HTTPS address.");
+  }
+  if (!looksLikeAddress(input)) return null;
+  return input.startsWith("//") ? normalizeCompanionUrl(input) : normalizePreviewUrl(input);
+}
+
+export function resolveOmniboxInput(
+  value: string,
+  template = resolveSearchUrlTemplate(DEFAULT_UNIFIED_SETTINGS),
+): string {
+  const input = value.trim();
+  if (!input) throw new Error("Enter a website, a localhost port or a search.");
+  return resolveAddress(input) ?? fillSearchUrlTemplate(template, input);
 }
 
 /** The quiet form of an address shown while the field is not being edited. */
@@ -65,7 +83,7 @@ export function recentBrowserPages(
 
 /** A saved local page must be an address or a port, never a search. */
 export function resolveSavedLocalInput(value: string): string {
-  const url = resolveOmniboxInput(value);
-  if (url.startsWith(SEARCH_URL)) throw new Error("Enter a port such as 5173, or an address.");
+  const url = resolveAddress(value.trim());
+  if (!url) throw new Error("Enter a port such as 5173, or an address.");
   return url;
 }

@@ -192,7 +192,6 @@ export function TestingTerminalDock(props: {
             activeTerminalGroupId="testing-terminal-group"
             focusRequestId={focusRequestId}
             terminalLabels={{ [terminalId]: "Testing" }}
-            onSplitTerminal={() => {}}
             onNewTerminal={() => {}}
             onActiveTerminalChange={() => {}}
             onCloseTerminal={props.onClose}

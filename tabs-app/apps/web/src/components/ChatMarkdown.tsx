@@ -1,3 +1,8 @@
+import {
+  FILESYSTEM_METADATA_BATCH_LIMIT,
+  FILESYSTEM_PATH_MAX_LENGTH,
+  type FilesystemEntryMetadata,
+} from "@tabs/contracts";
 import { DiffsHighlighter, getSharedHighlighter, SupportedLanguages } from "@pierre/diffs";
 import {
   CheckIcon,
@@ -27,8 +32,6 @@ import React, {
 import type { Components, Options } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { MermaidPreview } from "./agents/companion/MermaidPreview";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -42,14 +45,18 @@ import {
   highlightCodeToHast,
 } from "../lib/incrementalHighlighting";
 import { LRUCache } from "../lib/lruCache";
+import { useAtomValue } from "@effect/atom-react";
+import { clientSettingsAtom } from "../state/settings";
 import { useTheme } from "../hooks/useTheme";
 import { remarkGithubAlerts } from "../markdown-github-alerts";
 import { createIncrementalMarkdownPlugin } from "../markdown-incremental";
+import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-math";
+import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
+import { fileBasename, splitFilePathPosition } from "../filePathDisplay";
 import { resolveMarkdownFileLinkTarget } from "../markdown-links";
 import { readNativeApi } from "../nativeApi";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
-import { basenameOfPath } from "~/vscode-icons";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 
 class CodeHighlightErrorBoundary extends React.Component<
@@ -76,6 +83,7 @@ class CodeHighlightErrorBoundary extends React.Component<
 interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
+  environmentId?: string | undefined;
   isStreaming?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
@@ -256,7 +264,7 @@ function MarkdownCodeBlock({
         data-language={displayLanguage || undefined}
         data-wrap={wrapped ? "true" : "false"}
       >
-        <div className="chat-markdown-codeblock-header select-none">
+        <div data-chat-find-ignore className="chat-markdown-codeblock-header select-none">
           <span className="chat-markdown-codeblock-title">
             {displayLanguage && <span>{displayLanguage}</span>}
           </span>
@@ -466,7 +474,135 @@ function SuspenseShikiCodeBlock({
   );
 }
 
-function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMarkdownProps) {
+function markdownFileApi(environmentId: string | undefined) {
+  return isPrimaryEnvironment(environmentId) ? readNativeApi() : environmentApi(environmentId);
+}
+
+type ResolveMetadata = (entry: FilesystemEntryMetadata | null) => void;
+const pendingMetadata = new Map<
+  string | undefined,
+  Map<string, ResolveMetadata[]>
+>();
+
+async function flushMarkdownMetadata(
+  environmentId: string | undefined,
+  requests: Map<string, ResolveMetadata[]>,
+) {
+  pendingMetadata.delete(environmentId);
+  const paths = [...requests.keys()];
+  const api = await Promise.resolve()
+    .then(() => markdownFileApi(environmentId))
+    .catch(() => undefined);
+
+  for (let offset = 0; offset < paths.length; offset += FILESYSTEM_METADATA_BATCH_LIMIT) {
+    const batch = paths.slice(offset, offset + FILESYSTEM_METADATA_BATCH_LIMIT);
+    const result = await Promise.resolve()
+      .then(() => api?.filesystem?.getMetadata?.({ paths: batch }))
+      .catch(() => undefined);
+    for (const [index, path] of batch.entries()) {
+      for (const resolve of requests.get(path) ?? []) {
+        resolve(result?.entries[index] ?? null);
+      }
+    }
+  }
+}
+
+function requestMarkdownMetadata(environmentId: string | undefined, path: string) {
+  return new Promise<FilesystemEntryMetadata | null>((resolve) => {
+    let requests = pendingMetadata.get(environmentId);
+    if (!requests) {
+      const pending = new Map<string, ResolveMetadata[]>();
+      pendingMetadata.set(environmentId, pending);
+      queueMicrotask(() => void flushMarkdownMetadata(environmentId, pending));
+      requests = pending;
+    }
+    const resolvers = requests.get(path);
+    if (resolvers) resolvers.push(resolve);
+    else requests.set(path, [resolve]);
+  });
+}
+
+function MarkdownFileLink({
+  targetPath,
+  environmentId,
+  label,
+  theme,
+  ...props
+}: Omit<React.ComponentProps<"a">, "children"> & {
+  targetPath: string;
+  environmentId: string | undefined;
+  label: string;
+  theme: "light" | "dark";
+}) {
+  const { path } = splitFilePathPosition(targetPath);
+  const [metadata, setMetadata] = useState<{
+    path: string;
+    environmentId: string | undefined;
+    entry: FilesystemEntryMetadata | null;
+  }>();
+  useEffect(() => {
+    if (path.length === 0 || path.length > FILESYSTEM_PATH_MAX_LENGTH) return;
+    let active = true;
+    void requestMarkdownMetadata(environmentId, path).then((entry) => {
+      if (active) setMetadata({ path, environmentId, entry });
+    });
+    return () => {
+      active = false;
+    };
+  }, [environmentId, path]);
+  const entry =
+    metadata?.path === path && metadata.environmentId === environmentId ? metadata.entry : null;
+  const kind = entry?.kind === "other" ? undefined : entry?.kind;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <a
+            {...props}
+            className={cn(
+              CHAT_FILE_TAG_CHIP_CLASS_NAME,
+              "cursor-pointer no-underline select-text inline-flex",
+              props.className,
+            )}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void (async () => {
+                const api = await markdownFileApi(environmentId);
+                if (api) await openInPreferredEditor(api, targetPath);
+              })().catch((error) => console.warn("Unable to open file in editor.", error));
+            }}
+          >
+            <FileTagChipContent
+              path={path.replaceAll("\\", "/")}
+              label={label}
+              theme={theme}
+              kind={kind}
+              selectable
+            />
+          </a>
+        }
+      />
+      <TooltipPopup
+        side="top"
+        className="max-w-[min(40rem,calc(100vw-2rem))] font-mono text-[11px] leading-tight"
+      >
+        <div className="overflow-x-auto whitespace-nowrap [scrollbar-color:color-mix(in_srgb,var(--contrast-border)_78%,transparent)_transparent] [scrollbar-width:thin]">
+          {targetPath}
+        </div>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function ChatMarkdown({
+  text,
+  cwd,
+  environmentId,
+  isStreaming = false,
+  decorateLink,
+}: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const markdownComponents = useMemo<Components>(
@@ -527,45 +663,17 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
         const label =
           typeof children === "string" && children.trim().length > 0
             ? children.trim()
-            : basenameOfPath(targetPath);
-        const theme = resolvedTheme === "light" ? "light" : "dark";
+            : fileBasename(splitFilePathPosition(targetPath).path);
 
         return (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <a
-                  {...props}
-                  href={href}
-                  className={cn(
-                    CHAT_FILE_TAG_CHIP_CLASS_NAME,
-                    "cursor-pointer no-underline select-text inline-flex",
-                    props.className,
-                  )}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const api = readNativeApi();
-                    if (api) {
-                      void openInPreferredEditor(api, targetPath);
-                    } else {
-                      console.warn("Native API not found. Unable to open file in editor.");
-                    }
-                  }}
-                >
-                  <FileTagChipContent path={targetPath} label={label} theme={theme} selectable />
-                </a>
-              }
-            />
-            <TooltipPopup
-              side="top"
-              className="max-w-[min(40rem,calc(100vw-2rem))] font-mono text-[11px] leading-tight"
-            >
-              <div className="overflow-x-auto whitespace-nowrap [scrollbar-color:color-mix(in_srgb,var(--contrast-border)_78%,transparent)_transparent] [scrollbar-width:thin]">
-                {targetPath}
-              </div>
-            </TooltipPopup>
-          </Tooltip>
+          <MarkdownFileLink
+            {...props}
+            href={href}
+            targetPath={targetPath}
+            environmentId={environmentId}
+            label={label}
+            theme={resolvedTheme === "light" ? "light" : "dark"}
+          />
         );
       },
       pre({ node: _node, children, ...props }) {
@@ -617,14 +725,16 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
         );
       },
     }),
-    [cwd, decorateLink, diffThemeName, isStreaming, resolvedTheme],
+    [cwd, decorateLink, diffThemeName, environmentId, isStreaming, resolvedTheme],
   );
 
   const incrementalParsing = isStreaming === true && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
 
-  // Only the $$ form counts as math. A single dollar sign is far more often a price or a shell
-  // variable in agent output ("costs $5 and $10", "$HOME"), so it is left alone.
-  const hasMath = text.includes("$$");
+  const mathRenderingEnabled = useAtomValue(
+    clientSettingsAtom,
+    (settings) => settings.mathRenderingEnabled,
+  );
+  const hasMath = mathRenderingEnabled && mayContainChatMath(text);
   useEffect(() => {
     if (hasMath) void import("katex/dist/katex.min.css");
   }, [hasMath]);
@@ -633,13 +743,13 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
     () => [
       remarkGfm,
       remarkGithubAlerts,
-      ...(hasMath ? [[remarkMath, { singleDollarTextMath: false }] as const] : []),
+      ...(hasMath ? [remarkChatMath] : []),
       ...(incrementalParsing ? [createIncrementalMarkdownPlugin()] : []),
     ],
     [hasMath, incrementalParsing],
   );
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-    () => (hasMath ? [[rehypeKatex, { strict: "ignore", throwOnError: false }]] : []),
+    () => (hasMath ? [rehypeChatMath] : []),
     [hasMath],
   );
 

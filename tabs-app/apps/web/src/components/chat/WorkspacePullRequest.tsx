@@ -1,4 +1,9 @@
-import type { GitResolvedPullRequest, GitStatusResult } from "@tabs/contracts";
+import type {
+  GitResolvedPullRequest,
+  GitStatusResult,
+  ProjectId,
+  PullRequestRef,
+} from "@tabs/contracts";
 import { openLink } from "../../browserLinkTarget";
 import {
   AlertTriangleIcon,
@@ -8,9 +13,13 @@ import {
   GitPullRequestIcon,
   XCircleIcon,
 } from "lucide-react";
-import { environmentApi } from "../../connection/environmentApiRegistry";
 import { toastManager } from "../ui/toast";
 import { summarizePullRequestChecks } from "../git/PullRequestChecksSummary";
+import {
+  PullRequestChangeBreakdownTooltip,
+  PullRequestDiffStat,
+} from "../git/PullRequestChangeBreakdown";
+import { pullRequestRefFromUrl } from "../git/pullRequestLinkTarget";
 
 export function effectiveChecksState(
   pr: GitResolvedPullRequest,
@@ -51,6 +60,8 @@ export function WorkspacePullRequest({
   pending = false,
   readonly = false,
   environmentId,
+  projectId,
+  linkedReference,
 }: {
   summary: NonNullable<GitStatusResult["pr"]>;
   details?: GitResolvedPullRequest | undefined;
@@ -59,6 +70,8 @@ export function WorkspacePullRequest({
   pending?: boolean;
   readonly?: boolean;
   environmentId?: string | undefined;
+  projectId?: ProjectId | undefined;
+  linkedReference?: PullRequestRef | null;
 }) {
   const prs = pullRequests && pullRequests.length > 0 ? pullRequests : details ? [details] : [];
 
@@ -113,60 +126,77 @@ export function WorkspacePullRequest({
           !pr.url.toLowerCase().includes(`/${pr.headRepositoryNameWithOwner.toLowerCase()}/`),
         );
 
+        const breakdownReference =
+          !readonly && !unavailable && (pr.additions || pr.deletions)
+            ? linkedReference?.number === pr.number
+              ? linkedReference
+              : pullRequestRefFromUrl(projectId, pr.url, pr.number)
+            : null;
         return (
-          <button
+          <PullRequestChangeBreakdownTooltip
             key={pr.number}
-            type="button"
-            disabled={readonly}
-            aria-label={`Open pull request #${pr.number}`}
-            onClick={() => handleOpenPr(pr.url || summary.url)}
-            className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
+            reference={breakdownReference}
+            environmentId={environmentId}
+            totals={
+              pr.additions === undefined || pr.deletions === undefined
+                ? undefined
+                : { additions: pr.additions, deletions: pr.deletions }
+            }
           >
-            <GitPullRequestIcon
-              aria-hidden="true"
-              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs leading-relaxed">{pr.title}</span>
-              <span className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  <span>#{pr.number}</span>
-                  {isFork && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground/80">
-                      <GitForkIcon className="size-2.5" />
-                      <span className="max-w-28 truncate">{pr.headRepositoryNameWithOwner}</span>
-                    </span>
-                  )}
+            <button
+              type="button"
+              disabled={readonly}
+              aria-label={`Open pull request #${pr.number}`}
+              onClick={() => handleOpenPr(pr.url || summary.url)}
+              className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
+            >
+              <GitPullRequestIcon
+                aria-hidden="true"
+                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs leading-relaxed">{pr.title}</span>
+                <span className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <span>#{pr.number}</span>
+                    <PullRequestDiffStat additions={pr.additions} deletions={pr.deletions} />
+                    {isFork && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground/80">
+                        <GitForkIcon className="size-2.5" />
+                        <span className="max-w-28 truncate">{pr.headRepositoryNameWithOwner}</span>
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {checks === "passing" && (
+                      <CheckCircle2Icon
+                        className="size-3 text-emerald-500"
+                        aria-label="Checks passed"
+                      />
+                    )}
+                    {checks === "pending" && (
+                      <ClockIcon
+                        className="size-3 text-amber-500 animate-pulse"
+                        aria-label="Checks running"
+                      />
+                    )}
+                    {checks === "failing" && (
+                      <XCircleIcon className="size-3 text-rose-500" aria-label="Checks failed" />
+                    )}
+                    {pr.mergeability === "conflicting" && (
+                      <AlertTriangleIcon className="size-3 text-rose-500" aria-label="Conflicts" />
+                    )}
+                    <span className="capitalize font-medium">{readiness}</span>
+                  </span>
                 </span>
-                <span className="flex items-center gap-1">
-                  {checks === "passing" && (
-                    <CheckCircle2Icon
-                      className="size-3 text-emerald-500"
-                      aria-label="Checks passed"
-                    />
-                  )}
-                  {checks === "pending" && (
-                    <ClockIcon
-                      className="size-3 text-amber-500 animate-pulse"
-                      aria-label="Checks running"
-                    />
-                  )}
-                  {checks === "failing" && (
-                    <XCircleIcon className="size-3 text-rose-500" aria-label="Checks failed" />
-                  )}
-                  {pr.mergeability === "conflicting" && (
-                    <AlertTriangleIcon className="size-3 text-rose-500" aria-label="Conflicts" />
-                  )}
-                  <span className="capitalize font-medium">{readiness}</span>
-                </span>
+                {unavailable && (
+                  <span className="mt-1 block text-[10px] text-muted-foreground">
+                    Live checks unavailable
+                  </span>
+                )}
               </span>
-              {unavailable && (
-                <span className="mt-1 block text-[10px] text-muted-foreground">
-                  Live checks unavailable
-                </span>
-              )}
-            </span>
-          </button>
+            </button>
+          </PullRequestChangeBreakdownTooltip>
         );
       })}
     </div>

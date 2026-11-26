@@ -32,6 +32,7 @@ import type {
   PullRequestState,
   PullRequestThreadComment,
 } from "@tabs/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@tabs/contracts";
 import { quoteGitPatchPath } from "@tabs/shared/gitPatchPath";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 
@@ -263,7 +264,7 @@ const REACTORS_PER_GROUP = 10;
  * A reaction group as every reactable node reports it. `reactors` is bounded rather than paged:
  * a hover says who reacted, and a hundred and forty names is a count, not a sentence.
  */
-const REACTION_GROUPS_FIELDS = `reactionGroups {
+export const REACTION_GROUPS_FIELDS = `reactionGroups {
   content
   viewerHasReacted
   reactors(first: ${REACTORS_PER_GROUP}) {
@@ -339,7 +340,7 @@ type RawReactionGroups = typeof RawReactionGroupsSchema.Type;
  * viewer's own login is left out of `actors` — the page names them "You" instead, and leaving it
  * in would name them twice — but `count` still counts them along with everyone else.
  */
-function toReactions(
+export function toReactions(
   groups: RawReactionGroups,
   viewer: string | null,
 ): ReadonlyArray<PullRequestReaction> {
@@ -2823,6 +2824,44 @@ export function buildReviewerRequestJson(
   });
 }
 
+export const REPOSITORY_LABELS_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $query: String) {
+  repository(owner: $owner, name: $name) {
+    labels(first: 100, query: $query, orderBy: { field: NAME, direction: ASC }) {
+      pageInfo { hasNextPage }
+      nodes { name color }
+    }
+  }
+}`;
+
+const decodeRepositoryLabelsResponse = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.NullOr(
+        Schema.Struct({
+          labels: Schema.NullOr(
+            Schema.Struct({
+              pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean }),
+              nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RawLabelSchema))),
+            }),
+          ),
+        }),
+      ),
+    }),
+  }),
+);
+
+export function decodeRepositoryLabelsJson(raw: string) {
+  return decodeRepositoryLabelsResponse(raw).pipe(
+    Result.map(({ data }) => {
+      const labels = data.repository?.labels;
+      return {
+        items: toLabels((labels?.nodes ?? []).filter((label) => label !== null)),
+        truncated: labels?.pageInfo.hasNextPage ?? false,
+      };
+    }),
+  );
+}
+
 export const LABEL_CANDIDATES_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     labels(first: ${GRAPHQL_PAGE_SIZE}, orderBy: { field: NAME, direction: ASC }) {
@@ -3095,6 +3134,60 @@ const RawPullRequestFilesViewedSchema = Schema.Struct({
     ),
   }),
 });
+
+export const PULL_REQUEST_FILE_STATS_GRAPHQL_QUERY = `query(
+  $owner: String!, $name: String!, $number: Int!, $after: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      changedFiles
+      headRefOid
+      baseRefOid
+      files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path additions deletions }
+      }
+    }
+  }
+}`;
+
+export const decodePullRequestFileStats = decodeJsonResult(
+  Schema.Struct({
+    errors: Schema.optional(Schema.Array(Schema.Unknown)),
+    data: Schema.Struct({
+      repository: Schema.NullOr(
+        Schema.Struct({
+          pullRequest: Schema.NullOr(
+            Schema.Struct({
+              changedFiles: NonNegativeInt,
+              headRefOid: Schema.String,
+              baseRefOid: Schema.String,
+              files: Schema.NullOr(
+                Schema.Struct({
+                  pageInfo: Schema.Struct({
+                    hasNextPage: Schema.Boolean,
+                    endCursor: Schema.NullOr(Schema.String),
+                  }),
+                  nodes: Schema.NullOr(
+                    Schema.Array(
+                      Schema.NullOr(
+                        Schema.Struct({
+                          path: TrimmedNonEmptyString,
+                          additions: NonNegativeInt,
+                          deletions: NonNegativeInt,
+                        }),
+                      ),
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  }),
+);
 
 const decodePullRequestFilesViewed = decodeJsonResult(RawPullRequestFilesViewedSchema);
 

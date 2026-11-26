@@ -23,6 +23,7 @@ import {
   GitCommandError,
   type GitCommandFailureReason,
   T3_PROJECT_FILE_NAME,
+  type ReviewBranchCommitsInput,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffFileStat,
@@ -59,6 +60,10 @@ const RANGE_COMMIT_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES = 59_000;
 const REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES = 120_000;
+const REVIEW_BRANCH_COMMIT_LIMIT = 100;
+const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+const REVIEW_BRANCH_COMMIT_SUBJECT_LIMIT = 300;
+const GIT_OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REVIEW_METADATA_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // Patches the clients render are parsed against git's default a/ and b/ path
@@ -2678,6 +2683,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     branch: string | null,
     explicitBaseRef?: string,
+    headRef = "HEAD",
   ) {
     const baseRef =
       explicitBaseRef ??
@@ -2686,8 +2692,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.orElseSucceed(() => null),
           )
         : null);
-    if (baseRef === null) return { baseRef, mergeBase: "HEAD" };
-    const args = ["merge-base", baseRef, "HEAD"];
+    if (baseRef === null) return { baseRef, mergeBase: headRef };
+    const args = ["merge-base", "--", baseRef, headRef];
     const result = yield* executeGit("GitVcsDriver.resolveReviewMergeBase", cwd, args, {
       allowNonZeroExit: true,
     });
@@ -2710,6 +2716,97 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     return { baseRef, mergeBase };
+  });
+
+  const resolveReviewRepository = (cwd: string) =>
+    resolveRepositoryPathsUncached(cwd).pipe(
+      Effect.catchTags({
+        GitCommandError: (error) =>
+          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
+      }),
+    );
+
+  const getReviewBranchCommits = Effect.fn("GitVcsDriver.getReviewBranchCommits")(function* (
+    input: ReviewBranchCommitsInput,
+  ) {
+    const repository = yield* resolveReviewRepository(input.cwd);
+    if (!repository?.worktreeRoot) return { commits: [], truncated: false };
+    const cwd = repository.worktreeRoot;
+    const operation = "GitVcsDriver.getReviewBranchCommits";
+    const head = yield* executeGit(
+      `${operation}.head`,
+      cwd,
+      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    if (head.exitCode === 1 && head.stderr.trim() === "") return { commits: [], truncated: false };
+    const headSha = head.stdout.trim();
+    if (head.exitCode !== 0 || !GIT_OBJECT_ID_PATTERN.test(headSha)) {
+      return yield* new GitCommandError({
+        operation: `${operation}.head`,
+        cwd,
+        command: "git",
+        detail: "Could not resolve the current branch commit.",
+      });
+    }
+
+    const { mergeBase } = yield* resolveReviewMergeBase(
+      cwd,
+      repository.currentBranch,
+      input.baseRef,
+      headSha,
+    );
+    if (mergeBase === headSha) return { commits: [], truncated: false };
+    const result = yield* executeGit(
+      operation,
+      cwd,
+      [
+        "log",
+        "-z",
+        "--no-notes",
+        "--no-show-signature",
+        "--format=%H%x00%s%x00%cI",
+        `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
+        `${mergeBase}..${headSha}`,
+        "--",
+      ],
+      { maxOutputBytes: REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES, appendTruncationMarker: true },
+    );
+    const fields = result.stdout.split("\0");
+    const fieldCount = fields.length - 1;
+    const metadataError = () =>
+      new GitCommandError({
+        operation,
+        cwd,
+        command: "git log",
+        detail: "Could not read branch commit metadata.",
+      });
+    if (
+      !result.stdoutTruncated &&
+      result.stdout &&
+      (!result.stdout.endsWith("\0") || fieldCount % 3 !== 0)
+    ) {
+      return yield* metadataError();
+    }
+    const commits: Array<{ sha: string; subject: string; committedAt: string }> = [];
+    for (let index = 0; index + 2 < fieldCount; index += 3) {
+      const sha = fields[index];
+      const subject = fields[index + 1];
+      const committedAt = fields[index + 2];
+      if (!sha || !GIT_OBJECT_ID_PATTERN.test(sha) || subject === undefined || !committedAt) {
+        return yield* metadataError();
+      }
+      commits.push({
+        sha,
+        subject: subject.slice(0, REVIEW_BRANCH_COMMIT_SUBJECT_LIMIT),
+        committedAt,
+      });
+    }
+    if (result.stdoutTruncated && commits.length === 0) return yield* metadataError();
+    return {
+      commits: commits.slice(0, REVIEW_BRANCH_COMMIT_LIMIT),
+      truncated: result.stdoutTruncated || commits.length > REVIEW_BRANCH_COMMIT_LIMIT,
+    };
   });
 
   // Totals for the thread panel's Changes row. Same base and untracked files as the Changes view.
@@ -2771,12 +2868,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const patchLimit = input.file
       ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
       : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES;
-    const repository = yield* resolveRepositoryPathsUncached(input.cwd).pipe(
-      Effect.catchTags({
-        GitCommandError: (error) =>
-          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
-      }),
-    );
+    const repository = yield* resolveReviewRepository(input.cwd);
     if (!repository?.worktreeRoot) {
       return {
         cwd: input.cwd,
@@ -4008,6 +4100,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options)),
     pullCurrentBranch: (cwd) => withListRefsInvalidation(cwd, pullCurrentBranch(cwd)),
     readRangeContext,
+    getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
     readConfigValue,

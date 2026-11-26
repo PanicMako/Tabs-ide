@@ -25,6 +25,7 @@ export * from "./extensions.ts";
 export * from "./git.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";
+export * from "./issue.ts";
 export * from "./pullRequest.ts";
 export * from "./pullRequestReviewGuide.ts";
 export * from "./orchestration.ts";
@@ -96,4 +97,7 @@ export { WorkspaceCompatibilityError } from "./workspaceCompatibilityRpc.ts";
 
 export * from "./workspaceMaintenance.ts";
 export * from "./workspaceCleanup.ts";
+export * from "./workspaceFolders.ts";
+export * from "./workspaceTaskFolder.ts";
 export * from "./speech.ts";
+export * from "./workflow.ts";

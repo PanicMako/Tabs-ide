@@ -16,6 +16,7 @@ import {
   BlocksIcon,
   BotIcon,
   FolderIcon,
+  GitPullRequestIcon,
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
@@ -32,6 +33,14 @@ export type ComposerCommandItem =
       type: "path";
       path: string;
       pathKind: ProjectEntry["kind"];
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "pull-request";
+      replacement: string;
+      query: string;
       label: string;
       description: string;
     }
@@ -66,9 +75,11 @@ export type ComposerCommandItem =
     };
 
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+  listId?: string | undefined;
   items: ComposerCommandItem[];
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
+  pullRequestError?: string | null;
   triggerKind: ComposerTriggerKind | null;
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
@@ -99,10 +110,15 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         className="relative flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border/80 bg-popover/96 shadow-xl backdrop-blur-xs"
         data-composer-command-menu="true"
       >
-        <CommandList className="max-h-[min(22rem,45vh)] min-h-0 scroll-py-2 overflow-y-auto overscroll-contain">
+        <CommandList
+          id={props.listId}
+          aria-label="Composer suggestions"
+          className="max-h-[min(22rem,45vh)] min-h-0 scroll-py-2 overflow-y-auto overscroll-contain"
+        >
           {props.items.map((item) => (
             <ComposerCommandMenuItem
               key={item.id}
+              optionId={props.listId ? `${props.listId}-${item.id}` : undefined}
               item={item}
               triggerKind={props.triggerKind}
               resolvedTheme={props.resolvedTheme}
@@ -112,16 +128,20 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           ))}
         </CommandList>
         {props.items.length === 0 && (
-          <p className="px-3 py-2 text-muted-foreground/70 text-xs">
-            {props.isLoading
-              ? props.triggerKind === "skill"
-                ? "Searching skills..."
-                : "Searching workspace files..."
-              : props.triggerKind === "path"
-                ? "No matching files or folders."
-                : props.triggerKind === "skill"
-                  ? "No matching skills."
-                  : "No matching command."}
+          <p role="status" className="px-3 py-2 text-muted-foreground/70 text-xs">
+            {props.triggerKind === "pull-request"
+              ? props.isLoading
+                ? "Searching pull requests..."
+                : (props.pullRequestError ?? "No matching pull requests.")
+              : props.isLoading
+                ? props.triggerKind === "skill"
+                  ? "Searching skills..."
+                  : "Searching workspace files..."
+                : props.triggerKind === "path"
+                  ? "No matching files or folders."
+                  : props.triggerKind === "skill"
+                    ? "No matching skills."
+                    : "No matching command."}
           </p>
         )}
       </div>
@@ -160,6 +180,7 @@ function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffi
 
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   item: ComposerCommandItem;
+  optionId?: string | undefined;
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
   isActive: boolean;
@@ -173,6 +194,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   return (
     <CommandItem
       value={props.item.id}
+      render={<div id={props.optionId} />}
+      aria-selected={props.isActive}
       data-composer-item-id={props.item.id}
       className={cn(
         "min-h-10 cursor-pointer select-none gap-3 rounded-lg px-3 py-2",
@@ -191,6 +214,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
+      ) : null}
+      {props.item.type === "pull-request" ? (
+        <GitPullRequestIcon aria-hidden="true" className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "slash-command" ? (
         <BotIcon className="size-4 text-muted-foreground/80" />

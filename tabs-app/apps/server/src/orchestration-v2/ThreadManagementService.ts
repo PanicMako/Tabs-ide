@@ -278,6 +278,8 @@ export interface ThreadManagementServiceShape {
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, Orchestrator.OrchestratorV2Error>;
+  readonly searchThread: Orchestrator.OrchestratorV2["Service"]["searchThread"];
+  readonly getThreadFindContext: Orchestrator.OrchestratorV2["Service"]["getThreadFindContext"];
   readonly getTimelinePage: Orchestrator.OrchestratorV2["Service"]["getTimelinePage"];
   readonly getMessageCount: Orchestrator.OrchestratorV2["Service"]["getMessageCount"];
   /**
@@ -333,6 +335,7 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
   }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+  readonly forceStopThread: Orchestrator.OrchestratorV2Shape["forceStopThread"];
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
@@ -796,6 +799,9 @@ const make = Effect.gen(function* () {
   return ThreadManagementService.of({
     ensureLegacyTranscript,
     dispatch,
+    forceStopThread: orchestrator.forceStopThread,
+    searchThread: (input) => orchestrator.searchThread(input),
+    getThreadFindContext: (input) => orchestrator.getThreadFindContext(input),
     getTimelinePage: (threadId, options) =>
       ensureProjectionTranscript(threadId).pipe(
         Effect.andThen(orchestrator.getTimelinePage(threadId, options)),

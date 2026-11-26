@@ -56,6 +56,27 @@ describe("formatAssistantCitationForComposer", () => {
 });
 
 describe("detectComposerTrigger", () => {
+  it("opens pull request search on a hash reference at the caret", () => {
+    const text = "Review (#fix-auth) next";
+    expect(detectComposerTrigger(text, text.indexOf(")"))).toEqual({
+      kind: "pull-request",
+      query: "fix-auth",
+      rangeStart: text.indexOf("#"),
+      rangeEnd: text.indexOf(")"),
+    });
+    expect(detectComposerTrigger("#", 1)?.kind).toBe("pull-request");
+    expect(detectComposerTrigger("Review #42", 10)?.query).toBe("42");
+  });
+
+  it("keeps markdown headings, URL fragments and incomplete caret moves out of pull request search", () => {
+    for (const text of ["# docs", "##", "src/a.ts#L12", "https://example.test/pull/42#comments"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+    expect(detectComposerTrigger("#123", 2)).toBeNull();
+    expect(detectComposerTrigger("/goa", 4)?.kind).toBe("slash-command");
+    expect(detectComposerTrigger("/clear", 6)?.kind).toBe("slash-command");
+  });
+
   it("detects a skill trigger at the cursor", () => {
     const text = "Use $review";
     expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -88,6 +109,33 @@ describe("detectComposerTrigger", () => {
       rangeStart: 0,
       rangeEnd: text.length,
     });
+  });
+
+  it.each([
+    "/goa",
+    "/feedback",
+    "/compact",
+    "/code",
+    "/model",
+    "use /model",
+    "/skill:review",
+    "use /skill:review",
+  ])("searches the active catalog at %s", (text) => {
+    const rangeStart = text.indexOf("/");
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "slash-command",
+      query: text.slice(rangeStart + 1),
+      rangeStart,
+      rangeEnd: text.length,
+    });
+  });
+
+  it("keeps paths and monetary amounts out of both menus", () => {
+    for (const text of ["/tmp/log", "/model/file"]) {
+      expect(detectComposerTrigger(text, text.indexOf("/", 1))).toBeNull();
+    }
+    expect(detectComposerTrigger("€9.99", 5)).toBeNull();
+    expect(detectComposerTrigger("₹review", 7)?.kind).toBe("skill");
   });
 
   it("detects slash model query after /model", () => {

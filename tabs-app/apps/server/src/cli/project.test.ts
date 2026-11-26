@@ -154,6 +154,60 @@ it.effect("adds, renames, and removes projects through the V2 project CLI domain
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("stores repeated --track folders on project creation", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-project-track-" });
+    const baseDir = NodePath.join(root, "state");
+    const workspace = NodePath.join(root, "workspace");
+    const docs = NodePath.join(root, "shared docs");
+    const client = NodePath.join(root, "client");
+    yield* Effect.forEach([workspace, docs, client], (folder) => fs.makeDirectory(folder));
+
+    yield* runCli([
+      "project",
+      "add",
+      workspace,
+      "--track",
+      docs,
+      "--track",
+      NodePath.relative(process.cwd(), client),
+      "--track",
+      docs,
+      "--base-dir",
+      baseDir,
+    ]);
+
+    assert.deepEqual((yield* readProjects(baseDir)).projects[0]?.trackedFolders, [
+      { name: "shared docs", path: NodeFS.realpathSync(docs) },
+      { name: "client", path: NodeFS.realpathSync(client) },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses --track for a missing directory before creating the project", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-project-track-" });
+    const baseDir = NodePath.join(root, "state");
+    const workspace = NodePath.join(root, "workspace");
+    yield* fs.makeDirectory(workspace);
+
+    const error = yield* runCli([
+      "project",
+      "add",
+      workspace,
+      "--track",
+      NodePath.join(root, "missing"),
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.flip);
+
+    assert.equal(error._tag, "ProjectTrackedFoldersError");
+    assert.deepEqual((yield* readProjects(baseDir)).projects, []);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-lookup-" });

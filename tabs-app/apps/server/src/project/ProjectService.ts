@@ -25,12 +25,14 @@ import {
   decodeProjectCommandRejection,
   encodeProjectCommandRejection,
   planProjectCommand,
+  ProjectTrackedFoldersError,
   type ProjectCommand,
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import { editTrackedFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
@@ -107,6 +109,7 @@ export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
   | ProjectNotEmptyError
+  | ProjectTrackedFoldersError
   | ProjectOperationError;
 
 export class ProjectService extends Context.Service<
@@ -144,6 +147,15 @@ export class ProjectService extends Context.Service<
   }
 >()("t3/project/ProjectService") {}
 
+const prepareTrackedFolders = (input: Parameters<typeof editTrackedFolders>[0]) =>
+  Effect.tryPromise({
+    try: () => editTrackedFolders(input),
+    catch: (cause) =>
+      new ProjectTrackedFoldersError({
+        detail: cause instanceof Error ? cause.message : "Could not validate the tracked folders.",
+      }),
+  });
+
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -172,6 +184,7 @@ export const make = Effect.gen(function* () {
     autoPull: row.autoPull,
     projectIcon: row.projectIcon,
     scripts: row.scripts,
+    trackedFolders: row.trackedFolders,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deletedAt: row.deletedAt,
@@ -219,7 +232,12 @@ export const make = Effect.gen(function* () {
    * Plan one command against rows read under its locks, then commit its event or
    * its rejection. A reused command id resolves to the receipt it already has.
    */
-  const commit = Effect.fn("ProjectService.commit")(function* (command: ProjectCommand) {
+  const commit = Effect.fn("ProjectService.commit")(function* (
+    command: ProjectCommand,
+    prepare?: (
+      current: ProjectStore.ProjectRow | undefined,
+    ) => Effect.Effect<ProjectCommand, ProjectTrackedFoldersError>,
+  ) {
     const { projectId } = command;
     const dispatchError = (cause: unknown) =>
       new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
@@ -238,12 +256,16 @@ export const make = Effect.gen(function* () {
       const eventId = yield* idAllocator.allocate
         .event({ commandId: command.commandId })
         .pipe(Effect.mapError(dispatchError));
-      const planned = planProjectCommand({
-        command,
-        state: { project, workspaceOwner },
-        eventId,
-        now,
-      });
+      const prepared =
+        prepare === undefined ? Result.succeed(command) : yield* Effect.result(prepare(project));
+      const planned = Result.flatMap(prepared, (preparedCommand) =>
+        planProjectCommand({
+          command: preparedCommand,
+          state: { project, workspaceOwner },
+          eventId,
+          now,
+        }),
+      );
       if (Result.isSuccess(planned)) {
         const { receipt } = yield* eventSink.commitProjectCommand({
           commandId: command.commandId,
@@ -288,6 +310,8 @@ export const make = Effect.gen(function* () {
         });
       case "ProjectCommandMissingProjectError":
         return yield* new ProjectNotFoundError({ projectId });
+      case "ProjectTrackedFoldersError":
+        return yield* rejection;
       default:
         return yield* dispatchError(
           rejection ?? receipt.error ?? "The command was previously rejected.",
@@ -341,14 +365,28 @@ export const make = Effect.gen(function* () {
         workspaceRoot: input.workspaceRoot,
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
-      yield* commit({
+      const command = {
         type: "project.create",
         commandId: input.commandId,
         projectId: input.projectId,
         title: input.title,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-      });
+      } as const;
+      const trackedFolders = input.trackedFolders;
+      yield* commit(
+        command,
+        trackedFolders === undefined || trackedFolders.length === 0
+          ? undefined
+          : (current) =>
+              current === undefined
+                ? prepareTrackedFolders({
+                    workspaceRoot,
+                    current: [],
+                    additions: trackedFolders,
+                  }).pipe(Effect.map((folders) => ({ ...command, trackedFolders: folders })))
+                : Effect.succeed(command),
+      );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
     },
@@ -368,12 +406,12 @@ export const make = Effect.gen(function* () {
               projectId: input.projectId,
               workspaceRoot: input.workspaceRoot,
             });
-      yield* commit({
+      const command = {
         type: "project.meta.update",
         commandId: input.commandId,
         projectId: input.projectId,
         ...(input.title === undefined ? {} : { title: input.title }),
-        ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
+        ...(input.workspaceRoot === undefined ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
           ? {}
           : { defaultModelSelection: input.defaultModelSelection }),
@@ -384,6 +422,23 @@ export const make = Effect.gen(function* () {
           ? {}
           : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+      } as const;
+      yield* commit(command, (current) => {
+        if (current === undefined || current.deletedAt !== null) return Effect.succeed(command);
+        if (
+          input.trackedFolders === undefined &&
+          !input.trackFolders?.length &&
+          !input.untrackFolders?.length &&
+          (command.workspaceRoot === undefined || command.workspaceRoot === current.workspaceRoot)
+        )
+          return Effect.succeed(command);
+        return prepareTrackedFolders({
+          workspaceRoot: command.workspaceRoot ?? current.workspaceRoot,
+          current: current.trackedFolders,
+          ...(input.trackedFolders === undefined ? {} : { replacement: input.trackedFolders }),
+          ...(input.trackFolders === undefined ? {} : { additions: input.trackFolders }),
+          ...(input.untrackFolders === undefined ? {} : { removals: input.untrackFolders }),
+        }).pipe(Effect.map((trackedFolders) => ({ ...command, trackedFolders })));
       });
       if (workspaceRoot !== previousRoot) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);

@@ -13,6 +13,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -26,6 +29,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { isNetworkPath } from "@tabs/shared/path";
+import { openMediaFile, readMediaFileHeader } from "../assets/MediaFile.ts";
+import { expandHomePathWith } from "../pathExpansion.ts";
+import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
@@ -108,6 +114,10 @@ export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
+    readonly getMetadata: (
+      input: FilesystemGetMetadataInput,
+      serverStateDir: string,
+    ) => Effect.Effect<FilesystemGetMetadataResult>;
     /**
      * Read a UTF-8 text file relative to the workspace root, or any host file by
      * absolute path.
@@ -139,6 +149,62 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+
+  const isWithinPath = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+
+  const getMetadata: WorkspaceFileSystem["Service"]["getMetadata"] = Effect.fn(
+    "WorkspaceFileSystem.getMetadata",
+  )(function* (input, serverStateDir) {
+    const realStateDir = yield* fileSystem.realPath(serverStateDir).pipe(
+      Effect.orElseSucceed(() => path.resolve(serverStateDir)),
+    );
+    const metadataForPath = Effect.fnUntraced(function* (
+      requestedPath: string,
+    ): Effect.fn.Return<FilesystemEntryMetadata | null> {
+      const absolutePath = expandHomePathWith(requestedPath, path);
+      // Chat links are agent-authored. Windows can authenticate to a network
+      // share as soon as a filesystem operation touches its path.
+      if (!path.isAbsolute(absolutePath) || isNetworkPath(absolutePath)) return null;
+      const resolved = yield* fileSystem.realPath(absolutePath).pipe(Effect.option);
+      if (resolved._tag === "None") return null;
+      const realPath = resolved.value;
+      if (
+        isNetworkPath(realPath) ||
+        isWithinPath(realStateDir, realPath) ||
+        isWithinPath("/dev/fd", realPath)
+      ) {
+        return null;
+      }
+
+      const stat = yield* fileSystem.stat(realPath).pipe(Effect.option);
+      if (stat._tag === "None") return null;
+      if (stat.value.type === "Directory") return { kind: "directory" };
+      if (stat.value.type !== "File") return { kind: "other" };
+
+      const byteLength = Number(stat.value.size);
+      if (path.extname(absolutePath) !== "" || byteLength === 0) {
+        return { kind: "file", byteLength };
+      }
+
+      const mimeType = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* openMediaFile(realPath);
+          if (file === null) return undefined;
+          const header = yield* readMediaFileHeader(realPath, file, 512);
+          return fileHeaderMimeType(header);
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      return { kind: "file", byteLength, ...(mimeType === undefined ? {} : { mimeType }) };
+    });
+
+    const paths = [...new Set(input.paths)];
+    const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
+    const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
+    return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
+  });
 
   /**
    * Resolves the file a read targets. Workspace-relative paths must stay inside the
@@ -596,7 +662,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

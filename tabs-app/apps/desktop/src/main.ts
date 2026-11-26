@@ -70,6 +70,7 @@ import {
   BrowserImportInput,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ResolvedKeybindingsConfig,
 } from "@tabs/contracts";
 import { DEFAULT_DESKTOP_ICON_THEME } from "@tabs/contracts/settings";
 import { autoUpdater } from "electron-updater";
@@ -239,6 +240,7 @@ const CODE_HOST_SYNC_SESSIONS_CHANNEL = "desktop:code-host:sync-sessions";
 const CODE_HOST_RUN_COMMAND_CHANNEL = "vscode:tabs-code-host:run-command";
 const CODE_HOST_GET_CHROME_STATE_CHANNEL = "desktop:code-host:get-chrome-state";
 const CODE_HOST_CHROME_STATE_CHANNEL = "desktop:code-host:chrome-state";
+const BROWSER_HOST_SET_SHORTCUTS_CHANNEL = "desktop:browser-host:set-shortcuts";
 const BROWSER_HOST_GET_STATE_CHANNEL = "desktop:browser-host:get-state";
 const EXTENSION_LIST_CHANNEL = "desktop:extension:list";
 const EXTENSION_CHANGED_CHANNEL = "desktop:extension:changed";
@@ -4153,6 +4155,13 @@ function registerIpcHandlers(): void {
   });
 
   handleTabsIpc(BROWSER_HOST_GET_STATE_CHANNEL, async () => browserHostManager.getState());
+
+  ipcMain.removeHandler(BROWSER_HOST_SET_SHORTCUTS_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_SET_SHORTCUTS_CHANNEL, (event, rules: unknown, terminalOpen: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    const keybindings = Schema.decodeUnknownSync(ResolvedKeybindingsConfig)(rules);
+    browserHostManager.setShortcuts(keybindings, terminalOpen === true);
+  });
 
   ipcMain.removeHandler(BROWSER_HOST_GET_SESSION_STATE_CHANNEL);
   handleTabsIpc(BROWSER_HOST_GET_SESSION_STATE_CHANNEL, async (_event, input: unknown) => {

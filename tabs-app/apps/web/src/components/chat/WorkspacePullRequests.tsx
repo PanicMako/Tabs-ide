@@ -1,6 +1,7 @@
 import type {
   GitResolvedPullRequest,
   GitStatusResult,
+  ProjectId,
   ThreadPullRequestLink,
 } from "@tabs/contracts";
 import { useQueries } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { WorkspacePullRequest } from "./WorkspacePullRequest";
 export function WorkspacePullRequests({
   links,
   cwd,
+  projectId,
   environmentId,
   summary,
   details,
@@ -18,6 +20,7 @@ export function WorkspacePullRequests({
 }: {
   links: ReadonlyArray<ThreadPullRequestLink>;
   cwd: string | null;
+  projectId?: ProjectId | undefined;
   environmentId?: string | undefined;
   summary?: NonNullable<GitStatusResult["pr"]> | undefined;
   details?: GitResolvedPullRequest | undefined;
@@ -40,6 +43,7 @@ export function WorkspacePullRequests({
     return summary ? (
       <WorkspacePullRequest
         summary={summary}
+        projectId={projectId}
         details={details}
         unavailable={unavailable}
         environmentId={environmentId}
@@ -51,6 +55,7 @@ export function WorkspacePullRequests({
       {summary && !visible.some((link) => link.url === summary.url) && (
         <WorkspacePullRequest
           summary={summary}
+          projectId={projectId}
           details={details}
           unavailable={unavailable}
           environmentId={environmentId}
@@ -72,6 +77,12 @@ export function WorkspacePullRequests({
               state: pr?.state ?? snapshot?.state ?? "open",
             }}
             details={pr}
+            projectId={projectId}
+            linkedReference={
+              projectId
+                ? { projectId, host: link.host, repository: link.repository, number: link.number }
+                : null
+            }
             pending={query.isPending && query.fetchStatus !== "idle"}
             unavailable={query.isError || query.isPlaceholderData || !pr}
             environmentId={environmentId}

@@ -26,6 +26,25 @@ import { ServerSettings } from "./settings.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
 
+export const OtlpSignal = Schema.Literals(["traces", "metrics", "logs"]);
+export type OtlpSignal = typeof OtlpSignal.Type;
+
+export const OtlpEndpointCheckInput = Schema.Struct({
+  signal: OtlpSignal,
+  url: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(2048),
+    Schema.isPattern(/^https?:\/\/./i),
+  ),
+});
+export type OtlpEndpointCheckInput = typeof OtlpEndpointCheckInput.Type;
+
+export const OtlpEndpointCheckResult = Schema.Union([
+  Schema.TaggedStruct("Accepted", { latencyMs: NonNegativeInt }),
+  Schema.TaggedStruct("Rejected", { status: NonNegativeInt }),
+  Schema.TaggedStruct("Unreachable", { timedOut: Schema.Boolean }),
+]);
+export type OtlpEndpointCheckResult = typeof OtlpEndpointCheckResult.Type;
+
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
   message: TrimmedNonEmptyString,

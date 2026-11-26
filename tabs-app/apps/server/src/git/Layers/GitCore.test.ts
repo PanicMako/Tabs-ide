@@ -1241,6 +1241,26 @@ it.layer(TestLayer)("git integration", (it) => {
   });
 
   describe("GitCore", () => {
+    it.effect("compares a merge commit with its first parent", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "feature/review"]);
+        yield* writeTextFile(path.join(cwd, "new-file.txt"), "new content\n");
+        yield* git(cwd, ["add", "new-file.txt"]);
+        yield* git(cwd, ["commit", "-m", "feature change"]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* git(cwd, ["merge", "--no-ff", "-m", "merge feature", "feature/review"]);
+        const commit = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        const core = yield* GitCore;
+        const result = yield* core.diff({ cwd, commit });
+        expect(result.patch).toContain("diff --git a/new-file.txt b/new-file.txt");
+        expect(result.patch).toContain("+new content");
+        expect(result.stats).toEqual({ filesChanged: 1, insertions: 1, deletions: 0 });
+      }),
+    );
+
     it.effect("supports branch lifecycle operations through the service API", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

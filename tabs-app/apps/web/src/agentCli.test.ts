@@ -172,14 +172,21 @@ describe("agent CLI sessions", () => {
 
   it("adds tabs, splits into the active group, and removes", () => {
     let workspace = addAgentCliSession(EMPTY_AGENT_CLI_WORKSPACE, session("a"));
-    workspace = addAgentCliSession(workspace, session("b"), { split: true });
+    workspace = addAgentCliSession(workspace, session("b"), { split: "vertical" });
     workspace = addAgentCliSession(workspace, session("c"));
-    expect(workspace.groups.map((group) => group.terminalIds)).toEqual([["a", "b"], ["c"]]);
+    expect(workspace.groups).toEqual([
+      { id: "group-a", terminalIds: ["a", "b"], splitDirection: "vertical" },
+      { id: "group-c", terminalIds: ["c"] },
+    ]);
     expect(workspace.activeTerminalId).toBe("c");
 
     workspace = removeAgentCliSession(workspace, "c");
     expect(workspace.groups.map((group) => group.terminalIds)).toEqual([["a", "b"]]);
     expect(workspace.activeTerminalId).toBe("b");
+    expect(workspace.groups[0]?.splitDirection).toBe("vertical");
+
+    workspace = addAgentCliSession(workspace, session("d"), { split: "horizontal" });
+    expect(workspace.groups).toEqual([{ id: "group-a", terminalIds: ["a", "b", "d"] }]);
   });
 
   it("replaces a session in place for restarts", () => {

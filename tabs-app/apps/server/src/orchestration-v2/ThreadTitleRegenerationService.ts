@@ -122,6 +122,15 @@ const make = Effect.gen(function* () {
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         modelSelection,
+        ...(settings.threadTitleInstructions
+          ? {
+              policy: {
+                kind: "custom",
+                inferRepositoryConventions: false,
+                threadTitleInstructions: settings.threadTitleInstructions,
+              },
+            }
+          : {}),
       });
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||

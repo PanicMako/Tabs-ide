@@ -4,6 +4,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   ProviderThreadId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -89,6 +90,12 @@ export interface EventSinkV2Shape {
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    readonly supersededTurnId?: ProviderTurnId;
+    readonly cancelUnsettledEffects?: Omit<
+      Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
+      "threadId"
+    >;
+    readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<
     {
@@ -125,10 +132,10 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-    readonly cancelUnsettledEffects?: {
-      readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
-      readonly reason: string;
-    };
+    readonly cancelUnsettledEffects?: Omit<
+      Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
+      "threadId"
+    >;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -416,14 +423,31 @@ const layerBase: Layer.Layer<
             LIMIT 1
           `;
             const current = rows[0];
-            if (
-              current === undefined ||
-              current.status !== input.expectedStatus ||
-              current.active_attempt_id !== input.activeAttemptId
-            ) {
+            const isCurrent =
+              current?.status === input.expectedStatus &&
+              current.active_attempt_id === input.activeAttemptId;
+            // Restart waits for the old turn after its attempt is marked superseded.
+            // Accept that exact completion while the old turn still needs settlement.
+            const supersededTurn =
+              isCurrent || input.supersededTurnId === undefined
+                ? []
+                : yield* sql`
+                    SELECT 1
+                    FROM orchestration_v2_projection_provider_turns AS turn
+                    JOIN orchestration_v2_projection_run_attempts AS attempt
+                      ON attempt.attempt_id = turn.run_attempt_id
+                    WHERE turn.provider_turn_id = ${input.supersededTurnId}
+                      AND turn.thread_id = ${input.threadId}
+                      AND turn.status IN ('pending', 'running')
+                      AND attempt.attempt_id = ${input.activeAttemptId}
+                      AND attempt.run_id = ${input.runId}
+                      AND attempt.status = 'superseded'
+                  `;
+            if (!isCurrent && supersededTurn.length === 0) {
               return {
                 committed: false as const,
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                cancelledEffectIds: [],
               };
             }
 
@@ -437,9 +461,26 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             yield* applyStoredEvents(storedEvents);
-            return { committed: true as const, storedEvents };
+            if (input.effects !== undefined) yield* effectOutbox.enqueue(input.effects);
+            const cancelledEffectIds =
+              input.cancelUnsettledEffects === undefined
+                ? []
+                : yield* effectOutbox.cancelUnsettled({
+                    threadId: input.threadId,
+                    ...input.cancelUnsettledEffects,
+                  });
+            return { committed: true as const, storedEvents, cancelledEffectIds };
           }),
-          (result) => (result.committed ? publishStoredEvents(result.storedEvents) : Effect.void),
+          (result) =>
+            result.committed
+              ? Effect.gen(function* () {
+                  yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
+                  if (input.effects !== undefined && input.effects.length > 0) {
+                    yield* effectOutbox.notifyAvailable(input.effects.length);
+                  }
+                  yield* publishStoredEvents(result.storedEvents);
+                })
+              : Effect.void,
         );
       },
     );

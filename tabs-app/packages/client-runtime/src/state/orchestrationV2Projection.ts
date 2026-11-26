@@ -249,7 +249,17 @@ export function applyOrchestrationV2ProjectionEvent(
         ),
       };
     case "provider-thread.updated":
-      return { ...base, providerThreads: upsertEntity(base.providerThreads, event.payload) };
+      return {
+        ...base,
+        thread:
+          base.thread.contextStartRunId !== undefined &&
+          event.payload.contextStartRunId === base.thread.contextStartRunId &&
+          event.payload.appThreadId === base.thread.id &&
+          event.payload.firstRunOrdinal !== null
+            ? { ...base.thread, activeProviderThreadId: event.payload.id }
+            : base.thread,
+        providerThreads: upsertEntity(base.providerThreads, event.payload),
+      };
     case "provider-turn.updated":
       return {
         ...base,

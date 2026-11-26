@@ -13,7 +13,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import type { VariantProps } from "class-variance-authority";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
 import { useSettingsViewState } from "~/state/scopedStateStore";
@@ -71,14 +71,25 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   triggerClassName?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
   const [, updateSettingsViewState] = useSettingsViewState();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const triggerId = useId();
   const [tab, setTab] = useState<ProviderPickerKind | null>(null);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const setOpen = (open: boolean) => {
+    if (!open) {
+      setTab(null);
+      setQuery("");
+      setCursor(0);
+    }
+    (props.onOpenChange ?? setInternalOpen)(open);
+  };
 
   const activeProvider = props.lockedProvider ?? props.provider;
   const shownProvider = props.lockedProvider ?? tab ?? activeProvider;
@@ -160,23 +171,21 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
 
   return (
     <Popover
-      open={open}
+      open={props.open ?? internalOpen}
+      triggerId={triggerId}
       onOpenChange={(next) => {
         if (props.disabled) return;
         setOpen(next);
-        if (next) {
-          setTab(null);
-          setQuery("");
-          setCursor(0);
-        }
       }}
     >
       <PopoverTrigger
+        id={triggerId}
         render={
           <Button
             size="sm"
             variant={props.triggerVariant ?? "ghost"}
             aria-label={`${props.ariaLabel ?? "Model"}: ${selectedName}`}
+            data-model-picker-trigger="true"
             disabled={props.disabled}
             className={cn(
               "min-w-0 max-w-44 shrink justify-start overflow-hidden whitespace-nowrap px-2 text-muted-foreground/80 hover:text-foreground [&_svg]:mx-0",

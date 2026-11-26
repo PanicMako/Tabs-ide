@@ -7,6 +7,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { scopedComposerThreadId } from "~/state/composerDrafts";
 import { CompanionTerminalPanel } from "./CompanionTerminalPanel";
 import type { TerminalContextSelection } from "~/lib/terminalContext";
+import { terminalActions } from "~/state/terminal";
 
 vi.mock("~/hooks/useActiveProjectTarget", () => ({
   useActiveProjectTarget: () => ({
@@ -55,6 +56,16 @@ vi.mock("~/components/ThreadTerminalDrawer", () => ({
     </button>
   ),
 }));
+
+it("starts a vertical split from the companion terminal toolbar", async () => {
+  const view = await render(<CompanionTerminalPanel />);
+  try {
+    await page.getByRole("button", { name: "Split terminal vertically" }).click();
+    expect(terminalActions.split).toHaveBeenCalledWith("thread", expect.any(String), "vertical");
+  } finally {
+    await view.unmount();
+  }
+});
 
 it("attaches terminal selections to the correct environment's composer", async () => {
   const thread = ThreadId.makeUnsafe("thread");

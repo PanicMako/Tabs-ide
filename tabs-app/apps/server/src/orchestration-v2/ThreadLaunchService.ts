@@ -16,6 +16,7 @@ import {
   ProjectId,
   type RunId,
   type RuntimeMode,
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   type ScheduledTaskId,
   ThreadId,
 } from "@tabs/contracts";
@@ -48,6 +49,8 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "./ProviderFailure.ts";
 import { randomUuidV4 } from "./RandomUuid.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { listWorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -61,6 +64,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly baseRef: string;
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
+      readonly repositoryPaths?: ReadonlyArray<string> | undefined;
     };
 
 export interface ThreadLaunchInitialMessage {
@@ -179,6 +183,7 @@ const make = Effect.gen(function* () {
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
   const terminals = yield* TerminalManager.TerminalManager;
   const git = yield* GitWorkflow.GitWorkflowService;
+  const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -250,6 +255,7 @@ const make = Effect.gen(function* () {
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
     let createdWorktreePath: string | null = null;
+    let createdTaskFolder = false;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     if (input.workspaceStrategy.type === "worktree") {
@@ -338,80 +344,130 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
         }
-        let startRef = input.workspaceStrategy.baseRef;
-        // "Start from origin" is a stored default; repos without the requested
-        // remote branch fall back to the local base branch.
-        const startFromOrigin =
-          input.workspaceStrategy.startFromOrigin === true &&
-          (yield* git
-            .remoteExists({ cwd: project.workspaceRoot, remoteName: "origin" })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
-        yield* setupTracker.stageStatus(threadId, "fetch", startFromOrigin ? "running" : "skipped");
-        if (startFromOrigin) {
-          yield* git
-            .fetchRemote({
-              cwd: project.workspaceRoot,
-              remoteName: "origin",
-              refName: input.workspaceStrategy.baseRef,
+        const strategy = input.workspaceStrategy;
+        const candidates =
+          Option.isSome(taskFolders) && strategy.repositoryPaths === undefined
+            ? yield* listWorkspaceFolders(project.workspaceRoot, project.trackedFolders).pipe(
+                Effect.mapError(mapError(input, "provision-worktree", threadId)),
+              )
+            : null;
+        const available =
+          candidates?.folders.filter(
+            (folder) => folder.state === "git" && folder.worktreeEligible !== false,
+          ) ?? [];
+        const repositoryPaths =
+          strategy.repositoryPaths ??
+          (available.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+            ? available.map((folder) => folder.path)
+            : []);
+        const usesTaskFolder =
+          repositoryPaths.length > 0 || candidates?.projectIsRepository === false;
+        if (usesTaskFolder) {
+          if (Option.isNone(taskFolders)) {
+            return yield* mapError(
+              input,
+              "provision-worktree",
+              threadId,
+            )("Multi-repository worktrees are unavailable on this server.");
+          }
+          yield* setupTracker.stageStatus(threadId, "fetch", "skipped");
+          yield* setupTracker.stageStatus(threadId, "checkout", "running");
+          const task = yield* taskFolders.value
+            .create({
+              project,
+              threadId,
+              repositoryPaths,
+              branch: branch!,
+              worktreesDirectory: (yield* serverSettings.getSettings).worktreesDirectory,
+              ...(strategy.baseRef === "HEAD" ? {} : { baseRef: strategy.baseRef }),
+              ...(strategy.startFromOrigin === undefined
+                ? {}
+                : { startFromOrigin: strategy.startFromOrigin }),
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-          const remoteBaseExists = yield* git
-            .remoteBranchExists({
-              cwd: project.workspaceRoot,
-              refName: input.workspaceStrategy.baseRef,
-              remoteName: "origin",
-            })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-          if (remoteBaseExists) {
-            startRef = yield* git
-              .resolveRemoteTrackingCommit({
+          worktreePath = task.projectPath;
+          branch = task.branch;
+          createdTaskFolder = true;
+        } else {
+          let startRef = input.workspaceStrategy.baseRef;
+          // "Start from origin" is a stored default; repos without the requested
+          // remote branch fall back to the local base branch.
+          const startFromOrigin =
+            input.workspaceStrategy.startFromOrigin === true &&
+            (yield* git
+              .remoteExists({ cwd: project.workspaceRoot, remoteName: "origin" })
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+          yield* setupTracker.stageStatus(
+            threadId,
+            "fetch",
+            startFromOrigin ? "running" : "skipped",
+          );
+          if (startFromOrigin) {
+            yield* git
+              .fetchRemote({
+                cwd: project.workspaceRoot,
+                remoteName: "origin",
+                refName: input.workspaceStrategy.baseRef,
+              })
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+            const remoteBaseExists = yield* git
+              .remoteBranchExists({
                 cwd: project.workspaceRoot,
                 refName: input.workspaceStrategy.baseRef,
-                fallbackRemoteName: "origin",
+                remoteName: "origin",
               })
-              .pipe(
-                Effect.map((resolved) => resolved.commitSha),
-                Effect.mapError(mapError(input, "provision-worktree", threadId)),
-              );
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+            if (remoteBaseExists) {
+              startRef = yield* git
+                .resolveRemoteTrackingCommit({
+                  cwd: project.workspaceRoot,
+                  refName: input.workspaceStrategy.baseRef,
+                  fallbackRemoteName: "origin",
+                })
+                .pipe(
+                  Effect.map((resolved) => resolved.commitSha),
+                  Effect.mapError(mapError(input, "provision-worktree", threadId)),
+                );
+            }
           }
-        }
-        if (startFromOrigin) yield* setupTracker.stageStatus(threadId, "fetch", "done");
-        if (
-          branch !== null &&
-          isTemporaryWorktreeBranch(branch) &&
-          (yield* git
-            .hasCommit({
-              cwd: project.workspaceRoot,
-              refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
-            })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
-        ) {
-          branch = flattenTemporaryWorktreeBranchName(branch);
-        }
-        yield* setupTracker.stageStatus(threadId, "checkout", "running");
-        const worktree = yield* git
-          .createWorktree(
-            {
-              cwd: project.workspaceRoot,
-              refName: startRef,
-              newRefName: branch!,
-              baseRefName: input.workspaceStrategy.baseRef,
-              path: null,
-            },
-            {
-              progress: {
-                onWorktreeClaimed: (path) =>
-                  Effect.sync(() => {
-                    createdWorktreePath = path;
-                  }),
-                onCheckoutProgress: (progress) =>
-                  setupTracker.stage(threadId, "checkout", { percent: progress.percent }),
+          if (startFromOrigin) yield* setupTracker.stageStatus(threadId, "fetch", "done");
+          if (
+            branch !== null &&
+            isTemporaryWorktreeBranch(branch) &&
+            (yield* git
+              .hasCommit({
+                cwd: project.workspaceRoot,
+                refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
+              })
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
+          ) {
+            branch = flattenTemporaryWorktreeBranchName(branch);
+          }
+          yield* setupTracker.stageStatus(threadId, "checkout", "running");
+          const worktree = yield* git
+            .createWorktree(
+              {
+                cwd: project.workspaceRoot,
+                refName: startRef,
+                newRefName: branch!,
+                baseRefName: input.workspaceStrategy.baseRef,
+                path: null,
               },
-            },
-          )
-          .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-        worktreePath = worktree.worktree.path;
-        branch = worktree.worktree.refName;
+              {
+                progress: {
+                  onWorktreeClaimed: (path) =>
+                    Effect.sync(() => {
+                      createdWorktreePath = path;
+                    }),
+                  onCheckoutProgress: (progress) =>
+                    setupTracker.stage(threadId, "checkout", { percent: progress.percent }),
+                },
+              },
+            )
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+          worktreePath = worktree.worktree.path;
+          branch = worktree.worktree.refName;
+        }
         createdWorktreePath = worktreePath;
         yield* setupTracker.update(threadId, (snapshot) => ({ ...snapshot, worktreePath, branch }));
         yield* setupTracker.stageStatus(threadId, "checkout", "done");
@@ -438,6 +494,7 @@ const make = Effect.gen(function* () {
       // simply sticks if generation or the rename fails.
       if (
         reused === undefined &&
+        !createdTaskFolder &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
@@ -589,29 +646,43 @@ const make = Effect.gen(function* () {
             // The thread forgets the worktree only once it is gone; a failed
             // removal leaves the directory for the user to clean up rather than
             // reusing a checkout that may be half written.
-            yield* git
-              .removeWorktree({ cwd: project.workspaceRoot, path: removedPath, force: true })
-              .pipe(
-                Effect.andThen(
-                  threads
-                    .dispatch({
-                      type: "thread.metadata.update",
-                      commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
-                      threadId,
-                      worktreePath: null,
-                      branch: null,
-                    })
-                    .pipe(Effect.ignore),
-                ),
-                Effect.catchCause((removeCause) =>
-                  Effect.logWarning("Failed to remove an abandoned thread worktree", {
-                    commandId: input.commandId,
+            const removeWorkspace = Effect.gen(function* () {
+              if (createdTaskFolder && Option.isSome(taskFolders)) {
+                yield* taskFolders.value.remove({
+                  projectId: project.id,
+                  threadId,
+                  forget: true,
+                  discard: true,
+                });
+              } else {
+                yield* git.removeWorktree({
+                  cwd: project.workspaceRoot,
+                  path: removedPath,
+                  force: true,
+                });
+              }
+            });
+            yield* removeWorkspace.pipe(
+              Effect.andThen(
+                threads
+                  .dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
                     threadId,
-                    path: removedPath,
-                    cause: removeCause,
-                  }),
-                ),
-              );
+                    worktreePath: null,
+                    branch: null,
+                  })
+                  .pipe(Effect.ignore),
+              ),
+              Effect.catchCause((removeCause) =>
+                Effect.logWarning("Failed to remove an abandoned thread worktree", {
+                  commandId: input.commandId,
+                  threadId,
+                  path: removedPath,
+                  cause: removeCause,
+                }),
+              ),
+            );
           }
         }).pipe(Effect.uninterruptible),
       ),

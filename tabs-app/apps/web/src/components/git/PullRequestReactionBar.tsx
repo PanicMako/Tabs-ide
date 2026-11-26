@@ -49,6 +49,30 @@ export function PullRequestReactionBar({
   className?: string | undefined;
 }) {
   const api = useGitApi();
+  const save =
+    canReact && api !== null && reference !== null
+      ? (content: PullRequestReactionContent, reacted: boolean) =>
+          api.pullRequests.setReaction({
+            ...reference,
+            ...(subjectId === undefined ? {} : { subjectId }),
+            content,
+            reacted,
+          })
+      : undefined;
+  return <ReactionBar reactions={reactions} save={save} onSaved={onSaved} className={className} />;
+}
+
+export function ReactionBar({
+  reactions,
+  save,
+  onSaved,
+  className,
+}: {
+  reactions: ReadonlyArray<PullRequestReaction>;
+  save?: ((content: PullRequestReactionContent, reacted: boolean) => Promise<void>) | undefined;
+  onSaved: () => void;
+  className?: string | undefined;
+}) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     signature: string;
@@ -58,18 +82,13 @@ export function PullRequestReactionBar({
   const signature = pullRequestReactionsSignature(reactions);
   const values = pending.signature === signature ? pending.values : NO_PENDING;
   const shown = applyPendingPullRequestReactions(reactions, values);
-  const interactive = canReact && api !== null && reference !== null;
+  const interactive = save !== undefined;
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    if (api === null || reference === null) return;
+    if (!save) return;
     setPending({ signature, values: new Map([...values, [content, reacted]]) });
     try {
-      await api.pullRequests.setReaction({
-        ...reference,
-        ...(subjectId === undefined ? {} : { subjectId }),
-        content,
-        reacted,
-      });
+      await save(content, reacted);
       onSaved();
     } catch {
       setPending((current) => {

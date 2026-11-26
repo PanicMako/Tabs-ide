@@ -55,6 +55,7 @@ export default function LabsSettings() {
   >(null);
   const voiceInputEnabled = useSettings((settings) => settings.voiceInputEnabled);
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
+  const promptSuggestionsEnabled = useSettings((settings) => settings.promptSuggestionsEnabled);
   const teammatesEnabled = useSettings((settings) => settings.teammatesEnabled);
 
   useEffect(() => {
@@ -242,6 +243,17 @@ export default function LabsSettings() {
                 onCheckedChange={(checked) => void updateSettings({ voiceInputEnabled: checked })}
               />
             </div>
+          }
+        />
+        <SettingsRow
+          title="Suggest next prompt"
+          description="Show a predicted follow-up in the empty composer after a Claude or Codex turn. Press Tab to use it or Escape to dismiss it. Each suggestion uses an extra cached request. Requires Codex 0.165 or later. Claude applies changes when its session restarts."
+          control={
+            <Switch
+              aria-label="Suggest next prompt"
+              checked={promptSuggestionsEnabled}
+              onCheckedChange={(checked) => void updateSettings({ promptSuggestionsEnabled: checked })}
+            />
           }
         />
         <SettingsRow

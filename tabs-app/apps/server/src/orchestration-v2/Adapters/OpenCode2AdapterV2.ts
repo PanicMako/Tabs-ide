@@ -81,6 +81,8 @@ import { SKILL_MENTION_PATTERN } from "@tabs/shared/composerInlineTokens";
 import * as KeyedLock from "@tabs/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@tabs/shared/model";
 import { causeErrorTag } from "@tabs/shared/observability";
+import { parseUnattachedCodexGoal } from "@tabs/shared/codexGoalCommand";
+import { compareSemverVersions } from "@tabs/shared/semver";
 
 import { providerMessageTextWithAttachmentPaths } from "../AttachmentPrompt.ts";
 import * as IdAllocator from "../IdAllocator.ts";
@@ -96,6 +98,18 @@ import * as ProviderAdapter from "../ProviderAdapter.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "./OpenCodeAdapterV2.ts";
 import { openCodeToolTurnItem } from "./OpenCodeToolItems.ts";
+
+const decodeNativeGoal = Schema.decodeUnknownEffect(
+  Schema.NullOr(
+    Schema.Struct({
+      objective: Schema.NonEmptyString,
+      status: Schema.Literals(["active", "paused", "complete"]),
+      rounds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
+);
+type NativeGoal = Effect.Success<ReturnType<typeof decodeNativeGoal>>;
 
 const OpenCode2ProviderCapabilities = {
   sessions: {
@@ -324,6 +338,9 @@ interface OpenBlock {
 interface ThreadState {
   readonly sessionId: string;
   providerThread: OrchestrationV2ProviderThread;
+  goalRevision: number;
+  goalConfirmed: boolean;
+  goalRefreshing: boolean;
   readonly providerTurns: Map<string, OrchestrationV2ProviderTurn>;
   active: ActiveTurn | undefined;
   /** What the native session runs now, so a changed selection is switched before prompting. */
@@ -848,6 +865,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let connection = initial.connection;
     // Replaced when the session reconnects to a restarted server.
     let client = connection.client;
+    const supportsNativeGoals = () => compareSemverVersions(connection.version, "2.2.5") >= 0;
+    const goalHoldsTurn = (state: ThreadState) =>
+      supportsNativeGoals() &&
+      (state.goalRefreshing ||
+        (state.goalConfirmed && state.providerThread.goal?.status === "active"));
+    const nativeCapabilities = (): OrchestrationV2ProviderCapabilities => ({
+      ...OpenCode2ProviderCapabilities,
+      turns: { ...OpenCode2ProviderCapabilities.turns, supportsNativeGoals: supportsNativeGoals() },
+    });
     const sessionScope = yield* Effect.scope;
     // Context windows by directory, then `provider/model`: a project's own
     // OpenCode config can change a model's limits, and this one runtime serves
@@ -865,7 +891,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       status: "ready",
       cwd: input.runtimePolicy.cwd ?? serverConfig.cwd,
       model: input.modelSelection.model,
-      capabilities: OpenCode2ProviderCapabilities,
+      capabilities: nativeCapabilities(),
       createdAt: now,
       updatedAt: now,
       lastError: null,
@@ -898,6 +924,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
       Queue.offer(events, event).pipe(Effect.asVoid);
+    const updateGoal = Effect.fnUntraced(function* (state: ThreadState, goal: NativeGoal) {
+      state.goalRevision += 1;
+      state.goalRefreshing = false;
+      state.goalConfirmed = true;
+      state.providerThread = {
+        ...state.providerThread,
+        goal:
+          goal === null
+            ? null
+            : {
+                objective: goal.objective,
+                status: goal.status,
+                checks: goal.rounds,
+                ...(goal.reason === undefined ? {} : { lastCheck: goal.reason }),
+              },
+        updatedAt: yield* DateTime.now,
+      };
+      yield* emit({
+        type: "provider_thread.updated",
+        driver,
+        providerThread: state.providerThread,
+      });
+    });
+    const readGoal = Effect.fn("OpenCode2Adapter.readGoal")(function* (state: ThreadState) {
+      const revision = state.goalRevision;
+      const directory = state.directory;
+      const readingClient = client;
+      const result = yield* readingClient.rpc
+        .call({
+          rpcID: "opencode.goal",
+          method: "get",
+          location: { directory },
+          input: { sessionID: state.sessionId },
+        })
+        .pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      const goal = yield* decodeNativeGoal(result.output);
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (
+            state.goalRevision !== revision ||
+            state.directory !== directory ||
+            client !== readingClient
+          )
+            return false;
+          yield* updateGoal(state, goal);
+          return true;
+        }),
+      );
+    });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
 
     const newThreadState = (
@@ -909,6 +984,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       providerTurns: new Map(),
+      goalRevision: 0,
+      goalConfirmed: false,
+      goalRefreshing: false,
       active: undefined,
       model: undefined,
       unsettled: false,
@@ -2408,18 +2486,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       end: TurnTerminal,
     ) {
-      if (end.status === "completed" && turn.steers.size > 0) {
+      if (end.status === "completed" && (turn.steers.size > 0 || goalHoldsTurn(state))) {
         turn.heldEnd = end;
+        if (goalHoldsTurn(state) && !state.goalRefreshing) yield* refreshGoal(state);
         return;
       }
       yield* finishTurn(state, end);
     });
 
-    /** Ends a turn held for its steers once none is left to deliver. */
     const endIfSettled = (state: ThreadState, turn: ActiveTurn) =>
-      turn.heldEnd !== undefined && turn.steers.size === 0
+      turn.heldEnd !== undefined && turn.steers.size === 0 && !goalHoldsTurn(state)
         ? finishTurn(state, turn.heldEnd)
         : Effect.void;
+
+    // Reads run outside the event lock. A newer event or reconnect invalidates a stale read.
+    const refreshGoal = Effect.fnUntraced(function* (state: ThreadState) {
+      state.goalConfirmed = false;
+      state.goalRefreshing = true;
+      const revision = ++state.goalRevision;
+      yield* Effect.forkIn(
+        readGoal(state).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((applied) =>
+            lock.withPermit(
+              Effect.gen(function* () {
+                if (state.goalRevision === revision) state.goalRefreshing = false;
+                else if (!applied) return;
+                if (state.active !== undefined) yield* endIfSettled(state, state.active);
+              }),
+            ),
+          ),
+        ),
+        sessionScope,
+      );
+    });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2StreamEvent) {
       const sessionId = sessionOfEvent(event);
@@ -2542,6 +2642,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (sessionId === undefined) return;
       const state = threads.get(sessionId);
       if (state === undefined) return;
+      if (event.type === "rpc.opencode.goal.changed" && supportsNativeGoals()) {
+        if (event.location.directory !== state.directory) return;
+        const result = yield* decodeNativeGoal(event.data["goal"]).pipe(Effect.result);
+        if (result._tag === "Failure") return yield* refreshGoal(state);
+        yield* updateGoal(state, result.success);
+        if (state.active !== undefined) yield* endIfSettled(state, state.active);
+        return;
+      }
       if (event.type === "session.model.selected" || event.type === "session.step.started") {
         if (event.type === "session.model.selected") state.model = event.data.model;
         const providerThread = withReportedModel(state.providerThread, event.data.model);
@@ -2745,8 +2853,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (turn === undefined) continue;
         const ended = yield* backfill(sessionId, state);
         if (sessionId in active || state.active !== turn) continue;
-        yield* finishTurn(
+        yield* endExecution(
           state,
+          turn,
           ended?.outcome === "succeeded"
             ? { status: turn.interrupted ? "interrupted" : "completed" }
             : ended?.outcome === "failed"
@@ -2820,7 +2929,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       currentScope = scope;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
-      for (const state of threads.values()) state.mcp = undefined;
+      for (const state of threads.values()) {
+        state.mcp = undefined;
+        state.goalRevision += 1;
+        state.goalRefreshing = false;
+        state.goalConfirmed = false;
+      }
+      if (session.capabilities.turns.supportsNativeGoals !== supportsNativeGoals()) {
+        session = {
+          ...session,
+          capabilities: nativeCapabilities(),
+          updatedAt: yield* DateTime.now,
+        };
+        yield* emit({ type: "provider_session.updated", driver, providerSession: session });
+      }
+      if (supportsNativeGoals()) {
+        yield* Effect.forEach(threads.values(), (state) => readGoal(state).pipe(Effect.ignore), {
+          concurrency: 4,
+          discard: true,
+        });
+      }
       yield* lock.withPermit(reconcile).pipe(Effect.timeout(RECONCILE_TIMEOUT));
       return stream;
     }).pipe(
@@ -2998,7 +3126,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
-        existing.providerThread = providerThread;
+        existing.providerThread = existing.goalConfirmed
+          ? { ...providerThread, goal: existing.providerThread.goal ?? null }
+          : providerThread;
         existing.model = native.model;
         existing.directory = directory;
         existing.agent = native.agent ?? existing.agent;
@@ -3493,6 +3623,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const bare = turnInput.message.attachments.length === 0;
       // The turn's own id, so fork and rollback cut before this turn's item.
       const id = turnPromptId(sessionId, turnInput.attemptId);
+      const goal = supportsNativeGoals() ? parseUnattachedCodexGoal(turnInput.message) : null;
+      const finishControl = lock.withPermit(
+        Effect.suspend(() =>
+          state.active === turn ? finishTurn(state, { status: "completed" }) : Effect.void,
+        ),
+      );
+      if (goal?.type === "show") {
+        if (!sending()) return;
+        yield* readGoal(state);
+        return yield* finishControl;
+      }
       if (bare && text === "/compact") {
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
@@ -3509,9 +3650,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // `session.command` takes no id of T3's and its answer carries none,
           // so the turn remembers where the history stood before it.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
-          yield* markBefore(sessionId, newest.data[0]?.id ?? null);
+          const before = newest.data[0]?.id ?? null;
+          yield* markBefore(sessionId, before);
           if (!sending()) return;
-          return yield* client.session.command({ sessionID, ...command });
+          if (goal?.type === "pause" || goal?.type === "clear") {
+            yield* client.session.command({ sessionID, ...command }).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "CommandExecutionError" && error.message === "No goal is set.",
+                () => Effect.void,
+              ),
+            );
+            return yield* finishControl;
+          }
+          yield* client.session.command({ sessionID, ...command });
+          if (goal === null || state.active !== turn || busy.has(sessionId)) return;
+          // Goal commands can finish without a model execution. If an execution
+          // already ran, leave settlement to its events even when they arrive late.
+          const active = yield* client.session
+            .active()
+            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          if (Option.isNone(active) || sessionId in active.value) return;
+          const ran = yield* paginate(
+            { sessionID, order: "desc" as const, limit: 1 },
+            client.message.list,
+          ).pipe(
+            Stream.takeWhile((message) => message.id !== before),
+            Stream.filter((message) => ["user", "assistant", "idle"].includes(message.type)),
+            Stream.runHead,
+            Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+            Effect.option,
+          );
+          if (Option.isNone(ran) || Option.isSome(ran.value)) return;
+          yield* lock.withPermit(
+            Effect.suspend(() =>
+              state.active === turn && !busy.has(sessionId)
+                ? endExecution(state, turn, {
+                    status: turn.interrupted ? "interrupted" : "completed",
+                  })
+                : Effect.void,
+            ),
+          );
+          return;
         }
       }
       const skills = SKILL_MENTION.test(text)
@@ -3538,6 +3718,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      sharesProcessOutsideSession: true,
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -3648,7 +3829,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = register(providerThread, native, cwd ?? native.location.directory);
           // OpenCode keeps no request across its own restart, but a server that
           // outlived T3 may still wait on one T3 no longer shows.
-          if (!loaded) yield* stopLeftoverRequests(state);
+          if (!loaded) {
+            yield* stopLeftoverRequests(state);
+            if (supportsNativeGoals()) yield* readGoal(state).pipe(Effect.ignore);
+          }
           // The session gets the rules for this thread's mode: it may have run
           // another mode, or been made by 1.x or an earlier build.
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);

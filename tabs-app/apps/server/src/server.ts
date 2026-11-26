@@ -132,6 +132,9 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as IssueService from "./issue/IssueService.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
 import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
@@ -388,6 +391,7 @@ const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
 );
 
 const layerReview = ReviewService.layer.pipe(
+  Layer.provide(ProjectStore.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
 );
@@ -706,7 +710,14 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = TestingRuntime.layer.pipe(
+const layerRuntimeDependencies = Layer.mergeAll(
+  TestingRuntime.layer,
+  WorkflowRuntime.layer.pipe(
+    Layer.provide(WorkflowForge.layer),
+    Layer.provide(layerPullRequestService),
+  ),
+).pipe(
+  Layer.provideMerge(IssueService.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
   // Misc.
   Layer.provideMerge(layerBackground),

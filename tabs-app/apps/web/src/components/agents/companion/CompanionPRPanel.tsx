@@ -84,6 +84,7 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
           <PRsPanel
             compact
             cwd={target.cwd}
+            projectId={target.projectId}
             environmentId={target.environmentId ?? undefined}
             branchName={branchName}
             onOpenCreatePR={() => {

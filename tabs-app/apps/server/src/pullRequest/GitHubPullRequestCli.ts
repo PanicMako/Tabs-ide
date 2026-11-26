@@ -36,6 +36,7 @@ import {
   type PullRequestReviewVerdict,
   type PullRequestReviewerCandidateList,
   type PullRequestReviewerKind,
+  type PullRequestLabel,
   type PullRequestLabelCandidateList,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateMethod,
@@ -62,6 +63,7 @@ import {
   decodePullRequestPreviewJson,
   PULL_REQUEST_PREVIEW_GRAPHQL_QUERY,
   decodePullRequestFilesJson,
+  decodePullRequestFileStats,
   decodePullRequestFilesViewedJson,
   decodePullRequestHeadsJson,
   decodePullRequestListJson,
@@ -74,6 +76,8 @@ import {
   decodeReactionSubjectScopeJson,
   decodeReviewerCandidatesJson,
   decodeLabelCandidatesJson,
+  decodeRepositoryLabelsJson,
+  REPOSITORY_LABELS_GRAPHQL_QUERY,
   buildLabelRequestJson,
   LABEL_CANDIDATES_GRAPHQL_QUERY,
   decodeReviewDismissalsJson,
@@ -93,6 +97,7 @@ import {
   PULL_REQUEST_DETAIL_JSON_FIELDS,
   PULL_REQUEST_LIST_JSON_FIELDS,
   PULL_REQUEST_FILES_VIEWED_GRAPHQL_QUERY,
+  PULL_REQUEST_FILE_STATS_GRAPHQL_QUERY,
   PULL_REQUEST_NODE_ID_GRAPHQL_QUERY,
   REACTION_SUBJECT_PULL_REQUEST_GRAPHQL_QUERY,
   REMOVE_REACTION_GRAPHQL_MUTATION,
@@ -125,6 +130,7 @@ import {
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
 } from "./gitHubPullRequestJson.ts";
+import type { ProviderFileStats } from "./PullRequestProvider.ts";
 import type { ProviderChangeRequestSummary, ProviderListCursor } from "./PullRequestProvider.ts";
 
 /**
@@ -650,6 +656,13 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestActivity, GitHubPullRequestCliError>;
 
+    readonly getPullRequestFileStats: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<ProviderFileStats, GitHubPullRequestCliError>;
+
     readonly getPullRequestDiff: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -779,6 +792,16 @@ export class GitHubPullRequestCli extends Context.Service<
     }) => Effect.Effect<void, GitHubPullRequestCliError>;
 
     /** The repository's labels, and which of them this pull request already wears. */
+    readonly listRepositoryLabels: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly query?: string | undefined;
+    }) => Effect.Effect<
+      { readonly items: ReadonlyArray<PullRequestLabel>; readonly truncated: boolean },
+      GitHubPullRequestCliError
+    >;
+
     readonly listLabelCandidates: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -2379,6 +2402,49 @@ export const make = Effect.gen(function* () {
           }),
         ),
 
+    getPullRequestFileStats: Effect.fn("GitHubPullRequestCli.getPullRequestFileStats")(
+      function* (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const files: Array<ProviderFileStats["files"][number]> = [];
+        const paths = new Set<string>();
+        let after: string | null = null;
+        let version: string | undefined;
+        for (let page = 0; page < FILES_VIEWED_MAX_PAGES; page += 1) {
+          const result = yield* graphqlRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation: "getPullRequestFileStats",
+            variables: [
+              ["-f", `owner=${owner}`],
+              ["-f", `name=${name}`],
+              ["-F", `number=${input.number}`],
+              ...(after === null ? [] : [["-f", `after=${after}`] as const]),
+            ],
+            query: PULL_REQUEST_FILE_STATS_GRAPHQL_QUERY,
+            decode: decodePullRequestFileStats,
+          });
+          const pull = result.data.repository?.pullRequest;
+          const pageFiles = pull?.files;
+          if (result.errors?.length || !pull || !pageFiles?.nodes) break;
+          const pageVersion = `${pull.baseRefOid}:${pull.headRefOid}:${pull.changedFiles}`;
+          if (version !== undefined && version !== pageVersion) break;
+          version = pageVersion;
+          for (const file of pageFiles.nodes) {
+            if (file === null || paths.has(file.path)) return { files, truncated: true };
+            paths.add(file.path);
+            files.push(file);
+          }
+          if (!pageFiles.pageInfo.hasNextPage) {
+            return { files, truncated: files.length !== pull.changedFiles };
+          }
+          const next: string | null = pageFiles.pageInfo.endCursor;
+          if (!next || next === after) break;
+          after = next;
+        }
+        return { files, truncated: true };
+      },
+    ),
+
     getPullRequestDiff: (input) => {
       const filesPage = (page: number) =>
         diffFilesPage({
@@ -2736,6 +2802,23 @@ export const make = Effect.gen(function* () {
           stdin: buildReviewerRequestJson(input.reviewers),
         })
         .pipe(Effect.asVoid);
+    },
+
+    listRepositoryLabels: (input) => {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      return graphqlRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "listRepositoryLabels",
+        allowReserve: true,
+        privateVariables: {
+          owner,
+          name,
+          ...(input.query === undefined ? {} : { query: input.query }),
+        },
+        query: REPOSITORY_LABELS_GRAPHQL_QUERY,
+        decode: decodeRepositoryLabelsJson,
+      });
     },
 
     listLabelCandidates: (input) => {

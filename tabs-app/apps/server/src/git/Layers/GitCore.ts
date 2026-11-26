@@ -1530,6 +1530,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               runGitStdout("GitCore.diff.commitPatch", input.cwd, [
                 "show",
                 "--patch",
+                "--diff-merges=first-parent",
                 "--minimal",
                 "--format=medium",
                 input.commit,
@@ -1538,6 +1539,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               runGitStdout("GitCore.diff.commitStats", input.cwd, [
                 "show",
                 "--numstat",
+                "--diff-merges=first-parent",
                 "--format=",
                 input.commit,
                 ...(normalizedPath ? ["--", normalizedPath] : []),

@@ -277,10 +277,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
   const generateThreadTitle: TextGenerationShape["generateThreadTitle"] = Effect.fn(
     "CopilotTextGeneration.generateThreadTitle",
   )(function* (input) {
-    const { prompt, outputSchema } = buildThreadTitlePrompt({
-      message: input.message,
-      attachments: input.attachments,
-    });
+    const { prompt, outputSchema } = buildThreadTitlePrompt(input);
 
     const generated = yield* runCopilotJson({
       operation: "generateThreadTitle",

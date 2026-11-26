@@ -337,6 +337,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
       {row.kind === "tasks" && <TaskProgressCard tasks={row.tasks} />}
 
+      {row.kind === "message" && row.message.freshContext && (
+        <p className="mb-3 text-center text-xs text-muted-foreground">Fresh session started</p>
+      )}
       {row.kind === "message" &&
         row.message.role === "user" &&
         (() => {
@@ -471,7 +474,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   <span className="font-mono text-[10px]">{providerLabel}</span>
                 </div>
                 {/* Body text */}
-                <div className="text-base font-sans leading-relaxed text-foreground/85">
+                <div
+                  data-chat-find-text
+                  className="text-base font-sans leading-relaxed text-foreground/85"
+                >
                   <AssistantCitationSource
                     messageId={row.message.id}
                     {...(citationThreadRef ? { threadRef: citationThreadRef } : {})}
@@ -481,6 +487,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     <ChatMarkdown
                       text={messageText}
                       cwd={markdownCwd}
+                      environmentId={environmentId}
                       isStreaming={Boolean(row.message.streaming)}
                     />
                   </AssistantCitationSource>
@@ -821,7 +828,7 @@ function UserMessageReviewCommentCard(props: {
   );
 }
 
-const UserMessageBody = memo(function UserMessageBody(props: {
+export const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   terminalContexts: ParsedTerminalContextEntry[];
   workspaceRoot?: string | undefined;
@@ -831,7 +838,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   const reviewCommentSegments = parseReviewCommentMessageSegments(props.text);
   if (reviewCommentSegments.some((segment) => segment.kind === "review-comment")) {
     return (
-      <div className="space-y-3 text-left">
+      <div data-chat-find-text className="space-y-3 text-left">
         {reviewCommentSegments.map((segment) =>
           segment.kind === "text" ? (
             segment.text.trim().length > 0 ? (
@@ -895,7 +902,10 @@ const UserMessageBody = memo(function UserMessageBody(props: {
         }
 
         return (
-          <div className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground">
+          <div
+            data-chat-find-text
+            className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground"
+          >
             {inlineNodes}
           </div>
         );
@@ -923,7 +933,10 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     }
 
     return (
-      <div className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground">
+      <div
+        data-chat-find-text
+        className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground"
+      >
         {inlineNodes}
       </div>
     );

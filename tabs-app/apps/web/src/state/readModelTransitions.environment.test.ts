@@ -59,6 +59,7 @@ describe("environment-scoped read model mutations", () => {
         id: threadId,
         projectId: ProjectId.make("project-1"),
         title: "Remote conversation",
+        activeProviderThreadId: "current",
         modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -67,6 +68,10 @@ describe("environment-scoped read model mutations", () => {
       updatedAt: timestamp,
       messages: [],
       runs: [],
+      providerThreads: [
+        { id: "old", goal: { status: "paused", objective: "Previous goal" } },
+        { id: "current", goal: { status: "active", objective: "Current goal" } },
+      ],
       plans: [],
       checkpoints: [],
     } as unknown as OrchestrationV2ThreadProjection;
@@ -75,6 +80,7 @@ describe("environment-scoped read model mutations", () => {
     expect(next.threads[1]).toMatchObject({
       environmentId: remoteEnvironment,
       title: "Remote conversation",
+      goal: { status: "active", objective: "Current goal" },
     });
   });
   it("keeps queued and deleted-from-queue messages out of the conversation", () => {

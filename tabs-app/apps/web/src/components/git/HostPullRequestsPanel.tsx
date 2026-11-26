@@ -1,3 +1,6 @@
+import { isTestChangedFile } from "@tabs/shared/changedFileKind";
+import { useHideTestFilesStore } from "~/stores/hideTestFilesStore";
+import { HideTestFilesToggle } from "../HideTestFilesToggle";
 import type {
   NativeApi,
   ProjectId,
@@ -11,6 +14,12 @@ import type {
 import { toastManager } from "../ui/toast";
 import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
+import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdown";
+import {
+  parsePullRequestFilterSearch,
+  PullRequestFilterSearch,
+  type PullRequestFilterScope,
+} from "./PullRequestFilterSearch";
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon } from "lucide-react";
@@ -58,23 +67,58 @@ export function HostPullRequestsPanel({
   projectId,
   provider,
   branchName,
+  environmentId,
+  filterScope,
 }: {
   api: NativeApi | null;
   projectId: ProjectId | null;
   provider: string;
   branchName: string;
+  environmentId?: string | undefined;
+  filterScope?: PullRequestFilterScope | null;
 }) {
   const [state, setState] = useState<StateFilter>("open");
   const [openNumber, setOpenNumber] = useState<number | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const search = parsePullRequestFilterSearch(searchQuery);
+  const submitSearch = (value: string) => {
+    setSearchQuery(value.trim());
+    setOpenNumber(null);
+  };
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: ["host-pull-requests", projectId, state],
+    queryKey: ["host-pull-requests", environmentId, projectId, state, search.filters, search.text],
     enabled: api !== null && projectId !== null,
-    queryFn: () => api!.pullRequests.list({ state, projectId: projectId!, limit: 50 }),
+    queryFn: () =>
+      api!.pullRequests.list({
+        state,
+        projectId: projectId!,
+        limit: 50,
+        ...(search.filters ? { filters: search.filters } : {}),
+        ...(search.text ? { query: search.text } : {}),
+      }),
     staleTime: 15_000,
   });
 
-  const entries: ReadonlyArray<PullRequestListEntry> = query.data?.entries ?? [];
+  const listedEntries: ReadonlyArray<PullRequestListEntry> = query.data?.entries ?? [];
+  const first = listedEntries[0];
+  const scope: PullRequestFilterScope | null = first
+    ? { projectId: first.projectId, host: first.host, repository: first.repository }
+    : (filterScope ?? (projectId ? { projectId } : null));
+  const exact =
+    search.reference && scope?.host && scope.repository
+      ? {
+          projectId: scope.projectId,
+          host: scope.host,
+          repository: scope.repository,
+          number: search.reference,
+        }
+      : null;
+  const entries =
+    search.reference === undefined
+      ? listedEntries
+      : listedEntries.filter((entry) => entry.number === search.reference);
   const failure = query.data?.errors[0]?.message ?? query.data?.providers[0]?.detail ?? null;
 
   return (
@@ -95,8 +139,52 @@ export function HostPullRequestsPanel({
         </div>
         <span className="text-xs text-muted-foreground">{hostLabel(provider)}</span>
       </div>
+      <form
+        role="search"
+        aria-label="Search pull requests"
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitSearch(searchInput);
+        }}
+      >
+        <PullRequestFilterSearch
+          api={api}
+          environmentId={environmentId}
+          scope={scope}
+          value={searchInput}
+          onValueChange={setSearchInput}
+          onSelect={submitSearch}
+          placeholder="Search title, author:, label:, or #number"
+        />
+        {searchQuery ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSearchInput("");
+              submitSearch("");
+            }}
+          >
+            Clear
+          </Button>
+        ) : null}
+      </form>
 
-      {query.isLoading ? (
+      {exact && api ? (
+        <HostPullRequestDetail
+          key={exact.number}
+          api={api}
+          projectId={exact.projectId}
+          repository={exact.repository}
+          host={exact.host}
+          number={exact.number}
+          environmentId={environmentId}
+          showHeading
+          onChanged={() => void queryClient.invalidateQueries({ queryKey: ["host-pull-requests"] })}
+        />
+      ) : query.isLoading ? (
         <p className="text-xs text-muted-foreground">Loading pull requests…</p>
       ) : query.isError ? (
         <p className="text-xs text-destructive-foreground">
@@ -104,7 +192,10 @@ export function HostPullRequestsPanel({
         </p>
       ) : entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          {failure ?? `No ${state === "all" ? "" : `${state} `}pull requests in this repository.`}
+          {failure ??
+            (searchQuery
+              ? "No matching pull requests in this repository."
+              : `No ${state === "all" ? "" : `${state} `}pull requests in this repository.`)}
         </p>
       ) : (
         <ul className="space-y-1.5" aria-label="Pull requests">
@@ -126,6 +217,21 @@ export function HostPullRequestsPanel({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="text-xs capitalize text-muted-foreground">{entry.state}</span>
+                {entry.additions || entry.deletions ? (
+                  <PullRequestChangeBreakdownStat
+                    api={api}
+                    environmentId={environmentId}
+                    reference={{
+                      projectId: entry.projectId,
+                      repository: entry.repository,
+                      host: entry.host,
+                      number: entry.number,
+                    }}
+                    additions={entry.additions}
+                    deletions={entry.deletions}
+                    className="text-xs"
+                  />
+                ) : null}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -152,6 +258,7 @@ export function HostPullRequestsPanel({
                     repository={entry.repository}
                     host={entry.host}
                     number={entry.number}
+                    environmentId={environmentId}
                     onChanged={() =>
                       void queryClient.invalidateQueries({ queryKey: ["host-pull-requests"] })
                     }
@@ -182,6 +289,8 @@ function HostPullRequestDetail({
   repository,
   host,
   number,
+  environmentId,
+  showHeading = false,
   onChanged,
 }: {
   api: NativeApi;
@@ -189,15 +298,17 @@ function HostPullRequestDetail({
   repository: string;
   host: string;
   number: number;
+  environmentId?: string | undefined;
+  showHeading?: boolean;
   onChanged: () => void;
 }) {
   const ref = { projectId, repository, host, number };
   const detailQuery = useQuery({
-    queryKey: ["host-pull-request", projectId, repository, number],
+    queryKey: ["host-pull-request", environmentId, projectId, host, repository, number],
     queryFn: () => api.pullRequests.detail(ref),
   });
   const activityQuery = useQuery({
-    queryKey: ["host-pull-request-activity", projectId, repository, number],
+    queryKey: ["host-pull-request-activity", environmentId, projectId, host, repository, number],
     queryFn: () => api.pullRequests.activity(ref),
   });
   const [body, setBody] = useState("");
@@ -249,25 +360,42 @@ function HostPullRequestDetail({
   const actions = permissions.actions.filter((action) => ACTION_LABELS[action] !== undefined);
 
   const tabs = (
-    <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
-      {(
-        [
-          ["overview", "Overview"],
-          ["files", `Files (${detail.changedFiles})`],
-          ["checks", `Checks (${detail.checks.length})`],
-        ] as const
-      ).map(([value, label]) => (
-        <Button
-          key={value}
-          role="tab"
-          aria-selected={tab === value}
-          size="sm"
-          variant={tab === value ? "secondary" : "ghost"}
-          onClick={() => setTab(value)}
-        >
-          {label}
-        </Button>
-      ))}
+    <div className="space-y-2">
+      {showHeading ? (
+        <h3 className="text-sm font-medium text-foreground">
+          <span className="text-muted-foreground">#{number}</span> {detail.title}
+        </h3>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
+          {(
+            [
+              ["overview", "Overview"],
+              ["files", `Files (${detail.changedFiles})`],
+              ["checks", `Checks (${detail.checks.length})`],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              role="tab"
+              aria-selected={tab === value}
+              size="sm"
+              variant={tab === value ? "secondary" : "ghost"}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <PullRequestChangeBreakdownStat
+          api={api}
+          environmentId={environmentId}
+          reference={ref}
+          additions={detail.additions}
+          deletions={detail.deletions}
+          eager
+        />
+      </div>
     </div>
   );
 
@@ -596,6 +724,7 @@ function HostPullRequestFiles({
   onRemoveDraft: (index: number) => void;
 }) {
   const [files, setFiles] = useState<ReadonlyArray<PatchFile>>([]);
+  const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
   const [cursor, setCursor] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -629,10 +758,26 @@ function HostPullRequestFiles({
       </div>
     );
 
+  const testFiles = new Set(
+    files.filter((file) => isTestChangedFile(file.path)).map((file) => file.path),
+  );
+  const draftPaths = new Set(drafts.map((draft) => draft.path));
+  const shownFiles = hideTestFiles
+    ? files.filter((file) => draftPaths.has(file.path) || !testFiles.has(file.path))
+    : files;
+
   return (
     <div className="space-y-2">
-      {files.length === 0 ? <p className="text-muted-foreground">No changes reported.</p> : null}
-      {files.map((file) => (
+      <HideTestFilesToggle
+        testFileCount={testFiles.size}
+        hiddenFileCount={files.length - shownFiles.length}
+      />
+      {shownFiles.length === 0 ? (
+        <p className="text-muted-foreground">
+          {files.length > 0 ? "All loaded changes are hidden." : "No changes reported."}
+        </p>
+      ) : null}
+      {shownFiles.map((file) => (
         <Details key={file.path} className="rounded-md border border-border/70">
           <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
             <span className="truncate font-mono">{file.path}</span>

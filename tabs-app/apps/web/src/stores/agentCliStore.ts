@@ -1,7 +1,11 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createMemoryStorage } from "~/lib/storage";
-import { MAX_TERMINALS_PER_GROUP, type ThreadTerminalGroup } from "~/types";
+import {
+  MAX_TERMINALS_PER_GROUP,
+  type TerminalSplitDirection,
+  type ThreadTerminalGroup,
+} from "~/types";
 
 /**
  * Agent CLI sessions shown in the companion panel's CLI mode, per thread.
@@ -35,7 +39,11 @@ export const EMPTY_AGENT_CLI_WORKSPACE: AgentCliWorkspace = {
 interface AgentCliState {
   readonly workspaces: Record<string, AgentCliWorkspace>;
   /** Add a session as a new tab, or split it into the active session's group. */
-  add: (scope: string, session: AgentCliSession, options?: { split?: boolean }) => void;
+  add: (
+    scope: string,
+    session: AgentCliSession,
+    options?: { split?: TerminalSplitDirection },
+  ) => void;
   remove: (scope: string, terminalId: string) => void;
   /** Swap one session for another in place (restart / relaunch). */
   replace: (scope: string, terminalId: string, session: AgentCliSession) => void;
@@ -45,13 +53,13 @@ interface AgentCliState {
 export function addAgentCliSession(
   workspace: AgentCliWorkspace,
   session: AgentCliSession,
-  options: { split?: boolean } = {},
+  options: { split?: TerminalSplitDirection } = {},
 ): AgentCliWorkspace {
   const activeGroup = workspace.groups.find((group) =>
     group.terminalIds.includes(workspace.activeTerminalId ?? ""),
   );
   const canSplit =
-    options.split === true &&
+    options.split !== undefined &&
     activeGroup !== undefined &&
     activeGroup.terminalIds.length < MAX_TERMINALS_PER_GROUP;
   return {
@@ -59,7 +67,11 @@ export function addAgentCliSession(
     groups: canSplit
       ? workspace.groups.map((group) =>
           group === activeGroup
-            ? { ...group, terminalIds: [...group.terminalIds, session.terminalId] }
+            ? {
+                id: group.id,
+                terminalIds: [...group.terminalIds, session.terminalId],
+                ...(options.split === "vertical" ? { splitDirection: "vertical" as const } : {}),
+              }
             : group,
         )
       : [

@@ -41,6 +41,8 @@ describe("V2 preview upgrade", () => {
         [59, "OrchestrationV2CancellationIntents"],
         [60, "PullRequestReviewGuides"],
         [61, "Teammates"],
+        [62, "DurableWorkflows"],
+        [63, "ProjectionProjectsTrackedFolders"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -122,6 +124,8 @@ describe("V2 preview upgrade", () => {
         [59, "OrchestrationV2CancellationIntents"],
         [60, "PullRequestReviewGuides"],
         [61, "Teammates"],
+        [62, "DurableWorkflows"],
+        [63, "ProjectionProjectsTrackedFolders"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

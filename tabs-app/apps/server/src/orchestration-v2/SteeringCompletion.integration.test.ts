@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -26,6 +27,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import {
   ProviderAdapterSteerRunError,
   type ProviderAdapterV2Event,
+  type ProviderAdapterV2InterruptInput,
   type ProviderAdapterV2Shape,
   type ProviderAdapterV2TurnInput,
 } from "./ProviderAdapter.ts";
@@ -427,6 +429,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
   const started: ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
+  const interrupted: ProviderAdapterV2InterruptInput[] = [];
   const capabilities = {
     ...CodexProviderCapabilitiesV2,
     turns: {
@@ -443,6 +446,29 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+        const startTurn = (turn: ProviderAdapterV2TurnInput) =>
+          Effect.gen(function* () {
+            started.push(turn);
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: {
+                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                providerThreadId: turn.providerThread.id,
+                nodeId: turn.rootNodeId,
+                runAttemptId: turn.attemptId,
+                nativeTurnRef: {
+                  driver,
+                  nativeId: `native:${turn.attemptId}`,
+                  strength: "strong",
+                },
+                ordinal: turn.providerTurnOrdinal,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+          });
         return {
           instanceId,
           driver,
@@ -479,34 +505,15 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
               updatedAt: now,
             }),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: (turn) =>
-            Effect.gen(function* () {
-              started.push(turn);
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                providerTurn: {
-                  id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                  providerThreadId: turn.providerThread.id,
-                  nodeId: turn.rootNodeId,
-                  runAttemptId: turn.attemptId,
-                  nativeTurnRef: {
-                    driver,
-                    nativeId: `native:${turn.attemptId}`,
-                    strength: "strong",
-                  },
-                  ordinal: turn.providerTurnOrdinal,
-                  status: "running",
-                  startedAt: now,
-                  completedAt: null,
-                },
-              });
-            }),
+          startTurn,
           steerTurn: (turn) =>
             Effect.sync(() => {
               steered.push(turn.message.text);
             }),
-          interruptTurn: () => Effect.void,
+          interruptTurn: (input) =>
+            Effect.sync(() => {
+              interrupted.push(input);
+            }),
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => Effect.die("unused"),
           rollbackThread: () => Effect.die("unused"),
@@ -562,8 +569,168 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* Fiber.join(running);
     return threadId;
   });
-  return { events, started, steered, layer, startFirstTurn };
+  return { events, started, steered, interrupted, layer, startFirstTurn };
 });
+
+it.effect.each([
+  { key: "set", text: "/goal ship it", goalStatus: null, stops: true },
+  { key: "resume", text: "/goal resume", goalStatus: "paused", stops: true },
+  { key: "pause", text: "/goal pause", goalStatus: "active", stops: true },
+  { key: "clear", text: "/goal clear", goalStatus: "active", stops: true },
+  { key: "inactive-pause", text: "/goal pause", goalStatus: "paused", stops: false },
+  { key: "inactive-clear", text: "/goal clear", goalStatus: null, stops: false },
+  { key: "show", text: "/goal", goalStatus: "active", stops: false },
+  { key: "explicit-queue", text: "/goal ship it", goalStatus: null, stops: false },
+  { key: "fresh", text: "/goal ship it", goalStatus: null, stops: false },
+  { key: "maintenance", text: "/goal ship it", goalStatus: null, stops: false },
+  { key: "stale-target", text: "/goal ship it", goalStatus: null, stops: false },
+  { key: "promote", text: "/goal ship it", goalStatus: null, stops: true },
+] as const)(
+  "routes active Codex goal command $key as its own turn",
+  ({ key, text, goalStatus, stops }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { events, started, steered, interrupted, layer, startFirstTurn } =
+          yield* nextTurnSelectionHarness(`active-codex-goal-${key}`);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* startFirstTurn;
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          const firstRun = projection.runs.find((run) => run.id === started[0]?.runId)!;
+          const firstTurn = projection.providerTurns.find(
+            (turn) => turn.runAttemptId === firstRun.activeAttemptId,
+          )!;
+          const providerThread = projection.providerThreads.find(
+            (thread) => thread.id === firstTurn.providerThreadId,
+          )!;
+
+          if (key === "maintenance") {
+            const sink = yield* EventSink.EventSinkV2;
+            const message = projection.messages.find((row) => row.id === firstRun.userMessageId)!;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("active-maintenance-message"),
+                  type: "message.updated",
+                  threadId,
+                  runId: firstRun.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...message, text: "/compact" },
+                },
+              ],
+            });
+          }
+
+          if (goalStatus !== null) {
+            const updated = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "provider-thread.updated" &&
+                  event.payload.id === providerThread.id &&
+                  event.payload.goal?.status === goalStatus,
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* Queue.offer(events, {
+              type: "provider_thread.updated",
+              driver,
+              providerThread: {
+                ...providerThread,
+                goal: { objective: "ship it", status: goalStatus },
+                updatedAt: yield* DateTime.now,
+              },
+            });
+            yield* Fiber.join(updated);
+          }
+
+          const sendQueued = (name: string, prompt: string) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(name),
+              threadId,
+              messageId: MessageId.make(`message:${name}`),
+              text: prompt,
+              attachments: [],
+              modelSelection: runSelection,
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+          yield* sendQueued("older-a", "older-a");
+          yield* sendQueued("older-b", "older-b");
+          const explicitlyQueued = key === "explicit-queue" || key === "promote";
+          if (explicitlyQueued) {
+            yield* sendQueued("goal", text);
+          } else {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              threadId,
+              commandId: CommandId.make("goal"),
+              messageId: MessageId.make("message:goal"),
+              text,
+              attachments: [],
+              modelSelection: runSelection,
+              dispatchMode:
+                key === "stale-target"
+                  ? { type: "steer_active", targetRunId: RunId.make("run:stale") }
+                  : { type: "queue_after_active" },
+              ...(key === "fresh"
+                ? { freshContext: true }
+                : key === "stale-target"
+                  ? {}
+                  : { deliveryIntent: "auto" }),
+              createdBy: "user",
+              creationSource: "web",
+            });
+          }
+          if (key === "promote") {
+            const queued = yield* orchestrator.getThreadProjection(threadId);
+            const goalRun = queued.runs.find(
+              (run) => run.userMessageId === MessageId.make("message:goal"),
+            )!;
+            assert.lengthOf(interrupted, 0);
+            yield* orchestrator.dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make("promote-goal"),
+              threadId,
+              queuedRunId: goalRun.id,
+              targetRunId: firstRun.id,
+            });
+          }
+          yield* worker.drain();
+          const current = yield* orchestrator.getThreadProjection(threadId);
+          const workOrder = current.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            )
+            .map((run) => run.userMessageId);
+          assert.deepEqual(
+            workOrder,
+            (stops ? ["goal", "older-a", "older-b"] : ["older-a", "older-b", "goal"]).map((name) =>
+              MessageId.make(`message:${name}`),
+            ),
+          );
+          assert.deepEqual(steered, []);
+          assert.deepEqual(
+            interrupted.map((input) => input.providerTurnId),
+            stops ? [firstTurn.id] : [],
+          );
+          assert.deepEqual(
+            current.turnItems
+              .filter((item) => item.type === "run_interrupt_request")
+              .map((item) => item.runId),
+            stops ? [firstRun.id] : [],
+          );
+          assert.isTrue(current.runs.every((run) => run.queueHeld !== true));
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+);
 
 it.effect("steers a changed turn-scoped selection into a provider that cannot restart", () =>
   Effect.scoped(

@@ -3,6 +3,10 @@ import {
   AuthOrchestrationReadScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthTerminalOperateScope,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  TurnItemId,
   WS_METHODS,
   WsRpcGroup,
 } from "@tabs/contracts";
@@ -23,6 +27,18 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("requires orchestration read scope for workspace repository discovery", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceListFolders)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceScanFolders)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.filesystemBrowse),
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceAddTaskFolderRepository)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.vcsCreateWorktree),
+    );
+  });
+
   it("authorizes background policy reporting and observation deliberately", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverReportClientActivity)).toBe(
       AuthOrchestrationReadScope,
@@ -35,6 +51,21 @@ describe("RPC authorization scopes", () => {
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.subscribeBackgroundPolicy)).toBe(
       AuthOrchestrationReadScope,
+    );
+  });
+
+  it("requires orchestration operation permission to force stop a thread", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.forceStopThread)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("requires host operation permission to reclaim database space", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverGetDatabaseStorage)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverReclaimDatabaseSpace)).toBe(
+      AuthTerminalOperateScope,
     );
   });
 
@@ -165,6 +196,60 @@ describe("RPC scope middleware", () => {
       expect(handled).toEqual([]);
     }).pipe(Effect.scoped),
   );
+});
+
+it.effect("gates thread search and historical context on read permission", () => {
+  const { searchThread, getThreadFindContext } = ORCHESTRATION_V2_WS_METHODS;
+  const tested = [searchThread, getThreadFindContext] as const;
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+        !(tested as ReadonlyArray<string>).includes(tag),
+    ),
+  );
+  const threadId = ThreadId.make("thread:find");
+  const query = { threadId, query: "needle" };
+  const anchor = { threadId, sourceThreadId: threadId, sourceItemId: TurnItemId.make("item:old") };
+  let reads = 0;
+  const handlers = Layer.mergeAll(
+    group.toLayerHandler(searchThread, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { matches: [], truncated: false };
+      }),
+    ),
+    group.toLayerHandler(getThreadFindContext, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { items: [] };
+      }),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const denied = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.mergeAll(handlers, RpcAuthorization.layer([AuthRelayReadScope]))),
+    );
+    for (const result of [
+      yield* denied[searchThread](query).pipe(Effect.flip),
+      yield* denied[getThreadFindContext](anchor).pipe(Effect.flip),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredScope: AuthOrchestrationReadScope,
+      });
+    }
+    expect(reads).toBe(0);
+
+    const allowed = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+      ),
+    );
+    expect(yield* allowed[searchThread](query)).toEqual({ matches: [], truncated: false });
+    expect(yield* allowed[getThreadFindContext](anchor)).toEqual({ items: [] });
+    expect(reads).toBe(2);
+  }).pipe(Effect.scoped);
 });
 
 it.effect("denies restored Git writes to read-only clients before executing them", () => {

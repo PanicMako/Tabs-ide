@@ -36,14 +36,17 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
@@ -436,6 +439,29 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("extends a writable Codex workspace and preserves supervised permissions", () =>
+    Effect.gen(function* () {
+      const build = (runtimeMode: "approval-required" | "auto-accept-edits") =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-workspace",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: "/project",
+            extraRoots: ["/sibling"],
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        });
+
+      assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
+      assert.deepEqual((yield* build("auto-accept-edits")).sandboxPolicy, {
+        type: "workspaceWrite",
+        writableRoots: ["/sibling"],
+      });
+    }),
+  );
+
   it.effect("preserves explicit Codex turn policy overrides", () =>
     Effect.gen(function* () {
       const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
@@ -705,6 +731,52 @@ describe("CodexAdapterV2 process spawning", () => {
       Effect.provideService(HostProcessPlatform, "win32"),
       Effect.provideService(SpawnExecutableResolution, () => "C:\\bin\\codex.exe"),
     ),
+  );
+
+  it.live.skipIf(process.platform === "win32")(
+    "reaps an app-server that ignores SIGTERM when its scope closes",
+    () =>
+      Effect.gen(function* () {
+        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+          command: process.execPath,
+          args: [
+            "-e",
+            'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 60_000);',
+          ],
+        });
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const scope = yield* Scope.make();
+        const child = yield* spawner.spawn(command).pipe(Scope.provide(scope));
+        const killChild = child.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore);
+        yield* Effect.addFinalizer(() =>
+          child.isRunning.pipe(
+            Effect.orElseSucceed(() => true),
+            Effect.flatMap((running) => (running ? killChild : Effect.void)),
+            Effect.andThen(Scope.close(scope, Exit.void)),
+          ),
+        );
+
+        // The child announces that its SIGTERM handler is installed before teardown starts.
+        const ready = yield* child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.runHead,
+          Effect.timeout("5 seconds"),
+        );
+        assert.deepEqual(ready, Option.some("ready"));
+        assert.isTrue(yield* child.isRunning);
+
+        // Scope.close is uninterruptible, so rescue the owned child if the deadline is missing.
+        let rescued = false;
+        const rescue = yield* Effect.sleep("6 seconds").pipe(
+          Effect.andThen(Effect.sync(() => (rescued = true))),
+          Effect.andThen(killChild),
+          Effect.forkChild,
+        );
+        yield* Scope.close(scope, Exit.void).pipe(Effect.ensuring(Fiber.interrupt(rescue)));
+        assert.isFalse(rescued, "the app-server must be reaped by its own kill deadline");
+        assert.isFalse(yield* child.isRunning);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("launches the app-server with the configured launch arguments", () =>
@@ -2068,6 +2140,88 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(requests.filter((method) => method === "turn/start").length, 1);
         assert.isBelow(requests.indexOf("thread/inject_items"), requests.indexOf("turn/start"));
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  it.effect(
+    "replays MCP OAuth start and accepts browser completion on the same native thread",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = "mcp-oauth-thread";
+          const authorizationUrl =
+            "https://calendar.example.test/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fcallback&state=fixture";
+          const harness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: "mcp-oauth",
+              entries: [
+                ...codexReplayPreamble({
+                  nativeThreadId,
+                  nativeTurnId: "unused",
+                  prompt: "work",
+                }).slice(0, 5),
+                {
+                  type: "expect_outbound",
+                  label: "mcp-status",
+                  frame: {
+                    id: 3,
+                    method: "mcpServerStatus/list",
+                    params: {
+                      serverName: "calendar",
+                      threadId: nativeThreadId,
+                      detail: "toolsAndAuthOnly",
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "mcp-status",
+                  frame: {
+                    id: 3,
+                    result: {
+                      data: [
+                        {
+                          name: "calendar",
+                          runtimeStatus: "authenticationRequired",
+                          authStatus: "oAuth",
+                          tools: {},
+                          resources: [],
+                          resourceTemplates: [],
+                        },
+                      ],
+                    },
+                  },
+                },
+                {
+                  type: "expect_outbound",
+                  label: "mcp-oauth",
+                  frame: {
+                    id: 4,
+                    method: "mcpServer/oauth/login",
+                    params: { name: "calendar", threadId: nativeThreadId },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "mcp-oauth",
+                  frame: { id: 4, result: { authorizationUrl } },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "mcp-oauth-complete",
+                  frame: {
+                    method: "mcpServer/oauthLogin/completed",
+                    params: { name: "calendar", threadId: nativeThreadId, success: true },
+                  },
+                },
+              ],
+            }),
+          );
+          assert.isDefined(harness.runtime.mcpSignIn);
+          const input = { server: "calendar", providerThread: harness.providerThread };
+          assert.deepEqual(yield* harness.runtime.mcpSignIn.start(input), { authorizationUrl });
+          yield* harness.runtime.mcpSignIn.complete({ ...input, callbackUrl: "" });
+        }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ),
   );
 
   it.effect("identifies sessions to Codex with the same client info as main", () =>

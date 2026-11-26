@@ -63,6 +63,11 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA busy_timeout = 5000;`;
     yield* assertDatabaseCompatibility();
     yield* sql`PRAGMA foreign_keys = ON;`;
+    const [page] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
+    if (page?.page_count === 0) {
+      // An existing SQLite file needs an offline rebuild to add the pointer map.
+      yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+    }
     yield* sql`PRAGMA journal_mode = WAL;`;
     // PASSIVE checkpoints never shrink the -wal file, so it otherwise keeps its
     // largest size until the last connection closes.

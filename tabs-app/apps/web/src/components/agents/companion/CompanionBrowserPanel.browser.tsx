@@ -4,6 +4,8 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { RightPanelTabs } from "../../RightPanelTabs";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
+import { AppAtomRegistryProvider } from "~/state/atomRegistry";
+import { hydrateClientSettings, updateClientSettings } from "~/state/settings";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { emptyBrowserState } from "./browserSession";
 vi.mock("~/hooks/useActiveProjectTarget", () => ({
@@ -30,6 +32,7 @@ vi.mock("~/components/NativePreviewAutomationHost", () => ({
 const scope = "local:project";
 const originalBridge = window.desktopBridge;
 const originalWorkspace = useCompanionSurfaceStore.getState().workspaces;
+const originalSettingsStorage = localStorage.getItem("tabs:client-settings:v1");
 const originalPanel = useRightPanelStore.getState();
 let sessionId: string;
 let bridge: ReturnType<typeof mockBridge>;
@@ -44,6 +47,7 @@ function mockBridge() {
       pageTitle: "Preserved page",
       canGoBack: true,
     })),
+    navigateBrowserSession: vi.fn(async () => {}),
     activateBrowserSession: vi.fn(async () => {}),
     hideBrowserSession: vi.fn(async () => {}),
     setBrowserBounds: vi.fn(async () => {}),
@@ -62,6 +66,9 @@ beforeEach(() => {
   window.desktopBridge = bridge as unknown as NonNullable<Window["desktopBridge"]>;
 });
 afterEach(() => {
+  if (originalSettingsStorage === null) localStorage.removeItem("tabs:client-settings:v1");
+  else localStorage.setItem("tabs:client-settings:v1", originalSettingsStorage);
+  hydrateClientSettings(true);
   if (originalBridge) window.desktopBridge = originalBridge;
   else delete window.desktopBridge;
   useCompanionSurfaceStore.setState({ workspaces: originalWorkspace });
@@ -69,9 +76,11 @@ afterEach(() => {
 });
 function Harness({ visible = true }: { visible?: boolean }) {
   return (
-    <div style={{ width: 560, height: 500 }}>
-      <RightPanelTabs mode="sidebar" visible={visible} onClose={() => {}} />
-    </div>
+    <AppAtomRegistryProvider>
+      <div style={{ width: 560, height: 500 }}>
+        <RightPanelTabs mode="sidebar" visible={visible} onClose={() => {}} />
+      </div>
+    </AppAtomRegistryProvider>
   );
 }
 it("uses one compact navigation row and keeps preview tools accessible", async () => {
@@ -160,6 +169,35 @@ it("opens a new tab on the start page and only loads once an address is chosen",
     await vi.waitFor(() =>
       expect(bridge.ensureBrowserSession).toHaveBeenCalledWith(
         expect.objectContaining({ initialUrl: "http://localhost:5173/" }),
+      ),
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("uses the same configured search engine on a blank tab and loaded address bar", async () => {
+  updateClientSettings((settings) => ({ ...settings, browserSearchEngine: "brave" }));
+  useCompanionSurfaceStore.setState({ workspaces: {} });
+  useCompanionSurfaceStore.getState().open(scope, "browser");
+  const view = await render(<Harness />);
+  try {
+    const start = page.getByRole("textbox", { name: "Search or enter address" });
+    await userEvent.type(start, "first query{Enter}");
+    await vi.waitFor(() =>
+      expect(bridge.ensureBrowserSession).toHaveBeenCalledWith(
+        expect.objectContaining({ initialUrl: "https://search.brave.com/search?q=first%20query" }),
+      ),
+    );
+    const address = page.getByRole("textbox", { name: "Browser URL" });
+    await address.click();
+    await expect.element(address).toHaveValue("https://example.test/preserved");
+    await address.fill("second query");
+    await expect.element(address).toHaveValue("second query");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(bridge.navigateBrowserSession).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://search.brave.com/search?q=second%20query" }),
       ),
     );
   } finally {

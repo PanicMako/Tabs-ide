@@ -3,6 +3,7 @@ import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TeammatesHost } from "../components/teammates/TeammatesHost";
+import { WorkflowsDialog } from "../components/workflows/WorkflowsDialog";
 import { toastManager } from "../components/ui/toast";
 import { isPopoutMode, isConversationPopout } from "../lib/utils";
 
@@ -37,6 +38,7 @@ function ChatRouteLayout() {
           <div className="flex min-h-0 flex-1 flex-col">
             <Outlet />
           </div>
+          <WorkflowsDialog />
         </div>
       </SidebarProvider>
     );
@@ -46,6 +48,7 @@ function ChatRouteLayout() {
     <SidebarProvider defaultOpen={false}>
       <WorkspaceShell agentsContent={<Outlet />} settingsContent={<Outlet />} />
       <TeammatesHost />
+      <WorkflowsDialog />
     </SidebarProvider>
   );
 }

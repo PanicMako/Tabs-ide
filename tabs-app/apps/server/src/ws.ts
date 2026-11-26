@@ -1,5 +1,11 @@
+import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
+import { resolveProjectSettings } from "@tabs/shared/projectSettings";
+import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
 import { readThreadFamilyPage } from "./orchestration-v2/ThreadFamilyQuery.ts";
-import type { OrchestrationV2ThreadStreamItem } from "@tabs/contracts";
+import type {
+  OrchestrationV2ForceStopThreadInput,
+  OrchestrationV2ThreadStreamItem,
+} from "@tabs/contracts";
 import * as nodePath from "node:path";
 import { deepSeekHarnessHome } from "./provider/deepSeekProfiles";
 import { dedupeSnapshotBodies } from "@tabs/shared/orchestrationV2DedupedBodies";
@@ -14,9 +20,18 @@ import { GitEnvironmentLive } from "./git/Layers/GitEnvironment.ts";
 import { GitCommandError as LegacyGitCommandError } from "./git/Errors.ts";
 import {
   CoreWsRpcGroup,
+  PullRequestChangeBreakdownRpcGroup,
+  ThreadForceStopRpcGroup,
+  PromptSuggestionRpcGroup,
+  ObservabilityRpcGroup,
   TeammatesRpcGroup,
+  WorkflowRequestError,
+  WorkflowsRpcGroup,
+  IssuesRpcGroup,
   TestingWsRpcGroup,
   WorkspaceCompatibilityRpcGroup,
+  WorkspaceFoldersRpcGroup,
+  ProviderMcpSignInRpcGroup,
 } from "@tabs/contracts";
 import { TestingRuntime } from "./testing/TestingRuntime.ts";
 import { testingRpcHandlers } from "./testing/TestingRpcHandlers.ts";
@@ -53,6 +68,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   type AuthEnvironmentScope,
   type ScheduledTaskListResult,
   AuthSessionId,
@@ -84,6 +100,7 @@ import {
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadFindError,
   OrchestrationV2ThreadLaunchError,
   OrchestrationV2ReconcileIntakeError,
   OrchestrationV2RecordCancellationIntentError,
@@ -127,6 +144,13 @@ import {
   type TerminalEvent,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  WorkspaceFoldersError,
+  type WorkspaceListFoldersInput,
+  type WorkspaceScanFoldersInput,
+  type WorkspaceAddTaskFolderRepositoryInput,
+  type WorkspaceCreateTaskFolderInput,
+  type WorkspaceTaskFolderInput,
+  TaskFolderError,
   WS_METHODS,
   WsRpcGroup,
 } from "@tabs/contracts";
@@ -154,6 +178,9 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as CancellationIntentStore from "./orchestration-v2/CancellationIntentStore.ts";
 import * as OrchestrationCommandReceipts from "./persistence/OrchestrationCommandReceipts.ts";
 import * as IdAllocator from "./orchestration-v2/IdAllocator.ts";
+import * as Workflows from "./workflows/Workflows.ts";
+import { makeWorkflowCliHandlers } from "./workflows/WorkflowCliRpc.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import { makeTeammatesHandlers } from "./teammates/teammatesHandlers.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -198,6 +225,7 @@ import {
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
+import { makeDatabaseStorage } from "./persistence/DatabaseStorage.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import {
   observeRpcEffect,
@@ -231,6 +259,8 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import { listWorkspaceFolders, scanWorkspaceFolders } from "./workspace/WorkspaceFolders.ts";
+import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -266,7 +296,9 @@ import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { listLinkedIssueThreads } from "./issue/linkedThreads.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
+import * as IssueService from "./issue/IssueService.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as AzureDevOpsCli from "./sourceControl/AzureDevOpsCli.ts";
@@ -1255,6 +1287,125 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+const layerWorkflowRpc = (
+  session: { readonly sessionId: string },
+  workflows: Workflows.Workflows["Service"],
+  definitions: WorkflowRuntime.WorkflowDefinitions["Service"] | undefined,
+) =>
+  WorkflowsRpcGroup.toLayer(
+    Effect.sync(() => {
+      const requestError = (error: Workflows.WorkflowError) =>
+        new WorkflowRequestError({ message: error.message });
+      const unavailable = { changed: false, problems: [{ message: Workflows.OFF }] };
+      return WorkflowsRpcGroup.of({
+        ...makeWorkflowCliHandlers(session, workflows),
+        [WS_METHODS.workflowsSubscribe]: (input) =>
+          input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
+        [WS_METHODS.workflowsCounts]: () => workflows.counts,
+        [WS_METHODS.workflowsGet]: (input) =>
+          workflows.get(input.runId).pipe(Effect.mapError(requestError)),
+        [WS_METHODS.workflowsAnswer]: ({ runId, name, choice, reason }) =>
+          workflows
+            .answer(
+              runId,
+              name,
+              { choice, ...(reason === undefined ? {} : { reason }) },
+              { label: "Tabs", sessionId: session.sessionId },
+            )
+            .pipe(Effect.mapError(requestError)),
+        [WS_METHODS.workflowsResume]: (input) =>
+          workflows.resume(input.runId).pipe(Effect.mapError(requestError)),
+        [WS_METHODS.workflowsCancel]: (input) =>
+          workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(requestError)),
+        [WS_METHODS.workflowsGetDefinition]: () =>
+          definitions?.read ??
+          Effect.succeed({
+            directory: "",
+            single: false,
+            files: [],
+            revision: 0,
+            problem: null,
+            problems: unavailable.problems,
+          }),
+        [WS_METHODS.workflowsSaveDefinition]: ({ name, source }) =>
+          definitions?.save(name, source) ?? Effect.succeed(unavailable),
+        [WS_METHODS.workflowsDeleteDefinition]: ({ name }) =>
+          definitions?.remove(name) ?? Effect.succeed(unavailable),
+        [WS_METHODS.workflowsStart]: ({ workflow, input, idempotencyKey }) =>
+          workflows.start(workflow, input, { idempotencyKey }).pipe(Effect.mapError(requestError)),
+        [WS_METHODS.workflowsHooks]: () => workflows.hooks.pipe(Effect.mapError(requestError)),
+      });
+    }),
+  );
+
+const layerIssueRpc = IssuesRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const issues = yield* IssueService.IssueService;
+    return IssuesRpcGroup.of({
+      [WS_METHODS.issuesTrackers]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesTrackers, issues.trackers(input.projectId), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesConnectLinear]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesConnectLinear, issues.connectLinear(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesList]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesList, issues.list(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesResolveUrl]: (input) =>
+        observeRpcEffect(
+          WS_METHODS.issuesResolveUrl,
+          issues.resolveUrl(input.url, input.projectId),
+          {
+            "rpc.aggregate": "issues",
+          },
+        ),
+      [WS_METHODS.issuesDetail]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesDetail, issues.detail(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesLinkedThreads]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesLinkedThreads, listLinkedIssueThreads(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesComments]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesComments, issues.comments(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesCandidates]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesCandidates, issues.candidates(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesTemplates]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesTemplates, issues.templates(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesCreate]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesCreate, issues.create(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesUpdate]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesUpdate, issues.update(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesComment]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesComment, issues.comment(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesReact]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesReact, issues.setReaction(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issuesSetState]: (input) =>
+        observeRpcEffect(WS_METHODS.issuesSetState, issues.setState(input), {
+          "rpc.aggregate": "issues",
+        }),
+    });
+  }),
+);
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientOrigin: OrchestrationClientOrigin,
@@ -1263,10 +1414,236 @@ const layerWsRpc = (
 ) =>
   Layer.mergeAll(
     WorkspaceCompatibilityRpcGroup.toLayer(makeWorkspaceCompatibilityHandlers),
+    WorkspaceFoldersRpcGroup.toLayer(
+      Effect.gen(function* () {
+        const projectStore = yield* ProjectStore.ProjectStoreV2;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const taskSettings = yield* ServerSettings.ServerSettingsService;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        return WorkspaceFoldersRpcGroup.of({
+          [WS_METHODS.filesystemGetMetadata]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.filesystemGetMetadata,
+              workspaceFileSystem.getMetadata(input, stateDir),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceListFolders]: ({ projectId }: WorkspaceListFoldersInput) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceListFolders,
+              Effect.gen(function* () {
+                const project = yield* projectStore.get(projectId).pipe(
+                  Effect.mapError(
+                    () =>
+                      new WorkspaceFoldersError({
+                        operation: "list",
+                        detail: "Could not read the project.",
+                      }),
+                  ),
+                );
+                if (Option.isNone(project)) {
+                  return yield* new WorkspaceFoldersError({
+                    operation: "list",
+                    detail: "Project was not found.",
+                  });
+                }
+                return yield* listWorkspaceFolders(
+                  project.value.workspaceRoot,
+                  project.value.trackedFolders,
+                );
+              }),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceScanFolders]: ({ workspaceRoot }: WorkspaceScanFoldersInput) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceScanFolders,
+              scanWorkspaceFolders(
+                workspaceRoot,
+                currentSession.scopes.includes(AuthOrchestrationOperateScope),
+              ),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceCreateTaskFolder]: (input: WorkspaceCreateTaskFolderInput) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceCreateTaskFolder,
+              Effect.gen(function* () {
+                const project = yield* projectStore.get(input.projectId).pipe(
+                  Effect.mapError(
+                    () =>
+                      new TaskFolderError({
+                        operation: "create",
+                        detail: "Could not read the project.",
+                      }),
+                  ),
+                );
+                if (Option.isNone(project))
+                  return yield* new TaskFolderError({
+                    operation: "create",
+                    detail: "Project was not found.",
+                  });
+                return yield* taskFolders.create({
+                  project: {
+                    id: project.value.projectId,
+                    workspaceRoot: project.value.workspaceRoot,
+                    trackedFolders: project.value.trackedFolders,
+                  },
+                  threadId: input.threadId,
+                  repositoryPaths: input.repositoryPaths,
+                  branch: input.branch,
+                  worktreesDirectory: (yield* taskSettings.getSettings.pipe(
+                    Effect.mapError(
+                      () =>
+                        new TaskFolderError({
+                          operation: "create",
+                          detail: "Could not read worktree storage settings.",
+                        }),
+                    ),
+                  )).worktreesDirectory,
+                  ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+                });
+              }),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceAddTaskFolderRepository]: (
+            input: WorkspaceAddTaskFolderRepositoryInput,
+          ) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceAddTaskFolderRepository,
+              Effect.gen(function* () {
+                const failure = (detail: string) =>
+                  new TaskFolderError({ operation: "add-repository", detail });
+                const { thread } = yield* threads
+                  .getThreadRecords(input.threadId, ["runs"])
+                  .pipe(Effect.mapError(() => failure("Could not read the thread.")));
+                if (
+                  thread.projectId !== input.projectId ||
+                  thread.deletedAt !== null ||
+                  thread.archivedAt !== null ||
+                  thread.worktreePath === null
+                ) {
+                  return yield* failure(
+                    "The thread is no longer active in this project’s task folder.",
+                  );
+                }
+                const task = yield* taskFolders.findByPath(thread.projectId, thread.worktreePath);
+                if (task === null) return yield* failure("This thread has no task folder.");
+                const project = yield* projectStore
+                  .get(thread.projectId)
+                  .pipe(Effect.mapError(() => failure("Could not read the project.")));
+                if (Option.isNone(project)) return yield* failure("Project was not found.");
+                const { settings } = resolveProjectSettings(
+                  yield* taskSettings.getSettings.pipe(
+                    Effect.mapError(() => failure("Could not read worktree settings.")),
+                  ),
+                  thread.projectId,
+                );
+                return yield* taskFolders.addRepository({
+                  project: {
+                    id: project.value.projectId,
+                    workspaceRoot: project.value.workspaceRoot,
+                    trackedFolders: project.value.trackedFolders,
+                  },
+                  threadId: task.threadId,
+                  repositoryPath: input.repositoryPath,
+                  startFromOrigin: settings.newWorktreesStartFromOrigin,
+                });
+              }),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceTaskFolder]: (input: WorkspaceTaskFolderInput) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceTaskFolder,
+              Effect.gen(function* () {
+                const direct = yield* taskFolders.find(input);
+                if (direct !== null) return direct;
+                const projection = yield* threads
+                  .getThreadRecords(input.threadId, ["runs"])
+                  .pipe(Effect.option);
+                const thread = Option.map(projection, (value) => value.thread);
+                if (
+                  Option.isNone(thread) ||
+                  thread.value.projectId !== input.projectId ||
+                  thread.value.worktreePath === null
+                )
+                  return null;
+                return yield* taskFolders.findByPath(input.projectId, thread.value.worktreePath);
+              }),
+              { "rpc.aggregate": "workspace" },
+            ),
+        });
+      }),
+    ),
+    ProviderMcpSignInRpcGroup.toLayer(
+      Effect.map(makeMcpSignIn, (signIn) => ({
+        [WS_METHODS.providerMcpSignInStart]: signIn.start,
+        [WS_METHODS.providerMcpSignInComplete]: signIn.complete,
+      })),
+    ),
+    layerIssueRpc,
+    ThreadForceStopRpcGroup.toLayer(
+      Effect.map(ThreadManagementService.ThreadManagementService, (threads) => ({
+        [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (
+          input: OrchestrationV2ForceStopThreadInput,
+        ) =>
+          observeRpcEffect(
+            ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+            threads.forceStopThread(input),
+            { "rpc.aggregate": "orchestration" },
+          ),
+      })),
+    ),
+    ObservabilityRpcGroup.toLayer(
+      Effect.succeed(
+        ObservabilityRpcGroup.of({
+          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => checkOtlpEndpoint(input),
+        }),
+      ),
+    ),
+    PromptSuggestionRpcGroup.toLayer(
+      Effect.map(ProviderSessionManager.ProviderSessionManagerV2, (sessions) =>
+        PromptSuggestionRpcGroup.of({
+          [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: ({ threadId }) =>
+            observeRpcStreamEffect(
+              ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
+              sessions.subscribePromptSuggestion(threadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2GetThreadProjectionError({
+                      threadId,
+                      message: "Could not open prompt suggestions for this thread",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestrationV2" },
+            ),
+        }),
+      ),
+    ),
+    PullRequestChangeBreakdownRpcGroup.toLayer(
+      Effect.map(PullRequestService.PullRequestService, (pullRequests) =>
+        PullRequestChangeBreakdownRpcGroup.of({
+          [WS_METHODS.pullRequestsFilterOptions]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsFilterOptions,
+              pullRequests.filterOptions(input),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsChangeBreakdown]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsChangeBreakdown,
+              pullRequests.withRoutingCredential(input, pullRequests.changeBreakdown(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+        }),
+      ),
+    ),
     CoreWsRpcGroup.toLayer(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
+        const databaseStorage = makeDatabaseStorage(sql);
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const secretCheck = yield* SecretCheck.SecretCheck;
@@ -2079,6 +2456,36 @@ const layerWsRpc = (
               ),
               { "rpc.aggregate": "orchestration" },
             ),
+          [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
+            observeRpcEffect(
+              ORCHESTRATION_V2_WS_METHODS.searchThread,
+              threadManagement.searchThread(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not search thread messages.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadFindContext]: (input) =>
+            observeRpcEffect(
+              ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+              threadManagement.getThreadFindContext(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not load the matching message.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
             observeRpcEffect(
               ORCHESTRATION_V2_WS_METHODS.searchThreads,
@@ -2882,10 +3289,26 @@ const layerWsRpc = (
                 "rpc.aggregate": "server",
               },
             ),
+          [WS_METHODS.serverGetDatabaseStorage]: () =>
+            observeRpcStream(
+              WS_METHODS.serverGetDatabaseStorage,
+              databaseStorage.changes(currentSession.scopes.includes(AuthTerminalOperateScope)),
+              { "rpc.aggregate": "server" },
+            ),
+          [WS_METHODS.serverReclaimDatabaseSpace]: () =>
+            observeRpcEffect(WS_METHODS.serverReclaimDatabaseSpace, databaseStorage.reclaim, {
+              "rpc.aggregate": "server",
+            }),
           [WS_METHODS.serverUpdateSettings]: ({ patch, providerInstanceMutation }) =>
             observeRpcEffect(
               WS_METHODS.serverUpdateSettings,
               Effect.gen(function* () {
+                if (
+                  patch.workflowsEnabled !== undefined ||
+                  patch.workflowSkippedRunsKept !== undefined
+                ) {
+                  yield* authorizeEffect(AuthTerminalOperateScope, Effect.void);
+                }
                 const deviceHosts = patch.deviceHosts
                   ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
                       Effect.provide(deviceHostContext),
@@ -3508,7 +3931,8 @@ const layerWsRpc = (
                     new ProjectMutationError({
                       commandId: mutation.commandId,
                       message:
-                        cause._tag === "ProjectNotEmptyError"
+                        cause._tag === "ProjectNotEmptyError" ||
+                        cause._tag === "ProjectTrackedFoldersError"
                           ? cause.message
                           : "Failed to mutate project.",
                       cause,
@@ -3846,6 +4270,10 @@ const layerWsRpc = (
               review.getDiffFileContents(input),
               { "rpc.aggregate": "review" },
             ),
+          [WS_METHODS.reviewGetBranchCommits]: (input) =>
+            observeRpcEffect(WS_METHODS.reviewGetBranchCommits, review.getBranchCommits(input), {
+              "rpc.aggregate": "review",
+            }),
           [WS_METHODS.terminalOpen]: (input) =>
             observeRpcEffect(WS_METHODS.terminalOpen, terminalManager.open(input), {
               "rpc.aggregate": "terminal",
@@ -4243,6 +4671,13 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const sql = yield* SqlClient.SqlClient;
+    const workflows = Option.getOrElse(
+      yield* Effect.serviceOption(Workflows.Workflows),
+      () => Workflows.off,
+    );
+    const workflowDefinitions = Option.getOrUndefined(
+      yield* Effect.serviceOption(WorkflowRuntime.WorkflowDefinitions),
+    );
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4290,6 +4725,7 @@ export const layer = Layer.unwrap(
           Effect.provide(
             layerWsRpc(session, clientOrigin, clientAnalyticsProps, previewAutomationBroker).pipe(
               Layer.merge(TeammatesRpcGroup.toLayer(makeTeammatesHandlers)),
+              Layer.merge(layerWorkflowRpc(session, workflows, workflowDefinitions)),
               Layer.provideMerge(RpcSerialization.layerJson),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               Layer.provide(AgentSessionScanner.layer),

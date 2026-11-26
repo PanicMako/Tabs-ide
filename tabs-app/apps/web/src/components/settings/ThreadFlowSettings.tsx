@@ -1,6 +1,7 @@
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SnoozePresetsSettings } from "./SnoozePresetsSettings";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./SettingsLayout";
 import { autoSettleChoices, autoSettleLabel } from "./flowSettings.logic";
@@ -14,6 +15,7 @@ export function ThreadFlowSettings() {
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
       | "continueThreadsAfterServerUpdate"
+      | "sidebarAutoSettleKeepPullRequests"
       | "sidebarAutoSettleOnMerge",
     label: string,
   ) => (
@@ -28,6 +30,7 @@ export function ThreadFlowSettings() {
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
       | "continueThreadsAfterServerUpdate"
+      | "sidebarAutoSettleKeepPullRequests"
       | "sidebarAutoSettleOnMerge"
       | "sidebarAutoSettleAfterDays"
       | "followUpBehavior",
@@ -51,6 +54,10 @@ export function ThreadFlowSettings() {
         resetAction={reset("autoResumeLimitedThreads", "resume after a limit")}
         control={toggle("autoResumeLimitedThreads", "Resume threads after a usage limit")}
       />
+      <SnoozePresetsSettings
+        presets={settings.snoozePresets}
+        onSave={(snoozePresets) => updateSettings({ snoozePresets })}
+      />
       <SettingsRow
         title="Snooze until the limit resets"
         description="Move a thread that hit a limit out of your way until the limit resets, then bring it back."
@@ -68,6 +75,12 @@ export function ThreadFlowSettings() {
         description="When a thread's pull request is merged, mark the thread done."
         resetAction={reset("sidebarAutoSettleOnMerge", "mark done when merged")}
         control={toggle("sidebarAutoSettleOnMerge", "Mark threads done when merged")}
+      />
+      <SettingsRow
+        title="Keep pull request threads active"
+        description="Skip inactivity cleanup when a thread has a pull request. Merge and close still apply their usual rules."
+        resetAction={reset("sidebarAutoSettleKeepPullRequests", "keep pull request threads active")}
+        control={toggle("sidebarAutoSettleKeepPullRequests", "Keep pull request threads active")}
       />
       <SettingsRow
         title="Mark done when quiet"

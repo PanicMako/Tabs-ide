@@ -290,6 +290,15 @@ export interface ProviderDiffFilePaths {
   readonly nextCursor: string | null;
 }
 
+export interface ProviderFileStats {
+  readonly files: ReadonlyArray<{
+    readonly path: string;
+    readonly additions: number;
+    readonly deletions: number;
+  }>;
+  readonly truncated: boolean;
+}
+
 export interface ProviderDiffSlice {
   readonly patch: string;
   /** Something in this slice could not be shown, as opposed to there being more slices. */
@@ -513,6 +522,11 @@ export interface PullRequestProviderApi {
     },
   ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
 
+  /** Per-file counts for the full change request, independent of patch availability. */
+  readonly getFileStats?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderFileStats, PullRequestProviderError>;
+
   /**
    * One slice of the patch. Only called when `capabilities.diff` is true. A provider that can
    * serve the whole diff at once answers with `nextCursor: null` and is done; one that pages
@@ -685,6 +699,14 @@ export interface PullRequestProviderApi {
   readonly listLabelCandidates?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<PullRequestLabelCandidateList, PullRequestProviderError>;
+
+  /** Repository labels available for listing filters. */
+  readonly listRepositoryLabels?: (
+    input: ProviderRepositoryRef & { readonly query?: string | undefined },
+  ) => Effect.Effect<
+    { readonly items: ReadonlyArray<PullRequestLabel>; readonly truncated: boolean },
+    PullRequestProviderError
+  >;
 
   /**
    * People who could have opened a change request in the repository, for narrowing a listing by

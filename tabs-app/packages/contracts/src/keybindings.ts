@@ -66,6 +66,8 @@ const STATIC_KEYBINDING_COMMANDS = [
   "terminal.splitVertical",
   "terminal.new",
   "terminal.close",
+  "terminal.previous",
+  "terminal.next",
   "window.settings",
   "window.close",
   "window.reload",

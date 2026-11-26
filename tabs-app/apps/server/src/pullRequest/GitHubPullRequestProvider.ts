@@ -548,6 +548,8 @@ export const make = Effect.gen(function* () {
         ),
       ),
 
+    getFileStats: (input) =>
+      cli.getPullRequestFileStats(input).pipe(Effect.mapError(fail("getFileStats"))),
     getDiff: (input) => cli.getPullRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
     getDiffFileContents: (input) =>
@@ -582,6 +584,8 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
 
+    listRepositoryLabels: (input) =>
+      cli.listRepositoryLabels(input).pipe(Effect.mapError(fail("listRepositoryLabels"))),
     listLabelCandidates: (input) =>
       cli.listLabelCandidates(input).pipe(Effect.mapError(fail("listLabelCandidates"))),
 

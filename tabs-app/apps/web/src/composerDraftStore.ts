@@ -162,6 +162,8 @@ const PersistedDraftThreadState = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   envMode: DraftThreadEnvModeSchema,
+  worktreeRepositoryPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  worktreeBaseRef: Schema.optionalKey(Schema.String),
 });
 type PersistedDraftThreadState = typeof PersistedDraftThreadState.Type;
 
@@ -204,6 +206,8 @@ export interface DraftThreadState {
   branch: string | null;
   worktreePath: string | null;
   envMode: DraftThreadEnvMode;
+  worktreeRepositoryPaths?: ReadonlyArray<string>;
+  worktreeBaseRef?: string;
 }
 
 export interface ProjectDraftThread extends DraftThreadState {
@@ -238,6 +242,8 @@ interface ComposerDraftStoreState {
       projectId?: ProjectId;
       createdAt?: string;
       envMode?: DraftThreadEnvMode;
+      worktreeRepositoryPaths?: ReadonlyArray<string>;
+      worktreeBaseRef?: string;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
     },
@@ -479,6 +485,8 @@ function shouldPersistDraftThreadState(
     draftThread.branch !== null ||
     draftThread.worktreePath !== null ||
     draftThread.envMode !== "local" ||
+    draftThread.worktreeRepositoryPaths !== undefined ||
+    draftThread.worktreeBaseRef !== undefined ||
     draftThread.runtimeMode !== DEFAULT_RUNTIME_MODE ||
     draftThread.interactionMode !== DEFAULT_INTERACTION_MODE
   );
@@ -861,6 +869,7 @@ function normalizePersistedDraftThreads(
       const createdAt = candidateDraftThread.createdAt;
       const branch = candidateDraftThread.branch;
       const worktreePath = candidateDraftThread.worktreePath;
+      const { worktreeRepositoryPaths, worktreeBaseRef } = candidateDraftThread;
       const normalizedWorktreePath = typeof worktreePath === "string" ? worktreePath : null;
       if (typeof projectId !== "string" || projectId.length === 0) {
         continue;
@@ -882,6 +891,14 @@ function normalizePersistedDraftThreads(
         branch: typeof branch === "string" ? branch : null,
         worktreePath: normalizedWorktreePath,
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
+        ...(Array.isArray(worktreeRepositoryPaths)
+          ? {
+              worktreeRepositoryPaths: worktreeRepositoryPaths.filter(
+                (path): path is string => typeof path === "string" && path.trim().length > 0,
+              ),
+            }
+          : {}),
+        ...(typeof worktreeBaseRef === "string" ? { worktreeBaseRef } : {}),
       };
     }
   }
@@ -1188,6 +1205,12 @@ function partializeComposerDraftStoreState(
       branch: draftThread.branch,
       worktreePath: draftThread.worktreePath,
       envMode: draftThread.envMode,
+      ...(draftThread.worktreeRepositoryPaths === undefined
+        ? {}
+        : { worktreeRepositoryPaths: [...draftThread.worktreeRepositoryPaths] }),
+      ...(draftThread.worktreeBaseRef === undefined
+        ? {}
+        : { worktreeBaseRef: draftThread.worktreeBaseRef }),
     };
   }
 
@@ -1231,9 +1254,7 @@ function normalizeCurrentPersistedComposerDraftStoreState(
       normalizedPersistedState.draftThreadsByThreadId,
       normalizedPersistedState.projectDraftThreadIdByProjectId,
     );
-  const filteredDraftThreadsByThreadId: DeepMutable<
-    PersistedComposerDraftStoreState["draftThreadsByThreadId"]
-  > = {};
+  const filteredDraftThreadsByThreadId: Record<ThreadId, PersistedDraftThreadState> = {};
   for (const [threadId, draftThread] of Object.entries(draftThreadsByThreadId)) {
     if (
       typeof threadId !== "string" ||
@@ -1497,6 +1518,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               ? (existingThread?.worktreePath ?? null)
               : (options.worktreePath ?? null);
           const nextDraftThread: DraftThreadState = {
+            ...(existingThread?.projectId === projectId ? existingThread : {}),
             projectId,
             createdAt: options?.createdAt ?? existingThread?.createdAt ?? new Date().toISOString(),
             runtimeMode:
@@ -1572,6 +1594,8 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               ? existing.worktreePath
               : (options.worktreePath ?? null);
           const nextDraftThread: DraftThreadState = {
+            ...(nextProjectId === existing.projectId ? existing : {}),
+            ...options,
             projectId: nextProjectId,
             createdAt:
               options.createdAt === undefined
@@ -1591,7 +1615,9 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             nextDraftThread.interactionMode === existing.interactionMode &&
             nextDraftThread.branch === existing.branch &&
             nextDraftThread.worktreePath === existing.worktreePath &&
-            nextDraftThread.envMode === existing.envMode;
+            nextDraftThread.envMode === existing.envMode &&
+            nextDraftThread.worktreeRepositoryPaths === existing.worktreeRepositoryPaths &&
+            nextDraftThread.worktreeBaseRef === existing.worktreeBaseRef;
           if (isUnchanged) {
             return state;
           }

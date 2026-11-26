@@ -55,12 +55,16 @@ import * as TeammateService from "../teammates/TeammateService.ts";
 import * as TeammateStore from "../teammates/TeammateStore.ts";
 import * as TeammateTurnHooks from "../teammates/TeammateTurnHooks.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 /** The shared application event log and its command receipts. */
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
   OrchestrationCommandReceipts.layer,
 );
+
+const layerTaskFolders = TaskFolders.layer.pipe(Layer.provide(TaskFolderStore.layer));
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(ProjectStore.layer),
@@ -366,4 +370,8 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
-).pipe(Layer.provide(Scheduler.layer), Layer.provideMerge(layerEventInfrastructure));
+).pipe(
+  Layer.provide(Scheduler.layer),
+  Layer.provideMerge(layerTaskFolders),
+  Layer.provideMerge(layerEventInfrastructure),
+);

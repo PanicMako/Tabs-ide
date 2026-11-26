@@ -9,7 +9,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   Columns2Icon,
-  FlaskConicalIcon,
   Rows3Icon,
   TextWrapIcon,
   XIcon,
@@ -44,6 +43,7 @@ import { formatShortTimestamp } from "../timestampFormat";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { DIFF_PANEL_UNSAFE_CSS } from "../lib/diffSurfaceCss";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
+import { HideTestFilesToggle } from "./HideTestFilesToggle";
 
 type DiffRenderMode = "stacked" | "split";
 type DiffThemeType = "light" | "dark";
@@ -211,7 +211,6 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
     [resolvedTheme, selectedPatch],
   );
   const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
-  const setHideTestFiles = useHideTestFilesStore((state) => state.setHidden);
   const allRenderableFiles = useMemo(() => {
     if (!renderablePatch || renderablePatch.kind !== "files") {
       return [];
@@ -230,10 +229,14 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const renderableFiles = useMemo(
     () =>
       hideTestFiles
-        ? allRenderableFiles.filter((file) => !isTestFilePath(resolveFileDiffPath(file)))
+        ? allRenderableFiles.filter((file) => {
+            const path = resolveFileDiffPath(file);
+            return path === selectedFilePath || !isTestFilePath(path);
+          })
         : allRenderableFiles,
-    [allRenderableFiles, hideTestFiles],
+    [allRenderableFiles, hideTestFiles, selectedFilePath],
   );
+  const hiddenTestFileCount = allRenderableFiles.length - renderableFiles.length;
 
   useEffect(() => {
     if (diffOpen && !previousDiffOpenRef.current) {
@@ -459,22 +462,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
             <Columns2Icon className="size-3" />
           </Toggle>
         </ToggleGroup>
-        <Toggle
-          aria-label={hideTestFiles ? "Show test files" : "Hide test files"}
-          title={
-            hideTestFiles
-              ? `Show test files (${testFileCount} hidden)`
-              : testFileCount > 0
-                ? `Hide ${testFileCount} test ${testFileCount === 1 ? "file" : "files"}`
-                : "Hide test files"
-          }
-          variant="outline"
-          size="xs"
-          pressed={hideTestFiles}
-          onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
-        >
-          <FlaskConicalIcon className="size-3" />
-        </Toggle>
+        <HideTestFilesToggle testFileCount={testFileCount} hiddenFileCount={hiddenTestFileCount} />
         <Toggle
           aria-label={diffWordWrap ? "Disable diff line wrapping" : "Enable diff line wrapping"}
           title={diffWordWrap ? "Disable line wrapping" : "Enable line wrapping"}

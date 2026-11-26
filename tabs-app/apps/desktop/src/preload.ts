@@ -82,6 +82,8 @@ const CODE_HOST_SYNC_SESSIONS_CHANNEL = "desktop:code-host:sync-sessions";
 const CODE_HOST_RUN_COMMAND_CHANNEL = "vscode:tabs-code-host:run-command";
 const CODE_HOST_GET_CHROME_STATE_CHANNEL = "desktop:code-host:get-chrome-state";
 const CODE_HOST_CHROME_STATE_CHANNEL = "desktop:code-host:chrome-state";
+const BROWSER_HOST_SHORTCUT_CHANNEL = "desktop:browser-host:shortcut";
+const BROWSER_HOST_SET_SHORTCUTS_CHANNEL = "desktop:browser-host:set-shortcuts";
 const BROWSER_HOST_GET_STATE_CHANNEL = "desktop:browser-host:get-state";
 const EXTENSION_LIST_CHANNEL = "desktop:extension:list";
 const EXTENSION_CHANGED_CHANNEL = "desktop:extension:changed";
@@ -421,6 +423,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   runExtensionPaletteCommand: (input) =>
     ipcRenderer.invoke(EXTENSION_PALETTE_COMMAND_CHANNEL, input),
   hideExtensionTool: (input) => ipcRenderer.invoke(EXTENSION_HIDE_CHANNEL, input),
+  setBrowserShortcuts: (keybindings, terminalOpen) =>
+    ipcRenderer.invoke(BROWSER_HOST_SET_SHORTCUTS_CHANNEL, keybindings, terminalOpen),
+  onBrowserShortcut: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, shortcut: Parameters<typeof listener>[0]) =>
+      listener(shortcut);
+    ipcRenderer.on(BROWSER_HOST_SHORTCUT_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HOST_SHORTCUT_CHANNEL, wrapped);
+    };
+  },
   getBrowserSessionState: (input) =>
     ipcRenderer.invoke(BROWSER_HOST_GET_SESSION_STATE_CHANNEL, input),
   ensureBrowserSession: (input) => ipcRenderer.invoke(BROWSER_HOST_ENSURE_SESSION_CHANNEL, input),

@@ -171,6 +171,26 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.include(options.settings, { showThinkingSummaries: true });
   });
 
+  it("passes tracked workspace roots and replaces the live query when they change", () => {
+    const extraRoots = ["/sibling"];
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "tracked-folders-thread",
+      resume: false,
+      cwd: "/workspace",
+      extraRoots,
+      attachmentsDir: "/attachments",
+    });
+    assert.deepEqual(options.additionalDirectories, ["/workspace", "/sibling", "/attachments"]);
+    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      CLAUDE_TEST_RUNTIME_POLICY,
+    );
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}, extraRoots),
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}),
+    );
+  });
+
   it("preserves an explicit omitted thinking display", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
@@ -2079,6 +2099,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   const makeWakeHarnessWithOptions = (options?: {
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
+    readonly mcpAuth?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpAuth"];
     readonly environment?: NodeJS.ProcessEnv;
   }) =>
     Effect.gen(function* () {
@@ -2149,6 +2170,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   Effect.sync(() => {
                     permissionModeChanges.push(mode);
                   }),
+                ...(options?.mcpAuth ? { mcpAuth: options.mcpAuth } : {}),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
               };
@@ -2212,6 +2234,66 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
+
+  it.effect("offers sign-in for a Claude MCP server and reconnects after a pasted callback", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const submitted: string[] = [];
+        const reconnected: string[] = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          mcpAuth: {
+            status: Effect.succeed([
+              { name: "calendar", status: "needs-auth", scope: "project" },
+              { name: "builtin", status: "needs-auth", scope: "claudeai" },
+            ]),
+            start: () => Effect.succeed("https://calendar.example.test/authorize"),
+            complete: (server, callback) =>
+              Effect.sync(() => {
+                submitted.push(`${server}=${callback}`);
+              }),
+            reconnect: (server) =>
+              Effect.sync(() => {
+                reconnected.push(server);
+              }),
+          },
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-sign-in"),
+            text: "Check my calendar",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(makeResultFrame({ uuid: "mcp-terminal", result: "Done" }));
+        yield* Queue.take(harness.terminalReceipts);
+        const notices = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "system_notice" &&
+          event.turnItem.mcpSignIn
+            ? [event.turnItem.mcpSignIn.server]
+            : [],
+        );
+        assert.deepEqual(notices, ["calendar"]);
+        assert.isDefined(harness.runtime.mcpSignIn);
+        const input = { server: "calendar", providerThread: harness.providerThread };
+        const callbackUrl = "127.0.0.1:50091/callback?code=fixture-code";
+        assert.equal(
+          (yield* Effect.result(harness.runtime.mcpSignIn.complete({ ...input, callbackUrl })))
+            ._tag,
+          "Failure",
+        );
+        assert.deepEqual(yield* harness.runtime.mcpSignIn.start(input), {
+          authorizationUrl: "https://calendar.example.test/authorize",
+        });
+        yield* harness.runtime.mcpSignIn.complete({ ...input, callbackUrl });
+        assert.deepEqual(submitted, [`calendar=http://${callbackUrl}`]);
+        assert.deepEqual(reconnected, ["calendar"]);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
 
   it.effect.each([
     { isError: false, title: "Check weather" },

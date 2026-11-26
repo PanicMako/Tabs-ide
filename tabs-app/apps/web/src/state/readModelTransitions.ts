@@ -454,6 +454,7 @@ export function syncServerReadModel(
         pinnedAt: thread.pinnedAt ?? null,
         pinOrderKey: thread.pinOrderKey ?? null,
         linkedPullRequest: thread.linkedPullRequest ?? null,
+        linkedIssue: thread.linkedIssue ?? null,
         pullRequests: thread.pullRequests ? thread.pullRequests.map((link) => ({ ...link })) : [],
         titleRegeneration: thread.titleRegeneration ?? null,
         branch: thread.branch,
@@ -831,6 +832,7 @@ function mapThreadFromV2Shell(
     pinnedAt: shell.pinnedAt ? toIsoDate(shell.pinnedAt) : null,
     pinOrderKey: shell.pinOrderKey ?? null,
     linkedPullRequest: shell.linkedPullRequest ?? null,
+    linkedIssue: shell.linkedIssue ?? null,
     pullRequests: shell.pullRequests ? shell.pullRequests.map((link) => ({ ...link })) : [],
     titleRegeneration: existing?.titleRegeneration ?? null,
     branch: shell.branch ?? null,
@@ -838,6 +840,7 @@ function mapThreadFromV2Shell(
     turnDiffSummaries: existing?.turnDiffSummaries ?? [],
     activities: existing?.activities ?? [],
     queuedRuns: existing?.queuedRuns ?? [],
+    goal: shell.goal ?? null,
     activeRunId: shell.activeRunId,
     activeRunUserMessageId: existing?.activeRunUserMessageId ?? null,
   };
@@ -1175,6 +1178,11 @@ export function applyThreadProjection(
       )
       .map((run) => run.userMessageId),
   );
+  const freshMessageIds = new Set(
+    (projection.runs ?? [])
+      .filter((run) => run.contextStartRunId === run.id)
+      .map((run) => run.userMessageId),
+  );
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
@@ -1183,6 +1191,7 @@ export function applyThreadProjection(
         id: message.id,
         role: message.role,
         text: message.text,
+        ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,
         ...(message.streaming
@@ -1249,6 +1258,10 @@ export function applyThreadProjection(
 
   const updatedThread: Thread = {
     id: projection.thread.id,
+    goal:
+      projection.providerThreads?.find(
+        (providerThread) => providerThread.id === projection.thread.activeProviderThreadId,
+      )?.goal ?? null,
     environmentId: environmentId ?? existing?.environmentId,
     codexThreadId: null,
     projectId: projection.thread.projectId,
@@ -1292,6 +1305,7 @@ export function applyThreadProjection(
     pinnedAt: projection.thread.pinnedAt ? toIsoDate(projection.thread.pinnedAt) : null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
+    linkedIssue: projection.thread.linkedIssue ?? null,
     pullRequests: projection.thread.pullRequests
       ? projection.thread.pullRequests.map((link) => ({ ...link }))
       : [],

@@ -30,6 +30,7 @@ import { Switch } from "../ui/switch";
 import { TimeField } from "../ui/TimeField";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useWorkspaceActionExpansion } from "./workspaceActionsState";
+import { openWorkflows } from "../workflows/workflowsStore";
 import {
   Dialog,
   DialogPopup,
@@ -309,6 +310,9 @@ function ScopedWorkspaceAutomations({
 
         {expanded && (
           <div id={`workspace-automations-${context.thread.id}`} className="space-y-2 px-1 pt-1">
+            <Button size="xs" variant="outline" onClick={() => openWorkflows(environmentId)}>
+              Open workflows
+            </Button>
             {!loaded && !error && (
               <p role="status" className="px-1 text-[11px] text-muted-foreground">
                 Loading automations…

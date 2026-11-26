@@ -185,6 +185,40 @@ export function gitHistoryQueryOptions(input: {
   });
 }
 
+export function gitBranchReviewQueries(input: {
+  cwd: string | null;
+  environmentId: string | undefined;
+  baseRef?: string | undefined;
+}) {
+  const { cwd, environmentId, baseRef } = input;
+  const scope = scopedGitKey(environmentId, ["git", "branch-review", cwd, baseRef ?? null]);
+  return {
+    preview: queryOptions({
+      queryKey: [...scope, "preview"],
+      queryFn: async () => {
+        if (!cwd) throw new Error("Branch changes are unavailable.");
+        const api = await environmentApi(environmentId);
+        const result = await api.review.getDiffPreview({ cwd, ...(baseRef ? { baseRef } : {}) });
+        return result.sources.find((source) => source.kind === "branch-range") ?? null;
+      },
+      enabled: cwd !== null,
+      staleTime: GIT_WORKING_TREE_DIFF_STALE_TIME_MS,
+      refetchInterval: GIT_WORKING_TREE_DIFF_REFETCH_INTERVAL_MS,
+    }),
+    commits: queryOptions({
+      queryKey: [...scope, "commits"],
+      queryFn: async () => {
+        if (!cwd) throw new Error("Branch commits are unavailable.");
+        const api = await environmentApi(environmentId);
+        return api.review.getBranchCommits({ cwd, ...(baseRef ? { baseRef } : {}) });
+      },
+      enabled: cwd !== null,
+      staleTime: GIT_HISTORY_STALE_TIME_MS,
+      refetchInterval: GIT_HISTORY_REFETCH_INTERVAL_MS,
+    }),
+  };
+}
+
 export function gitDiffQueryOptions(input: {
   cwd: string | null;
   path?: string | null;

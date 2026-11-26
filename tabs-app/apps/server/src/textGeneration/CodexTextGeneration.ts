@@ -402,10 +402,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       "generateThreadTitle",
       input.attachments,
     );
-    const { prompt, outputSchema } = buildThreadTitlePrompt({
-      message: input.message,
-      attachments: input.attachments,
-    });
+    const { prompt, outputSchema } = buildThreadTitlePrompt(input);
 
     const generated = yield* runCodexJson({
       operation: "generateThreadTitle",

@@ -4,6 +4,18 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./chatFindText": {
+      "types": "./src/chatFindText.ts",
+      "import": "./src/chatFindText.ts"
+    },
+    "./markdownGithubAlerts": {
+      "types": "./src/markdownGithubAlerts.ts",
+      "import": "./src/markdownGithubAlerts.ts"
+    },
+    "./userPromptText": {
+      "types": "./src/userPromptText.ts",
+      "import": "./src/userPromptText.ts"
+    },
     "./tourMascot": {
       "types": "./src/tourMascot.ts",
       "import": "./src/tourMascot.ts"
@@ -51,6 +63,10 @@
     "./subagents": {
       "types": "./src/subagents.ts",
       "import": "./src/subagents.ts"
+    },
+    "./changedFileKind": {
+      "types": "./src/changedFileKind.ts",
+      "import": "./src/changedFileKind.ts"
     },
     "./git": {
       "types": "./src/git.ts",
@@ -327,6 +343,10 @@
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
+    },
+    "./codexGoalCommand": {
+      "types": "./src/codexGoalCommand.ts",
+      "import": "./src/codexGoalCommand.ts"
     },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",

@@ -6,6 +6,7 @@ import { useRightPanelStore } from "../stores/rightPanelStore";
 import { useThreadWorkspaceContext } from "../hooks/useThreadWorkspaceContext";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { FolderIcon, GitForkIcon, GitPullRequestIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { EnvMode } from "./BranchToolbar.logic";
 import { BranchToolbarBranchSelector } from "./BranchToolbarBranchSelector";
@@ -26,6 +27,8 @@ interface BranchToolbarProps {
   onEnvModeChange: (mode: EnvMode) => void;
   envLocked: boolean;
   showGitControls?: boolean;
+  showWorkspaceMode?: boolean;
+  worktreeRepositories?: ReactNode;
   showMachineSelector?: boolean;
   onMachineChange?: (project: Project) => Promise<void>;
   onCheckoutPullRequestRequest?: (reference: string) => void;
@@ -40,6 +43,8 @@ export default function BranchToolbar({
   onEnvModeChange,
   envLocked,
   showGitControls = true,
+  showWorkspaceMode = showGitControls,
+  worktreeRepositories,
   showMachineSelector = true,
   onMachineChange,
   onCheckoutPullRequestRequest,
@@ -69,7 +74,7 @@ export default function BranchToolbar({
   const checkoutPr = pullRequest.data?.pullRequest ?? status.data?.pr;
   if (!activeThreadId || !activeProject) return null;
 
-  if (!showGitControls)
+  if (!showGitControls && !showWorkspaceMode)
     return showMachineSelector ? (
       <BranchToolbarEnvironmentSelector
         project={activeProject}
@@ -98,14 +103,14 @@ export default function BranchToolbar({
             onChange={onMachineChange}
           />
         ) : null}
-        {showGitControls && look === "studio" ? (
+        {showWorkspaceMode && look === "studio" ? (
           <WorkspaceModeSwitch
             mode={effectiveEnvMode}
             locked={envLocked || Boolean(activeWorktreePath)}
             inWorktree={Boolean(activeWorktreePath)}
             onChange={onEnvModeChange}
           />
-        ) : showGitControls ? (
+        ) : showWorkspaceMode ? (
           envLocked || activeWorktreePath ? (
             <span className="inline-flex items-center gap-1 border border-transparent px-[calc(--spacing(3)-1px)] text-sm font-medium text-muted-foreground/70 sm:text-xs">
               {activeWorktreePath ? (
@@ -156,6 +161,7 @@ export default function BranchToolbar({
             </Select>
           )
         ) : null}
+        {worktreeRepositories}
       </div>
 
       {showGitControls ? (

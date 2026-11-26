@@ -609,6 +609,26 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
+  it("restores an explicit empty worktree repository selection and base branch", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectId, threadId, { envMode: "worktree" });
+    store.setDraftThreadContext(threadId, {
+      worktreeRepositoryPaths: [],
+      worktreeBaseRef: "release",
+    });
+
+    const { partialize, merge } = useComposerDraftStore.persist.getOptions();
+    const restored = merge!(
+      partialize!(useComposerDraftStore.getState()),
+      useComposerDraftStore.getInitialState(),
+    );
+
+    expect(restored.draftThreadsByThreadId[threadId]).toMatchObject({
+      worktreeRepositoryPaths: [],
+      worktreeBaseRef: "release",
+    });
+  });
+
   it("clears only matching project draft mapping entries", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectId, threadId);

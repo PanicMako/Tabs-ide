@@ -151,6 +151,7 @@ export function deriveProjectionContextWindowSnapshot(
 ): ContextWindowSnapshot | null {
   if (projection === null) return null;
   const activeId = projection.thread.activeProviderThreadId;
+  if (activeId === null && projection.thread.contextStartRunId !== undefined) return null;
   const turns = projection.providerTurns.filter(
     (turn) => activeId === null || turn.providerThreadId === activeId,
   );

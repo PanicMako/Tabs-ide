@@ -1,0 +1,659 @@
+import type {
+  EnvironmentId,
+  IssueListState,
+  IssueRef,
+  IssueScopeRef,
+  IssueTemplate,
+  IssueTrackerKind,
+  NativeApi,
+  ProjectId,
+} from "@tabs/contracts";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpRightIcon, PlusIcon, RotateCwIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { environmentApi } from "../../connection/environmentApiRegistry";
+import { Button } from "../ui/button";
+import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { IssueCandidatePicker } from "./IssueCandidatePicker";
+import { IssueForm, type IssueFields } from "./IssueForm";
+import { Failure, TrackerSelect } from "./IssueControls";
+import { IssueDetailView, type IssueThreadActions } from "./IssueDetailView";
+import { issueRef, sameIssue, trackerName } from "./issueLogic";
+
+interface Props extends IssueThreadActions {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectName: string;
+  readonly initialIssue: IssueRef | null;
+  readonly onClose: () => void;
+}
+
+type IssueApi = NativeApi["issues"];
+
+function NewIssue({
+  api,
+  scope,
+  environmentId,
+  pending,
+  error,
+  onCancel,
+  onCreate,
+}: {
+  api: NativeApi;
+  scope: IssueScopeRef;
+  environmentId: EnvironmentId;
+  pending: boolean;
+  error: unknown;
+  onCancel: () => void;
+  onCreate: (fields: IssueFields) => void;
+}) {
+  const titleId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [draft, setDraft] = useState<{ template?: IssueTemplate } | null>(null);
+  const choices = useQuery({
+    queryKey: ["issue-templates", environmentId, scope],
+    queryFn: () => api.issues.templates(scope),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const openExternal = useMutation({
+    mutationFn: (url: string) => api.shell.openExternal(url),
+  });
+  const options = choices.data;
+  const hasTemplates =
+    Boolean(options?.templates.length) || Boolean(options?.externalTemplates?.length);
+  const showForm = draft !== null || (options?.blankIssuesEnabled === true && !hasTemplates);
+  useEffect(() => {
+    if (!showForm) heading.current?.focus();
+  }, [showForm]);
+
+  return (
+    <section aria-labelledby={titleId} className="overflow-y-auto p-5">
+      <h3 id={titleId} ref={heading} tabIndex={-1} className="mb-4 font-semibold">
+        New {trackerName(scope.tracker)} issue
+      </h3>
+      {showForm ? (
+        <div className="grid gap-3">
+          {draft?.template && (
+            <p className="text-sm text-muted-foreground">Template · {draft.template.name}</p>
+          )}
+          <Failure error={error} />
+          <IssueForm
+            api={api.issues}
+            environmentId={environmentId}
+            scope={scope}
+            {...(draft?.template ? { initial: draft.template } : {})}
+            submitLabel="Create issue"
+            pending={pending}
+            onCancel={onCancel}
+            onSave={onCreate}
+          />
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          {choices.isPending && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading issue templates…
+            </p>
+          )}
+          <Failure error={choices.error} onRetry={() => void choices.refetch()} />
+          <Failure error={openExternal.error} />
+          {options && hasTemplates && (
+            <>
+              <h4 className="text-sm font-medium">Choose a template</h4>
+              <ul className="grid gap-2">
+                {options.templates.map((template) => (
+                  <li key={template.key}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-auto w-full flex-col items-start gap-1 px-3 py-2 text-left whitespace-normal"
+                      onClick={() => setDraft({ template })}
+                    >
+                      <span>{template.name}</span>
+                      {template.about && (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {template.about}
+                        </span>
+                      )}
+                    </Button>
+                  </li>
+                ))}
+                {options.externalTemplates?.map((template) => (
+                  <li key={template.url}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-auto w-full justify-between px-3 py-2 text-left whitespace-normal"
+                      disabled={openExternal.isPending}
+                      onClick={() => openExternal.mutate(template.url)}
+                    >
+                      <span className="grid gap-1">
+                        <span>{template.name}</span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {template.about ? `${template.about} · ` : ""}
+                          Opens in {trackerName(scope.tracker)}
+                        </span>
+                      </span>
+                      <ArrowUpRightIcon aria-hidden="true" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {options && !hasTemplates && (
+            <p className="text-sm text-muted-foreground">
+              This tracker requires a template to create an issue. No templates are available.
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              Cancel
+            </Button>
+            {options?.blankIssuesEnabled && (
+              <Button type="button" variant="outline" onClick={() => setDraft({})}>
+                Blank issue
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function LinearSettings({
+  api,
+  projectId,
+  connected,
+  onSaved,
+  onCancel,
+}: {
+  api: IssueApi;
+  projectId: ProjectId;
+  connected: IssueScopeRef | undefined;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [team, setTeam] = useState(connected?.scope ?? "");
+  const [token, setToken] = useState("");
+  const save = useMutation({
+    gcTime: 0,
+    mutationFn: (disconnect: boolean) =>
+      api.connectLinear({
+        projectId,
+        connection: disconnect ? null : { token: token.trim(), team: team.trim() },
+      }),
+    onSuccess: onSaved,
+  });
+  return (
+    <form
+      className="grid max-w-xl gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (team.trim() && token.trim() && !save.isPending) save.mutate(false);
+      }}
+    >
+      <h3 className="font-semibold">{connected ? "Manage Linear connection" : "Connect Linear"}</h3>
+      <label htmlFor={`${id}-team`} className="grid gap-1.5 text-sm">
+        Team key
+        <Input
+          id={`${id}-team`}
+          value={team}
+          maxLength={64}
+          onChange={(event) => setTeam(event.target.value)}
+          required
+        />
+      </label>
+      <label htmlFor={`${id}-key`} className="grid gap-1.5 text-sm">
+        Linear API key
+        <Input
+          id={`${id}-key`}
+          type="password"
+          value={token}
+          maxLength={4096}
+          autoComplete="off"
+          onChange={(event) => setToken(event.target.value)}
+          required
+        />
+      </label>
+      <Failure error={save.error} />
+      <div className="flex flex-wrap justify-end gap-2">
+        {connected && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => save.mutate(true)}
+            disabled={save.isPending}
+          >
+            Disconnect
+          </Button>
+        )}
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={save.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending || !token.trim() || !team.trim()}>
+          Save connection
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
+  const { projectId, environmentId } = props;
+  const client = useQueryClient();
+  const queryKey = ["issues", environmentId, projectId] as const;
+  const [tracker, setTracker] = useState<IssueTrackerKind>(props.initialIssue?.tracker ?? "github");
+  const [selected, setSelected] = useState<IssueRef | null>(props.initialIssue);
+  const [state, setState] = useState<IssueListState>("open");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [labels, setLabels] = useState<readonly string[]>([]);
+  const [assignee, setAssignee] = useState<string | undefined>();
+  const [url, setUrl] = useState("");
+  const [section, setSection] = useState<"create" | "linear" | null>(null);
+  const [showLink, setShowLink] = useState(false);
+  const lastOpenedRow = useRef<HTMLButtonElement>(null);
+  const backFocus = useRef<HTMLButtonElement>(null);
+  const newIssueButton = useRef<HTMLButtonElement>(null);
+  const focusBack = useRef(false);
+
+  const trackers = useQuery({
+    queryKey: [...queryKey, "trackers"],
+    queryFn: () => api.issues.trackers({ projectId }),
+    retry: false,
+  });
+  const scope = trackers.data?.find((item) => item.tracker === tracker) ?? trackers.data?.[0];
+  const list = useInfiniteQuery({
+    queryKey: [...queryKey, "list", scope, state, query, labels, assignee],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api.issues.list({
+        projectId,
+        ...(scope ? { tracker: scope.tracker } : {}),
+        state,
+        ...(query ? { query } : {}),
+        ...(labels.length ? { labels } : {}),
+        ...(assignee ? { assignee } : {}),
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    enabled: scope !== undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    retry: false,
+  });
+  const resolve = useMutation({
+    mutationFn: (value: string) => api.issues.resolveUrl({ projectId, url: value }),
+    onSuccess: (ref) => {
+      setSelected(ref);
+      if (ref.tracker !== scope?.tracker) {
+        setLabels([]);
+        setAssignee(undefined);
+      }
+      setTracker(ref.tracker);
+      setShowLink(false);
+      setUrl("");
+    },
+  });
+  const create = useMutation({
+    mutationFn: (input: Parameters<IssueApi["create"]>[0]) => api.issues.create(input),
+    onSuccess: (issue, input) => {
+      setSelected(issueRef({ ...input, key: issue.key }));
+      setSection(null);
+      void client.invalidateQueries({
+        queryKey,
+        predicate: (value) => value.queryKey[3] === "list",
+      });
+    },
+  });
+  useEffect(() => {
+    if (focusBack.current) {
+      (lastOpenedRow.current?.isConnected ? lastOpenedRow.current : backFocus.current)?.focus();
+      focusBack.current = false;
+    }
+  }, [selected]);
+
+  const entries = [
+    ...new Map(
+      list.data?.pages
+        .flatMap((page) => page.entries)
+        .map((item) => [`${item.tracker}:${item.key}`, item]),
+    ).values(),
+  ];
+  let rightPane: ReactNode;
+  if (section === "create" && scope) {
+    rightPane = (
+      <NewIssue
+        key={`${scope.tracker}:${scope.host}:${scope.scope}`}
+        api={api}
+        scope={scope}
+        environmentId={environmentId}
+        pending={create.isPending}
+        error={create.error}
+        onCancel={() => {
+          setSection(null);
+          newIssueButton.current?.focus();
+        }}
+        onCreate={(fields) => create.mutate({ ...scope, ...fields })}
+      />
+    );
+  } else if (section === "linear") {
+    rightPane = (
+      <section aria-label="Linear connection" className="overflow-y-auto p-5">
+        <LinearSettings
+          api={api.issues}
+          projectId={projectId}
+          connected={trackers.data?.find((item) => item.tracker === "linear")}
+          onCancel={() => setSection(null)}
+          onSaved={() => {
+            if (selected?.tracker === "linear") setSelected(null);
+            if (scope?.tracker === "linear") {
+              setLabels([]);
+              setAssignee(undefined);
+            }
+            setSection(null);
+            void client.invalidateQueries({ queryKey });
+            void client.invalidateQueries({
+              queryKey: ["issue-candidates", environmentId, projectId, "linear"],
+            });
+          }}
+        />
+      </section>
+    );
+  } else if (selected) {
+    rightPane = (
+      <IssueDetailView
+        key={`${selected.tracker}:${selected.host}:${selected.scope}:${selected.key}`}
+        selected={selected}
+        queryKey={queryKey}
+        api={api}
+        props={props}
+        onBack={() => {
+          focusBack.current = true;
+          setSelected(null);
+        }}
+      />
+    );
+  } else {
+    rightPane = (
+      <p className="hidden items-center justify-center p-5 text-sm text-muted-foreground md:flex">
+        Select an issue to view details.
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 border-y border-border px-5 py-3">
+        {scope && (
+          <>
+            {trackers.data && trackers.data.length > 1 ? (
+              <TrackerSelect
+                label="Tracker"
+                value={scope.tracker}
+                options={trackers.data.map((item) => ({
+                  value: item.tracker,
+                  label: trackerName(item.tracker),
+                }))}
+                onChange={(next) => {
+                  setTracker(next);
+                  setSelected(null);
+                  setSection(null);
+                  setLabels([]);
+                  setAssignee(undefined);
+                }}
+              />
+            ) : (
+              <span className="mr-1 text-sm text-muted-foreground">
+                {trackerName(scope.tracker)}
+              </span>
+            )}
+            <span className="font-mono text-xs text-muted-foreground">{scope.scope}</span>
+          </>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-expanded={showLink}
+            disabled={!scope}
+            onClick={() => {
+              resolve.reset();
+              setShowLink(!showLink);
+            }}
+          >
+            Open by URL
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setSection(section === "linear" ? null : "linear")}
+          >
+            {trackers.data?.some((item) => item.tracker === "linear")
+              ? "Manage Linear"
+              : "Connect Linear"}
+          </Button>
+          <Button
+            ref={newIssueButton}
+            type="button"
+            size="sm"
+            disabled={!scope || create.isPending}
+            onClick={() => {
+              create.reset();
+              setSection("create");
+            }}
+          >
+            <PlusIcon aria-hidden="true" /> New issue
+          </Button>
+        </div>
+      </div>
+      {showLink && (
+        <form
+          className="grid gap-2 border-b border-border px-5 py-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (url.trim() && !resolve.isPending) {
+              setSection(null);
+              resolve.mutate(url.trim());
+            }
+          }}
+        >
+          <div className="flex gap-2">
+            <Input
+              autoFocus
+              aria-label="Issue URL"
+              inputMode="url"
+              maxLength={4096}
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+            <Button type="submit" disabled={!url.trim() || resolve.isPending}>
+              Open issue
+            </Button>
+          </div>
+          <Failure error={resolve.error} />
+        </form>
+      )}
+      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(15rem,2fr)_minmax(0,3fr)]">
+        <section
+          aria-label="Issue list"
+          className={`min-h-0 min-w-0 flex-col overflow-hidden md:flex md:border-r md:border-border ${selected || section ? "hidden" : "flex"}`}
+        >
+          <div className="grid gap-2 p-3">
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setQuery(search.trim());
+              }}
+            >
+              <Input
+                aria-label="Search issues"
+                placeholder="Search issues"
+                type="search"
+                maxLength={200}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  if (!event.target.value) setQuery("");
+                }}
+              />
+              <Button ref={backFocus} type="submit" size="sm" variant="outline" disabled={!scope}>
+                Search
+              </Button>
+            </form>
+            <div className="flex items-center justify-between gap-2">
+              <TrackerSelect
+                label="Filter by status"
+                value={state}
+                options={[
+                  { value: "open", label: "Open" },
+                  { value: "closed", label: "Closed" },
+                  { value: "all", label: "All statuses" },
+                ]}
+                onChange={setState}
+              />
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Refresh issues"
+                disabled={trackers.isFetching || list.isFetching}
+                onClick={() => void client.invalidateQueries({ queryKey })}
+              >
+                <RotateCwIcon aria-hidden="true" />
+              </Button>
+            </div>
+            {scope && (
+              <div className="flex flex-wrap items-center gap-2">
+                <IssueCandidatePicker
+                  key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}
+                  api={api.issues}
+                  environmentId={environmentId}
+                  scope={scope}
+                  kind="labels"
+                  label={labels.length ? `Labels (${labels.length})` : "Labels"}
+                  value={labels}
+                  mode="filter"
+                  onChange={setLabels}
+                />
+                <IssueCandidatePicker
+                  key={`assignee:${scope.tracker}:${scope.host}:${scope.scope}`}
+                  api={api.issues}
+                  environmentId={environmentId}
+                  scope={scope}
+                  kind="assignees"
+                  label={assignee ? `Assignee · ${assignee}` : "Assignee"}
+                  value={assignee ? [assignee] : []}
+                  mode="filter"
+                  single
+                  onChange={(values) => setAssignee(values[0])}
+                />
+              </div>
+            )}
+            <Failure error={trackers.error} onRetry={() => void trackers.refetch()} />
+            <Failure error={list.error} onRetry={() => void list.refetch()} />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
+            {trackers.isPending || (scope && list.isPending) ? (
+              <p role="status" className="p-4 text-sm text-muted-foreground">
+                Loading issues…
+              </p>
+            ) : !scope && !trackers.error ? (
+              <p className="p-4 text-sm text-muted-foreground">
+                Add a GitHub remote or connect a Linear team.
+              </p>
+            ) : !list.error && entries.length === 0 ? (
+              <p role="status" className="p-4 text-sm text-muted-foreground">
+                No issues found.
+              </p>
+            ) : null}
+            {list.data?.pages
+              .flatMap((page) => page.errors)
+              .map((error) => (
+                <p key={error.message} role="alert" className="p-4 text-sm text-destructive">
+                  {error.message}
+                </p>
+              ))}
+            <ul className="divide-y divide-border">
+              {entries.map((issue) => {
+                const current = sameIssue(selected, issue);
+                return (
+                  <li key={issue.key} className="hover:bg-muted/60 has-aria-pressed:bg-muted">
+                    <button
+                      type="button"
+                      aria-pressed={current}
+                      className="grid min-h-14 w-full cursor-pointer gap-1 p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                      onClick={(event) => {
+                        lastOpenedRow.current = event.currentTarget;
+                        setSection(null);
+                        setSelected(issueRef(issue));
+                      }}
+                    >
+                      <span className="truncate text-sm font-medium">{issue.title}</span>
+                      <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                        <span className="font-mono">{issue.displayKey}</span>
+                        <span className="truncate">{issue.state.name}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {list.hasNextPage && (
+              <div className="p-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={list.isFetching}
+                  onClick={() => void list.fetchNextPage()}
+                >
+                  More issues
+                </Button>
+              </div>
+            )}
+          </div>
+        </section>
+        {rightPane}
+      </div>
+    </>
+  );
+}
+
+export function IssuesDialog(props: Props) {
+  const connection = useQuery({
+    queryKey: ["issue-environment", props.environmentId],
+    queryFn: () => environmentApi(props.environmentId),
+    retry: false,
+  });
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+    >
+      <DialogPopup className="h-[min(44rem,90dvh)] max-w-5xl overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>Issues</DialogTitle>
+          <DialogDescription>{props.projectName}</DialogDescription>
+        </DialogHeader>
+        <Failure error={connection.error} onRetry={() => void connection.refetch()} />
+        {connection.isPending && (
+          <p role="status" className="px-5 text-sm text-muted-foreground">
+            Connecting to the project…
+          </p>
+        )}
+        {connection.data && <IssueWorkspace props={props} api={connection.data} />}
+      </DialogPopup>
+    </Dialog>
+  );
+}

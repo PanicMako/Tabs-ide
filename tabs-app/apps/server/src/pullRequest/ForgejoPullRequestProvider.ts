@@ -618,6 +618,15 @@ export const make = Effect.gen(function* () {
         method: input.requested ? "POST" : "DELETE",
         body: { reviewers: input.reviewers.map((reviewer) => reviewer.id) },
       }),
+    listRepositoryLabels: Effect.fn("ForgejoPullRequestProvider.listRepositoryLabels")(
+      function* (input) {
+        const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
+        return {
+          items: labels.items.map(({ name, color }) => ({ name, color: color ?? null })),
+          truncated: labels.truncated,
+        };
+      },
+    ),
     listLabelCandidates: Effect.fn("ForgejoPullRequestProvider.listLabelCandidates")(
       function* (input) {
         const [pr, labels] = yield* Effect.all(

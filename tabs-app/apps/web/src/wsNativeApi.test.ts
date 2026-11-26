@@ -8,7 +8,9 @@ import {
   ProviderInstanceId,
   type OrchestrationEvent,
   ProjectId,
+  RunId,
   ThreadId,
+  TurnItemId,
   type WsPushChannel,
   type WsPushData,
   type WsPushMessage,
@@ -126,6 +128,22 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("requests branch commits and diff previews from the connected environment", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = { cwd: "/workspace", baseRef: "main" };
+    requestMock.mockResolvedValueOnce({ commits: [], truncated: false });
+    requestMock.mockResolvedValueOnce({ cwd: input.cwd, sources: [] });
+
+    await expect(api.review.getBranchCommits(input)).resolves.toEqual({
+      commits: [],
+      truncated: false,
+    });
+    await expect(api.review.getDiffPreview(input)).resolves.toMatchObject({ sources: [] });
+    expect(requestMock).toHaveBeenNthCalledWith(1, WS_METHODS.reviewGetBranchCommits, input);
+    expect(requestMock).toHaveBeenNthCalledWith(2, WS_METHODS.reviewGetDiffPreview, input);
+  });
+
   it("routes usage summaries to the V2 service and reads authoritative quota snapshots", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();
@@ -400,6 +418,41 @@ describe("wsNativeApi", () => {
       threadId: "thread",
       acceptDedupedBodies: true,
     });
+  });
+
+  it("forwards cancellation and the scoped anchor for persisted conversation find", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const options = { signal: new AbortController().signal };
+    const input = { threadId: ThreadId.make("fork"), query: "[x]" };
+    const anchor = {
+      threadId: input.threadId,
+      sourceThreadId: ThreadId.make("parent"),
+      sourceItemId: TurnItemId.make("older-item"),
+    };
+    await api.orchestration.searchThread(input, options);
+    await api.orchestration.getThreadFindContext(anchor, options);
+    expect(requestMock).toHaveBeenCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.searchThread,
+      input,
+      options,
+    );
+    expect(requestMock).toHaveBeenLastCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+      anchor,
+      options,
+    );
+  });
+
+  it("sends force stop to the dedicated RPC with the exact run identity", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const target = { threadId: ThreadId.make("thread"), runId: RunId.make("confirmed-run") };
+    await api.orchestration.forceStopThread(target);
+    expect(requestMock).toHaveBeenLastCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+      target,
+    );
   });
 
   it("isolates progress listeners between non-singleton environment transports", async () => {
@@ -735,6 +788,8 @@ describe("wsNativeApi", () => {
       projectId: ProjectId.makeUnsafe("project-1"),
       projectIcon: { kind: "lucide", name: "folder", color: "orange" },
       faviconPath: null,
+      trackFolders: [{ path: "/tmp/docs", name: "Docs" }],
+      untrackFolders: ["/tmp/retired"],
     } as const;
     await api.orchestration.dispatchCommand(projectMetaCommand as any);
 
@@ -746,6 +801,8 @@ describe("wsNativeApi", () => {
         projectId: projectMetaCommand.projectId,
         projectIcon: projectMetaCommand.projectIcon,
         faviconPath: null,
+        trackFolders: projectMetaCommand.trackFolders,
+        untrackFolders: projectMetaCommand.untrackFolders,
       }),
     );
   });

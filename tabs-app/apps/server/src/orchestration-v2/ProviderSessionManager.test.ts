@@ -13,6 +13,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  ProviderTurnId,
+  RunId,
   ThreadId,
 } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
@@ -294,6 +296,7 @@ function makeProviderAdapter(
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hangSessionScopeClose?: boolean;
     readonly beforeUnload?: Effect.Effect<void>;
+    readonly forceStoppedTurns?: Ref.Ref<ReadonlyArray<ProviderTurnId>>;
   } = {},
 ): ProviderAdapterV2Shape {
   return {
@@ -365,6 +368,15 @@ function makeProviderAdapter(
               resumeCount: current.resumeCount + 1,
             })).pipe(Effect.as(threadInput.providerThread)),
           startTurn: () => Effect.void,
+          ...(options.forceStoppedTurns === undefined
+            ? {}
+            : {
+                forceStopTurn: (input: { readonly providerTurnId: ProviderTurnId }) =>
+                  Ref.update(options.forceStoppedTurns!, (targets) => [
+                    ...targets,
+                    input.providerTurnId,
+                  ]).pipe(Effect.as(true)),
+              }),
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Ref.update(state, (current) => ({
@@ -409,6 +421,7 @@ function layerTest(input: {
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hangSessionScopeClose?: boolean;
+  readonly forceStoppedTurns?: Ref.Ref<ReadonlyArray<ProviderTurnId>>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
@@ -432,6 +445,9 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
+      ...(input.forceStoppedTurns === undefined
+        ? {}
+        : { forceStoppedTurns: input.forceStoppedTurns }),
     }),
   );
   const layerProviderEventIngestorTest = ProviderEventIngestor.layer.pipe(
@@ -698,6 +714,132 @@ function makePendingRuntimeRequestEvents(input: {
     return { events, providerEvents, requestId, nodeId };
   });
 }
+
+it.effect("Force stop closes only its captured runtime generation", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const events = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:force-stop-owned-runtime");
+      const now = yield* DateTime.now;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      yield* events.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const original = yield* open;
+      const plan = yield* manager.prepareForceStop({
+        threadId,
+        providerSessionId,
+        providerThread,
+        runId: RunId.make("run:force-stop-owned"),
+      });
+      if (plan.type !== "owned") return assert.fail("expected the exclusively owned scope");
+      assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+      const next = yield* open;
+      assert.notStrictEqual(original, next);
+      assert.isTrue(yield* plan.close);
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.strictEqual(Option.getOrUndefined(yield* manager.get(providerSessionId)), next);
+      const projection = yield* projections.getThreadRecords(threadId, ["providerSessions"]);
+      assert.equal(
+        projection.providerSessions.find((session) => session.id === providerSessionId)?.status,
+        "ready",
+      );
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }),
+);
+
+it.effect.each([false, true])(
+  "Force stop keeps an attached sibling with or without a native exact stop (%s)",
+  (supportsExactStop) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const forceStoppedTurns = yield* Ref.make<ReadonlyArray<ProviderTurnId>>([]);
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:force-stop-shared-a");
+        const sibling = ThreadId.make("thread:force-stop-shared-b");
+        const now = yield* DateTime.now;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* events.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const sharedRuntime = yield* manager.open({
+          threadId: sibling,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runId = RunId.make("run:force-stop-shared");
+        const turnId = ProviderTurnId.make("turn:force-stop-shared");
+        const ownSubscription = yield* sharedRuntime.subscribeEventsForRun!(runId);
+        const siblingSubscription = yield* sharedRuntime.subscribeEventsForRun!(
+          RunId.make("run:sibling"),
+        );
+        const plan = yield* manager.prepareForceStop({
+          threadId,
+          providerSessionId,
+          providerThread,
+          providerTurnId: turnId,
+          runId,
+        });
+        if (plan.type !== "shared")
+          return assert.fail("expected the shared scope to remain intact");
+        assert.deepEqual(plan.otherThreadIds, [sibling]);
+        assert.equal(yield* plan.stop, supportsExactStop);
+        assert.deepEqual(yield* Ref.get(forceStoppedTurns), supportsExactStop ? [turnId] : []);
+        if (supportsExactStop) {
+          assert.isTrue(Option.isNone(yield* Stream.runHead(ownSubscription.events)));
+          const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+          yield* Queue.offer(queue, {
+            type: "provider_session.updated",
+            driver: CODEX_DRIVER,
+            providerSession: makeProviderSession({ providerSessionId, now }),
+          });
+          assert.isTrue(Option.isSome(yield* Stream.runHead(siblingSubscription.events)));
+        }
+        yield* ownSubscription.close;
+        yield* siblingSubscription.close;
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+        assert.strictEqual(
+          Option.getOrUndefined(yield* manager.get(providerSessionId)),
+          sharedRuntime,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            ...(supportsExactStop ? { forceStoppedTurns } : {}),
+          }),
+        ),
+      );
+    }),
+);
 
 it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", () =>
   Effect.gen(function* () {

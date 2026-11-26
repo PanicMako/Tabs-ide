@@ -7,6 +7,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  RunId,
   ProviderTurnId,
   ThreadId,
   TurnItemId,
@@ -319,6 +321,160 @@ it.effect("a run Stop reached cannot delegate or start a watch, even after it en
       });
     }
     assert.deepEqual((yield* threadState(threadId)).watched, [4]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "Force stop settles the selected run and leaves its successor and outbox lease alone",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:force-stop-target");
+      yield* createWatchingThread(threadId, 36);
+      yield* send(threadId, "first", "start_immediately");
+      yield* send(threadId, "next", "queue_after_active");
+      const [first, next] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const at = DateTime.formatIso(yield* DateTime.now);
+      for (const run of [first!, next!]) {
+        yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          attempt_count, available_at, created_at, updated_at
+        ) VALUES (
+          ${`force-stop-test:${run.id}`}, 'command:force-stop-test', ${threadId},
+          'provider-runtime.continue',
+          ${encodeEffectRequest({ type: "provider-runtime.continue", sourceRunId: run.id })},
+          'running', 1, ${at}, ${at}, ${at}
+        )
+      `;
+      }
+
+      assert.deepEqual(yield* threads.forceStopThread({ threadId, runId: first!.id }), {
+        outcome: "released",
+        sharedWithThreadIds: [],
+      });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(stopped.runs.find((run) => run.id === first!.id)?.status, "interrupted");
+      assert.isTrue(
+        stopped.turnItems.some(
+          (item) => item.runId === first!.id && item.type === "run_interrupt_result",
+        ),
+      );
+      const rows = yield* sql<{ readonly effect_id: string; readonly status: string }>`
+      SELECT effect_id, status FROM orchestration_v2_effect_outbox
+      WHERE command_id = 'command:force-stop-test'
+    `;
+      const statuses = new Map(rows.map((row) => [row.effect_id, row.status]));
+      assert.equal(statuses.get(`force-stop-test:${first!.id}`), "cancelled");
+      assert.equal(statuses.get(`force-stop-test:${next!.id}`), "running");
+      yield* orchestrator.resumeQueuedRuns;
+      const successor = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === next!.id,
+      );
+      assert.equal(successor?.status, "starting");
+      const refused = yield* Effect.flip(threads.forceStopThread({ threadId, runId: first!.id }));
+      assert.equal(refused.reason, "superseded");
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.find((run) => run.id === next!.id)
+          ?.status,
+        "starting",
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Force stop settles a running turn that will never report a terminal event", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:force-stop-running-turn");
+    yield* createWatchingThread(threadId, 37);
+    yield* send(threadId, "first", "start_immediately");
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs[0]!;
+    const attempt = projection.attempts[0]!;
+    const node = projection.nodes.find((candidate) => candidate.id === run.rootNodeId)!;
+    const now = yield* DateTime.now;
+    const turnId = ProviderTurnId.make("turn:force-stop-running");
+    const base = { threadId, runId: run.id, occurredAt: now };
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:force-stop-running:run"),
+      type: "run.updated",
+      payload: { ...run, status: "running", startedAt: now },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:force-stop-running:attempt"),
+      type: "run-attempt.updated",
+      payload: { ...attempt, status: "running", providerTurnId: turnId, startedAt: now },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:force-stop-running:node"),
+      type: "node.updated",
+      payload: { ...node, status: "running", providerTurnId: turnId, startedAt: now },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:force-stop-running:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: turnId,
+        providerThreadId: run.providerThreadId!,
+        nodeId: node.id,
+        runAttemptId: attempt.id,
+        ordinal: 1,
+        nativeTurnRef: null,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const at = DateTime.formatIso(now);
+    const target = {
+      providerSessionId: ProviderSessionId.make("session:force-stop-running"),
+      providerThreadId: run.providerThreadId!,
+      providerTurnId: turnId,
+    };
+    for (const request of [
+      { type: "provider-turn.interrupt", ...target },
+      {
+        type: "provider-turn.restart",
+        ...target,
+        runId: RunId.make("run:successor"),
+        interruptedAttemptId: attempt.id,
+      },
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          attempt_count, available_at, created_at, updated_at
+        ) VALUES (
+          ${`effect:force-stop:${request.type}`}, 'command:force-stop-running', ${threadId},
+          ${request.type}, ${encodeEffectRequest(request)}, 'running', 1, ${at}, ${at}, ${at}
+        )
+      `;
+    }
+    yield* threads.forceStopThread({ threadId, runId: run.id });
+    const effects = yield* sql<{ readonly effect_type: string; readonly status: string }>`
+      SELECT effect_type, status FROM orchestration_v2_effect_outbox
+      WHERE command_id = 'command:force-stop-running'
+    `;
+    const statuses = new Map(effects.map((effect) => [effect.effect_type, effect.status]));
+    assert.equal(statuses.get("provider-turn.interrupt"), "cancelled");
+    assert.equal(statuses.get("provider-turn.restart"), "running");
+    const stopped = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(stopped.runs[0]?.status, "interrupted");
+    assert.equal(stopped.attempts[0]?.status, "interrupted");
+    assert.equal(
+      stopped.nodes.find((candidate) => candidate.id === node.id)?.status,
+      "interrupted",
+    );
+    assert.equal(stopped.providerTurns.find((turn) => turn.id === turnId)?.status, "interrupted");
   }).pipe(Effect.provide(layerTest)),
 );
 

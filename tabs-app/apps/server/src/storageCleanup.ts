@@ -188,6 +188,11 @@ export const make = Effect.gen(function* () {
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
     if (roots.length === 0) return;
+    // A task folder owns multiple Git registrations. Single-checkout cleanup
+    // cannot decide whether its siblings are dirty or still in use.
+    const taskRoots = (yield* sql<{ readonly root: string }>`SELECT root FROM task_folders`).map(
+      (entry) => path.resolve(entry.root),
+    );
     const hasDeleteRule = anyWorktreePolicy(serverSettings, (rules) => rules.worktreeOnDelete);
     const deletedRows = hasDeleteRule
       ? yield* sql<{ payload_json: string; workspaceRoot: string }>`
@@ -247,6 +252,7 @@ export const make = Effect.gen(function* () {
         const realParent = yield* fs.realPath(path.dirname(worktreePath));
         if (realPath !== path.join(realParent, path.basename(worktreePath))) return;
         if (!roots.some((root) => inside(root, realPath))) return;
+        if (taskRoots.some((root) => root === realPath || inside(root, realPath))) return;
         if (yield* containsProjectRoot(worktreePath, [project, ...snapshot.projects])) return;
         // A linked worktree has a .git file. Never remove a main checkout.
         if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File") return;

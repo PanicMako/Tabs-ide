@@ -1,3 +1,7 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@tabs/contracts";
@@ -94,6 +98,92 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
     yield* Effect.yieldNow;
   }
   return yield* Effect.die(`Project ${projectId} was not enriched in time.`);
+});
+
+it.layer(layerTest)("Project folder tracking", (it) => {
+  it.effect(
+    "merges concurrent folder changes and retains missing paths until explicitly removed",
+    () =>
+      Effect.gen(function* () {
+        const temp = yield* Effect.acquireRelease(
+          Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "tabs-tracked-folders-"))),
+          (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
+        );
+        const workspaceRoot = path.join(temp, "project");
+        const makeFolder = async (name: string) => {
+          const directory = path.join(temp, name);
+          await fs.mkdir(directory);
+          return { path: await fs.realpath(directory), name };
+        };
+        yield* Effect.promise(() => fs.mkdir(workspaceRoot));
+        const folders = yield* Effect.promise(() =>
+          Promise.all([makeFolder("a"), makeFolder("b"), makeFolder("c")]),
+        );
+        const [first, second, third] = folders;
+        const service = yield* ProjectService.ProjectService;
+        const projectId = ProjectId.make("project:tracked-folders");
+        const create = {
+          commandId: CommandId.make("tracked:create"),
+          projectId,
+          title: "Project",
+          workspaceRoot,
+          trackedFolders: [first],
+        };
+        const add = {
+          commandId: CommandId.make("tracked:add-second"),
+          projectId,
+          trackFolders: [second],
+        };
+
+        assert.deepEqual((yield* service.create(create)).trackedFolders, [first]);
+        yield* Effect.all(
+          [
+            service.update(add),
+            service.update({
+              commandId: CommandId.make("tracked:add-third"),
+              projectId,
+              trackFolders: [third],
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.sameDeepMembers(
+          [...(Option.getOrThrow(yield* service.getShell(projectId)).trackedFolders ?? [])],
+          folders,
+        );
+
+        yield* Effect.promise(() => fs.rm(second.path, { recursive: true }));
+        const renamed = yield* service.update({
+          commandId: CommandId.make("tracked:rename"),
+          projectId,
+          title: "Renamed project",
+        });
+        assert.sameDeepMembers([...(renamed.trackedFolders ?? [])], folders);
+        const refused = yield* Effect.flip(
+          service.update({
+            commandId: CommandId.make("tracked:reject-parent"),
+            projectId,
+            trackFolders: [{ path: temp, name: "Parent" }],
+            untrackFolders: [first.path],
+          }),
+        );
+        assert.strictEqual(refused._tag, "ProjectTrackedFoldersError");
+        assert.sameDeepMembers(
+          [...(Option.getOrThrow(yield* service.getById(projectId)).trackedFolders ?? [])],
+          folders,
+        );
+
+        yield* service.update({
+          commandId: CommandId.make("tracked:remove-second"),
+          projectId,
+          untrackFolders: [second.path],
+        });
+        assert.sameDeepMembers(
+          [...((yield* service.update(add)).trackedFolders ?? [])],
+          [first, third],
+        );
+      }).pipe(Effect.scoped),
+  );
 });
 
 it.layer(layerTest)("ProjectService", (it) => {

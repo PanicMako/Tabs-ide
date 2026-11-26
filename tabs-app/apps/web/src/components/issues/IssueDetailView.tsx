@@ -1,0 +1,415 @@
+import type {
+  IssueDetail,
+  IssueReactionContent,
+  IssueRef,
+  IssueUpdateInput,
+  NativeApi,
+  ProjectId,
+  ThreadId,
+} from "@tabs/contracts";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Thread } from "../../types";
+import { ReactionBar } from "../git/PullRequestReactionBar";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { Failure, TrackerSelect } from "./IssueControls";
+import { IssueForm, type IssueFields } from "./IssueForm";
+import { safeIssueUrl, sameIssue, sameNames, trackerName, type IssueQueryKey } from "./issueLogic";
+
+export interface IssueThreadActions {
+  readonly threads: readonly Thread[];
+  readonly onStartAgent: (issue: IssueDetail) => Promise<void>;
+  readonly onOpenThread: (threadId: ThreadId, projectId?: ProjectId) => Promise<void>;
+  readonly onLinkThread: (
+    threadId: ThreadId,
+    issue: IssueRef | null,
+    expectedIssue: IssueRef | null,
+  ) => Promise<void>;
+}
+
+export function IssueDetailView({
+  selected,
+  queryKey,
+  api,
+  props,
+  onBack,
+}: {
+  selected: IssueRef;
+  queryKey: IssueQueryKey;
+  api: NativeApi;
+  props: IssueThreadActions;
+  onBack: () => void;
+}) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [comment, setComment] = useState("");
+  const [linkPicker, setLinkPicker] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const backButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (backButton.current?.getClientRects().length) backButton.current.focus();
+  }, []);
+  const detailKey = [...queryKey, "detail", selected] as const;
+  const detail = useInfiniteQuery({
+    queryKey: detailKey,
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam }) => {
+      if (pageParam === null) {
+        const issue = await api.issues.detail(selected);
+        return { issue, comments: issue.comments, nextCommentCursor: issue.nextCommentCursor };
+      }
+      return { issue: null, ...(await api.issues.comments({ ...selected, cursor: pageParam })) };
+    },
+    getNextPageParam: (page) => page.nextCommentCursor ?? undefined,
+    retry: false,
+  });
+  const linkedKey = [...queryKey, "linked-conversations", selected] as const;
+  const linked = useQuery({
+    queryKey: linkedKey,
+    queryFn: () => api.issues.linkedThreads(selected),
+    retry: false,
+  });
+  const changeThreadLink = async (
+    threadId: ThreadId,
+    next: IssueRef | null,
+    expected: IssueRef | null,
+  ) => {
+    await props.onLinkThread(threadId, next, expected);
+    await client.invalidateQueries({ queryKey: linkedKey, exact: true });
+  };
+  const refreshIssues = async () => {
+    await client.invalidateQueries({
+      queryKey,
+      predicate: (query) => query.queryKey[3] === "list" || query.queryKey[3] === "detail",
+    });
+  };
+  const action = useMutation({
+    mutationFn: (operation: () => Promise<unknown>) => operation(),
+  });
+  const saveReaction = (subjectId?: string) => (content: IssueReactionContent, reacted: boolean) =>
+    api.issues.setReaction({
+      ...selected,
+      ...(subjectId === undefined ? {} : { subjectId }),
+      content,
+      reacted,
+    });
+  const refreshReactions = () => {
+    void client.invalidateQueries({ queryKey: detailKey, exact: true });
+  };
+  const issue = detail.data?.pages[0]?.issue;
+  const issueUrl = issue && safeIssueUrl(issue);
+  const saveEdits = (current: IssueDetail, fields: IssueFields) => {
+    const patch: IssueUpdateInput = {
+      ...selected,
+      ...(current.title === fields.title ? {} : { title: fields.title }),
+      ...(current.body === fields.body ? {} : { body: fields.body }),
+      ...(sameNames(current.labels, fields.labels) ? {} : { labels: fields.labels }),
+      ...(sameNames(current.assignees, fields.assignees) ? {} : { assignees: fields.assignees }),
+    };
+    if (Object.keys(patch).length === Object.keys(selected).length) {
+      setEditing(false);
+      return;
+    }
+    action.mutate(async () => {
+      await api.issues.update(patch);
+      setEditing(false);
+      await refreshIssues();
+    });
+  };
+  const comments = [
+    ...new Map(
+      detail.data?.pages.flatMap((page) => page.comments).map((item) => [item.id, item]),
+    ).values(),
+  ];
+  const threads = props.threads.filter((thread) => !thread.archivedAt);
+  const included =
+    linked.data?.threads ??
+    threads
+      .filter((thread) => sameIssue(thread.linkedIssue, selected))
+      .map((thread) => ({
+        ...thread,
+        settled:
+          thread.settledOverride === "settled" ||
+          (thread.settledOverride !== "active" && thread.settledAt != null),
+      }));
+  const candidates = threads.filter(
+    (thread) =>
+      !thread.linkedIssue &&
+      thread.title.toLocaleLowerCase().includes(threadSearch.trim().toLocaleLowerCase()),
+  );
+
+  return (
+    <section aria-label="Issue details" className="min-w-0 overflow-y-auto p-5">
+      <Button
+        ref={backButton}
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="mb-4 md:hidden"
+        onClick={onBack}
+      >
+        <ArrowLeftIcon aria-hidden="true" /> Issues
+      </Button>
+      <Failure error={detail.error} onRetry={() => void detail.refetch()} />
+      {detail.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading issue…
+        </p>
+      )}
+      {issue && (
+        <div className="grid gap-5">
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs text-muted-foreground">{issue.displayKey}</span>
+              {issueUrl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate(() => api.shell.openExternal(issueUrl))}
+                >
+                  Open in {trackerName(issue.tracker)} <ExternalLinkIcon aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+            <h3 className="break-words text-lg font-semibold">{issue.title}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <TrackerSelect
+                label="Issue status"
+                value={issue.state.name}
+                options={issue.states.map((state) => ({ value: state.name, label: state.name }))}
+                onChange={(state) => {
+                  if (!action.isPending && state !== issue.state.name)
+                    action.mutate(async () => {
+                      await api.issues.setState({ ...selected, state });
+                      await refreshIssues();
+                    });
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={editing || action.isPending}
+                onClick={() => {
+                  action.reset();
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </Button>
+            </div>
+            {(issue.assignees.length > 0 || issue.labels.length > 0) && (
+              <dl className="grid gap-1 break-words text-sm text-muted-foreground">
+                {issue.assignees.length > 0 && (
+                  <div>
+                    <dt className="inline font-medium text-foreground">Assignees </dt>
+                    <dd className="inline">{issue.assignees.join(", ")}</dd>
+                  </div>
+                )}
+                {issue.labels.length > 0 && (
+                  <div>
+                    <dt className="inline font-medium text-foreground">Labels </dt>
+                    <dd className="inline">{issue.labels.join(", ")}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+          </div>
+          <Failure error={action.error} />
+          {editing ? (
+            <IssueForm
+              api={api.issues}
+              environmentId={queryKey[1]}
+              scope={selected}
+              initial={issue}
+              submitLabel="Save changes"
+              pending={action.isPending}
+              onCancel={() => {
+                action.reset();
+                setEditing(false);
+              }}
+              onSave={(fields) => saveEdits(issue, fields)}
+            />
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-sm">
+              {issue.body || <span className="text-muted-foreground">No description</span>}
+            </p>
+          )}
+          {issue.reactions && (
+            <ReactionBar
+              reactions={issue.reactions}
+              save={saveReaction()}
+              onSaved={refreshReactions}
+            />
+          )}
+          <section className="grid gap-3 border-t border-border pt-4" aria-label="Agent work">
+            <h4 className="text-sm font-semibold">Agent work</h4>
+            {included.length > 0 && (
+              <ul className="divide-y divide-border">
+                {included.map((thread) => (
+                  <li key={thread.id} className="flex items-center gap-2 py-1">
+                    <Button
+                      type="button"
+                      className="mr-auto min-w-0"
+                      size="sm"
+                      variant="ghost"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate(() => props.onOpenThread(thread.id, thread.projectId))
+                      }
+                    >
+                      <span className="truncate">{thread.title || "Untitled conversation"}</span>
+                      {(thread.archivedAt || thread.settled) && (
+                        <span className="text-xs text-muted-foreground">
+                          {thread.archivedAt ? "Archived" : "Settled"}
+                        </span>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate(() =>
+                          changeThreadLink(thread.id, null, {
+                            ...selected,
+                            projectId: thread.projectId,
+                          }),
+                        )
+                      }
+                    >
+                      Unlink
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={action.isPending}
+                onClick={() => action.mutate(() => props.onStartAgent(issue))}
+              >
+                Start agent work
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={linkPicker}
+                onClick={() => setLinkPicker(!linkPicker)}
+              >
+                Link conversation
+              </Button>
+            </div>
+            {linkPicker && (
+              <div className="grid gap-2">
+                <Input
+                  aria-label="Find an unlinked conversation"
+                  placeholder="Find a conversation"
+                  value={threadSearch}
+                  onChange={(event) => setThreadSearch(event.target.value)}
+                />
+                {candidates.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No unlinked conversations found.</p>
+                ) : (
+                  <ul className="max-h-36 overflow-y-auto">
+                    {candidates.map((thread) => (
+                      <li key={thread.id}>
+                        <Button
+                          type="button"
+                          className="max-w-full"
+                          size="sm"
+                          variant="ghost"
+                          disabled={action.isPending}
+                          onClick={() =>
+                            action.mutate(async () => {
+                              await changeThreadLink(thread.id, selected, null);
+                              setLinkPicker(false);
+                            })
+                          }
+                        >
+                          <span className="truncate">
+                            {thread.title || "Untitled conversation"}
+                          </span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
+          <section className="grid gap-3 border-t border-border pt-4" aria-label="Comments">
+            <h4 className="text-sm font-semibold">Comments</h4>
+            {comments.length === 0 && (
+              <p className="text-sm text-muted-foreground">No comments yet.</p>
+            )}
+            {comments.map((item) => (
+              <article key={item.id} className="grid gap-1 border-b border-border pb-3 text-sm">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <strong>{item.author || "Unknown author"}</strong>
+                  <time className="text-xs text-muted-foreground" dateTime={item.createdAt}>
+                    {new Date(item.createdAt).toLocaleDateString()}
+                  </time>
+                </div>
+                <p className="whitespace-pre-wrap break-words">{item.body}</p>
+                {item.reactions && (
+                  <ReactionBar
+                    reactions={item.reactions}
+                    save={saveReaction(item.id)}
+                    onSaved={refreshReactions}
+                  />
+                )}
+              </article>
+            ))}
+            {detail.hasNextPage && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={detail.isFetching}
+                onClick={() => void detail.fetchNextPage()}
+              >
+                More comments
+              </Button>
+            )}
+            <form
+              className="grid justify-items-start gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!comment.trim() || action.isPending) return;
+                const body = comment.trim();
+                action.mutate(async () => {
+                  await api.issues.comment({ ...selected, body });
+                  setComment("");
+                  await refreshIssues();
+                });
+              }}
+            >
+              <Textarea
+                aria-label="Write a comment"
+                placeholder="Write a comment"
+                value={comment}
+                maxLength={65536}
+                disabled={action.isPending}
+                onChange={(event) => setComment(event.target.value)}
+              />
+              <Button type="submit" size="sm" disabled={action.isPending || !comment.trim()}>
+                Post comment
+              </Button>
+            </form>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}

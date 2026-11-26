@@ -1,3 +1,10 @@
+import type { ResolvedKeybindingsConfig } from "./keybindings.ts";
+import type {
+  ProviderMcpSignInCompleteInput,
+  ProviderMcpSignInCompleteResult,
+  ProviderMcpSignInStartInput,
+  ProviderMcpSignInStartResult,
+} from "./provider.ts";
 import type {
   AcpRegistryPrepareInput,
   AcpRegistryPrepareResult,
@@ -20,6 +27,7 @@ import type {
 } from "./device.ts";
 import type { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import type {
+  DatabaseStorageStatus,
   StorageInventory,
   StorageCleanResult,
   ManagedWorktree,
@@ -47,6 +55,9 @@ import type {
   PullRequestReferenceCandidateList,
   PullRequestReferenceSearchInput,
   PullRequestFilesViewedResult,
+  PullRequestChangeBreakdown,
+  PullRequestFilterOptions,
+  PullRequestFilterOptionsInput,
   PullRequestInvalidateInput,
   PullRequestSetFilesViewedInput,
   PullRequestReactionInput,
@@ -103,6 +114,21 @@ import type {
   TeammatesSuggestionsStartResult,
   TeammatesUpdateInput,
 } from "./teammates.ts";
+import type {
+  WorkflowAnswerInput,
+  WorkflowDefinitionChangeResult,
+  WorkflowDefinitionDeleteInput,
+  WorkflowDefinitionFiles,
+  WorkflowDefinitionSaveInput,
+  WorkflowHook,
+  WorkflowRunCancelInput,
+  WorkflowRunDetail,
+  WorkflowRunGetInput,
+  WorkflowRunResumeInput,
+  WorkflowRunStartInput,
+  WorkflowRunStartResult,
+  WorkflowRunsUpdate,
+} from "./workflow.ts";
 import type {
   SessionSearchPreviewInput,
   SessionSearchPreviewResult,
@@ -251,11 +277,28 @@ import type {
   GitActionProgressEvent,
 } from "./git.ts";
 import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
   ReviewProgressEvent,
 } from "./review.ts";
-import type { FilesystemBrowseInput, FilesystemBrowseResult } from "./filesystem.ts";
+import type {
+  FilesystemBrowseInput,
+  FilesystemBrowseResult,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
+} from "./filesystem.ts";
+import type {
+  WorkspaceListFoldersInput,
+  WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceCreateTaskFolderInput,
+  WorkspaceTaskFolderInput,
+  WorkspaceListFoldersResult,
+  WorkspaceScanFoldersInput,
+  WorkspaceScanFoldersResult,
+} from "./workspaceFolders.ts";
+import type { TaskFolder } from "./workspaceTaskFolder.ts";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "./assets.ts";
 import type {
   ProjectListEntriesInput,
@@ -273,6 +316,8 @@ import type {
 } from "./project.ts";
 import type { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import type {
+  OtlpEndpointCheckInput,
+  OtlpEndpointCheckResult,
   ServerConfig,
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
@@ -366,12 +411,18 @@ import type {
 import type {
   OrchestrationV2Command,
   OrchestrationV2GetOlderSettledThreadsInput,
+  OrchestrationV2ForceStopThreadInput,
+  OrchestrationV2ForceStopThreadResult,
   OrchestrationV2GetNativeChildWorkInput,
+  OrchestrationV2GetThreadFindContextInput,
+  OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2GetThreadFamilyInput,
   OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ReconcileIntakeInput,
+  OrchestrationV2SearchThreadInput,
+  OrchestrationV2SearchThreadResult,
   OrchestrationV2ReconcileIntakeResult,
   OrchestrationV2RecordCancellationIntentInput,
   OrchestrationV2RecordCancellationIntentResult,
@@ -379,6 +430,7 @@ import type {
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2PromptSuggestionUpdate,
 } from "./orchestrationV2.ts";
 import type {
   PersistChatAttachmentsInput,
@@ -390,7 +442,7 @@ import type {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
-import { EnvironmentId, ThreadId, RunId } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, RunId, type ProjectId } from "./baseSchemas.ts";
 import { AuthAccessTokenResult, AuthSessionState, AuthWebSocketTicketResult } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { EditorId } from "./editor.ts";
@@ -410,6 +462,26 @@ import type {
   SourceControlRepositoryInfo,
   SourceControlRepositoryLookupInput,
 } from "./sourceControl.ts";
+import type {
+  IssueCommentInput,
+  IssueCommentsInput,
+  IssueCommentsPage,
+  IssueCreateInput,
+  IssueCreateResult,
+  IssueDetail,
+  IssueLinearConnectionRequest,
+  IssueListInput,
+  IssueListResult,
+  IssueLinkedThreadsResult,
+  IssueRef,
+  IssueResolveUrlInput,
+  IssueScopeRef,
+  IssueReactionInput,
+  IssueSetStateInput,
+  IssueTemplateList,
+  IssueCandidates,
+  IssueUpdateInput,
+} from "./issue.ts";
 
 /** Right-click on an editable field, forwarded from Electron so the renderer can draw the menu. */
 export interface DesktopEditContextMenuParams {
@@ -1582,6 +1654,11 @@ export interface DesktopBridge {
     comparisonId: string;
   }) => Promise<DesktopPreviewScreenshotArtifact[]>;
   getBrowserHostState: () => Promise<DesktopBrowserHostState>;
+  setBrowserShortcuts?: (
+    keybindings: ResolvedKeybindingsConfig,
+    terminalOpen: boolean,
+  ) => Promise<void>;
+  onBrowserShortcut?: (listener: (event: DesktopBrowserShortcutEvent) => void) => () => void;
   getBrowserSessionState: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<DesktopBrowserSessionState>;
@@ -1856,6 +1933,7 @@ export interface LocalApi {
     removeKeybinding: (input: ServerRemoveKeybindingInput) => Promise<ServerRemoveKeybindingResult>;
     getSettings: () => Promise<ServerSettings>;
     updateSettings: (patch: ServerSettingsPatch) => Promise<ServerSettings>;
+    checkOtlpEndpoint: (input: OtlpEndpointCheckInput) => Promise<OtlpEndpointCheckResult>;
     /** Creates, replaces or removes one `providerInstances` entry atomically. */
     mutateProviderInstance: (mutation: ProviderInstanceMutation) => Promise<ServerSettings>;
     searchAcpRegistry: (input: AcpRegistrySearchInput) => Promise<AcpRegistrySearchResult>;
@@ -1903,6 +1981,10 @@ export interface LocalApi {
  * `environmentId` rather than reaching through the local desktop bridge.
  */
 export interface EnvironmentApi {
+  providerMcpSignIn: {
+    start: (input: ProviderMcpSignInStartInput) => Promise<ProviderMcpSignInStartResult>;
+    complete: (input: ProviderMcpSignInCompleteInput) => Promise<ProviderMcpSignInCompleteResult>;
+  };
   /** Full-text search over past Claude Code / Codex / Gemini / OpenCode sessions on the host. */
   sessionSearch: {
     query: (input: SessionSearchQueryInput) => Promise<SessionSearchQueryResult>;
@@ -1910,6 +1992,27 @@ export interface EnvironmentApi {
     reindex: (input: SessionSearchReindexInput) => Promise<SessionSearchStatus>;
     resume: (input: SessionSearchResumeInput) => Promise<SessionSearchResumeResult>;
     preview: (input: SessionSearchPreviewInput) => Promise<SessionSearchPreviewResult>;
+  };
+  workflows: {
+    subscribe: (
+      callback: (update: WorkflowRunsUpdate) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    get: (input: typeof WorkflowRunGetInput.Type) => Promise<WorkflowRunDetail>;
+    answer: (input: typeof WorkflowAnswerInput.Type) => Promise<void>;
+    resume: (input: typeof WorkflowRunResumeInput.Type) => Promise<void>;
+    cancel: (input: typeof WorkflowRunCancelInput.Type) => Promise<void>;
+    start: (
+      input: typeof WorkflowRunStartInput.Type,
+    ) => Promise<typeof WorkflowRunStartResult.Type>;
+    hooks: () => Promise<ReadonlyArray<WorkflowHook>>;
+    getDefinitions: () => Promise<WorkflowDefinitionFiles>;
+    saveDefinition: (
+      input: typeof WorkflowDefinitionSaveInput.Type,
+    ) => Promise<WorkflowDefinitionChangeResult>;
+    deleteDefinition: (
+      input: typeof WorkflowDefinitionDeleteInput.Type,
+    ) => Promise<WorkflowDefinitionChangeResult>;
   };
   scheduledTasks: {
     list: () => Promise<ScheduledTaskListResult>;
@@ -1990,6 +2093,14 @@ export interface EnvironmentApi {
   };
   filesystem: {
     browse: (input: FilesystemBrowseInput) => Promise<FilesystemBrowseResult>;
+    getMetadata: (input: FilesystemGetMetadataInput) => Promise<FilesystemGetMetadataResult>;
+  };
+  workspace: {
+    listFolders: (input: WorkspaceListFoldersInput) => Promise<WorkspaceListFoldersResult>;
+    scanFolders: (input: WorkspaceScanFoldersInput) => Promise<WorkspaceScanFoldersResult>;
+    createTaskFolder: (input: WorkspaceCreateTaskFolderInput) => Promise<TaskFolder>;
+    addTaskFolderRepository: (input: WorkspaceAddTaskFolderRepositoryInput) => Promise<TaskFolder>;
+    taskFolder: (input: WorkspaceTaskFolderInput) => Promise<TaskFolder | null>;
   };
   agentSessions: {
     scan: () => Promise<AgentSessionScanResult>;
@@ -2000,6 +2111,22 @@ export interface EnvironmentApi {
     persistChatAttachments: (
       input: PersistChatAttachmentsInput,
     ) => Promise<PersistChatAttachmentsResult>;
+  };
+  issues: {
+    trackers: (input: { projectId: ProjectId }) => Promise<readonly IssueScopeRef[]>;
+    connectLinear: (input: IssueLinearConnectionRequest) => Promise<void>;
+    list: (input: IssueListInput) => Promise<IssueListResult>;
+    resolveUrl: (input: IssueResolveUrlInput) => Promise<IssueRef>;
+    detail: (input: IssueRef) => Promise<IssueDetail>;
+    linkedThreads: (input: IssueRef) => Promise<IssueLinkedThreadsResult>;
+    comments: (input: IssueCommentsInput) => Promise<IssueCommentsPage>;
+    candidates: (input: IssueScopeRef) => Promise<IssueCandidates>;
+    templates: (input: IssueScopeRef) => Promise<IssueTemplateList>;
+    create: (input: IssueCreateInput) => Promise<IssueCreateResult>;
+    update: (input: IssueUpdateInput) => Promise<void>;
+    comment: (input: IssueCommentInput) => Promise<void>;
+    setState: (input: IssueSetStateInput) => Promise<void>;
+    setReaction: (input: IssueReactionInput) => Promise<void>;
   };
   sourceControl: {
     lookupRepository: (
@@ -2051,6 +2178,8 @@ export interface EnvironmentApi {
     /** Drops what the server holds for pull requests, so the next read asks the host again. */
     invalidate: (input: PullRequestInvalidateInput) => Promise<void>;
     /** Which files of a change request the reader has cleared, as the host remembers them. */
+    filterOptions: (input: PullRequestFilterOptionsInput) => Promise<PullRequestFilterOptions>;
+    getChangeBreakdown: (input: PullRequestRef) => Promise<PullRequestChangeBreakdown>;
     filesViewed: (input: PullRequestRef) => Promise<PullRequestFilesViewedResult>;
     /** Clears files or puts them back; a burst of presses may arrive as one call. */
     setFilesViewed: (input: PullRequestSetFilesViewedInput) => Promise<void>;
@@ -2094,6 +2223,7 @@ export interface EnvironmentApi {
   };
   review: {
     getDiffPreview: (input: ReviewDiffPreviewInput) => Promise<ReviewDiffPreviewResult>;
+    getBranchCommits: (input: ReviewBranchCommitsInput) => Promise<ReviewBranchCommitsResult>;
   };
   orchestration: {
     dispatchCommand: (
@@ -2107,6 +2237,9 @@ export interface EnvironmentApi {
     getThreadFamily: (
       input: OrchestrationV2GetThreadFamilyInput,
     ) => Promise<OrchestrationV2ThreadFamily>;
+    forceStopThread: (
+      input: OrchestrationV2ForceStopThreadInput,
+    ) => Promise<OrchestrationV2ForceStopThreadResult>;
     getNativeChildWork: (
       input: OrchestrationV2GetNativeChildWorkInput,
     ) => Promise<OrchestrationV2GetNativeChildWorkResult>;
@@ -2116,6 +2249,14 @@ export interface EnvironmentApi {
     getThreadProjection: (
       input: OrchestrationV2GetThreadProjectionInput,
     ) => Promise<OrchestrationV2ThreadProjection>;
+    searchThread: (
+      input: OrchestrationV2SearchThreadInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<OrchestrationV2SearchThreadResult>;
+    getThreadFindContext: (
+      input: OrchestrationV2GetThreadFindContextInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<OrchestrationV2GetThreadFindContextResult>;
     reconcileIntake: (
       input: OrchestrationV2ReconcileIntakeInput,
     ) => Promise<OrchestrationV2ReconcileIntakeResult>;
@@ -2129,6 +2270,10 @@ export interface EnvironmentApi {
         omitIdleSubagents?: boolean;
         omitOlderSettled?: boolean;
       },
+    ) => () => void;
+    subscribePromptSuggestion?: (
+      input: { readonly threadId: ThreadId },
+      callback: (update: OrchestrationV2PromptSuggestionUpdate) => void,
     ) => () => void;
     subscribeThread: (
       input:
@@ -2199,6 +2344,11 @@ export type DesktopCloneRepositoryResult =
 export interface NativeApi extends LocalApi, EnvironmentApi {
   maintenance?: {
     inspectStorage: () => Promise<StorageInventory>;
+    subscribeDatabaseStorage: (
+      callback: (status: DatabaseStorageStatus | null) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    reclaimDatabaseSpace: () => Promise<void>;
     cleanStorage: (ids: readonly string[]) => Promise<StorageCleanResult>;
     inspectWorktrees: (cwd: string) => Promise<readonly ManagedWorktree[]>;
     removeWorktree: (cwd: string, path: string) => Promise<void>;
@@ -2414,6 +2564,21 @@ export interface DesktopBrowserHostNavigateInput {
   projectId: string;
   sessionId?: string | undefined;
   url: string;
+}
+
+export type DesktopBrowserShortcutCommand =
+  | "preview.focusUrl"
+  | "preview.refresh"
+  | "preview.zoomIn"
+  | "preview.zoomOut"
+  | "preview.resetZoom"
+  | "preview.find"
+  | "preview.toggle";
+
+export interface DesktopBrowserShortcutEvent {
+  readonly command: DesktopBrowserShortcutCommand;
+  readonly projectId: string;
+  readonly sessionId: string;
 }
 
 export interface DesktopBrowserHostControlInput {

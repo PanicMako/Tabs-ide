@@ -160,7 +160,7 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useConfirm } from "~/hooks/useConfirm";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
-import { resolveSnoozePresets } from "../state/snoozePresets";
+import { resolveSnoozePresets, selectedSnoozeTime } from "../state/snoozePresets";
 import { sortPinnedThreads } from "../state/pinnedThreadOrder";
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_PREVIEW_LIMIT = 6;
@@ -1021,7 +1021,13 @@ export default function Sidebar() {
         thread.worktreePath ??
         projectCwdById.get(`${thread.environmentId}:${thread.projectId}`) ??
         null;
-      const snoozePresets = resolveSnoozePresets();
+      const environmentConfig = queryClient.getQueryData(
+        serverConfigQueryOptions(thread.environmentId).queryKey,
+      );
+      const snoozePresets = resolveSnoozePresets(
+        new Date(),
+        environmentConfig?.settings.snoozePresets ?? appSettings.snoozePresets,
+      );
       const clicked = await api.contextMenu.show(
         [
           ...(thread.branch
@@ -1043,18 +1049,20 @@ export default function Sidebar() {
             id: "settle",
             label: thread.settledAt ? "Reopen" : "Mark as done",
           },
-          {
-            id: "snooze",
-            label: isSnoozed(thread) ? "Wake now" : "Snooze",
-            ...(isSnoozed(thread)
-              ? {}
-              : {
-                  children: snoozePresets.map((preset) => ({
-                    id: `snooze:${preset.id}`,
-                    label: `${preset.label} (${preset.whenLabel})`,
-                  })),
-                }),
-          },
+          ...(isSnoozed(thread)
+            ? [{ id: "snooze", label: "Wake now" }]
+            : snoozePresets.length > 0
+              ? [
+                  {
+                    id: "snooze",
+                    label: "Snooze",
+                    children: snoozePresets.map((preset) => ({
+                      id: `snooze:${preset.id}`,
+                      label: `${preset.label} (${preset.whenLabel})`,
+                    })),
+                  },
+                ]
+              : []),
           { id: "copy-path", label: "Copy Path" },
           ...(thread.branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
           { id: "copy-thread-id", label: "Copy Thread ID" },
@@ -1147,23 +1155,24 @@ export default function Sidebar() {
         return;
       }
       if (clicked === "snooze" || clicked?.startsWith("snooze:")) {
-        const preset = snoozePresets.find((entry) => `snooze:${entry.id}` === clicked);
-        await api.orchestration.dispatchCommand(
-          isSnoozed(thread)
-            ? {
-                type: "thread.unsnooze",
-                commandId: newCommandId(),
-                threadId,
-                reason: "user",
-              }
-            : {
-                type: "thread.snooze",
-                commandId: newCommandId(),
-                threadId,
-                snoozedUntil:
-                  preset?.snoozedUntil ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-              },
-        );
+        if (isSnoozed(thread)) {
+          await api.orchestration.dispatchCommand({
+            type: "thread.unsnooze",
+            commandId: newCommandId(),
+            threadId,
+            reason: "user",
+          });
+        } else {
+          const preset = snoozePresets.find((entry) => `snooze:${entry.id}` === clicked);
+          const snoozedUntil = preset && selectedSnoozeTime(preset);
+          if (!snoozedUntil) return;
+          await api.orchestration.dispatchCommand({
+            type: "thread.snooze",
+            commandId: newCommandId(),
+            threadId,
+            snoozedUntil,
+          });
+        }
         return;
       }
       if (clicked === "copy-path") {
@@ -1226,6 +1235,8 @@ export default function Sidebar() {
     },
     [
       appSettings.confirmThreadUnpin,
+      appSettings.snoozePresets,
+      queryClient,
       appSettings.confirmThreadArchive,
       appSettings.confirmThreadDelete,
       copyPathToClipboard,

@@ -1,4 +1,7 @@
+import { isValidSearchUrlTemplate } from "@tabs/shared/preview";
 import {
+  BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
+  BrowserSearchEngine,
   effectiveBrowserLinkTarget,
   type BrowserLinkTarget,
   type BrowserProfileDefinition,
@@ -52,6 +55,16 @@ import { toastManager } from "../ui/toast";
 import { cn } from "../../lib/utils";
 import { removeBrowserProfileAssignments } from "./browserProfileAssignments";
 import { Details, Summary } from "../ui/disclosure";
+
+const searchEngineNames = {
+  duckduckgo: "DuckDuckGo",
+  google: "Google",
+  bing: "Bing",
+  brave: "Brave Search",
+  kagi: "Kagi",
+  ecosia: "Ecosia",
+  custom: "Custom",
+} satisfies Record<BrowserSearchEngine, string>;
 
 const PRESET_COLORS = [
   "#3b82f6", // Blue
@@ -683,6 +696,47 @@ export function BrowserProfilesSettings() {
       </div>
 
       <SettingsSection title="Browsing">
+        <SettingsRow
+          title="Search engine"
+          description="Search from the address bar or a new browser tab."
+          control={
+            <Select
+              value={settings.browserSearchEngine}
+              onValueChange={(value) => {
+                const engine = BrowserSearchEngine.literals.find((engine) => engine === value);
+                if (engine) updateSettings({ browserSearchEngine: engine });
+              }}
+            >
+              <SelectTrigger aria-label="Search engine">
+                <SelectValue>{searchEngineNames[settings.browserSearchEngine]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end">
+                {BrowserSearchEngine.literals.map((engine) => (
+                  <SelectItem key={engine} value={engine}>
+                    {searchEngineNames[engine]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        {settings.browserSearchEngine === "custom" && (
+          <SettingsRow
+            title="Custom search URL"
+            description="Enter an HTTP or HTTPS URL with %s where the search terms go. DuckDuckGo handles searches while the URL is incomplete."
+            control={
+              <Input
+                aria-label="Custom search URL"
+                aria-invalid={!isValidSearchUrlTemplate(settings.browserCustomSearchUrl)}
+                value={settings.browserCustomSearchUrl}
+                maxLength={BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH}
+                onChange={(event) => updateSettings({ browserCustomSearchUrl: event.target.value })}
+                placeholder="https://example.com/search?q=%s"
+              />
+            }
+          />
+        )}
+
         <SettingsRow
           title="Let agents use the browser"
           description="Allow agents to open pages, click and read results in a Tabs browser tab. Turn this off to keep agents out of your browser entirely."

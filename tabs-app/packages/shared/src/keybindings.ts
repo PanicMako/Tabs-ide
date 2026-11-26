@@ -9,11 +9,14 @@
  * @module @tabs/shared/keybindings
  */
 import {
+  type DesktopBrowserShortcutCommand,
+  type KeybindingCommand,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   MAX_WHEN_EXPRESSION_DEPTH,
   type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
 } from "@tabs/contracts";
 
 type WhenToken =
@@ -70,10 +73,24 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "alt+1", command: "workspace.basicMode" },
   { key: "alt+2", command: "workspace.advancedMode" },
   { key: "mod+j", command: "terminal.toggle" },
-  { key: "mod+shift+j", command: "thread.toggleSurface" },
+  { key: "mod+shift+j", command: "thread.toggleSurface", when: "!previewFocus" },
+  { key: "mod+shift+j", command: "preview.toggle", when: "previewFocus" },
+  { key: "mod+alt+shift+j", command: "preview.toggle", when: "!terminalFocus" },
+  { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
+  { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
+  { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod++", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod+shift+=", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod+-", command: "preview.zoomOut", when: "previewFocus" },
+  { key: "mod+0", command: "preview.resetZoom", when: "previewFocus" },
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
+  { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
+  { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
+  { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
+  { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
+  { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "composer.stash", when: "!terminalFocus" },
@@ -95,7 +112,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+l", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+shift+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
-  { key: "mod+f", command: "chat.find", when: "!terminalFocus" },
+  { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+  { key: "mod+f", command: "preview.find", when: "previewFocus" },
   { key: "mod+shift+f", command: "editor.openFavorite" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+alt+c", command: "pullRequest.copyNumber", when: "!terminalFocus" },
@@ -493,4 +511,57 @@ export function matchesShortcut(
 ): boolean {
   if (!matchesShortcutModifiers(event, shortcut, platform)) return false;
   return resolveEventKeys(event).has(shortcut.key);
+}
+
+function evaluateWhenNode(node: KeybindingWhenNode, context: Readonly<Record<string, boolean | undefined>>): boolean {
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return Boolean(context[node.name]);
+    case "not":
+      return !evaluateWhenNode(node.node, context);
+    case "and":
+      return evaluateWhenNode(node.left, context) && evaluateWhenNode(node.right, context);
+    case "or":
+      return evaluateWhenNode(node.left, context) || evaluateWhenNode(node.right, context);
+  }
+}
+
+export function matchesWhenClause(
+  whenAst: KeybindingWhenNode | undefined,
+  context: Readonly<Record<string, boolean | undefined>>,
+): boolean {
+  if (!whenAst) return true;
+  return evaluateWhenNode(whenAst, context);
+}
+
+export function resolveShortcutCommand(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  platform: string,
+  context: Readonly<Record<string, boolean | undefined>>,
+): KeybindingCommand | null {
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    if (!matchesWhenClause(binding.whenAst, context)) continue;
+    if (!matchesShortcut(event, binding.shortcut, platform)) continue;
+    return binding.command;
+  }
+  return null;
+}
+
+export function isBrowserShortcutCommand(
+  command: KeybindingCommand | null,
+): command is DesktopBrowserShortcutCommand {
+  return (
+    command === "preview.focusUrl" ||
+    command === "preview.refresh" ||
+    command === "preview.zoomIn" ||
+    command === "preview.zoomOut" ||
+    command === "preview.resetZoom" ||
+    command === "preview.find" ||
+    command === "preview.toggle"
+  );
 }

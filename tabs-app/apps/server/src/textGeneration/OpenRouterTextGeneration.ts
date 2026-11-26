@@ -266,10 +266,7 @@ export const makeOpenRouterTextGeneration = Effect.fn("makeOpenRouterTextGenerat
 
     generateThreadTitle: (input) =>
       Effect.gen(function* () {
-        const { prompt, outputSchema } = buildThreadTitlePrompt({
-          message: input.message,
-          attachments: input.attachments,
-        });
+        const { prompt, outputSchema } = buildThreadTitlePrompt(input);
 
         const result = yield* runOpenRouterJson({
           operation: "generateThreadTitle",

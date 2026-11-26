@@ -2091,6 +2091,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("persists a project issue link through creation, rebuild, and unlinking", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const threadId = ThreadId.make("runtime-layer-linked-issue");
+      const linkedIssue = {
+        projectId: ProjectId.make("runtime-layer-issue-project"),
+        tracker: "github",
+        host: "github.com",
+        scope: "tabs/example",
+        key: "42",
+      } as const;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-layer-linked-issue-create"),
+        threadId,
+        projectId: linkedIssue.projectId,
+        title: "Issue 42",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        linkedIssue,
+      });
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.linkedIssue, linkedIssue);
+
+      const foreignLink = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("runtime-layer-linked-issue-foreign"),
+          threadId,
+          linkedIssue: { ...linkedIssue, projectId: ProjectId.make("other-project") },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreignLink._tag, "OrchestratorDispatchError");
+
+      const updatedLink = { ...linkedIssue, key: "43" };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("runtime-layer-linked-issue-replace"),
+        threadId,
+        linkedIssue: updatedLink,
+      });
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.linkedIssue,
+        updatedLink,
+      );
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.linkedIssue, updatedLink);
+
+      const staleUnlink = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("runtime-layer-linked-issue-stale"),
+          threadId,
+          linkedIssue: null,
+          expectedLinkedIssue: linkedIssue,
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleUnlink._tag, "OrchestratorDispatchError");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("runtime-layer-linked-issue-unlink"),
+        threadId,
+        linkedIssue: null,
+        expectedLinkedIssue: updatedLink,
+      });
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.linkedIssue);
+    }),
+  );
+
   it.effect("keeps the branch pull request when linking another pull request", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

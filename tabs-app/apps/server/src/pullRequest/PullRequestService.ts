@@ -1,3 +1,4 @@
+import { summarizeChangedFiles } from "@tabs/shared/changedFileKind";
 import { parseDiffFilePaths } from "./bitbucketDiffRevisions.ts";
 import {
   canonicalRepositoryKey,
@@ -41,6 +42,12 @@ import {
   type PullRequestDiffStat,
   type PullRequestDiffInput,
   type PullRequestFilesViewedResult,
+  type PullRequestChangeBreakdown,
+  type PullRequestFilterOptions,
+  type PullRequestFilterOptionsInput,
+  type PullRequestActor,
+  type PullRequestLabel,
+  type PullRequestReferenceCandidate,
   type PullRequestDiffResult,
   type PullRequestInvalidateInput,
   type PullRequestListEntry,
@@ -140,6 +147,61 @@ const REPOSITORY_SEARCH_CHUNK = 100;
  * must not share — the refresh button, a client reloading after its own action — go through
  * `invalidate` rather than a flag on the read, so an ordinary read can never opt out.
  */
+interface FilterOptionPage<A> {
+  readonly items: ReadonlyArray<A>;
+  readonly truncated: boolean;
+}
+
+const FILTER_OPTIONS_LIMIT = 100;
+
+/**
+ * Exact matches first, then names that begin with the query, then the rest, so a short query
+ * still puts the obvious answer at the top of a long list.
+ */
+function rankFilterOptions<A>(
+  pages: ReadonlyArray<FilterOptionPage<A>>,
+  input: {
+    readonly query: string | undefined;
+    readonly keyOf: (item: A) => string;
+    readonly textsOf: (item: A) => ReadonlyArray<string | null>;
+    /** Ties keep the hosts' order instead of sorting by key. */
+    readonly hostOrder?: boolean;
+  },
+): { readonly items: ReadonlyArray<A>; readonly truncated: boolean } {
+  const query = input.query?.trim().toLowerCase() ?? "";
+  const unique = new Map<string, A>();
+  for (const page of pages) {
+    for (const item of page.items) {
+      const key = input.keyOf(item).toLowerCase();
+      if (!unique.has(key)) unique.set(key, item);
+    }
+  }
+  const rank = (item: A) => {
+    const texts = input.textsOf(item).flatMap((text) => (text ? [text.toLowerCase()] : []));
+    if (query.length === 0) return 0;
+    if (texts.includes(query)) return 0;
+    if (texts.some((text) => text.startsWith(query))) return 1;
+    if (texts.some((text) => text.includes(query))) return 2;
+    return null;
+  };
+  const ranked = [...unique.values()]
+    .flatMap((item) => {
+      const score = rank(item);
+      return score === null ? [] : [{ item, score, key: input.keyOf(item) }];
+    })
+    .toSorted(
+      (left, right) =>
+        left.score - right.score ||
+        (input.hostOrder === true
+          ? 0
+          : left.key.localeCompare(right.key, undefined, { sensitivity: "base" })),
+    );
+  return {
+    items: ranked.slice(0, FILTER_OPTIONS_LIMIT).map(({ item }) => item),
+    truncated: ranked.length > FILTER_OPTIONS_LIMIT || pages.some((page) => page.truncated),
+  };
+}
+
 const LIST_CACHE_TTL = Duration.seconds(30);
 /**
  * Each connected client re-reads the pull request it shows on focus, on a timer, and after every
@@ -233,6 +295,9 @@ export class PullRequestService extends Context.Service<
     >;
     readonly subscribeRefreshes: Stream.Stream<number>;
     readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
+    readonly changeBreakdown: (
+      input: PullRequestRef,
+    ) => Effect.Effect<PullRequestChangeBreakdown, PullRequestError>;
     readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
@@ -297,6 +362,9 @@ export class PullRequestService extends Context.Service<
       input: PullRequestReferenceSearchInput,
     ) => Effect.Effect<PullRequestReferenceCandidateList, PullRequestError>;
     /** People to offer when narrowing a listing by author; empty where the host cannot search. */
+    readonly filterOptions: (
+      input: PullRequestFilterOptionsInput,
+    ) => Effect.Effect<PullRequestFilterOptions, PullRequestError>;
     readonly authorCandidates: (
       input: PullRequestAuthorSearchInput,
     ) => Effect.Effect<PullRequestAuthorCandidateList, PullRequestError>;
@@ -638,6 +706,9 @@ function withRateLimitBackoff(
           getReviewThreadComments: wrap("getReviewThreadComments", api.getReviewThreadComments),
         }),
     getViewerPermissions: interactive("getViewerPermissions", api.getViewerPermissions),
+    ...(api.getFileStats === undefined
+      ? {}
+      : { getFileStats: wrap("getFileStats", api.getFileStats) }),
     getDiff: wrap("getDiff", api.getDiff),
     ...(api.getDiffFilePaths === undefined
       ? {}
@@ -678,6 +749,9 @@ function withRateLimitBackoff(
             api.searchRepositoryReferences,
           ),
         }),
+    ...(api.listRepositoryLabels === undefined
+      ? {}
+      : { listRepositoryLabels: interactive("listRepositoryLabels", api.listRepositoryLabels) }),
     ...(api.searchRepositoryAuthors === undefined
       ? {}
       : {
@@ -2619,6 +2693,75 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
+    "PullRequestService.filterOptions",
+  )(function* (input) {
+    const { supported } = yield* listWorkspaceProjects(input);
+    const repository = input.repository?.toLowerCase();
+    const repositories =
+      repository === undefined
+        ? supported
+        : supported.filter((project) => project.repository.toLowerCase() === repository);
+    const query = input.query?.trim() || undefined;
+    const refOf = (project: SupportedProject) => ({
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      query,
+    });
+    const gather = <A>(
+      read: (
+        project: SupportedProject,
+      ) => Effect.Effect<FilterOptionPage<A>, PullRequestProviderError> | undefined,
+    ) =>
+      Effect.forEach(
+        repositories,
+        (project) => {
+          const page = read(project);
+          return page === undefined
+            ? Effect.succeed([])
+            : page.pipe(
+                Effect.map((result) => [result]),
+                Effect.orElseSucceed(() => []),
+              );
+        },
+        { concurrency: REPOSITORY_CONCURRENCY },
+      ).pipe(Effect.map((pages) => pages.flat()));
+
+    if (input.kind === "labels") {
+      const pages = yield* gather<PullRequestLabel>((project) =>
+        project.api.listRepositoryLabels?.(refOf(project)),
+      );
+      const { items, truncated } = rankFilterOptions(pages, {
+        query,
+        keyOf: (label) => label.name,
+        textsOf: (label) => [label.name],
+      });
+      return { labels: items, authors: [], references: [], truncated };
+    }
+    if (input.kind === "references") {
+      const pages = yield* gather<PullRequestReferenceCandidate>((project) =>
+        project.api.searchRepositoryReferences?.({ ...refOf(project), sigil: input.sigil }),
+      );
+      const { items, truncated } = rankFilterOptions(pages, {
+        query,
+        keyOf: (entry) => entry.reference,
+        textsOf: (entry) => [String(entry.number), entry.title],
+        hostOrder: true,
+      });
+      return { labels: [], authors: [], references: items, truncated };
+    }
+    const pages = yield* gather<PullRequestActor>((project) =>
+      project.api.searchRepositoryAuthors?.(refOf(project)),
+    );
+    const { items, truncated } = rankFilterOptions(pages, {
+      query,
+      keyOf: (actor) => actor.login,
+      textsOf: (actor) => [actor.login, actor.name],
+    });
+    return { labels: [], authors: items, references: [], truncated };
+  });
+
   const referenceCandidates: PullRequestService["Service"]["referenceCandidates"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap(
@@ -3298,6 +3441,32 @@ export const make = Effect.gen(function* () {
     return Cache.get(activityCache, key);
   };
 
+  const changeBreakdownCache = yield* Cache.makeWith(
+    (key: string) => {
+      const ref = refOfCacheKey(key);
+      return requireProject(ref).pipe(
+        Effect.flatMap((project) => {
+          const read = project.api.getFileStats;
+          if (read === undefined) return Effect.succeed(null);
+          return read({
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            number: ref.number,
+          }).pipe(
+            Effect.map((stats) => (stats.truncated ? null : summarizeChangedFiles(stats.files))),
+            Effect.mapError(toPullRequestError("changeBreakdown")),
+          );
+        }),
+      );
+    },
+    {
+      capacity: DETAIL_CACHE_CAPACITY,
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
+    },
+  );
+
   const diffCache = yield* Cache.makeWith(
     (key: string) => {
       const [reference, cursor, commit] = JSON.parse(key) as [string, string | null, string | null];
@@ -3541,6 +3710,7 @@ export const make = Effect.gen(function* () {
     routing,
     routingIdentity,
     withRoutingCredential,
+    filterOptions,
     authorCandidates,
     referenceCandidates,
     list,
@@ -3558,6 +3728,9 @@ export const make = Effect.gen(function* () {
     ),
     refreshAfterTurn,
     detail: credentialCached(detail),
+    changeBreakdown: credentialCached((input) =>
+      Cache.get(changeBreakdownCache, refCacheKey(input)),
+    ),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),

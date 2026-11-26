@@ -1,4 +1,4 @@
-import { Minimize2Icon } from "lucide-react";
+import { EraserIcon, Minimize2Icon } from "lucide-react";
 
 import { formatContextWindowTokens, type ContextWindowSnapshot } from "~/lib/contextWindow";
 import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic";
@@ -7,11 +7,13 @@ import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic
 export function WorkspaceContextUsage({
   context,
   onCompact,
+  onFreshSession,
   compactDisabled,
   compactDisabledReason,
 }: {
   readonly context: ContextWindowSnapshot | null | undefined;
   readonly onCompact?: (() => void) | undefined;
+  readonly onFreshSession?: (() => void) | undefined;
   readonly compactDisabled?: boolean | undefined;
   readonly compactDisabledReason?: string | null | undefined;
 }) {
@@ -27,6 +29,16 @@ export function WorkspaceContextUsage({
                 context.maxTokens ? ` / ${formatContextWindowTokens(context.maxTokens)}` : ""
               }`
             : "Not reported"}
+          {onFreshSession && (
+            <button
+              type="button"
+              onClick={onFreshSession}
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <EraserIcon aria-hidden="true" className="size-3" />
+              Fresh session
+            </button>
+          )}
           {onCompact ? (
             <button
               type="button"

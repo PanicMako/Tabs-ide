@@ -3,6 +3,7 @@ import {
   ModelSelection,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
@@ -10,6 +11,7 @@ import {
   RunId,
   ThreadId,
 } from "@tabs/contracts";
+import type { CodexGoalCommand } from "@tabs/shared/codexGoalCommand";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -162,6 +164,23 @@ export function resolveMessageDispatchIntent(
     return { type: "restart_active", targetRunId: activeRun.id };
   }
   return { type: "queue_after_active" };
+}
+
+/** A goal-changing command stops work it replaces or work still driven by that goal. */
+export function goalCommandStopsActiveRun(
+  command: CodexGoalCommand,
+  goalStatus: OrchestrationV2ProviderGoalStatus | null,
+): boolean {
+  switch (command.type) {
+    case "set":
+    case "resume":
+      return true;
+    case "clear":
+    case "pause":
+      return goalStatus === "active";
+    case "show":
+      return false;
+  }
 }
 
 interface CapabilityCheckInput {

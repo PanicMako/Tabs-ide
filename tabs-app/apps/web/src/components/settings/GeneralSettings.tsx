@@ -20,6 +20,7 @@ import { useWorkspaceActiveProjectId } from "../../state/workspaceShell";
 import { useWorkspaceAppearanceStore } from "../../stores/workspaceAppearanceStore";
 import { useServerConfig } from "../../state/settings";
 import { isElectron } from "../../env";
+import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
 import DataRecoverySettings from "./DataRecoverySettings";
 import { ZoomRuler } from "./ZoomRuler";
@@ -31,6 +32,7 @@ import { ThreadFlowSettings } from "./ThreadFlowSettings";
 import { NewWorkSettings } from "./NewWorkSettings";
 import { SnapShotSettings } from "./SnapShotSettings";
 import { ComposerFormattingSettings } from "./ComposerFormattingSettings";
+import { openWorkflows } from "../workflows/workflowsStore";
 import { toastManager } from "../ui/toast";
 import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -201,6 +203,10 @@ export function GeneralSettings() {
 
   const serverProviders = serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
 
+  const titleInstructions = useDebouncedSettingField({
+    value: settings.threadTitleInstructions,
+    onPersist: (value) => updateSettings({ threadTitleInstructions: value.trim() }),
+  });
   const textGenerationModelSelection = useMemo(
     () => resolveAppModelSelectionState(settings, serverProviders),
     [settings, serverProviders],
@@ -247,11 +253,13 @@ export function GeneralSettings() {
                   updateSettings({
                     aiProvider: DEFAULT_UNIFIED_SETTINGS.aiProvider,
                     timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+                    mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
                     diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
                     enableAssistantStreaming: DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
                     responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
                     defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
                     confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
                     confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
                     confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
                     confirmTabClose: DEFAULT_UNIFIED_SETTINGS.confirmTabClose,
@@ -268,6 +276,17 @@ export function GeneralSettings() {
 
       {/* Group 1: Appearance & Interface */}
       <SettingsSection title="Appearance & Interface">
+        <SettingsRow
+          title="Render math"
+          description="Typeset inline formulas, display equations, and fenced math blocks in chat messages."
+          control={
+            <Switch
+              aria-label="Render math"
+              checked={settings.mathRenderingEnabled}
+              onCheckedChange={(checked) => updateSettings({ mathRenderingEnabled: checked })}
+            />
+          }
+        />
         <SettingsRow
           title="Zoom & Scale"
           description="Drag the ruler or choose a percentage. Click the value to reset."
@@ -658,6 +677,20 @@ export function GeneralSettings() {
             </div>
           }
         />
+        <SettingsRow
+          title="Thread title instructions"
+          description="Guide generated titles for new threads and when you regenerate a title."
+          control={
+            <Textarea
+              rows={3}
+              className="w-80 max-w-full"
+              aria-label="Thread title instructions"
+              value={titleInstructions.value}
+              onChange={(event) => titleInstructions.onChange(event.currentTarget.value)}
+              onBlur={titleInstructions.onBlur}
+            />
+          }
+        />
       </SettingsSection>
 
       {/* Group 3: Diff & Display */}
@@ -818,6 +851,34 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          title="Terminal close confirmation"
+          description="Ask before closing a terminal and ending its session."
+          resetAction={
+            settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
+              <SettingResetButton
+                label="terminal close confirmation"
+                onClick={() =>
+                  updateSettings({
+                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.confirmTerminalClose}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  confirmTerminalClose: Boolean(checked),
+                })
+              }
+              aria-label="Confirm terminal close"
+            />
+          }
+        />
+
+        <SettingsRow
           title="Unpin confirmation"
           description="Ask before unpinning a thread."
           resetAction={
@@ -968,6 +1029,18 @@ export function GeneralSettings() {
       <SnapShotSettings />
 
       <ThreadFlowSettings />
+
+      <SettingsSection title="Workflows">
+        <SettingsRow
+          title="Durable workflows"
+          description="Manage workflow scripts and track runs that can pause and resume."
+          control={
+            <Button size="sm" variant="outline" onClick={() => openWorkflows()}>
+              Open workflows
+            </Button>
+          }
+        />
+      </SettingsSection>
 
       <SettingsSection title="Troubleshooting & Recovery">
         <DataRecoverySettings />

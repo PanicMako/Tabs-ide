@@ -35,6 +35,52 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   };
 }
 
+describe("cycling focused terminals", () => {
+  it.each([
+    [
+      "MacIntel",
+      { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true },
+      "terminal.previous",
+    ],
+    ["Win32", { key: "]", code: "BracketRight", ctrlKey: true, altKey: true }, "terminal.next"],
+  ] as const)(
+    "resolves the platform chord only with terminal focus on %s",
+    (platform, keys, command) => {
+      for (const terminalFocus of [true, false]) {
+        const resolved = resolveShortcutCommand(event(keys), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { terminalFocus },
+        });
+        if (terminalFocus) assert.strictEqual(resolved, command);
+        else assert.notStrictEqual(resolved, command);
+      }
+    },
+  );
+});
+
+describe("vertical terminal split", () => {
+  it.each([
+    ["MacIntel", { metaKey: true }],
+    ["Linux", { ctrlKey: true }],
+  ] as const)("binds the platform chord only with terminal focus on %s", (platform, modifier) => {
+    const key = event({ key: "D", shiftKey: true, ...modifier });
+    assert.strictEqual(
+      resolveShortcutCommand(key, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: true },
+      }),
+      "terminal.splitVertical",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(key, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: false },
+      }),
+      "composer.dictation",
+    );
+  });
+});
+
 function modShortcut(
   key: string,
   overrides: Partial<Omit<KeybindingShortcut, "key">> = {},

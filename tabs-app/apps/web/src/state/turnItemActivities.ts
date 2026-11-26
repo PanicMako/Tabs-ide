@@ -155,6 +155,20 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
         },
       });
     }
+    case "system_notice": {
+      const signIn = item.mcpSignIn;
+      const server =
+        signIn && typeof signIn === "object" && "server" in signIn ? text(signIn.server) : null;
+      const providerThreadId = text(item.providerThreadId);
+      return server && providerThreadId
+        ? toActivity(item, {
+            tone: "info",
+            kind: "provider.mcp.sign-in",
+            summary: title ?? `Sign in to ${server}`,
+            payload: { server, providerThreadId },
+          })
+        : null;
+    }
     case "error": {
       const failure =
         item.failure && typeof item.failure === "object" ? (item.failure as ItemRecord) : null;

@@ -63,6 +63,7 @@ import {
 } from "./settings/SettingsLayout";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import { ProjectOverrideSettings } from "./settings/ProjectOverrideSettings";
+import { ProjectRepositoriesSettings } from "./settings/ProjectRepositoriesSettings";
 import type { BrowserProfileDefinition } from "@tabs/contracts/settings";
 import type { ProjectIconOverride } from "@tabs/contracts";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -1284,6 +1285,13 @@ export function ProjectWorkspaceSettingsSection({
               </div>
             </CardContent>
           </Card>
+
+          <ProjectRepositoriesSettings
+            key={activeProject.id}
+            projectId={activeProject.id}
+            environmentId={activeProject.environmentId}
+            workspaceRoot={activeProject.cwd}
+          />
 
           <Card>
             <CardHeader className="pb-3">

@@ -17,10 +17,11 @@ it.layer(NodeServices.layer)("resolveEditorLaunch", (it) => {
         { cwd: "/tmp/workspace", editor: "antigravity" },
         "darwin",
       );
-      assert.deepEqual(antigravityLaunch, {
-        command: "antigravity-ide",
-        args: ["/tmp/workspace"],
-      });
+      assert.match(
+        antigravityLaunch.command,
+        /^(antigravity-ide|agy-ide)$|\/(agy|Antigravity|Electron)$/,
+      );
+      assert.deepEqual(antigravityLaunch.args, ["/tmp/workspace"]);
 
       const cursorLaunch = yield* resolveEditorLaunch(
         { cwd: "/tmp/workspace", editor: "cursor" },

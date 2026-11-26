@@ -1,7 +1,8 @@
 import {
-  matchesShortcut as matchesSharedShortcut,
   matchesShortcutModifiers as matchesSharedShortcutModifiers,
+  matchesWhenClause,
   normalizeEventKey,
+  resolveShortcutCommand as resolveSharedShortcutCommand,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
 } from "@tabs/shared/keybindings";
@@ -13,7 +14,6 @@ export {
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
-  type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
   type ThreadJumpKeybindingCommand,
   type ModelPickerJumpKeybindingCommand,
@@ -53,47 +53,17 @@ function matchesShortcutModifiers(
 ): boolean {
   return matchesSharedShortcutModifiers(event, shortcut, platform);
 }
-function matchesShortcut(
-  event: ShortcutEventLike,
-  shortcut: KeybindingShortcut,
-  platform = navigator.platform,
-): boolean {
-  return matchesSharedShortcut(event, shortcut, platform);
-}
-
 function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
   return options?.platform ?? navigator.platform;
 }
 
 function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatchContext {
   return {
+    isMac: isMacPlatform(resolvePlatform(options)),
     terminalFocus: false,
     terminalOpen: false,
     ...options?.context,
   };
-}
-
-function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContext): boolean {
-  switch (node.type) {
-    case "identifier":
-      if (node.name === "true") return true;
-      if (node.name === "false") return false;
-      return Boolean(context[node.name]);
-    case "not":
-      return !evaluateWhenNode(node.node, context);
-    case "and":
-      return evaluateWhenNode(node.left, context) && evaluateWhenNode(node.right, context);
-    case "or":
-      return evaluateWhenNode(node.left, context) || evaluateWhenNode(node.right, context);
-  }
-}
-
-function matchesWhenClause(
-  whenAst: KeybindingWhenNode | undefined,
-  context: ShortcutMatchContext,
-): boolean {
-  if (!whenAst) return true;
-  return evaluateWhenNode(whenAst, context);
 }
 
 export function shortcutConflictKey(
@@ -154,17 +124,12 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
-  const platform = resolvePlatform(options);
-  const context = resolveContext(options);
-
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
-    if (!matchesShortcut(event, binding.shortcut, platform)) continue;
-    return binding.command;
-  }
-  return null;
+  return resolveSharedShortcutCommand(
+    event,
+    keybindings,
+    resolvePlatform(options),
+    resolveContext(options),
+  );
 }
 
 export function formatShortcutKeyLabel(key: string): string {

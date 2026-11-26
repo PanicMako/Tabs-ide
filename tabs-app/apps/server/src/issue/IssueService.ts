@@ -1,0 +1,273 @@
+import { createHash } from "node:crypto";
+import {
+  IssueOperationError,
+  type IssueCandidates,
+  type IssueCommentInput,
+  type IssueCommentsInput,
+  type IssueCommentsPage,
+  type IssueCreateInput,
+  type IssueCreateResult,
+  type IssueDetail,
+  type IssueLinearConnectionInput,
+  type IssueListInput,
+  type IssueListResult,
+  type IssueReactionInput,
+  type IssueRef,
+  type IssueScopeRef,
+  type IssueSetStateInput,
+  type IssueTemplateList,
+  type IssueTrackerKind,
+  type IssueUpdateInput,
+  type ProjectId,
+} from "@tabs/contracts";
+import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Redacted from "effect/Redacted";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import { githubIssues, issueError } from "./GitHubIssues.ts";
+import { findLinearTeam, linearIssues } from "./LinearIssues.ts";
+
+type IssueEffect<A> = Effect.Effect<A, IssueOperationError>;
+const linearHost = "linear.app";
+const storedConnection = Schema.fromJsonString(
+  Schema.Struct({ token: Schema.String, team: Schema.String }),
+);
+
+export class IssueService extends Context.Service<
+  IssueService,
+  {
+    readonly trackers: (projectId: ProjectId) => IssueEffect<readonly IssueScopeRef[]>;
+    readonly connectLinear: (input: IssueLinearConnectionInput) => IssueEffect<void>;
+    readonly projectScope: (projectId: ProjectId) => IssueEffect<IssueScopeRef>;
+    readonly resolveUrl: (url: string, projectId: ProjectId) => IssueEffect<IssueRef>;
+    readonly list: (input: IssueListInput) => IssueEffect<IssueListResult>;
+    readonly detail: (ref: IssueRef) => IssueEffect<IssueDetail>;
+    readonly comments: (input: IssueCommentsInput) => IssueEffect<IssueCommentsPage>;
+    readonly templates: (input: IssueScopeRef) => IssueEffect<IssueTemplateList>;
+    readonly candidates: (input: IssueScopeRef) => IssueEffect<IssueCandidates>;
+    readonly create: (input: IssueCreateInput) => IssueEffect<IssueCreateResult>;
+    readonly update: (input: IssueUpdateInput) => IssueEffect<void>;
+    readonly comment: (input: IssueCommentInput) => IssueEffect<void>;
+    readonly setReaction: (input: IssueReactionInput) => IssueEffect<void>;
+    readonly setState: (input: IssueSetStateInput) => IssueEffect<void>;
+  }
+>()("tabs/issue/IssueService") {}
+
+const make = Effect.gen(function* () {
+  const projects = yield* ProjectService.ProjectService;
+  const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
+  const gh = yield* GitHubCli.GitHubCli;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+  const projectRoot = Effect.fn("IssueService.projectRoot")(function* (projectId: ProjectId) {
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(Effect.mapError(() => issueError("The project could not be loaded.")));
+    if (Option.isNone(project) || project.value.deletedAt)
+      return yield* issueError("Project not found.");
+    return project.value.workspaceRoot;
+  });
+
+  const secretName = (projectId: ProjectId) =>
+    `linear-issues-${createHash("sha256").update(projectId).digest("hex")}`;
+  const readLinear = (projectId: ProjectId) =>
+    secrets.get(secretName(projectId)).pipe(
+      Effect.mapError(() => issueError("The project's Linear credentials could not be read.")),
+      Effect.flatMap((stored) =>
+        Option.isSome(stored)
+          ? Schema.decodeUnknownEffect(storedConnection, { errors: "first" })(
+              new TextDecoder().decode(stored.value),
+            ).pipe(
+              Effect.mapError(() =>
+                issueError("The project's Linear credentials could not be read."),
+              ),
+              Effect.map(Option.some),
+            )
+          : Effect.succeed(Option.none<{ token: string; team: string }>()),
+      ),
+    );
+
+  const githubScope = Effect.fn("IssueService.githubScope")(function* (
+    projectId: ProjectId,
+    cwd: string,
+  ) {
+    const handle = yield* sourceControl.resolveHandle({ cwd }).pipe(Effect.option);
+    const context = Option.getOrUndefined(handle)?.context;
+    if (context?.provider.kind !== "github") return null;
+    const identity = normalizeGitRemoteUrl(context.remoteUrl);
+    const [host, owner, name] = identity.split("/");
+    if (
+      !host ||
+      !/^[a-z0-9][a-z0-9.-]*$/.test(host) ||
+      !owner ||
+      !/^[a-z0-9][a-z0-9-]*$/.test(owner) ||
+      !name ||
+      !/^[a-z0-9_.-]+$/.test(name) ||
+      name === "." ||
+      name === ".." ||
+      identity !== `${host}/${owner}/${name}`
+    )
+      return null;
+    return {
+      projectId,
+      tracker: "github",
+      host,
+      scope: `${owner}/${name}`,
+    } satisfies IssueScopeRef;
+  });
+
+  const trackers = Effect.fn("IssueService.trackers")(function* (projectId: ProjectId) {
+    const cwd = yield* projectRoot(projectId);
+    const [github, linear] = yield* Effect.all(
+      [githubScope(projectId, cwd), readLinear(projectId)],
+      { concurrency: "unbounded" },
+    );
+    const scopes: IssueScopeRef[] = github ? [github] : [];
+    if (Option.isSome(linear)) {
+      scopes.push({ projectId, tracker: "linear", host: linearHost, scope: linear.value.team });
+    }
+    return scopes;
+  });
+
+  const openDriver = Effect.fn("IssueService.openDriver")(function* (
+    projectId: ProjectId,
+    tracker?: IssueTrackerKind,
+  ) {
+    const cwd = yield* projectRoot(projectId);
+    if (tracker !== "github") {
+      const connection = yield* readLinear(projectId);
+      if (Option.isSome(connection)) {
+        const { token, team } = connection.value;
+        const scope = {
+          projectId,
+          tracker: "linear",
+          host: linearHost,
+          scope: team,
+        } satisfies IssueScopeRef;
+        return { scope, api: linearIssues(token, scope) };
+      }
+      if (tracker === "linear")
+        return yield* issueError("Connect a Linear team in the project's Issues tab.");
+    }
+    const scope = yield* githubScope(projectId, cwd);
+    if (scope === null) {
+      return yield* issueError(
+        "Add a GitHub remote or connect Linear to browse this project's issues.",
+      );
+    }
+    return { scope, api: githubIssues(gh, cwd, scope) };
+  });
+
+  const forScope = Effect.fn("IssueService.forScope")(function* (ref: IssueScopeRef) {
+    const driver = yield* openDriver(ref.projectId, ref.tracker);
+    if (
+      driver.scope.host !== ref.host.toLowerCase() ||
+      driver.scope.scope.toLowerCase() !== ref.scope.toLowerCase()
+    ) {
+      return yield* issueError("This issue tracker scope is no longer connected to the project.");
+    }
+    return driver.api;
+  });
+
+  const forIssue = Effect.fn("IssueService.forIssue")(function* (ref: IssueRef) {
+    const pattern =
+      ref.tracker === "github" ? /^[1-9][0-9]{0,11}$/ : /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i;
+    if (
+      !pattern.test(ref.key) ||
+      (ref.tracker === "linear" && !ref.key.toUpperCase().startsWith(`${ref.scope.toUpperCase()}-`))
+    ) {
+      return yield* issueError("Invalid issue reference.");
+    }
+    return yield* forScope(ref);
+  });
+
+  return IssueService.of({
+    trackers,
+    connectLinear: Effect.fn("IssueService.connectLinear")(function* ({ projectId, connection }) {
+      yield* projectRoot(projectId);
+      const name = secretName(projectId);
+      if (connection === null) {
+        yield* secrets
+          .remove(name)
+          .pipe(Effect.mapError(() => issueError("Linear could not be disconnected.")));
+        return;
+      }
+      const token = Redacted.value(connection.token);
+      const team = yield* findLinearTeam(token, connection.team.toUpperCase());
+      yield* secrets
+        .set(name, new TextEncoder().encode(JSON.stringify({ token, team: team.key })))
+        .pipe(
+          Effect.mapError(() => issueError("The project's Linear credentials could not be saved.")),
+        );
+    }),
+    projectScope: (projectId) => Effect.map(openDriver(projectId), ({ scope }) => scope),
+    resolveUrl: Effect.fn("IssueService.resolveUrl")(function* (value, projectId) {
+      const url = yield* Effect.try({
+        try: () => new URL(value),
+        catch: () => issueError("Enter a valid issue URL."),
+      });
+      if (url.protocol !== "https:" || url.username || url.password || url.port)
+        return yield* issueError("Enter a valid issue URL.");
+      const [owner, name, resource, number] = url.pathname.split("/").slice(1);
+      const tracker = url.hostname === linearHost ? "linear" : "github";
+      const { scope, api } = yield* openDriver(projectId, tracker);
+      if (url.hostname !== scope.host)
+        return yield* issueError("This issue belongs to a different host.");
+      const key =
+        tracker === "linear"
+          ? name === "issue" && resource?.toUpperCase().startsWith(`${scope.scope.toUpperCase()}-`)
+            ? resource
+            : undefined
+          : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
+            ? number
+            : undefined;
+      if (!key)
+        return yield* issueError("This URL does not identify an issue in the project's tracker.");
+      yield* forIssue({ ...scope, key });
+      const issue = yield* api.detail(key);
+      // Linear team keys recur across organizations. Compare the canonical workspace
+      // before accepting a URL from a different organization with the same issue key.
+      if (tracker === "linear" && issue.url.split("/")[3] !== owner) {
+        return yield* issueError("This issue belongs to a different Linear workspace.");
+      }
+      return { ...scope, key: issue.key };
+    }),
+    list: Effect.fn("IssueService.list")(function* (input) {
+      const { api } = yield* openDriver(input.projectId, input.tracker);
+      return yield* api.list(input).pipe(Effect.map((result) => ({ ...result, errors: [] })));
+    }),
+    detail: (ref) => Effect.flatMap(forIssue(ref), (api) => api.detail(ref.key)),
+    comments: (input) =>
+      Effect.flatMap(forIssue(input), (api) => api.comments(input.key, input.cursor)),
+    templates: (input) => Effect.flatMap(forScope(input), (api) => api.templates()),
+    candidates: (input) => Effect.flatMap(forScope(input), (api) => api.candidates()),
+    create: (input) => Effect.flatMap(forScope(input), (api) => api.create(input)),
+    update: (input) => {
+      if (
+        input.title === undefined &&
+        input.body === undefined &&
+        input.labels === undefined &&
+        input.assignees === undefined
+      ) {
+        return Effect.fail(issueError("Provide at least one field to update."));
+      }
+      return Effect.flatMap(forIssue(input), (api) => api.update(input.key, input));
+    },
+    comment: (input) =>
+      input.body.trim()
+        ? Effect.flatMap(forIssue(input), (api) => api.comment(input.key, input.body))
+        : Effect.fail(issueError("Enter a comment before posting.")),
+    setReaction: (input) => Effect.flatMap(forIssue(input), (api) => api.setReaction(input)),
+    setState: (input) =>
+      Effect.flatMap(forIssue(input), (api) => api.setState(input.key, input.state)),
+  });
+});
+
+export const layer = Layer.effect(IssueService, make);

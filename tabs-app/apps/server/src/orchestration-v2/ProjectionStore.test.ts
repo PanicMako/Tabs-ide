@@ -331,6 +331,161 @@ it.effect("memory recovery selection includes unfinished items from missing runs
 );
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
+  it.effect("finds old literal Unicode messages and bounds match lists and context", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:persisted-find");
+      const siblingId = ThreadId.make("thread:persisted-find-sibling");
+      const projectId = ProjectId.make("project:persisted-find");
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, scripts_json, created_at, updated_at
+        ) VALUES (${projectId}, 'Find test', '/tmp/persisted-find', '[]', ${nowIso}, ${nowIso})
+      `;
+      for (const id of [threadId, siblingId]) {
+        yield* store.apply({
+          id: EventId.make(`create:${id}`),
+          type: "thread.created",
+          threadId: id,
+          occurredAt: now,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id,
+            projectId,
+            title: "Search history",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: now,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      }
+      const addMessage = (owner: ThreadId, ordinal: number, text: string) => {
+        const id = TurnItemId.make(`item:${owner}:${ordinal}`);
+        return store.apply({
+          id: EventId.make(`save:${id}`),
+          type: "turn-item.updated",
+          threadId: owner,
+          occurredAt: now,
+          payload: {
+            id,
+            threadId: owner,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            messageId: MessageId.make(`message:${owner}:${ordinal}`),
+            text,
+            streaming: false,
+          },
+        });
+      };
+      yield* addMessage(
+        threadId,
+        0,
+        "old [É] 😀 needle\n\nSolar **logger** and [solar logger](https://example.com/hidden-target).",
+      );
+      yield* addMessage(threadId, 1, "large advice ".repeat(30_000));
+      for (let ordinal = 2; ordinal < 82; ordinal += 1) {
+        yield* addMessage(threadId, ordinal, `visible reply ${ordinal}`);
+      }
+      yield* addMessage(siblingId, 0, "sibling [é] 😀 needle");
+      const latest = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+      const oldItemId = TurnItemId.make(`item:${threadId}:0`);
+      assert.isFalse(
+        latest.projection.visibleTurnItems.some((row) => row.sourceItemId === oldItemId),
+      );
+
+      const search = yield* store.searchThread({ threadId, query: "[é] 😀" });
+      assert.deepEqual(search, {
+        matches: [
+          {
+            sourceThreadId: threadId,
+            sourceItemId: oldItemId,
+            messageId: MessageId.make(`message:${threadId}:0`),
+            role: "assistant",
+            snippet: "old [É] 😀 needle",
+            occurrenceCount: 1,
+          },
+        ],
+        truncated: false,
+      });
+      const rendered = yield* store.searchThread({ threadId, query: "solar logger" });
+      assert.deepEqual(
+        rendered.matches.map(({ sourceItemId, occurrenceCount, snippet }) => ({
+          sourceItemId,
+          occurrenceCount,
+          snippet,
+        })),
+        [
+          {
+            sourceItemId: oldItemId,
+            occurrenceCount: 2,
+            snippet: "Solar logger and solar logger.",
+          },
+        ],
+      );
+      assert.deepEqual(yield* store.searchThread({ threadId, query: "hidden-target" }), {
+        matches: [],
+        truncated: false,
+      });
+      const capped = yield* store.searchThread({ threadId, query: "visible" });
+      assert.lengthOf(capped.matches, 50);
+      assert.equal(capped.matches[0]?.snippet, "visible reply 81");
+      assert.isTrue(capped.truncated);
+
+      const anchor = { threadId, sourceThreadId: threadId, sourceItemId: oldItemId };
+      const context = yield* store.getThreadFindContext(anchor);
+      assert.deepEqual(
+        context.items.map((row) => row.sourceItemId),
+        [oldItemId],
+      );
+      assert.deepEqual(
+        yield* store.getThreadFindContext({
+          ...anchor,
+          sourceThreadId: siblingId,
+          sourceItemId: TurnItemId.make(`item:${siblingId}:0`),
+        }),
+        { items: [] },
+      );
+
+      yield* sql`UPDATE projection_projects SET deleted_at = ${nowIso} WHERE project_id = ${projectId}`;
+      assert.equal(
+        (yield* store.searchThread({ threadId, query: "needle" }).pipe(Effect.flip))._tag,
+        "ProjectionStoreThreadNotFoundError",
+      );
+      assert.equal(
+        (yield* store.getThreadFindContext(anchor).pipe(Effect.flip))._tag,
+        "ProjectionStoreThreadNotFoundError",
+      );
+    }),
+  );
+
   it.effect(
     "keeps restart-cancelled work through a stale run.updated",
     () => restartCancelledWorkSurvivesStaleRunUpdate,
@@ -3539,6 +3694,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
       const projectId = ProjectId.make("project:projection-fork-source-rollback");
+      const nowIso = DateTime.formatIso(now);
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, scripts_json, created_at, updated_at
+        ) VALUES (${projectId}, 'Fork test', '/tmp/fork-test', '[]', ${nowIso}, ${nowIso})
+      `;
       const sourceThreadId = ThreadId.make("thread:projection-fork-source-rollback:source");
       const targetThreadId = ThreadId.make("thread:projection-fork-source-rollback:target");
       const sourceProviderThreadId = ProviderThreadId.make(
@@ -3835,7 +3996,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           contextHandoffId: null,
         },
       });
-      const nowIso = DateTime.formatIso(now);
       for (let index = 0; index < 300; index += 1) {
         const id = `turn-item:projection-fork-source-rollback:post-fork:${index}`;
         const ordinal = index < 10 ? 190 + index : 300 + index;
@@ -4234,6 +4394,43 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type),
           )
           .slice(0, 2),
+      );
+
+      const inherited = yield* projectionStore.searchThread({
+        threadId: nestedThreadId,
+        query: "source two",
+      });
+      assert.lengthOf(inherited.matches, 1);
+      assert.equal(inherited.matches[0]?.sourceThreadId, sourceThreadId);
+      assert.deepEqual(
+        yield* projectionStore.searchThread({ threadId: sourceThreadId, query: "source two" }),
+        { matches: [], truncated: false },
+      );
+      const inheritedAnchor = {
+        threadId: nestedThreadId,
+        sourceThreadId,
+        sourceItemId: inherited.matches[0]!.sourceItemId,
+      };
+      const inheritedContext = yield* projectionStore.getThreadFindContext(inheritedAnchor);
+      assert.isTrue(
+        inheritedContext.items.some(
+          (row) =>
+            row.sourceItemId === inheritedAnchor.sourceItemId && row.visibility === "inherited",
+        ),
+      );
+      assert.deepEqual(
+        yield* projectionStore.getThreadFindContext({
+          ...inheritedAnchor,
+          sourceThreadId: targetThreadId,
+        }),
+        { items: [] },
+      );
+      assert.deepEqual(
+        yield* projectionStore.getThreadFindContext({
+          ...inheritedAnchor,
+          sourceItemId: TurnItemId.make("turn-item:projection-fork-source-rollback:post-fork:0"),
+        }),
+        { items: [] },
       );
 
       const emptyMiddleThreadId = ThreadId.make(
