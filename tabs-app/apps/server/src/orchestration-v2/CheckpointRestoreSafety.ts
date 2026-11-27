@@ -1,4 +1,8 @@
-import type { OrchestrationV2AppThread, OrchestrationV2CheckpointScope } from "@tabs/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2Run,
+} from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -8,6 +12,20 @@ import type * as ProjectStore from "./ProjectStore.ts";
 
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread. Rewind the conversation without restoring files instead.";
+
+export const PENDING_RUN_RESTORE_MESSAGE =
+  "Stop the current run and clear the message queue before rewinding.";
+
+export function hasPendingCheckpointRuns(runs: ReadonlyArray<OrchestrationV2Run>): boolean {
+  return runs.some(
+    ({ status }) =>
+      status === "queued" ||
+      status === "preparing" ||
+      status === "starting" ||
+      status === "running" ||
+      status === "waiting",
+  );
+}
 
 // A checkpoint snapshots the whole checkout. Check at command admission and
 // again before provider rollback so a newly shared worktree is rejected too.
