@@ -11044,7 +11044,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // its expected outcome, not a failure.
         planned.events.length > 0 ||
         command.type === "thread.background-work.settle" ||
-        command.type === "thread.stop"
+        command.type === "thread.stop" ||
+        command.type === "thread.issue.link" ||
+        command.type === "thread.issue.unlink"
           ? Effect.succeed(planned)
           : Effect.fail(
               new OrchestratorDispatchError({
