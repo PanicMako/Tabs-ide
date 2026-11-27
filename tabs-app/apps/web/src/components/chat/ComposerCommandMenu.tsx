@@ -17,6 +17,7 @@ import {
   BotIcon,
   FolderIcon,
   GitPullRequestIcon,
+  MessageSquareIcon,
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
@@ -28,6 +29,13 @@ import { Command, CommandItem, CommandList } from "../ui/command";
 import { VscodeEntryIcon } from "./VscodeEntryIcon";
 
 export type ComposerCommandItem =
+  | {
+      id: string;
+      type: "thread";
+      replacement: string;
+      label: string;
+      description: string;
+    }
   | {
       id: string;
       type: "path";
@@ -138,7 +146,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? "Searching skills..."
                   : "Searching workspace files..."
                 : props.triggerKind === "path"
-                  ? "No matching files or folders."
+                  ? "No matching files, folders, or conversations."
                   : props.triggerKind === "skill"
                     ? "No matching skills."
                     : "No matching command."}
@@ -217,6 +225,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "pull-request" ? (
         <GitPullRequestIcon aria-hidden="true" className="size-4 text-muted-foreground/80" />
+      ) : null}
+      {props.item.type === "thread" ? (
+        <MessageSquareIcon aria-hidden="true" className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "slash-command" ? (
         <BotIcon className="size-4 text-muted-foreground/80" />

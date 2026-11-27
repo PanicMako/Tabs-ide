@@ -1,5 +1,7 @@
 import { userPromptParagraphs } from "@tabs/shared/userPromptText";
+import { Link } from "@tanstack/react-router";
 import { useRef, type ReactNode } from "react";
+import { composerThreadReferences } from "../../lib/composerThreadReference";
 import { useScrollRail } from "./useScrollRail";
 import "./user-message.css";
 
@@ -43,8 +45,28 @@ export function UserPromptText({ text }: { text: string }) {
   return (
     <div data-chat-find-text className="user-prompt-prose">
       {userPromptParagraphs(text).map((paragraph, index) => (
-        <p key={index}>{paragraph}</p>
+        <p key={index}>{renderPromptParagraph(paragraph)}</p>
       ))}
     </div>
   );
+}
+
+function renderPromptParagraph(paragraph: string): ReactNode {
+  const content: ReactNode[] = [];
+  let from = 0;
+  for (const reference of composerThreadReferences(paragraph)) {
+    content.push(
+      paragraph.slice(from, reference.start),
+      <Link
+        key={reference.start}
+        to="/$environmentId/$threadId"
+        params={{ environmentId: reference.environmentId, threadId: reference.threadId }}
+        className="underline underline-offset-2"
+      >
+        {reference.title}
+      </Link>,
+    );
+    from = reference.end;
+  }
+  return from === 0 ? paragraph : [...content, paragraph.slice(from)];
 }

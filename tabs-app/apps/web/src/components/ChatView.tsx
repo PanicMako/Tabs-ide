@@ -24,6 +24,12 @@ import {
 } from "../stores/threadSurfaceStore";
 import { useAgentCliStore } from "../stores/agentCliStore";
 import { useAgentCliActivityStore } from "../stores/agentCliActivity";
+import {
+  AGENT_THREAD_DRAG_MIME,
+  isAgentThreadDragEvent,
+  parseAgentThreadDrag,
+} from "./agents/agentDragPayload";
+import { composerThreadReference } from "../lib/composerThreadReference";
 import { onApiServerProvidersUpdated } from "../wsNativeApi";
 import {
   ADD_WORKSPACE_FILE_EVENT,
@@ -2793,19 +2799,53 @@ export default function ChatView({
     repositoryKey: activeProject?.repositoryIdentity?.canonicalKey,
     query: composerTrigger?.kind === "pull-request" ? composerTrigger.query : null,
   });
+  const referenceEnvironmentId = environmentId ?? activeProject?.environmentId;
   const composerMenuItems = useMemo<ComposerCommandItem[]>(() => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      return workspaceEntries.map((entry) => ({
-        id: `path:${entry.kind}:${entry.path}`,
-        type: "path",
-        path: entry.path,
-        pathKind: entry.kind,
-        label: basenameOfPath(entry.path),
-        description: entry.path.includes("/")
-          ? entry.path.substring(0, entry.path.lastIndexOf("/"))
-          : "",
-      }));
+      const files = workspaceEntries.map(
+        (entry): ComposerCommandItem => ({
+          id: `path:${entry.kind}:${entry.path}`,
+          type: "path",
+          path: entry.path,
+          pathKind: entry.kind,
+          label: basenameOfPath(entry.path),
+          description: entry.path.includes("/")
+            ? entry.path.substring(0, entry.path.lastIndexOf("/"))
+            : "",
+        }),
+      );
+      if (!referenceEnvironmentId) return files;
+      const query = composerTrigger.query.trim().toLowerCase();
+      const conversations = threads
+        .filter(
+          (thread) =>
+            thread.id !== threadId &&
+            thread.environmentId === referenceEnvironmentId &&
+            !thread.isSideChat &&
+            !thread.isTeammate &&
+            (query.length > 0
+              ? thread.title.toLowerCase().includes(query) ||
+                thread.id.toLowerCase().includes(query)
+              : thread.archivedAt === null),
+        )
+        .sort(
+          (left, right) =>
+            Number(right.projectId === activeProjectId) -
+              Number(left.projectId === activeProjectId) ||
+            (right.updatedAt ?? right.createdAt).localeCompare(left.updatedAt ?? left.createdAt),
+        )
+        .slice(0, 8)
+        .map(
+          (thread): ComposerCommandItem => ({
+            id: `thread:${thread.id}`,
+            type: "thread",
+            label: thread.title || "Untitled conversation",
+            description: thread.archivedAt ? "Archived conversation" : "Conversation",
+            replacement: composerThreadReference(referenceEnvironmentId, thread.id, thread.title),
+          }),
+        );
+      return [...files.slice(0, 5), ...conversations, ...files.slice(5)];
     }
 
     if (composerTrigger.kind === "pull-request") {
@@ -2956,17 +2996,21 @@ export default function ChatView({
         description: `${providerLabel} · ${slug}`,
       }));
   }, [
+    activeProjectId,
     composerPullRequests.matches,
     composerTrigger,
     compact,
     compactDisabled,
     freshSessionAvailable,
     offersUsageLimits,
+    referenceEnvironmentId,
     settings.showSkillsInSlashMenu,
     searchableModelOptions,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
+    threadId,
+    threads,
     workspaceEntries,
   ]);
   const composerMenuOpen = Boolean(composerTrigger);
@@ -4616,7 +4660,8 @@ export default function ChatView({
   const onComposerDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
     if (
       !event.dataTransfer.types.includes("Files") &&
-      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME)
+      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME) &&
+      !isAgentThreadDragEvent(event)
     ) {
       return;
     }
@@ -4628,7 +4673,8 @@ export default function ChatView({
   const onComposerDragOver = (event: React.DragEvent<HTMLDivElement>) => {
     if (
       !event.dataTransfer.types.includes("Files") &&
-      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME)
+      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME) &&
+      !isAgentThreadDragEvent(event)
     ) {
       return;
     }
@@ -4640,7 +4686,8 @@ export default function ChatView({
   const onComposerDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
     if (
       !event.dataTransfer.types.includes("Files") &&
-      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME)
+      !event.dataTransfer.types.includes(WORKSPACE_FILE_MIME) &&
+      !isAgentThreadDragEvent(event)
     ) {
       return;
     }
@@ -4656,6 +4703,15 @@ export default function ChatView({
   };
 
   const onComposerDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (isAgentThreadDragEvent(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current = 0;
+      setIsDragOverComposer(false);
+      const target = parseAgentThreadDrag(event.dataTransfer.getData(AGENT_THREAD_DRAG_MIME));
+      if (target) addDroppedThreadContext(target);
+      return;
+    }
     if (event.dataTransfer.types.includes(WORKSPACE_FILE_MIME)) {
       event.preventDefault();
       event.stopPropagation();
@@ -6189,6 +6245,12 @@ export default function ChatView({
         citationComment?: { start: number; sourceAnchor: AssistantCitationSourceAnchor };
       },
     ): boolean => {
+      if (
+        isComposerApprovalState ||
+        (activePendingProgress && (!activePendingAllowsCustomAnswer || activePendingIsResponding))
+      ) {
+        return false;
+      }
       const currentText = promptRef.current;
       const safeStart = Math.max(0, Math.min(currentText.length, rangeStart));
       const safeEnd = Math.max(safeStart, Math.min(currentText.length, rangeEnd));
@@ -6235,7 +6297,15 @@ export default function ChatView({
       }
       return true;
     },
-    [activePendingProgress?.activeQuestion, activePendingUserInput, setPrompt],
+    [
+      activePendingAllowsCustomAnswer,
+      activePendingIsResponding,
+      activePendingProgress,
+      activePendingUserInput,
+      isComposerApprovalState,
+      setPendingUserInputAnswersByRequestId,
+      setPrompt,
+    ],
   );
 
   const readComposerSnapshot = useCallback((): {
@@ -6256,6 +6326,42 @@ export default function ChatView({
     };
   }, [composerCursor, composerTerminalContexts]);
 
+  const insertWorkspaceContext = useCallback(
+    (text: string) => {
+      const snapshot = readComposerSnapshot();
+      const cursor = snapshot.expandedCursor;
+      const prefix = cursor > 0 && !/\s/.test(snapshot.value[cursor - 1] ?? "") ? " " : "";
+      const replacement = prefix + text;
+      if (!applyPromptReplacement(cursor, cursor, replacement)) {
+        toastManager.add({
+          type: "warning",
+          title: "Finish the pending request before adding context",
+        });
+      }
+    },
+    [applyPromptReplacement, readComposerSnapshot],
+  );
+  const addDroppedThreadContext = (
+    target: NonNullable<ReturnType<typeof parseAgentThreadDrag>>,
+  ) => {
+    if (target.environmentId !== referenceEnvironmentId) {
+      toastManager.add({
+        type: "warning",
+        title: "Choose a conversation in the same environment",
+      });
+      return;
+    }
+    if (target.threadId === threadId) return;
+    const source = threads.find(
+      (thread) => thread.id === target.threadId && thread.environmentId === target.environmentId,
+    );
+    if (source) {
+      insertWorkspaceContext(
+        `${composerThreadReference(target.environmentId, source.id, source.title)} `,
+      );
+    }
+  };
+
   const addWorkspaceFileContext = useCallback(
     (context: WorkspaceFileContext) => {
       if (context.environmentId !== (activeProject?.environmentId ?? null)) {
@@ -6266,30 +6372,9 @@ export default function ChatView({
         });
         return;
       }
-      if (isComposerApprovalState || pendingUserInputs.length > 0) {
-        toastManager.add({
-          type: "warning",
-          title: "Finish the pending request before adding context",
-        });
-        return;
-      }
-      const snapshot = readComposerSnapshot();
-      const cursor = snapshot.expandedCursor;
-      const prefix = cursor > 0 && !/\s/.test(snapshot.value[cursor - 1] ?? "") ? " " : "";
-      applyPromptReplacement(
-        cursor,
-        cursor,
-        prefix + workspaceFileMention(context, activeWorkspaceRoot),
-      );
+      insertWorkspaceContext(workspaceFileMention(context, activeWorkspaceRoot));
     },
-    [
-      activeProject?.environmentId,
-      activeWorkspaceRoot,
-      isComposerApprovalState,
-      pendingUserInputs.length,
-      readComposerSnapshot,
-      applyPromptReplacement,
-    ],
+    [activeProject?.environmentId, activeWorkspaceRoot, insertWorkspaceContext],
   );
   useEffect(() => {
     const add = (event: Event) => {
@@ -6391,6 +6476,23 @@ export default function ChatView({
           },
         );
         if (applied) {
+          setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+      if (item.type === "thread") {
+        if (trigger.kind !== "path") return;
+        const replacement = `${item.replacement} `;
+        const rangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        if (
+          applyPromptReplacement(trigger.rangeStart, rangeEnd, replacement, {
+            expectedText: snapshot.value.slice(trigger.rangeStart, rangeEnd),
+          })
+        ) {
           setComposerHighlightedItemId(null);
         }
         return;
@@ -7528,7 +7630,11 @@ export default function ChatView({
           onDragOver={onComposerDragOver}
           onDragLeave={onComposerDragLeave}
           onDropCapture={(event) => {
-            if (event.dataTransfer.types.includes(WORKSPACE_FILE_MIME)) onComposerDrop(event);
+            if (
+              event.dataTransfer.types.includes(WORKSPACE_FILE_MIME) ||
+              isAgentThreadDragEvent(event)
+            )
+              onComposerDrop(event);
           }}
           onDrop={onComposerDrop}
         >
