@@ -32,17 +32,29 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
-import { findLinearTeam, linearIssues } from "./LinearIssues.ts";
+import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
+import { findLinearTeam, linearHost, linearIssues } from "./LinearIssues.ts";
 
 type IssueEffect<A> = Effect.Effect<A, IssueOperationError>;
-const linearHost = "linear.app";
+type LinearProjectCredentials = {
+  readonly token: string;
+  readonly team: string;
+  readonly teamId?: string;
+};
 const storedConnection = Schema.fromJsonString(
   Schema.Struct({ token: Schema.String, team: Schema.String }),
 );
 
+const validIssueKey = ({ tracker, key, scope }: IssueRef) =>
+  tracker === "github"
+    ? /^[1-9][0-9]{0,11}$/.test(key)
+    : /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i.test(key) &&
+      key.toUpperCase().startsWith(`${scope.toUpperCase()}-`);
+
 export class IssueService extends Context.Service<
   IssueService,
   {
+    readonly connections: Effect.Success<ReturnType<typeof IssueTrackerConnections.make>>;
     readonly trackers: (projectId: ProjectId) => IssueEffect<readonly IssueScopeRef[]>;
     readonly connectLinear: (input: IssueLinearConnectionInput) => IssueEffect<void>;
     readonly projectScope: (projectId: ProjectId) => IssueEffect<IssueScopeRef>;
@@ -75,9 +87,10 @@ const make = Effect.gen(function* () {
     return project.value.workspaceRoot;
   });
 
+  const connections = yield* IssueTrackerConnections.make(projectRoot);
   const secretName = (projectId: ProjectId) =>
     `linear-issues-${createHash("sha256").update(projectId).digest("hex")}`;
-  const readLinear = (projectId: ProjectId) =>
+  const readLegacyLinear = (projectId: ProjectId) =>
     secrets.get(secretName(projectId)).pipe(
       Effect.mapError(() => issueError("The project's Linear credentials could not be read.")),
       Effect.flatMap((stored) =>
@@ -93,6 +106,16 @@ const make = Effect.gen(function* () {
           : Effect.succeed(Option.none<{ token: string; team: string }>()),
       ),
     );
+
+  const readLinear = (projectId: ProjectId) =>
+    connections
+      .projectCredentials(projectId)
+      .pipe(
+        Effect.flatMap(
+          (managed): IssueEffect<Option.Option<LinearProjectCredentials>> =>
+            Option.isSome(managed) ? Effect.succeed(managed) : readLegacyLinear(projectId),
+        ),
+      );
 
   const githubScope = Effect.fn("IssueService.githubScope")(function* (
     projectId: ProjectId,
@@ -144,14 +167,14 @@ const make = Effect.gen(function* () {
     if (tracker !== "github") {
       const connection = yield* readLinear(projectId);
       if (Option.isSome(connection)) {
-        const { token, team } = connection.value;
+        const { token, team, teamId } = connection.value;
         const scope = {
           projectId,
           tracker: "linear",
           host: linearHost,
           scope: team,
         } satisfies IssueScopeRef;
-        return { scope, api: linearIssues(token, scope) };
+        return { scope, api: linearIssues(token, scope, teamId) };
       }
       if (tracker === "linear")
         return yield* issueError("Connect a Linear team in the project's Issues tab.");
@@ -176,22 +199,17 @@ const make = Effect.gen(function* () {
     return driver.api;
   });
 
-  const forIssue = Effect.fn("IssueService.forIssue")(function* (ref: IssueRef) {
-    const pattern =
-      ref.tracker === "github" ? /^[1-9][0-9]{0,11}$/ : /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i;
-    if (
-      !pattern.test(ref.key) ||
-      (ref.tracker === "linear" && !ref.key.toUpperCase().startsWith(`${ref.scope.toUpperCase()}-`))
-    ) {
-      return yield* issueError("Invalid issue reference.");
-    }
-    return yield* forScope(ref);
-  });
+  const forIssue = (ref: IssueRef) =>
+    validIssueKey(ref) ? forScope(ref) : Effect.fail(issueError("Invalid issue reference."));
 
   return IssueService.of({
+    connections,
     trackers,
     connectLinear: Effect.fn("IssueService.connectLinear")(function* ({ projectId, connection }) {
       yield* projectRoot(projectId);
+      if (yield* connections.projectBinding(projectId)) {
+        return yield* issueError("Manage this project's Linear binding in environment settings.");
+      }
       const name = secretName(projectId);
       if (connection === null) {
         yield* secrets
@@ -230,7 +248,7 @@ const make = Effect.gen(function* () {
             : undefined;
       if (!key)
         return yield* issueError("This URL does not identify an issue in the project's tracker.");
-      yield* forIssue({ ...scope, key });
+      if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");
       const issue = yield* api.detail(key);
       // Linear team keys recur across organizations. Compare the canonical workspace
       // before accepting a URL from a different organization with the same issue key.
@@ -243,7 +261,8 @@ const make = Effect.gen(function* () {
       const { api } = yield* openDriver(input.projectId, input.tracker);
       return yield* api.list(input).pipe(Effect.map((result) => ({ ...result, errors: [] })));
     }),
-    detail: (ref) => Effect.flatMap(forIssue(ref), (api) => api.detail(ref.key)),
+    detail: (ref) =>
+      Effect.flatMap(forIssue(ref), (api): IssueEffect<IssueDetail> => api.detail(ref.key)),
     comments: (input) =>
       Effect.flatMap(forIssue(input), (api) => api.comments(input.key, input.cursor)),
     templates: (input) => Effect.flatMap(forScope(input), (api) => api.templates()),

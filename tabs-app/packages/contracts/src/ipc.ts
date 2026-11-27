@@ -538,6 +538,10 @@ import type {
   IssueCreateResult,
   IssueDetail,
   IssueLinearConnectionRequest,
+  IssueTrackerBindProjectInput,
+  IssueTrackerConnectRequest,
+  IssueTrackerConnection,
+  IssueTrackerConnectionList,
   IssueListInput,
   IssueListResult,
   IssueLinkedThreadsResult,
@@ -2222,6 +2226,11 @@ export interface EnvironmentApi {
     persistChatAttachments: (
       input: PersistChatAttachmentsInput,
     ) => Promise<PersistChatAttachmentsResult>;
+  };
+  issueTrackers: {
+    list: () => Promise<IssueTrackerConnectionList>;
+    connect: (input: IssueTrackerConnectRequest) => Promise<IssueTrackerConnection>;
+    bindProject: (input: IssueTrackerBindProjectInput) => Promise<void>;
   };
   issues: {
     trackers: (input: { projectId: ProjectId }) => Promise<readonly IssueScopeRef[]>;

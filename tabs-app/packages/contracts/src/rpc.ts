@@ -526,6 +526,11 @@ import {
   IssueCreateResult,
   IssueDetail,
   IssueLinearConnectionInput,
+  IssueTrackerBindProjectInput,
+  IssueTrackerConnectInput,
+  IssueTrackerConnection,
+  IssueTrackerConnectionError,
+  IssueTrackerConnectionList,
   IssueListInput,
   IssueListResult,
   IssueLinkedThreadsResult,
@@ -849,6 +854,9 @@ export const WS_METHODS = {
 
   // Source control methods
   issuesTrackers: "issues.trackers",
+  issueTrackersList: "issueTrackers.list",
+  issueTrackersConnect: "issueTrackers.connect",
+  issueTrackersBindProject: "issueTrackers.bindProject",
   issuesConnectLinear: "issues.connectLinear",
   issuesList: "issues.list",
   issuesResolveUrl: "issues.resolveUrl",
@@ -1567,6 +1575,29 @@ const WsPullRequestsSetLabelsRpc = Rpc.make(WS_METHODS.pullRequestsSetLabels, {
   payload: PullRequestLabelChangeInput,
   success: Schema.Void,
   error: PullRequestRpcError,
+});
+
+const IssueTrackerRpcError = Schema.Union([
+  IssueTrackerConnectionError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
+  payload: Schema.Struct({}),
+  success: IssueTrackerConnectionList,
+  error: IssueTrackerRpcError,
+});
+
+const WsIssueTrackersConnectRpc = Rpc.make(WS_METHODS.issueTrackersConnect, {
+  payload: IssueTrackerConnectInput,
+  success: IssueTrackerConnection,
+  error: IssueTrackerRpcError,
+});
+
+const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProject, {
+  payload: IssueTrackerBindProjectInput,
+  success: Schema.Void,
+  error: IssueTrackerRpcError,
 });
 
 const WsIssuesTrackersRpc = Rpc.make(WS_METHODS.issuesTrackers, {
@@ -3108,6 +3139,9 @@ export const TeammatesRpcGroup = RpcGroup.make(
   WsTeammatesSoulSetRpc,
 ).middleware(RpcScopeAuthorization);
 export const IssuesRpcGroup = RpcGroup.make(
+  WsIssueTrackersListRpc,
+  WsIssueTrackersConnectRpc,
+  WsIssueTrackersBindProjectRpc,
   WsIssuesTrackersRpc,
   WsIssuesConnectLinearRpc,
   WsIssuesListRpc,

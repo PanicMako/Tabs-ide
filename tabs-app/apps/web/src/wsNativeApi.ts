@@ -1598,6 +1598,11 @@ export function createWsNativeApi(options?: {
       persistChatAttachments: (input) =>
         transport.request(WS_METHODS.assetsPersistChatAttachments, input),
     },
+    issueTrackers: {
+      list: () => transport.request(WS_METHODS.issueTrackersList, {}),
+      connect: (input) => transport.request(WS_METHODS.issueTrackersConnect, input),
+      bindProject: (input) => transport.request(WS_METHODS.issueTrackersBindProject, input),
+    },
     issues: {
       trackers: (input) => transport.request(WS_METHODS.issuesTrackers, input),
       connectLinear: (input) => transport.request(WS_METHODS.issuesConnectLinear, input),

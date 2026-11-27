@@ -1371,6 +1371,22 @@ const layerIssueRpc = IssuesRpcGroup.toLayer(
   Effect.gen(function* () {
     const issues = yield* IssueService.IssueService;
     return IssuesRpcGroup.of({
+      [WS_METHODS.issueTrackersList]: () =>
+        observeRpcEffect(WS_METHODS.issueTrackersList, issues.connections.list, {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issueTrackersConnect]: (input) =>
+        observeRpcEffect(WS_METHODS.issueTrackersConnect, issues.connections.connect(input), {
+          "rpc.aggregate": "issues",
+        }),
+      [WS_METHODS.issueTrackersBindProject]: (input) =>
+        observeRpcEffect(
+          WS_METHODS.issueTrackersBindProject,
+          issues.connections.bindProject(input),
+          {
+            "rpc.aggregate": "issues",
+          },
+        ),
       [WS_METHODS.issuesTrackers]: (input) =>
         observeRpcEffect(WS_METHODS.issuesTrackers, issues.trackers(input.projectId), {
           "rpc.aggregate": "issues",

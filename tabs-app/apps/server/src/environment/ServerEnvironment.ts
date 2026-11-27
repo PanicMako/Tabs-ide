@@ -233,6 +233,7 @@ export const make = Effect.gen(function* () {
       threadFindStreaming: true,
       commandOutputStreaming: true,
       threadIssueLinks: true,
+      issueTrackerAccounts: true,
       linkedThreadRefreshes: true,
       vcsBranchStatus: true,
       sideChats: true,

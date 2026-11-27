@@ -256,6 +256,85 @@ export const IssueLinearConnectionInput = Schema.Struct({
 export type IssueLinearConnectionInput = typeof IssueLinearConnectionInput.Type;
 export type IssueLinearConnectionRequest = typeof IssueLinearConnectionInput.Encoded;
 
+export const IssueTrackerAccountId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+).pipe(Schema.brand("IssueTrackerAccountId"));
+export type IssueTrackerAccountId = typeof IssueTrackerAccountId.Type;
+
+const LinearTeamKey = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,64}$/));
+
+export const IssueTrackerScope = Schema.Struct({
+  key: LinearTeamKey,
+  name: TrimmedNonEmptyString,
+});
+export type IssueTrackerScope = typeof IssueTrackerScope.Type;
+
+export const IssueTrackerProjectBinding = Schema.Struct({
+  tracker: IssueTrackerKind,
+  accountId: Schema.optionalKey(IssueTrackerAccountId),
+  scope: LinearTeamKey,
+});
+export type IssueTrackerProjectBinding = typeof IssueTrackerProjectBinding.Type;
+
+export const IssueTrackerConnection = Schema.Struct({
+  tracker: IssueTrackerKind,
+  accountId: Schema.optionalKey(IssueTrackerAccountId),
+  displayName: TrimmedNonEmptyString,
+  host: TrimmedNonEmptyString,
+  scopeNoun: TrimmedNonEmptyString,
+  credential: Schema.Struct({
+    label: TrimmedNonEmptyString,
+    helpUrl: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+  connected: Schema.Boolean,
+  account: Schema.NullOr(TrimmedNonEmptyString),
+  detail: Schema.NullOr(TrimmedNonEmptyString),
+  workspace: Schema.optionalKey(TrimmedNonEmptyString),
+  scopes: Schema.Array(IssueTrackerScope),
+});
+export type IssueTrackerConnection = typeof IssueTrackerConnection.Type;
+
+export const IssueTrackerConnectionList = Schema.Struct({
+  trackers: Schema.Array(IssueTrackerConnection),
+  accounts: Schema.Array(IssueTrackerConnection),
+  bindings: Schema.Record(ProjectId, IssueTrackerProjectBinding),
+  accountBindings: Schema.Record(ProjectId, IssueTrackerProjectBinding),
+});
+export type IssueTrackerConnectionList = typeof IssueTrackerConnectionList.Type;
+
+export const IssueTrackerConnectInput = Schema.Struct({
+  tracker: IssueTrackerKind,
+  accountId: Schema.optionalKey(IssueTrackerAccountId),
+  addAccount: Schema.optionalKey(Schema.Boolean),
+  // Redact before validating the credential so malformed values stay out of RPC diagnostics.
+  token: Schema.NullOr(Schema.RedactedFromValue(Schema.Unknown)),
+});
+export type IssueTrackerConnectInput = typeof IssueTrackerConnectInput.Type;
+export type IssueTrackerConnectRequest = Omit<typeof IssueTrackerConnectInput.Encoded, "token"> & {
+  readonly token: string | null;
+};
+
+export const IssueTrackerBindProjectInput = Schema.Struct({
+  ...IssueProjectInput.fields,
+  binding: Schema.NullOr(IssueTrackerProjectBinding),
+  /** The account expected to own the binding when unbinding. */
+  accountId: Schema.optionalKey(IssueTrackerAccountId),
+});
+export type IssueTrackerBindProjectInput = typeof IssueTrackerBindProjectInput.Type;
+
+export class IssueTrackerConnectionError extends Schema.TaggedError<IssueTrackerConnectionError>()(
+  "IssueTrackerConnectionError",
+  {
+    tracker: IssueTrackerKind,
+    reason: Schema.Literals(["unknown-tracker", "rejected", "failed"]),
+    detail: TrimmedNonEmptyString,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export const IssueResolveUrlInput = Schema.Struct({
   ...IssueProjectInput.fields,
   url: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),

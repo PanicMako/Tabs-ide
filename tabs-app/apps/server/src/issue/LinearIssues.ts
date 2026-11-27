@@ -22,6 +22,7 @@ import { changeRequestUrlFor, parseChangeRequestUrl } from "@tabs/shared/changeR
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export const linearHost = "linear.app";
 const endpoint = "https://api.linear.app/graphql";
 const closedTypes = ["completed", "canceled", "duplicate"];
 const stateFields = "id name type position";
@@ -53,7 +54,7 @@ const summaryFields = `
   labels { nodes { id name } }
 `;
 const historyFields = `
-  team { key }
+  team { id key }
   attachments(first: 50) { nodes { title url metadata } }
   history(first: 100, orderBy: createdAt) {
     nodes {
@@ -185,6 +186,75 @@ export const findLinearTeam = (token: string, team: string) =>
     ),
   );
 
+const nonEmpty = Schema.String.check(Schema.isMinLength(1));
+const AccountPage = Schema.Struct({
+  viewer: Schema.Struct({ displayName: Schema.String, name: Schema.String }),
+  organization: Schema.Struct({ urlKey: nonEmpty }),
+  teams: Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({
+        id: nonEmpty,
+        key: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,64}$/)),
+        name: nonEmpty,
+      }),
+    ),
+    pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(nonEmpty) }),
+  }),
+});
+const decodeAccountPage = Schema.decodeUnknownEffect(AccountPage);
+
+export const probeLinearAccount = Effect.fn("LinearIssues.probeAccount")(
+  function* (token: string) {
+    const teams = new Map<string, (typeof AccountPage.Type.teams.nodes)[number]>();
+    const seenCursors = new Set<string>();
+    let after: string | null = null;
+    let account = "";
+    let workspace = "";
+    do {
+      const payload: unknown = yield* request(
+        token,
+        `query TabsLinearAccount($after: String) {
+          viewer { displayName name }
+          organization { urlKey }
+          teams(first: 100, after: $after) {
+            nodes { id key name }
+            ${pageFields}
+          }
+        }`,
+        { after },
+      );
+      const page = yield* decodeAccountPage(payload).pipe(
+        Effect.mapError(() => error("Linear did not return usable account information.")),
+      );
+      const viewer = page.viewer.displayName.trim() || page.viewer.name.trim();
+      const urlKey = page.organization.urlKey.trim();
+      if (!viewer || !urlKey || (workspace && (workspace !== urlKey || account !== viewer)))
+        return yield* error("Linear account information changed during discovery.");
+      account = viewer;
+      workspace = urlKey;
+      for (const team of page.teams.nodes) {
+        const name = team.name.trim();
+        if (!name || [name, team.key, team.id].some((value) => value.includes(token)))
+          return yield* error("Linear did not return usable team information.");
+        teams.set(team.id, { ...team, name });
+      }
+      const { hasNextPage, endCursor } = page.teams.pageInfo;
+      if (!hasNextPage) break;
+      if (!endCursor || seenCursors.has(endCursor) || seenCursors.size >= 99)
+        return yield* error("Linear did not return a complete team list.");
+      seenCursors.add(endCursor);
+      after = endCursor;
+    } while (after !== null);
+    if (account.includes(token) || workspace.includes(token))
+      return yield* error("Linear did not return usable account information.");
+    return { account, workspace, teams: [...teams.values()] };
+  },
+  Effect.timeoutOrElse({
+    duration: "25 seconds",
+    orElse: () => Effect.fail(error("Linear team discovery timed out.")),
+  }),
+);
+
 function stateOf(state: Pick<State, "name" | "type">): IssueState {
   return { category: closedTypes.includes(state.type) ? "closed" : "open", name: state.name };
 }
@@ -294,7 +364,9 @@ function toLinkedPullRequests(attachments: readonly Attachment[]): IssueLinkedPu
   return [...links.values()];
 }
 
-export function linearIssues(token: string, scope: IssueScopeRef) {
+export function linearIssues(token: string, scope: IssueScopeRef, teamId?: string) {
+  const matchesTeam = (team: Team) =>
+    team.key === scope.scope && (teamId === undefined || team.id === teamId);
   function summary(issue: Issue): IssueListEntry {
     return {
       ...scope,
@@ -310,7 +382,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
     };
   }
 
-  const read = <A extends { team: { key: string } }>(
+  const read = <A extends { team: Team }>(
     key: string,
     fields: string,
     variables: { cursor?: string } = {},
@@ -323,7 +395,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
       { key, ...variables },
     ).pipe(
       Effect.flatMap(({ issue }) =>
-        issue?.team.key === scope.scope
+        issue && matchesTeam(issue.team)
           ? Effect.succeed(issue)
           : Effect.fail(error("This Linear issue does not belong to the project's team.")),
       ),
@@ -358,20 +430,21 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
     if (!labels?.length && !assignees?.length) return fields;
 
     const data = yield* request<{
-      teams: Nodes<{ labels: Nodes<Label>; members: Nodes<User> }>;
+      teams: Nodes<Team & { labels: Nodes<Label>; members: Nodes<User> }>;
       issueLabels: Nodes<Label>;
     }>(
       token,
       `query TabsFields($key: String!) {
         teams(first: 1, filter: { key: { eq: $key } }) {
-          nodes { labels(first: 250) { nodes { id name } } members(first: 250) { nodes { ${userFields} } } }
+          nodes { id key labels(first: 250) { nodes { id name } } members(first: 250) { nodes { ${userFields} } } }
         }
         issueLabels(first: 250, filter: { team: { null: true } }) { nodes { id name } }
       }`,
       { key: scope.scope },
     );
     const team = data.teams.nodes[0];
-    if (!team) return yield* error("The Linear team is unavailable.");
+    if (!team || (teamId !== undefined && !matchesTeam(team)))
+      return yield* error("The Linear team is unavailable.");
     for (const label of labels ?? []) {
       const matches = [...team.labels.nodes, ...data.issueLabels.nodes].filter(
         (candidate) =>
@@ -404,7 +477,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
           ? Number(match[2])
           : null;
       const filter = {
-        team: { key: { eq: scope.scope } },
+        team: { key: { eq: scope.scope }, ...(teamId === undefined ? {} : { id: { eq: teamId } }) },
         ...(input.state === "all"
           ? {}
           : {
@@ -442,7 +515,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         },
       );
       return {
-        entries: issues.nodes.filter((issue) => issue.team.key === scope.scope).map(summary),
+        entries: issues.nodes.filter((issue) => matchesTeam(issue.team)).map(summary),
         nextCursor: nextCursor(issues),
       };
     }),
@@ -482,7 +555,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
     comments: (key: string, cursor: string) =>
       read<{ team: Team; comments: Page<Comment> }>(
         key,
-        `team { key } comments(first: 50, after: $cursor, orderBy: createdAt) { nodes { ${commentFields} } ${pageFields} }`,
+        `team { id key } comments(first: 50, after: $cursor, orderBy: createdAt) { nodes { ${commentFields} } ${pageFields} }`,
         { cursor },
       ).pipe(
         Effect.flatMap((issue) =>
@@ -494,16 +567,19 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
       ),
     candidates: Effect.fn("linearIssues.candidates")(function* () {
       const { teams, issueLabels } = yield* request<{
-        teams: Nodes<{
-          labels: Page<Label & { color: string; description: string | null }>;
-          members: Page<User & { avatarUrl: string | null }>;
-        }>;
+        teams: Nodes<
+          Team & {
+            labels: Page<Label & { color: string; description: string | null }>;
+            members: Page<User & { avatarUrl: string | null }>;
+          }
+        >;
         issueLabels: Page<Label & { color: string; description: string | null }>;
       }>(
         token,
         `query TabsIssueCandidates($key: String!) {
           teams(first: 1, filter: { key: { eq: $key } }) {
             nodes {
+              id key
               labels(first: 250) { nodes { ${candidateLabelFields} } ${pageFields} }
               members(first: 250) { nodes { id displayName name avatarUrl } ${pageFields} }
             }
@@ -515,7 +591,8 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         { key: scope.scope },
       );
       const team = teams.nodes[0];
-      if (!team) return yield* error("The Linear team is unavailable.");
+      if (!team || (teamId !== undefined && !matchesTeam(team)))
+        return yield* error("The Linear team is unavailable.");
 
       const labels = new Map(
         [...team.labels.nodes, ...issueLabels.nodes].map(({ id, name, color, description }) => [
@@ -563,7 +640,8 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         { key: scope.scope },
       );
       const team = data.teams.nodes[0];
-      if (!team) return yield* error("The Linear team is unavailable.");
+      if (!team || (teamId !== undefined && !matchesTeam(team)))
+        return yield* error("The Linear team is unavailable.");
 
       const labels = [...team.labels.nodes, ...data.issueLabels.nodes];
       const labelNames = new Map(labels.map((label) => [label.id, label.name.trim()]));
@@ -602,6 +680,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
     }),
     create: Effect.fn("linearIssues.create")(function* (input: IssueCreateInput) {
       const team = yield* findLinearTeam(token, scope.scope);
+      if (!matchesTeam(team)) return yield* error("The Linear team is unavailable.");
       const fields = yield* metadata(
         input.labels.length ? input.labels : undefined,
         input.assignees.length ? input.assignees : undefined,
@@ -622,7 +701,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
       };
     }),
     comment: Effect.fn("linearIssues.comment")(function* (key: string, body: string) {
-      const issue = yield* read<{ id: string; team: Team }>(key, "id team { key }");
+      const issue = yield* read<{ id: string; team: Team }>(key, "id team { id key }");
       const { commentCreate } = yield* request<{ commentCreate: { success: boolean } }>(
         token,
         "mutation TabsComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
@@ -633,7 +712,7 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
     setReaction: Effect.fn("linearIssues.setReaction")(function* (input: IssueReactionInput) {
       const issue = yield* read<{ id: string; team: Team; reactions: Reaction[] }>(
         input.key,
-        `id team { key } reactions { ${reactionFields} }`,
+        `id team { id key } reactions { ${reactionFields} }`,
       );
       const viewerId = yield* viewer;
       if (!viewerId) return yield* error("Linear did not identify the connected account.");
@@ -680,14 +759,14 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
       if (!reactionCreate.success) return yield* error("Linear did not add the reaction.");
     }),
     update: Effect.fn("linearIssues.update")(function* (key: string, input: IssueUpdateInput) {
-      const issue = yield* read<{ id: string; team: Team }>(key, "id team { key }");
+      const issue = yield* read<{ id: string; team: Team }>(key, "id team { id key }");
       const fields = yield* metadata(input.labels, input.assignees);
       yield* write(issue.id, { title: input.title, description: input.body, ...fields });
     }),
     setState: Effect.fn("linearIssues.setState")(function* (key: string, state: string) {
       const issue = yield* read<{ id: string; team: Detail["team"] }>(
         key,
-        `id team { key states(first: 100) { nodes { ${stateFields} } } }`,
+        `id team { id key states(first: 100) { nodes { ${stateFields} } } }`,
       );
       const target = issue.team.states.nodes.find(
         (candidate) => candidate.name.toLowerCase() === state.toLowerCase(),
