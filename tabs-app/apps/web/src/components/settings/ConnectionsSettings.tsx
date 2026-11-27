@@ -1,6 +1,7 @@
 import { OrbitGroup } from "../ui/orbit-group";
 import type { DesktopSshPasswordPromptRequest } from "@tabs/contracts";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -81,6 +82,9 @@ export function ConnectionsSettings() {
   const [addMode, setAddMode] = useState<"remote" | "ssh">("remote");
   const [remoteHost, setRemoteHost] = useState("");
   const [pairingCode, setPairingCode] = useState("");
+  const [requestSettingsAccess, setRequestSettingsAccess] = useState(false);
+  const settingsAccessLabelId = useId();
+  const settingsAccessDescriptionId = useId();
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState("22");
   const [savedConnections, setSavedConnections] = useState<readonly SavedManualConnection[]>([]);
@@ -188,8 +192,19 @@ export function ConnectionsSettings() {
     }
   };
 
+  const closeAddEnvironment = () => {
+    setIsAddOpen(false);
+    setPairingCode("");
+    setRequestSettingsAccess(false);
+  };
+
   const handleAddEnvironment = async () => {
-    if (connectionInFlightRef.current) return;
+    if (
+      connectionInFlightRef.current ||
+      connectingEnvironmentId !== null ||
+      removingEnvironmentId !== null
+    )
+      return;
     const validationError =
       addMode === "remote"
         ? validateRemoteHost(remoteHost) || (!pairingCode.trim() ? "Enter the pairing code." : null)
@@ -206,7 +221,15 @@ export function ConnectionsSettings() {
     setIsSavingConnection(true);
     try {
       if (addMode === "remote") {
-        await registerManualRemote({ host: remoteHost, pairingCode });
+        const environmentId = await registerManualRemote({
+          host: remoteHost,
+          pairingCode,
+          requestSettingsAccess,
+        });
+        if (requestSettingsAccess) {
+          disconnectEnvironmentApi(environmentId);
+          setConnectedIds(new Set(connectedEnvironmentIds()));
+        }
       } else {
         const at = sshHost.lastIndexOf("@");
         const hostname = at >= 0 ? sshHost.slice(at + 1) : sshHost;
@@ -221,14 +244,20 @@ export function ConnectionsSettings() {
       setSavedConnections(await listManualConnections());
       toastManager.add({
         type: "success",
-        title: "Environment connected",
-        description: "The remote environment was verified and saved.",
+        title:
+          addMode === "remote" && requestSettingsAccess
+            ? "Settings access saved"
+            : "Environment connected",
+        description:
+          addMode === "remote" && requestSettingsAccess
+            ? "Select Connect on the saved environment to use the new permissions."
+            : "The remote environment was verified and saved.",
       });
-      setIsAddOpen(false);
+      closeAddEnvironment();
       setRemoteHost("");
-      setPairingCode("");
       setSshHost("");
     } catch (error) {
+      if (addMode === "remote") setPairingCode("");
       toastManager.add({
         type: "error",
         title: "Could not connect environment",
@@ -416,7 +445,7 @@ export function ConnectionsSettings() {
         </div>
       </SettingsSection>
 
-      <RemoteAccessSection />
+      <RemoteAccessSection isDesktop={isDesktop} />
       <LinkedEnvironmentsSettings />
 
       <LoadBalancingSettings />
@@ -507,7 +536,11 @@ export function ConnectionsSettings() {
                       variant="secondary"
                       aria-label={`Connect to ${connection.label}`}
                       aria-busy={connectingEnvironmentId === connection.environmentId}
-                      disabled={connectingEnvironmentId !== null || removingEnvironmentId !== null}
+                      disabled={
+                        isSavingConnection ||
+                        connectingEnvironmentId !== null ||
+                        removingEnvironmentId !== null
+                      }
                       onClick={async () => {
                         setConnectingEnvironmentId(connection.environmentId);
                         try {
@@ -546,7 +579,11 @@ export function ConnectionsSettings() {
                           : `Remove ${connection.label}`
                       }
                       aria-busy={removingEnvironmentId === connection.environmentId}
-                      disabled={connectingEnvironmentId !== null || removingEnvironmentId !== null}
+                      disabled={
+                        isSavingConnection ||
+                        connectingEnvironmentId !== null ||
+                        removingEnvironmentId !== null
+                      }
                       onClick={async () => {
                         setRemovingEnvironmentId(connection.environmentId);
                         try {
@@ -577,7 +614,13 @@ export function ConnectionsSettings() {
               </div>
             ) : null}
             <div className="pt-2">
-              <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+              <Dialog
+                open={isAddOpen}
+                onOpenChange={(open) => {
+                  if (open) setIsAddOpen(true);
+                  else closeAddEnvironment();
+                }}
+              >
                 <DialogTrigger
                   render={
                     <Button
@@ -672,9 +715,34 @@ export function ConnectionsSettings() {
                               className="text-xs h-9 bg-background/50"
                             />
                             <span className="text-[11px] text-muted-foreground block mt-0.5">
-                              The access token shown in the host environment settings.
+                              The pairing code from the host environment settings.
                             </span>
                           </div>
+                          <label className="flex cursor-pointer items-start gap-2.5">
+                            <Checkbox
+                              className="mt-0.5"
+                              aria-labelledby={settingsAccessLabelId}
+                              aria-describedby={settingsAccessDescriptionId}
+                              checked={requestSettingsAccess}
+                              disabled={isSavingConnection}
+                              onCheckedChange={setRequestSettingsAccess}
+                            />
+                            <span className="space-y-1">
+                              <span
+                                id={settingsAccessLabelId}
+                                className="block text-xs font-semibold"
+                              >
+                                Request settings access
+                              </span>
+                              <span
+                                id={settingsAccessDescriptionId}
+                                className="block text-[11px] text-muted-foreground"
+                              >
+                                Allows this device to edit settings, including Linear accounts and
+                                project bindings. Use a code made with settings access on the host.
+                              </span>
+                            </span>
+                          </label>
                         </div>
                       ) : (
                         <div className="space-y-4 text-left">
@@ -727,6 +795,8 @@ export function ConnectionsSettings() {
                           onClick={handleAddEnvironment}
                           disabled={
                             isSavingConnection ||
+                            connectingEnvironmentId !== null ||
+                            removingEnvironmentId !== null ||
                             (addMode === "remote"
                               ? validateRemoteHost(remoteHost) !== null || !pairingCode.trim()
                               : validateSshTarget(sshHost) !== null ||

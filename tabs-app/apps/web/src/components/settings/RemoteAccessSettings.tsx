@@ -1,9 +1,11 @@
+import { DIRECT_SETTINGS_PAIRING_SCOPES } from "~/connection/manualConnections";
 import type { ServerDirectEndpoint } from "@tabs/contracts";
 import { QrCode } from "@tabs/shared/qrCode";
 import { CheckIcon, CopyIcon, LinkIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useConfirm } from "~/hooks/useConfirm";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { primaryVoiceConnection } from "../../speech/primaryVoiceConnection";
 import { useServerConfig } from "../../state/settings";
@@ -39,15 +41,20 @@ interface ClientSession {
   readonly connected: boolean;
   readonly current: boolean;
 }
-interface FreshLink {
-  readonly url: string;
-  readonly expiresAt: string;
-}
+type FreshPairing = (
+  | { readonly kind: "link"; readonly url: string }
+  | { readonly kind: "settings"; readonly address: string; readonly credential: string }
+) & { readonly expiresAt: string };
 
 const REFRESH_MS = 10_000;
 
+class PairingSettingsRequestError extends Error {}
+
 /** Calls this window's own server, on the same connection voice input uses. */
-async function accessRequest<T>(path: string, init?: { method: "POST"; body?: unknown }) {
+async function accessRequest<T>(
+  path: string,
+  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean },
+) {
   const connection = await primaryVoiceConnection();
   const response = await fetch(new URL(path, connection.httpBaseUrl), {
     method: init?.method ?? "GET",
@@ -59,9 +66,22 @@ async function accessRequest<T>(path: string, init?: { method: "POST"; body?: un
     },
     ...(init ? { body: JSON.stringify(init.body ?? {}) } : {}),
     credentials: "include",
+    ...(init?.settingsPairing ? { redirect: "error", cache: "no-store" } : {}),
     signal: AbortSignal.timeout(15_000),
   });
-  if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+  if (!response.ok) {
+    if (init?.settingsPairing && (response.status === 401 || response.status === 403)) {
+      throw new PairingSettingsRequestError(
+        "Open Connections on the owning desktop with permission to manage access and edit settings.",
+      );
+    }
+    if (init?.settingsPairing && [400, 404, 405, 422].includes(response.status)) {
+      throw new PairingSettingsRequestError(
+        "Update the owning server to make a code with settings access.",
+      );
+    }
+    throw new Error(`The server answered ${response.status}.`);
+  }
   return (await response.json()) as T;
 }
 
@@ -96,25 +116,23 @@ function QrImage({ value }: { readonly value: string }) {
 }
 
 function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    timeout: 1_500,
+    onError: () => fail("Could not copy pairing credential", new Error("Try copying again.")),
+  });
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1_500);
-        });
-      }}
-    >
-      {copied ? <CheckIcon className="size-3.5 mr-2" /> : <CopyIcon className="size-3.5 mr-2" />}
-      {copied ? "Copied" : label}
+    <Button variant="outline" size="sm" onClick={() => copyToClipboard(text)}>
+      {isCopied ? (
+        <CheckIcon className="mr-2 size-3.5" aria-hidden="true" />
+      ) : (
+        <CopyIcon className="mr-2 size-3.5" aria-hidden="true" />
+      )}
+      {isCopied ? "Copied" : label}
     </Button>
   );
 }
 
-function PairingCard({ fresh }: { readonly fresh: FreshLink }) {
+function PairingCard({ fresh }: { readonly fresh: FreshPairing }) {
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the visible countdown while the link is on screen
   useEffect(() => {
@@ -122,6 +140,29 @@ function PairingCard({ fresh }: { readonly fresh: FreshLink }) {
     return () => clearInterval(timer);
   }, []);
   const left = secondsUntil(fresh.expiresAt, now);
+  if (fresh.kind === "settings") {
+    return (
+      <div className="space-y-2 border-t border-border px-4 py-4 sm:px-5">
+        <p role="status" className="text-[13px] font-medium text-foreground">
+          {left > 0 ? "Desktop code with settings access is ready." : "This desktop code expired."}
+        </p>
+        {left > 0 && (
+          <>
+            <p className="text-xs text-muted-foreground">
+              Enter {fresh.address} under Add environment → Remote link on the other device. Paste
+              the code and select Request settings access.
+            </p>
+            <div className="flex items-center gap-2">
+              <CopyButton text={fresh.credential} label="Copy pairing code" />
+              <span className="text-[11px] tabular-nums text-muted-foreground/80">
+                Works once, for {formatCountdown(left)} more
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-4 border-t border-border px-4 py-4 sm:flex-row sm:items-center sm:px-5">
       <div className={cn("transition-opacity", left === 0 && "opacity-30")}>
@@ -146,13 +187,13 @@ function PairingCard({ fresh }: { readonly fresh: FreshLink }) {
 }
 
 /** Lets this machine be opened from a phone or another laptop, and shows who has been let in. */
-export function RemoteAccessSection() {
+export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean }) {
   const config = useServerConfig();
   const endpoints: ReadonlyArray<ServerDirectEndpoint> = config?.directEndpoints ?? [];
   const [endpointUrl, setEndpointUrl] = useState<string | null>(null);
   const chosen = endpointUrl ?? endpoints[0]?.httpBaseUrl ?? null;
-  const [fresh, setFresh] = useState<FreshLink | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [fresh, setFresh] = useState<FreshPairing | null>(null);
+  const [creating, setCreating] = useState<FreshPairing["kind"] | null>(null);
   const [links, setLinks] = useState<ReadonlyArray<PairingLink>>([]);
   const [clients, setClients] = useState<ReadonlyArray<ClientSession>>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -178,23 +219,47 @@ export function RemoteAccessSection() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const createLink = async () => {
-    if (!chosen) return;
-    setCreating(true);
+  const createPairing = async (kind: FreshPairing["kind"]) => {
+    if (!chosen || creating) return;
+    setCreating(kind);
     try {
       const result = await accessRequest<{ credential: string; expiresAt: string }>(
         "/api/auth/pairing-token",
-        { method: "POST", body: {} },
+        {
+          method: "POST",
+          body:
+            kind === "settings"
+              ? { scopes: DIRECT_SETTINGS_PAIRING_SCOPES, label: "Desktop settings access" }
+              : {},
+          settingsPairing: kind === "settings",
+        },
       );
-      setFresh({
-        url: buildPairingLinkUrl(chosen, result.credential),
-        expiresAt: result.expiresAt,
-      });
+      setFresh(
+        kind === "settings"
+          ? {
+              kind,
+              address: chosen,
+              credential: result.credential,
+              expiresAt: result.expiresAt,
+            }
+          : {
+              kind,
+              url: buildPairingLinkUrl(chosen, result.credential),
+              expiresAt: result.expiresAt,
+            },
+      );
       void refresh();
     } catch (error) {
-      fail("Could not make a pairing link", error);
+      if (kind === "settings" && !(error instanceof PairingSettingsRequestError)) {
+        fail("Could not make a desktop code", new Error("Try again on the owning desktop."));
+      } else {
+        fail(
+          kind === "settings" ? "Could not make a desktop code" : "Could not make a pairing link",
+          error,
+        );
+      }
     } finally {
-      setCreating(false);
+      setCreating(null);
     }
   };
 
@@ -253,6 +318,7 @@ export function RemoteAccessSection() {
           endpoints.length > 0 ? (
             <Select
               value={chosen ?? ""}
+              disabled={creating !== null}
               onValueChange={(value) => {
                 if (value) {
                   setEndpointUrl(value);
@@ -286,19 +352,40 @@ export function RemoteAccessSection() {
           <Button
             variant="outline"
             size="sm"
-            disabled={!chosen || creating}
-            onClick={() => void createLink()}
+            disabled={!chosen || creating !== null}
+            onClick={() => void createPairing("link")}
           >
-            {creating ? (
+            {creating === "link" ? (
               <LoaderCircleIcon className="size-3.5 mr-2 animate-spin" />
             ) : (
               <LinkIcon className="size-3.5 mr-2" />
             )}
-            {fresh ? "Make another" : "Make a link"}
+            {fresh?.kind === "link" ? "Make another" : "Make a link"}
           </Button>
         }
       />
-      {fresh ? <PairingCard fresh={fresh} /> : null}
+      {fresh?.kind === "link" ? <PairingCard fresh={fresh} /> : null}
+      {isDesktop ? (
+        <SettingsRow
+          title="Desktop pairing code"
+          description="Allows the paired desktop to edit settings, including Linear accounts and project bindings."
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!chosen || creating !== null}
+              aria-busy={creating === "settings"}
+              onClick={() => void createPairing("settings")}
+            >
+              {creating === "settings" ? (
+                <LoaderCircleIcon className="mr-2 size-3.5 animate-spin" aria-hidden="true" />
+              ) : null}
+              Make code with settings access
+            </Button>
+          }
+        />
+      ) : null}
+      {fresh?.kind === "settings" ? <PairingCard fresh={fresh} /> : null}
 
       {links.length > 0 ? (
         <div className="border-t border-border px-4 py-3 sm:px-5">

@@ -22,12 +22,14 @@ import {
   removeConnectionFromCatalog,
 } from "@tabs/client-runtime/platform";
 import {
+  AuthSettingsWriteScope,
   AuthStandardClientScopes,
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
 } from "@tabs/contracts";
 import { directPeerOrigin } from "@tabs/shared/hostClassification";
+import { oauthScopeSetEquals } from "@tabs/shared/oauthScope";
 import { type ResolvedRemotePairingTarget, resolveRemotePairingTarget } from "@tabs/shared/remote";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -88,17 +90,33 @@ export async function listManualConnections(): Promise<readonly SavedManualConne
   }));
 }
 
-export async function registerManualRemote(input: { host: string; pairingCode: string }) {
+export const DIRECT_SETTINGS_PAIRING_SCOPES = [
+  ...AuthStandardClientScopes,
+  AuthSettingsWriteScope,
+] as const;
+
+export async function registerManualRemote(input: {
+  readonly host: string;
+  readonly pairingCode: string;
+  readonly requestSettingsAccess?: boolean;
+}) {
+  if (input.requestSettingsAccess && !window.desktopBridge) {
+    throw new Error("Pairing with settings access is only available in the desktop app.");
+  }
   const target = resolveRemotePairingTarget(input);
   const descriptor = await Effect.runPromise(
     fetchRemoteEnvironmentDescriptor({ httpBaseUrl: target.httpBaseUrl }).pipe(
       Effect.provide(FetchHttpClient.layer),
     ),
   );
-  return registerRemoteBearerConnection(target, descriptor);
+  return registerRemoteBearerConnection(
+    target,
+    descriptor,
+    input.requestSettingsAccess ? "settings" : "standard",
+  );
 }
 
-const directPeerHttpOptions: RequestInit = {
+const restrictedPairingHttpOptions: RequestInit = {
   redirect: "error",
   cache: "no-store",
   credentials: "omit",
@@ -122,7 +140,7 @@ export async function registerLinkedPeerRemote(input: {
     const descriptor = await Effect.runPromise(
       fetchRemoteEnvironmentDescriptor({ httpBaseUrl: target.httpBaseUrl, timeoutMs: 5_000 }).pipe(
         Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(FetchHttpClient.RequestInit, directPeerHttpOptions),
+        Effect.provideService(FetchHttpClient.RequestInit, restrictedPairingHttpOptions),
       ),
     );
     return descriptor.environmentId === input.expectedEnvironmentId ? { target, descriptor } : null;
@@ -130,7 +148,7 @@ export async function registerLinkedPeerRemote(input: {
   for (const pending of candidates.map((candidate) => candidate.catch(() => null))) {
     const candidate = await pending;
     if (candidate) {
-      return registerRemoteBearerConnection(candidate.target, candidate.descriptor, true);
+      return registerRemoteBearerConnection(candidate.target, candidate.descriptor, "peer");
     }
   }
   throw new Error("This device could not reach the owning environment at the available addresses.");
@@ -139,25 +157,43 @@ export async function registerLinkedPeerRemote(input: {
 async function registerRemoteBearerConnection(
   target: ResolvedRemotePairingTarget,
   descriptor: ExecutionEnvironmentDescriptor,
-  linkedPeer = false,
+  mode: "standard" | "settings" | "peer",
 ) {
+  const linkedPeer = mode === "peer";
+  const scopes = mode === "settings" ? DIRECT_SETTINGS_PAIRING_SCOPES : AuthStandardClientScopes;
   const access = await Effect.runPromise(
     bootstrapRemoteBearerSession({
       httpBaseUrl: target.httpBaseUrl,
       credential: target.credential,
-      scopes: AuthStandardClientScopes,
+      scopes,
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, linkedPeer ? directPeerHttpOptions : {}),
+      Effect.provideService(
+        FetchHttpClient.RequestInit,
+        mode === "standard" ? {} : restrictedPairingHttpOptions,
+      ),
     ),
-  ).catch((error: unknown) => {
+  ).catch(() => {
     if (linkedPeer) {
       throw new Error(
         "The owning environment did not accept the pairing code. Get a new code and try again.",
       );
     }
-    throw error;
+    if (mode === "settings") {
+      throw new Error(
+        "The server did not accept the code with settings access. On the owning desktop, open Settings → Connections → Let another device in and make a new code with settings access. If that option is unavailable, update the host or manage issue trackers there.",
+      );
+    }
+    throw new Error("The server did not accept the pairing code. Get a new code and try again.");
   });
+  if (
+    mode === "settings" &&
+    (access.token_type !== "Bearer" || !oauthScopeSetEquals(access.scope, scopes))
+  ) {
+    throw new Error(
+      "The server returned a session with different permissions. Update the owning server and make a new code with settings access, or manage issue trackers on the host.",
+    );
+  }
   if (linkedPeer && access.token_type !== "Bearer") {
     throw new Error("The owning environment did not issue a desktop bearer session.");
   }

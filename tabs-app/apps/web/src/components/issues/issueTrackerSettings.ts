@@ -140,7 +140,9 @@ export function useIssueTrackerWrite(
       if (isSettingsWriteDenied(error)) {
         setDenied(true);
         setFailure(
-          "This connection needs settings write permission to change issue tracker settings.",
+          window.desktopBridge
+            ? "This connection needs settings write permission. In Settings → Connections → Let another device in on the owning desktop, make a code with settings access. On this device, use Add environment → Remote link and select Request settings access, then select Connect on the saved environment. You can also manage issue trackers directly on the host."
+            : "This connection needs settings write permission. Open Settings → Connections → Issue trackers on the owning desktop to manage accounts, or open the project’s Issues dialog there to change its binding.",
         );
       } else {
         setFailure(issueTrackerFailureMessage(error, messages.failure));

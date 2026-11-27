@@ -1,4 +1,5 @@
 import {
+  AuthSettingsWriteScope,
   AuthStandardClientScopes,
   EnvironmentId,
   PEER_LINK_PAIR_CLIENT_PATH,
@@ -33,11 +34,28 @@ const descriptor = (environmentId: string) => ({
 
 const fetch = vi.fn<typeof globalThis.fetch>();
 
+function exchangeParams(options: RequestInit | undefined) {
+  expect(options?.body).toBeInstanceOf(Uint8Array);
+  return new URLSearchParams(new TextDecoder().decode(options?.body as Uint8Array));
+}
+
+function bearerResponse(scope: string) {
+  return Response.json({
+    access_token: "desktop-bearer",
+    expires_in: 3600,
+    scope,
+    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    token_type: "Bearer",
+  });
+}
+
 function fixture({
   pairingResponse,
+  exchange,
   advertise = () => destination,
 }: {
   readonly pairingResponse?: Response;
+  readonly exchange?: (scope: string | null) => Response;
   readonly advertise?: (url: URL) => EnvironmentId;
 } = {}) {
   let catalog: string | null = null;
@@ -70,13 +88,8 @@ function fixture({
       return Response.json(descriptor(advertise(url)));
     }
     if (url.pathname === "/oauth/token") {
-      return Response.json({
-        access_token: "desktop-bearer",
-        expires_in: 3600,
-        scope: AuthStandardClientScopes.join(" "),
-        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-        token_type: "Bearer",
-      });
+      const scope = exchangeParams(options).get("scope");
+      return exchange?.(scope) ?? bearerResponse(AuthStandardClientScopes.join(" "));
     }
     throw new Error(`Unexpected request to ${url.pathname}`);
   });
@@ -106,9 +119,9 @@ describe("linked peer desktop handoff", () => {
     expect(exchanges).toHaveLength(1);
     expect(String(exchanges[0]![0])).toBe(`${alternate}/oauth/token`);
     expect(exchanges[0]![1]).toMatchObject({ redirect: "error", credentials: "omit" });
-    expect(exchanges[0]![1]?.body).toBeInstanceOf(Uint8Array);
-    const body = new TextDecoder().decode(exchanges[0]![1]?.body as Uint8Array);
-    expect(new URLSearchParams(body).get("subject_token")).toBe("one-time-code");
+    const body = exchangeParams(exchanges[0]![1]);
+    expect(body.get("subject_token")).toBe("one-time-code");
+    expect(body.get("scope")).toBe(AuthStandardClientScopes.join(" "));
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0]?.[0]).toContain("desktop-bearer");
     expect(save.mock.calls[0]?.[0]).not.toContain("one-time-code");
@@ -205,6 +218,82 @@ describe("linked peer desktop handoff", () => {
     const { fetchMock } = fixture();
     vi.stubGlobal("window", {});
     await expect(connectLinkedPeer({ environmentId: destination })).rejects.toThrow("desktop app");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("direct desktop pairing for settings access", () => {
+  const standardScopes = AuthStandardClientScopes.join(" ");
+  const settingsScopes = `${standardScopes} ${AuthSettingsWriteScope}`;
+  const pairing = { host: peer, pairingCode: "fixture-pairing-code" };
+
+  it("uses the standard scopes when settings access has not been requested", async () => {
+    const exchange = vi.fn(() => bearerResponse(standardScopes));
+    const { save } = fixture({ exchange });
+
+    await expect(registerManualRemote(pairing)).resolves.toBe(destination);
+
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(standardScopes);
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("requests exactly the standard scopes plus settings write and uses existing credential storage", async () => {
+    const exchange = vi.fn(() => bearerResponse(settingsScopes));
+    const { save } = fixture({ exchange });
+
+    await expect(registerManualRemote({ ...pairing, requestSettingsAccess: true })).resolves.toBe(
+      destination,
+    );
+
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(settingsScopes);
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]?.[0]).toContain("desktop-bearer");
+    expect(save.mock.calls[0]?.[0]).not.toContain(pairing.pairingCode);
+  });
+
+  it.each([standardScopes, `${settingsScopes} access:write`])(
+    "keeps the original connection when the host returns different scopes",
+    async (returnedScopes) => {
+      const exchange = vi.fn((scope) =>
+        bearerResponse(scope === standardScopes ? standardScopes : returnedScopes),
+      );
+      const { save } = fixture({ exchange });
+      await registerManualRemote(pairing);
+      save.mockClear();
+      exchange.mockClear();
+
+      await expect(
+        registerManualRemote({ ...pairing, requestSettingsAccess: true }),
+      ).rejects.toThrow("different permissions");
+
+      expect(exchange).toHaveBeenCalledExactlyOnceWith(settingsScopes);
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it("guides a scope denial back to Connections and does not retry or reveal the code", async () => {
+    const exchange = vi.fn(() =>
+      Response.json(
+        { code: "invalid_request", reason: "scope_not_granted", detail: pairing.pairingCode },
+        { status: 400 },
+      ),
+    );
+    const { save } = fixture({ exchange });
+
+    const result = registerManualRemote({ ...pairing, requestSettingsAccess: true });
+    await expect(result).rejects.toThrow("Connections → Let another device in");
+    await expect(result).rejects.not.toThrow(pairing.pairingCode);
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(settingsScopes);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("rejects a settings request outside the desktop before exchanging a code", async () => {
+    const { fetchMock } = fixture();
+    vi.stubGlobal("window", {});
+
+    await expect(registerManualRemote({ ...pairing, requestSettingsAccess: true })).rejects.toThrow(
+      "desktop app",
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
