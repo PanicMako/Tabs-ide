@@ -340,6 +340,31 @@ function ScopedWorkspaceAgents({
       familyRows.length + (context.thread.lineage.parentThreadId ? 1 : 0),
       (familyTotal ?? 1) - 1,
     ) + unlinkedAgents.length;
+  const stopWorkflow = async (subagentId: WorkspaceAgentContext["subagents"][number]["id"]) => {
+    const api = await environmentApi(environmentId);
+    await api.orchestration.stopWorkflow({ threadId: context.thread.id, subagentId });
+  };
+  const canStopWorkflow = (agent: WorkspaceAgentContext["subagents"][number] | undefined) =>
+    !nativeChild &&
+    serverConfig?.canStopClaudeWorkflow === true &&
+    agent?.origin === "provider_native" &&
+    agent.driver === "claudeAgent" &&
+    agent.workflow !== undefined &&
+    agent.status === "running";
+
+  const renderWorkflowStop = (agent: WorkspaceAgentContext["subagents"][number]) => (
+    <button
+      type="button"
+      disabled={busy !== null}
+      className="mt-1 flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+      aria-label={agent.title ? `Stop workflow ${agent.title}` : "Stop workflow"}
+      onClick={() => void perform(`workflow:${agent.id}`, () => stopWorkflow(agent.id))}
+    >
+      <SquareIcon aria-hidden="true" className="size-3" />
+      {busy === `workflow:${agent.id}` ? "Stopping…" : "Stop workflow"}
+    </button>
+  );
+
   const stopChild = async (
     agent: WorkspaceAgentContext["subagents"][number],
     childThreadId: ThreadId,
@@ -571,6 +596,7 @@ function ScopedWorkspaceAgents({
                       )}
 
                       {/* Stop active child work */}
+                      {agent && canStopWorkflow(agent) && renderWorkflowStop(agent)}
                       {canStop && (
                         <button
                           type="button"
@@ -618,6 +644,7 @@ function ScopedWorkspaceAgents({
                 <span role="status" className="text-[10px] capitalize text-muted-foreground">
                   {agent.status}
                 </span>
+                {canStopWorkflow(agent) && renderWorkflowStop(agent)}
                 {(agent.progress || agent.result) && (
                   <Details className="mt-2 text-[11px] text-muted-foreground">
                     <Summary>{agent.result ? "Result" : "Progress"}</Summary>

@@ -46,4 +46,13 @@ describe("mergeClaudeWorkflowProgress", () => {
       }),
     ).toEqual({ name: "Review", phases: [], agents: [] });
   });
+
+  it("recognizes a running workflow before a name or progress is reported", () => {
+    expect(
+      mergeClaudeWorkflowProgress({
+        previous: undefined,
+        message: { subtype: "task_started", task_type: "local_workflow" },
+      }),
+    ).toEqual({ phases: [], agents: [] });
+  });
 });

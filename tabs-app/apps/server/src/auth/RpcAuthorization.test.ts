@@ -60,6 +60,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("requires orchestration operation permission to stop a workflow", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.stopWorkflow)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("requires host operation permission to reclaim database space", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverGetDatabaseStorage)).toBe(
       AuthOrchestrationReadScope,

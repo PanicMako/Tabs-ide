@@ -446,6 +446,7 @@ import type {
   OrchestrationV2GetOlderSettledThreadsInput,
   OrchestrationV2ForceStopThreadInput,
   OrchestrationV2ForceStopThreadResult,
+  OrchestrationV2StopWorkflowInput,
   OrchestrationV2GetNativeChildWorkInput,
   OrchestrationV2GetThreadFindContextInput,
   OrchestrationV2GetThreadFindContextResult,
@@ -2323,6 +2324,7 @@ export interface EnvironmentApi {
     forceStopThread: (
       input: OrchestrationV2ForceStopThreadInput,
     ) => Promise<OrchestrationV2ForceStopThreadResult>;
+    stopWorkflow: (input: OrchestrationV2StopWorkflowInput) => Promise<void>;
     getNativeChildWork: (
       input: OrchestrationV2GetNativeChildWorkInput,
     ) => Promise<OrchestrationV2GetNativeChildWorkResult>;

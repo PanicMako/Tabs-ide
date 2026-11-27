@@ -3399,6 +3399,7 @@ export type OrchestrationV2ServerCommand = OrchestrationV2Command | Orchestratio
 export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   forceStopThread: "orchestration.forceStopThread",
+  stopWorkflow: "orchestration.stopWorkflow",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
@@ -4061,6 +4062,35 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 ) {
   override get message(): string {
     return WORKFLOW_SCRIPT_ERROR_MESSAGES[this.reason];
+  }
+}
+
+export const OrchestrationV2StopWorkflowInput = Schema.Struct({
+  threadId: ThreadId,
+  subagentId: NodeId,
+});
+export type OrchestrationV2StopWorkflowInput = typeof OrchestrationV2StopWorkflowInput.Type;
+
+export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<OrchestrationV2StopWorkflowError>()(
+  "OrchestrationV2StopWorkflowError",
+  {
+    threadId: ThreadId,
+    subagentId: NodeId,
+    reason: Schema.Literals(["not-running", "unsupported", "unavailable", "stop-failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not-running":
+        return "The subagent is no longer running.";
+      case "unsupported":
+        return "This subagent cannot be stopped individually.";
+      case "stop-failed":
+        return "Failed to stop the subagent.";
+      default:
+        return "The live subagent session is unavailable.";
+    }
   }
 }
 

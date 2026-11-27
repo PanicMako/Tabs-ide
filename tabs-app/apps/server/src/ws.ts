@@ -31,6 +31,7 @@ import {
   VcsBranchRpcGroup,
   ThreadFindRpcGroup,
   ThreadForceStopRpcGroup,
+  ClaudeWorkflowStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
   TextGeneratorCatalogRpcGroup,
@@ -55,6 +56,7 @@ import {
 } from "@tabs/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { makeClaudeWorkflowStop } from "./orchestration-v2/ClaudeWorkflowStop.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1685,6 +1687,16 @@ const layerWsRpc = (
           ),
       })),
     ),
+    ClaudeWorkflowStopRpcGroup.toLayer(
+      Effect.map(makeClaudeWorkflowStop, (stop) =>
+        ClaudeWorkflowStopRpcGroup.of({
+          [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
+            observeRpcEffect(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, stop(input), {
+              "rpc.aggregate": "orchestration",
+            }),
+        }),
+      ),
+    ),
     TextGeneratorCatalogRpcGroup.toLayer(
       Effect.gen(function* () {
         const textGenerators = yield* TextGenerators.TextGenerators;
@@ -2770,6 +2782,7 @@ const layerWsRpc = (
               settings,
               shellResumeCompletionMarker: true,
               shellThreadFamilies: true,
+              canStopClaudeWorkflow: currentSession.scopes.includes(AuthOrchestrationOperateScope),
               shellOlderSettled: true,
               threadResumeCompletionMarker: true,
               threadSnapshotPagination: true,

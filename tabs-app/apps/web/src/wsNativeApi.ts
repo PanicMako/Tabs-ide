@@ -1228,6 +1228,7 @@ export function createWsNativeApi(options?: {
         transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFindContext, input, options),
       forceStopThread: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.forceStopThread, input),
+      stopWorkflow: (input) => transport.request(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, input),
       getThreadProjection: async (input) => {
         const complete = (projection: OrchestrationV2ThreadProjection) =>
           !(projection.turnItems ?? []).some(hasOmittedBodies) &&

@@ -74,7 +74,14 @@ export function mergeClaudeWorkflowProgress(input: {
   }
   const usage = record(frame?.usage);
   const previous = input.previous;
-  if (!previous && !input.name && !input.runHandles && phases.size === 0 && agents.size === 0)
+  if (
+    !previous &&
+    !input.name &&
+    !input.runHandles &&
+    frame?.task_type !== CLAUDE_WORKFLOW_TASK_TYPE &&
+    phases.size === 0 &&
+    agents.size === 0
+  )
     return undefined;
   const runHandles = input.runHandles
     ? { ...previous?.runHandles, ...input.runHandles }

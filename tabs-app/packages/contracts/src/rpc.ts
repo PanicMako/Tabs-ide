@@ -275,6 +275,8 @@ import {
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2ForceStopThreadError,
+  OrchestrationV2StopWorkflowError,
+  OrchestrationV2StopWorkflowInput,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadFindError,
@@ -2311,6 +2313,15 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2StopWorkflowRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
+  {
+    payload: OrchestrationV2StopWorkflowInput,
+    success: Schema.Void,
+    error: Schema.Union([OrchestrationV2StopWorkflowError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
   {
@@ -3077,6 +3088,10 @@ export const ThreadForceStopRpcGroup = RpcGroup.make(
   WsOrchestrationV2ForceStopThreadRpc,
 ).middleware(RpcScopeAuthorization);
 
+export const ClaudeWorkflowStopRpcGroup = RpcGroup.make(
+  WsOrchestrationV2StopWorkflowRpc,
+).middleware(RpcScopeAuthorization);
+
 export const PromptSuggestionRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
@@ -3166,6 +3181,7 @@ export const WsRpcGroup = CoreWsRpcGroup.merge(
   ObservabilityRpcGroup,
   TextGeneratorCatalogRpcGroup,
   ThreadForceStopRpcGroup,
+  ClaudeWorkflowStopRpcGroup,
   PromptSuggestionRpcGroup,
   ProviderMcpSignInRpcGroup,
   McpAppsRpcGroup,
