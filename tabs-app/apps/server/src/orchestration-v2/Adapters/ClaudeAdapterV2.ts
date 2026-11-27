@@ -381,6 +381,7 @@ export interface ClaudeAgentSdkQuerySession {
     mode: PermissionMode,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  readonly stopTask?: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
 
@@ -554,6 +555,14 @@ export type ClaudeAgentSdkProtocolLogEvent =
       readonly stage: "decoded";
       readonly payload: {
         readonly type: "query.interrupt";
+      };
+    }
+  | {
+      readonly direction: "outgoing";
+      readonly stage: "decoded";
+      readonly payload: {
+        readonly type: "query.stop_task";
+        readonly taskId: string;
       };
     }
   | {
@@ -840,6 +849,19 @@ export const layerQueryRunner: Layer.Layer<
               }),
             ),
           ),
+          stopTask: (taskId) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.stopTask(taskId),
+              catch: (cause) => queryRunnerError(cause, "stopTask"),
+            }).pipe(
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: { type: "query.stop_task", taskId },
+                }),
+              ),
+            ),
           close: Queue.shutdown(promptQueue).pipe(
             Effect.andThen(closeClaudeQuery(queryRuntime)),
             Effect.tap(() =>
@@ -5078,7 +5100,8 @@ export function makeClaudeAdapterV2(
           const liveQuery = yield* Ref.get(queryContext);
           if (
             liveQuery !== null &&
-            liveQuery.nativeThreadId === input.context.input.providerThread.nativeThreadRef?.nativeId
+            liveQuery.nativeThreadId ===
+              input.context.input.providerThread.nativeThreadRef?.nativeId
           ) {
             if (
               input.status === "completed" &&
@@ -7422,7 +7445,7 @@ export function makeClaudeAdapterV2(
                 ...queryOptions,
                 promptSuggestions:
                   turnInput.appThread.lineage.relationshipToParent !== "subagent" &&
-                  (yield* (promptSuggestionsEnabled ?? Effect.succeed(false))),
+                  (yield* promptSuggestionsEnabled ?? Effect.succeed(false)),
               },
             })
             .pipe(
@@ -7703,6 +7726,48 @@ export function makeClaudeAdapterV2(
               ),
             ),
         );
+
+        const stopTask = Effect.fn("ClaudeAdapterV2.stopTask")(function* (input: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly taskId: string;
+        }) {
+          const nativeThreadId = yield* getNativeThreadId(input.providerThread);
+          const live = yield* Ref.get(queryContext);
+          if (!live || live.stopping || live.nativeThreadId !== nativeThreadId) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail: `Claude thread ${input.providerThread.id} has no matching live query for task ${input.taskId}.`,
+            });
+          }
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId);
+          if (
+            registered === undefined ||
+            registered.task.threadId !== input.providerThread.appThreadId ||
+            registered.task.status !== "running" ||
+            live.subagentsFromEarlierProcesses.has(registered)
+          ) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail: `Claude task ${input.taskId} is not pending on provider thread ${input.providerThread.id}.`,
+            });
+          }
+          if (live.query.stopTask === undefined) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail: "The live Claude query cannot stop individual tasks",
+            });
+          }
+          yield* live.query.stopTask(input.taskId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `Could not stop Claude task ${input.taskId}`,
+                  cause,
+                }),
+            ),
+          );
+        });
 
         const interruptTurn = Effect.fn("ClaudeAdapterV2.interruptTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2InterruptInput) {
@@ -8047,6 +8112,7 @@ export function makeClaudeAdapterV2(
             }),
           steerTurn,
           interruptTurn,
+          stopTask,
           respondToRuntimeRequest: Effect.fn("ClaudeAdapterV2.respondToRuntimeRequest")(
             function* (requestInput) {
               const pending = (yield* Ref.get(pendingRuntimeRequests)).get(
