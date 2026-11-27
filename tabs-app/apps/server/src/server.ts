@@ -662,6 +662,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(DocumentText.layer),
   // Secrets that settings point at (1Password) are read on demand and held for the server's life.
   Layer.provideMerge(SecretResolver.layer),
+);
+
+const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   // Private socket Codex asks for managed ChatGPT tokens, so none sit in its environment.
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(
@@ -670,9 +673,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       CodexInstallation.CodexInstallation.layer,
     ),
   ),
-);
-
-const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerPtyAdapter),
   // Search, prepare, status inspection, and turn launch share one registry
   // cache so every client and provider instance sees the same prepared agents.

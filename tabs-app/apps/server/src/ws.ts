@@ -23,10 +23,12 @@ import { GitEnvironmentLive } from "./git/Layers/GitEnvironment.ts";
 import { GitCommandError as LegacyGitCommandError } from "./git/Errors.ts";
 import {
   CoreWsRpcGroup,
+  PullRequestsRpcGroup,
   PullRequestReviewRpcGroup,
   PreviewControlsRpcGroup,
   TerminalObservationRpcGroup,
   VcsBranchRpcGroup,
+  ThreadFindRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
@@ -1723,6 +1725,303 @@ const layerWsRpc = (
         });
       }),
     ),
+    PullRequestsRpcGroup.toLayer(
+      Effect.gen(function* () {
+        const pullRequests = yield* PullRequestService.PullRequestService;
+        const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+        const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
+        const projectService = yield* ProjectService.ProjectService;
+        const sql = yield* SqlClient.SqlClient;
+        const withPullRequestViewer = pullRequests.withRoutingCredential;
+        const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
+          reference.host !== undefined && reference.repository.includes("/")
+            ? Effect.succeed(pullRequestSyncKey(reference))
+            : projectService.getShell(reference.projectId).pipe(
+                Effect.map((project) =>
+                  pullRequestSyncKey(reference, Option.getOrUndefined(project)?.repositoryIdentity),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+        // A guide is stored per host, repository and number; a reference that cannot be named
+        // that way cannot have one.
+        const withReviewGuideKey = <A, E, R>(
+          input: PullRequestRef,
+          use: (key: ThreadPullRequestKey) => Effect.Effect<A, E, R>,
+        ): Effect.Effect<A, E | PullRequestOperationError, R> =>
+          Effect.gen(function* () {
+            const key = yield* resolvePullRequestSyncKey(input);
+            if (key === null) {
+              return yield* new PullRequestOperationError({
+                operation: "reviewGuide",
+                detail: "Could not identify this pull request's host.",
+              });
+            }
+            return yield* use(key);
+          });
+        return PullRequestsRpcGroup.of({
+          [WS_METHODS.pullRequestsList]: (input) =>
+            observeRpcEffect(WS_METHODS.pullRequestsList, pullRequests.list(input), {
+              "rpc.aggregate": "pull-requests",
+            }),
+          [WS_METHODS.pullRequestsListStats]: (input) =>
+            observeRpcEffect(WS_METHODS.pullRequestsListStats, pullRequests.listStats(input), {
+              "rpc.aggregate": "pull-requests",
+            }),
+          [WS_METHODS.pullRequestsRoutingIdentity]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsRoutingIdentity,
+              pullRequests.routingIdentity(input),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsRouting]: (input) =>
+            observeRpcEffect(WS_METHODS.pullRequestsRouting, pullRequests.routing(input), {
+              "rpc.aggregate": "pull-requests",
+            }),
+          [WS_METHODS.pullRequestsSummary]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSummary,
+              withPullRequestViewer(input, pullRequests.summary(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsStack]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsStack,
+              withPullRequestViewer(input, pullRequests.stack(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsLinkedThreads]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsLinkedThreads,
+              resolvePullRequestSyncKey(input).pipe(
+                Effect.flatMap((key) =>
+                  key === null
+                    ? Effect.succeed({ threads: [] })
+                    : listLinkedPullRequestThreads(key).pipe(
+                        Effect.provideService(SqlClient.SqlClient, sql),
+                      ),
+                ),
+              ),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsDetail]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsDetail,
+              withPullRequestViewer(input, pullRequests.detail(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsPreview]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsPreview,
+              withPullRequestViewer(input, pullRequests.preview(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsChecks]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsChecks,
+              withPullRequestViewer(input, pullRequests.checks(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsActivity]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsActivity,
+              withPullRequestViewer(input, pullRequests.activity(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsThreadComments]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsThreadComments,
+              withPullRequestViewer(input, pullRequests.threadComments(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsDiff]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsDiff,
+              withPullRequestViewer(input, pullRequests.diff(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsDiffFileContents,
+              withPullRequestViewer(input, pullRequests.diffFileContents(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsFilesViewed]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsFilesViewed,
+              withPullRequestViewer(input, pullRequests.filesViewed(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsSetFilesViewed]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSetFilesViewed,
+              withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsRunAction]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsRunAction,
+              withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
+                Effect.tap(() =>
+                  resolvePullRequestSyncKey(input).pipe(
+                    Effect.flatMap((key) =>
+                      key === null ? Effect.void : pullRequestSync.requestSync(key),
+                    ),
+                  ),
+                ),
+              ),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsUpdate]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsUpdate,
+              withPullRequestViewer(input, pullRequests.update(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsComment]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsComment,
+              withPullRequestViewer(input, pullRequests.comment(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsUpdateComment]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsUpdateComment,
+              withPullRequestViewer(input, pullRequests.updateComment(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsSubmitReview]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSubmitReview,
+              withPullRequestViewer(input, pullRequests.submitReview(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsReplyToThread]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsReplyToThread,
+              withPullRequestViewer(input, pullRequests.replyToThread(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSetThreadResolution,
+              withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsReviewGuide]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsReviewGuide,
+              withPullRequestViewer(
+                input,
+                withReviewGuideKey(input, (key) => reviewGuides.get(input, key)),
+              ),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsGenerateReviewGuide,
+              withPullRequestViewer(
+                input,
+                withReviewGuideKey(input, (key) => reviewGuides.generate(input, key)),
+              ),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsSetReaction]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSetReaction,
+              withPullRequestViewer(input, pullRequests.setReaction(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+          [WS_METHODS.pullRequestsInvalidate]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsInvalidate,
+              pullRequests.invalidate(input, { notifyReaders: true }).pipe(
+                // A reader asking for fresh host state also wants the thread badges it feeds to
+                // catch up, including a merged link the sweep would otherwise never revisit.
+                Effect.andThen(
+                  input.reference === undefined || input.filesViewedOnly === true
+                    ? Effect.void
+                    : resolvePullRequestSyncKey(input.reference).pipe(
+                        Effect.flatMap((key) =>
+                          key === null ? Effect.void : pullRequestSync.requestSync(key),
+                        ),
+                      ),
+                ),
+              ),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+            observeRpcStream(
+              WS_METHODS.pullRequestsSubscribeRefreshes,
+              pullRequests.subscribeRefreshes,
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsReviewerCandidates,
+              withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsRequestReviewers,
+              withPullRequestViewer(input, pullRequests.requestReviewers(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsLabelCandidates]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsLabelCandidates,
+              withPullRequestViewer(input, pullRequests.labelCandidates(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsAuthorCandidates]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsAuthorCandidates,
+              withPullRequestViewer(input, pullRequests.authorCandidates(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsReferenceCandidates]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsReferenceCandidates,
+              withPullRequestViewer(input, pullRequests.referenceCandidates(input)),
+              { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsSetLabels]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.pullRequestsSetLabels,
+              withPullRequestViewer(input, pullRequests.setLabels(input)),
+              {
+                "rpc.aggregate": "pull-requests",
+              },
+            ),
+        });
+      }),
+    ),
     PullRequestReviewRpcGroup.toLayer(
       Effect.map(PullRequestService.PullRequestService, (pullRequests) =>
         PullRequestReviewRpcGroup.of({
@@ -1817,6 +2116,57 @@ const layerWsRpc = (
         }),
       ),
     ),
+    ThreadFindRpcGroup.toLayer(
+      Effect.map(ThreadManagementService.ThreadManagementService, (threadManagement) =>
+        ThreadFindRpcGroup.of({
+          [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
+            observeRpcEffect(
+              ORCHESTRATION_V2_WS_METHODS.searchThread,
+              threadManagement.searchThread(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not search thread messages.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
+            observeRpcStream(
+              ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+              threadManagement.searchThreadStream(input).pipe(
+                Stream.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not search the conversation.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadFindContext]: (input) =>
+            observeRpcEffect(
+              ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+              threadManagement.getThreadFindContext(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not load the matching message.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
+        }),
+      ),
+    ),
     CoreWsRpcGroup.toLayer(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -1859,8 +2209,6 @@ const layerWsRpc = (
         const sessionSearch = yield* SessionSearch.SessionSearchService;
         const secretRequests = yield* SecretRequests.SecretRequests;
         const pullRequests = yield* PullRequestService.PullRequestService;
-        const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
-        const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
         const deviceHostContext =
           yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
@@ -1871,31 +2219,6 @@ const layerWsRpc = (
             Effect.orDie,
             Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
           );
-        const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
-          reference.host !== undefined && reference.repository.includes("/")
-            ? Effect.succeed(pullRequestSyncKey(reference))
-            : projectService.getShell(reference.projectId).pipe(
-                Effect.map((project) =>
-                  pullRequestSyncKey(reference, Option.getOrUndefined(project)?.repositoryIdentity),
-                ),
-                Effect.orElseSucceed(() => null),
-              );
-        // A guide is stored per host, repository and number; a reference that cannot be named
-        // that way cannot have one.
-        const withReviewGuideKey = <A, E, R>(
-          input: PullRequestRef,
-          use: (key: ThreadPullRequestKey) => Effect.Effect<A, E, R>,
-        ): Effect.Effect<A, E | PullRequestOperationError, R> =>
-          Effect.gen(function* () {
-            const key = yield* resolvePullRequestSyncKey(input);
-            if (key === null) {
-              return yield* new PullRequestOperationError({
-                operation: "reviewGuide",
-                detail: "Could not identify this pull request's host.",
-              });
-            }
-            return yield* use(key);
-          });
         const usage = yield* UsageService.UsageService;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const projectSetupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -1970,7 +2293,6 @@ const layerWsRpc = (
         );
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
-        const withPullRequestViewer = pullRequests.withRoutingCredential;
         const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const sessions = yield* SessionStore.SessionStore;
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
@@ -2631,51 +2953,6 @@ const layerWsRpc = (
                   (cause) =>
                     new OrchestrationGetFullThreadDiffError({
                       message: "Failed to load full thread diff",
-                      cause,
-                    }),
-                ),
-              ),
-              { "rpc.aggregate": "orchestration" },
-            ),
-          [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
-            observeRpcEffect(
-              ORCHESTRATION_V2_WS_METHODS.searchThread,
-              threadManagement.searchThread(input).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationV2ThreadFindError({
-                      threadId: input.threadId,
-                      message: "Could not search thread messages.",
-                      cause,
-                    }),
-                ),
-              ),
-              { "rpc.aggregate": "orchestration" },
-            ),
-          [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
-            observeRpcStream(
-              ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
-              threadManagement.searchThreadStream(input).pipe(
-                Stream.mapError(
-                  (cause) =>
-                    new OrchestrationV2ThreadFindError({
-                      threadId: input.threadId,
-                      message: "Could not search the conversation.",
-                      cause,
-                    }),
-                ),
-              ),
-              { "rpc.aggregate": "orchestration" },
-            ),
-          [ORCHESTRATION_V2_WS_METHODS.getThreadFindContext]: (input) =>
-            observeRpcEffect(
-              ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
-              threadManagement.getThreadFindContext(input).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationV2ThreadFindError({
-                      threadId: input.threadId,
-                      message: "Could not load the matching message.",
                       cause,
                     }),
                 ),
@@ -3671,262 +3948,6 @@ const layerWsRpc = (
                     ),
               ),
               { "rpc.aggregate": "cloud" },
-            ),
-          [WS_METHODS.pullRequestsList]: (input) =>
-            observeRpcEffect(WS_METHODS.pullRequestsList, pullRequests.list(input), {
-              "rpc.aggregate": "pull-requests",
-            }),
-          [WS_METHODS.pullRequestsListStats]: (input) =>
-            observeRpcEffect(WS_METHODS.pullRequestsListStats, pullRequests.listStats(input), {
-              "rpc.aggregate": "pull-requests",
-            }),
-          [WS_METHODS.pullRequestsRoutingIdentity]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsRoutingIdentity,
-              pullRequests.routingIdentity(input),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsRouting]: (input) =>
-            observeRpcEffect(WS_METHODS.pullRequestsRouting, pullRequests.routing(input), {
-              "rpc.aggregate": "pull-requests",
-            }),
-          [WS_METHODS.pullRequestsSummary]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSummary,
-              withPullRequestViewer(input, pullRequests.summary(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsStack]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsStack,
-              withPullRequestViewer(input, pullRequests.stack(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsLinkedThreads]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsLinkedThreads,
-              resolvePullRequestSyncKey(input).pipe(
-                Effect.flatMap((key) =>
-                  key === null
-                    ? Effect.succeed({ threads: [] })
-                    : listLinkedPullRequestThreads(key).pipe(
-                        Effect.provideService(SqlClient.SqlClient, sql),
-                      ),
-                ),
-              ),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsDetail]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsDetail,
-              withPullRequestViewer(input, pullRequests.detail(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsPreview]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsPreview,
-              withPullRequestViewer(input, pullRequests.preview(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsChecks]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsChecks,
-              withPullRequestViewer(input, pullRequests.checks(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsActivity]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsActivity,
-              withPullRequestViewer(input, pullRequests.activity(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsThreadComments]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsThreadComments,
-              withPullRequestViewer(input, pullRequests.threadComments(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsDiff]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsDiff,
-              withPullRequestViewer(input, pullRequests.diff(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsDiffFileContents,
-              withPullRequestViewer(input, pullRequests.diffFileContents(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsFilesViewed]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsFilesViewed,
-              withPullRequestViewer(input, pullRequests.filesViewed(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsSetFilesViewed]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSetFilesViewed,
-              withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsRunAction]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsRunAction,
-              withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
-                Effect.tap(() =>
-                  resolvePullRequestSyncKey(input).pipe(
-                    Effect.flatMap((key) =>
-                      key === null ? Effect.void : pullRequestSync.requestSync(key),
-                    ),
-                  ),
-                ),
-              ),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsUpdate]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsUpdate,
-              withPullRequestViewer(input, pullRequests.update(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsComment]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsComment,
-              withPullRequestViewer(input, pullRequests.comment(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsUpdateComment]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsUpdateComment,
-              withPullRequestViewer(input, pullRequests.updateComment(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsSubmitReview]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSubmitReview,
-              withPullRequestViewer(input, pullRequests.submitReview(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsReplyToThread]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsReplyToThread,
-              withPullRequestViewer(input, pullRequests.replyToThread(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSetThreadResolution,
-              withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsReviewGuide]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsReviewGuide,
-              withPullRequestViewer(
-                input,
-                withReviewGuideKey(input, (key) => reviewGuides.get(input, key)),
-              ),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsGenerateReviewGuide,
-              withPullRequestViewer(
-                input,
-                withReviewGuideKey(input, (key) => reviewGuides.generate(input, key)),
-              ),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsSetReaction]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSetReaction,
-              withPullRequestViewer(input, pullRequests.setReaction(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
-            ),
-          [WS_METHODS.pullRequestsInvalidate]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsInvalidate,
-              pullRequests.invalidate(input, { notifyReaders: true }).pipe(
-                // A reader asking for fresh host state also wants the thread badges it feeds to
-                // catch up, including a merged link the sweep would otherwise never revisit.
-                Effect.andThen(
-                  input.reference === undefined || input.filesViewedOnly === true
-                    ? Effect.void
-                    : resolvePullRequestSyncKey(input.reference).pipe(
-                        Effect.flatMap((key) =>
-                          key === null ? Effect.void : pullRequestSync.requestSync(key),
-                        ),
-                      ),
-                ),
-              ),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
-            observeRpcStream(
-              WS_METHODS.pullRequestsSubscribeRefreshes,
-              pullRequests.subscribeRefreshes,
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsReviewerCandidates,
-              withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsRequestReviewers,
-              withPullRequestViewer(input, pullRequests.requestReviewers(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsLabelCandidates]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsLabelCandidates,
-              withPullRequestViewer(input, pullRequests.labelCandidates(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsAuthorCandidates]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsAuthorCandidates,
-              withPullRequestViewer(input, pullRequests.authorCandidates(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsReferenceCandidates]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsReferenceCandidates,
-              withPullRequestViewer(input, pullRequests.referenceCandidates(input)),
-              { "rpc.aggregate": "pull-requests" },
-            ),
-          [WS_METHODS.pullRequestsSetLabels]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.pullRequestsSetLabels,
-              withPullRequestViewer(input, pullRequests.setLabels(input)),
-              {
-                "rpc.aggregate": "pull-requests",
-              },
             ),
           [WS_METHODS.sourceControlLookupRepository]: (input) =>
             observeRpcEffect(
