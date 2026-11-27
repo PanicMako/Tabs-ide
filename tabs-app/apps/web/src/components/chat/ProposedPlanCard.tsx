@@ -159,7 +159,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           data-chat-find-fold={isCollapsed ? "" : undefined}
           className={cn("relative", isCollapsed && "max-h-104 overflow-hidden")}
         >
-          <ChatMarkdown text={planBody} cwd={cwd} isStreaming={false} />
+          <ChatMarkdown
+            text={planBody}
+            cwd={cwd}
+            environmentId={environmentId}
+            isStreaming={false}
+          />
           {isCollapsed ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent" />
           ) : null}

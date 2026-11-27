@@ -3,6 +3,8 @@ import { resolveToolbarStyle } from "../lib/toolbarStyles";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
 import { resolveThreadCurrentPullRequestLink } from "@tabs/shared/threadPullRequests";
+import { composerThreadReference } from "@tabs/shared/threadReference";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
 import {
   buildThreadTree,
@@ -1948,6 +1950,15 @@ function AgentsThreadList(props: {
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
+  const { copyToClipboard: copyConversationLink } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: t("Conversation link copied") }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: t("Failed to copy conversation link"),
+        description: error.message,
+      }),
+  });
   let deleteWorktreeStatus = t("Could not verify which threads are linked to this worktree.");
   if (deleteWorktreeThreads.isFetching) {
     deleteWorktreeStatus = t("Checking linked threads…");
@@ -3818,6 +3829,22 @@ function AgentsThreadList(props: {
                                 <MenuItem onClick={() => void props.onArchiveThread(thread)}>
                                   <ArchiveIcon className="size-3.5" />
                                   Archive thread
+                                </MenuItem>
+                              )}
+                              {(thread.environmentId ?? props.project.environmentId) && (
+                                <MenuItem
+                                  onClick={() => {
+                                    const environmentId =
+                                      thread.environmentId ?? props.project.environmentId;
+                                    if (!environmentId) return;
+                                    copyConversationLink(
+                                      composerThreadReference(environmentId, thread.id, thread.title),
+                                      undefined,
+                                    );
+                                  }}
+                                >
+                                  <CopyIcon aria-hidden="true" className="size-3.5" />
+                                  {t("Copy conversation link")}
                                 </MenuItem>
                               )}
                               {peerLinkSharingAvailable && (

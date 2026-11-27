@@ -219,6 +219,8 @@ function LinkedTurnRow({
           <ChatMarkdown
             text={row.text}
             cwd={undefined}
+            environmentId={target.environmentId}
+            linkedThreadSource={{ viaEnvironmentId: target.viaEnvironmentId }}
             isStreaming={row.type === "assistant_message" && row.streaming}
           />
           {(row.attachments?.length ?? 0) > 0 && (
@@ -230,7 +232,13 @@ function LinkedTurnRow({
       return (
         <article className="space-y-1 border-t border-border pt-2">
           <h3 className="text-xs font-medium text-muted-foreground">Proposed plan</h3>
-          <ChatMarkdown text={row.markdown} cwd={undefined} isStreaming={row.streaming} />
+          <ChatMarkdown
+            text={row.markdown}
+            cwd={undefined}
+            environmentId={target.environmentId}
+            linkedThreadSource={{ viaEnvironmentId: target.viaEnvironmentId }}
+            isStreaming={row.streaming}
+          />
         </article>
       );
     case "todo_list":

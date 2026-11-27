@@ -1,4 +1,5 @@
-import type { EnvironmentId, ThreadId, ThreadPullRequestLink } from "@tabs/contracts";
+import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@tabs/contracts";
+import * as Schema from "effect/Schema";
 
 import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
 
@@ -37,6 +38,48 @@ export function resolveThreadReferenceCopyTarget(input: {
         successTitle: "Thread ID copied",
         failureTitle: "Failed to copy thread ID",
       };
+}
+
+const isEnvironmentId = Schema.is(EnvironmentId);
+const isThreadId = Schema.is(ThreadId);
+
+export interface MarkdownConversationLink {
+  readonly environmentId: EnvironmentId | null;
+  readonly threadIds: readonly [ThreadId, ...ThreadId[]];
+}
+
+/** Tabs links encode each route segment. T3 links can already contain literal percent escapes. */
+export function parseMarkdownConversationLink(href: string): MarkdownConversationLink | null {
+  const tabs = /^\/([^/<>?#]+)\/([^/<>?#]+)#conversation$/.exec(href);
+  try {
+    if (tabs) {
+      const environmentId = decodeURIComponent(tabs[1]!);
+      const threadId = decodeURIComponent(tabs[2]!);
+      return isEnvironmentId(environmentId) && isThreadId(threadId)
+        ? { environmentId, threadIds: [threadId] }
+        : null;
+    }
+    if (!href.startsWith("t3-thread://v") || /[\s<>]/.test(href)) return null;
+    const v1 = href.startsWith("t3-thread://v1/");
+    const v2 = v1 ? null : /^t3-thread:\/\/v2\/([^/]+)\/(.+)$/.exec(href);
+    const environmentId = v2?.[1] ?? null;
+    const written = v1 ? href.slice("t3-thread://v1/".length) : v2?.[2];
+    if (!isThreadId(written) || (environmentId !== null && !isEnvironmentId(environmentId))) {
+      return null;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(written);
+    } catch {
+      return { environmentId, threadIds: [written] };
+    }
+    return {
+      environmentId,
+      threadIds: decoded !== written && isThreadId(decoded) ? [written, decoded] : [written],
+    };
+  } catch {
+    return null;
+  }
 }
 
 const threadReferencePattern = /\[([^\[\]\r\n]+)\]\(<\/([^/<>?#]+)\/([^/<>?#]+)#conversation>\)/g;

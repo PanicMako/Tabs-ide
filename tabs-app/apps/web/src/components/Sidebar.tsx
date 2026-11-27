@@ -158,6 +158,7 @@ import {
   sortThreadsForSidebar,
 } from "./Sidebar.logic";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { composerThreadReference } from "@tabs/shared/threadReference";
 import {
   Dialog,
   DialogDescription,
@@ -1027,6 +1028,15 @@ export default function Sidebar() {
       });
     },
   });
+  const { copyToClipboard: copyConversationLink } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: "Conversation link copied" }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Failed to copy conversation link",
+        description: error.message,
+      }),
+  });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onCopy: (ctx) => {
       toastManager.add({
@@ -1115,6 +1125,9 @@ export default function Sidebar() {
           { id: "copy-path", label: "Copy Path" },
           ...(thread.branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
           { id: "copy-thread-id", label: "Copy Thread ID" },
+          ...(isElectron && thread.environmentId
+            ? [{ id: "copy-conversation-link", label: "Copy conversation link" }]
+            : []),
           { id: "archive", label: "Archive" },
           { id: "delete", label: "Delete", destructive: true },
         ],
@@ -1261,6 +1274,13 @@ export default function Sidebar() {
         copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
         return;
       }
+      if (clicked === "copy-conversation-link" && thread.environmentId) {
+        copyConversationLink(
+          composerThreadReference(thread.environmentId, threadId, thread.title),
+          undefined,
+        );
+        return;
+      }
       if (clicked === "copy-thread-id") {
         copyThreadIdToClipboard(threadId, { threadId });
         return;
@@ -1313,6 +1333,7 @@ export default function Sidebar() {
       queryClient,
       appSettings.confirmThreadArchive,
       appSettings.confirmThreadDelete,
+      copyConversationLink,
       copyPathToClipboard,
       copyThreadIdToClipboard,
       deleteThread,

@@ -1,6 +1,8 @@
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
   FILESYSTEM_PATH_MAX_LENGTH,
+  THREAD_TITLE_LOOKUP_LIMIT,
+  type ThreadId,
   type FilesystemEntryMetadata,
   type ServerProviderSkill,
 } from "@tabs/contracts";
@@ -37,6 +39,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -75,6 +78,12 @@ import {
   remarkCodexDirectives,
 } from "@tabs/client-runtime/codex-markdown-directives";
 import { readNativeApi } from "../nativeApi";
+import {
+  parseMarkdownConversationLink,
+  type MarkdownConversationLink,
+} from "@tabs/shared/threadReference";
+import type { LinkedThreadOpenTarget } from "../connection/peerLinks";
+import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
@@ -105,6 +114,7 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   environmentId?: string | undefined;
+  linkedThreadSource?: Pick<LinkedThreadOpenTarget, "viaEnvironmentId"> | undefined;
   isStreaming?: boolean;
   skills?: readonly ServerProviderSkill[] | undefined;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
@@ -737,11 +747,117 @@ function CodexArtifactTemplateCard({
 
 // React Markdown passes the same HAST element to the component after sanitizing its URL.
 const markdownFileChips = new WeakMap<object, MarkdownFileChip & { copyMarkdown?: string }>();
+const markdownConversationLinks = new WeakMap<
+  object,
+  {
+    link: MarkdownConversationLink;
+    label: string;
+    sourceMarkdown: string | undefined;
+    lookupIds: ReadonlySet<ThreadId> | undefined;
+  }
+>();
+
+function rehypeConversationLinks(
+  environmentId: string | undefined,
+): ReturnType<typeof rehypeChatMath> {
+  return (tree, file) => {
+    const source = String(file);
+    if (!source.includes("t3-thread://v") && !source.includes("#conversation")) return;
+    const lookups = new Map<string, Set<ThreadId>>();
+    let lookupCount = 0;
+    const visit = (node: typeof tree | (typeof tree.children)[number]) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "a" &&
+        typeof node.properties.href === "string"
+      ) {
+        const href = node.properties.href;
+        const link = parseMarkdownConversationLink(href);
+        if (!link) return;
+
+        const owner = link.environmentId ?? environmentId;
+        let lookupIds = owner ? lookups.get(owner) : undefined;
+        if (owner && !lookupIds) {
+          lookupIds = new Set<ThreadId>();
+          lookups.set(owner, lookupIds);
+        }
+        if (lookupIds) {
+          for (const id of link.threadIds) {
+            if (lookupCount >= THREAD_TITLE_LOOKUP_LIMIT) break;
+            if (lookupIds.has(id)) continue;
+            lookupIds.add(id);
+            lookupCount += 1;
+          }
+        }
+
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        const sourceMarkdown =
+          start !== undefined && end !== undefined ? source.slice(start, end) : undefined;
+        const autolink = sourceMarkdown?.startsWith("<") === true;
+        const label = autolink ? "" : node.children.map(markdownNodeText).join("").trim();
+        markdownConversationLinks.set(node, { link, label, sourceMarkdown, lookupIds });
+        return;
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
+function markdownNodeText(
+  node: Parameters<ReturnType<typeof rehypeChatMath>>[0]["children"][number],
+): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element") {
+    if (node.tagName === "img" && typeof node.properties.alt === "string")
+      return node.properties.alt;
+    return node.children.map(markdownNodeText).join("");
+  }
+  return "";
+}
+
+function copyConversationLinkSelection(event: ClipboardEvent<HTMLDivElement>) {
+  const root = event.currentTarget;
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+
+  const matches: Array<{ contents: Range; markdown: string }> = [];
+  for (const link of root.querySelectorAll<HTMLElement>(
+    "[data-conversation-link][data-markdown-copy]",
+  )) {
+    const contents = root.ownerDocument.createRange();
+    contents.selectNodeContents(link);
+    if (
+      range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 &&
+      range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0
+    ) {
+      const markdown = link.dataset.markdownCopy;
+      if (markdown) matches.push({ contents, markdown });
+    }
+  }
+  if (matches.length === 0) return;
+
+  const remainder = range.cloneRange();
+  const parts: string[] = [];
+  for (const { contents, markdown } of matches) {
+    const before = remainder.cloneRange();
+    before.setEnd(contents.startContainer, contents.startOffset);
+    parts.push(before.toString(), markdown);
+    remainder.setStart(contents.endContainer, contents.endOffset);
+  }
+  parts.push(remainder.toString());
+  event.clipboardData.setData("text/plain", parts.join(""));
+  event.preventDefault();
+}
 
 function ChatMarkdown({
   text,
   cwd,
   environmentId,
+  linkedThreadSource,
   isStreaming = false,
   renderImage = true,
   assistantFileChips = false,
@@ -812,6 +928,18 @@ function ChatMarkdown({
         );
       },
       a({ node, href, children, ...props }) {
+        const conversation = node && markdownConversationLinks.get(node);
+        if (conversation) {
+          return (
+            <MarkdownThreadLink
+              {...conversation}
+              sourceEnvironmentId={environmentId}
+              linkedThreadSource={linkedThreadSource}
+            >
+              {children}
+            </MarkdownThreadLink>
+          );
+        }
         const chip = node ? markdownFileChips.get(node) : undefined;
         if (!chip) {
           const link = (
@@ -897,6 +1025,7 @@ function ChatMarkdown({
       diffThemeName,
       environmentId,
       isStreaming,
+      linkedThreadSource,
       onUseArtifactTemplate,
       renderImage,
       resolvedTheme,
@@ -936,6 +1065,7 @@ function ChatMarkdown({
   );
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
     () => [
+      () => rehypeConversationLinks(environmentId),
       function rehypeFileChips(): ReturnType<typeof rehypeChatMath> {
         return (tree, file) => {
           const source = assistantFileChips ? String(file) : "";
@@ -945,6 +1075,7 @@ function ChatMarkdown({
             assistantFileChips,
             renderImage,
           )) {
+            if (markdownConversationLinks.has(node)) continue;
             if (node.tagName !== "a") {
               // Keep the normal code and image renderers for all other nodes.
               node.tagName = "a";
@@ -963,11 +1094,14 @@ function ChatMarkdown({
       },
       ...(hasMath ? [rehypeChatMath] : []),
     ],
-    [assistantFileChips, cwd, hasMath, renderImage],
+    [assistantFileChips, cwd, environmentId, hasMath, renderImage],
   );
 
   return (
-    <div className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/80">
+    <div
+      className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/80"
+      onCopy={copyConversationLinkSelection}
+    >
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}

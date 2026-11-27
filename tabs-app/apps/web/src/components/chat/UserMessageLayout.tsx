@@ -1,15 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { THREAD_TITLE_LOOKUP_LIMIT, ThreadId, type ServerProviderSkill } from "@tabs/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { userPromptParagraphs } from "@tabs/shared/userPromptText";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import {
-  environmentApi,
-  environmentConfig,
-  onEnvironmentApiRegistryEvent,
-} from "../../connection/environmentApiRegistry";
+  useThreadEnvironmentConnected,
+  useThreadTitleLookup,
+} from "../../hooks/useThreadTitleLookup";
 import { composerThreadReferences } from "../../lib/composerThreadReference";
 import { threadsAtom } from "../../state/threads";
 import { renderInlineSkillText } from "./SkillInlineText";
@@ -125,22 +123,8 @@ function UserPromptWithThreadTitles({
     .filter((id) => !shellTitles.has(id))
     .slice(0, THREAD_TITLE_LOOKUP_LIMIT)
     .sort();
-  const connected = useSyncExternalStore(
-    onEnvironmentApiRegistryEvent,
-    () => environmentConfig(environmentId) !== null,
-    () => false,
-  );
-  const lookup = useQuery({
-    queryKey: ["thread-titles", environmentId, missing],
-    enabled: connected && missing.length > 0,
-    retry: false,
-    staleTime: 30_000,
-    queryFn: async () => {
-      if (environmentConfig(environmentId) === null) return {};
-      const api = await environmentApi(environmentId);
-      return api.orchestration.getThreadTitles({ threadIds: missing });
-    },
-  });
+  const connected = useThreadEnvironmentConnected(environmentId);
+  const lookup = useThreadTitleLookup(environmentId, connected, missing);
   return (
     <UserPromptParagraphs
       paragraphs={paragraphs}
