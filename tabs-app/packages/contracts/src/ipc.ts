@@ -39,6 +39,7 @@ import type {
 import type { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import type {
   DatabaseStorageStatus,
+  StorageCleanupReport,
   StorageInventory,
   StorageCleanResult,
   ManagedWorktree,
@@ -2442,6 +2443,11 @@ export type DesktopCloneRepositoryResult =
 export interface NativeApi extends LocalApi, EnvironmentApi {
   maintenance?: {
     inspectStorage: () => Promise<StorageInventory>;
+    subscribeStorageCleanupReport?: (
+      callback: (report: StorageCleanupReport | null) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    runStorageCleanup?: () => Promise<StorageCleanupReport>;
     subscribeDatabaseStorage: (
       callback: (status: DatabaseStorageStatus | null) => void,
       onError: (error: Error) => void,

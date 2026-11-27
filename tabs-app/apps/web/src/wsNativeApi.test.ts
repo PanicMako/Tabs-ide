@@ -288,6 +288,56 @@ describe("wsNativeApi", () => {
     stopB();
   });
 
+  it("uses the selected transport for cleanup reports and cleanup runs", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const report = {
+      trigger: "manual",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      entries: [],
+      counts: { removed: 0, kept: 0, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 0,
+      limitReached: false,
+    };
+    const stop = vi.fn();
+    const subscribeRpc = vi.fn<(...args: unknown[]) => () => void>(() => stop);
+    const request = vi.fn(async () => report);
+    const transport = {
+      request,
+      subscribe: subscribeMock,
+      subscribeRpc,
+      onOpen: () => () => undefined,
+      getLatestPush: () => null,
+    } as never;
+    const api = createWsNativeApi({ transport, singleton: false });
+    const receive = vi.fn();
+    const onError = vi.fn();
+    const unsubscribe = api.maintenance!.subscribeStorageCleanupReport!(receive, onError);
+    expect(subscribeRpc).toHaveBeenCalledWith(
+      WS_METHODS.serverGetStorageCleanupReport,
+      expect.any(Function),
+      expect.any(Function),
+      receive,
+      onError,
+    );
+    const [, input, decode] = subscribeRpc.mock.calls.find(
+      ([method]) => method === WS_METHODS.serverGetStorageCleanupReport,
+    ) as [string, () => unknown, (value: unknown) => unknown];
+    expect(input()).toEqual({});
+    expect(decode(report)).toEqual(report);
+    expect(decode(null)).toBeNull();
+    expect(await api.maintenance!.runStorageCleanup!()).toEqual(report);
+    expect(request).toHaveBeenCalledWith(
+      WS_METHODS.serverRunStorageCleanup,
+      {},
+      { timeoutMs: 300_000 },
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+    unsubscribe();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("receives terminal startup/output over the V2 RPC stream and releases both subscriptions", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const unsubscribeRpc = vi.fn();

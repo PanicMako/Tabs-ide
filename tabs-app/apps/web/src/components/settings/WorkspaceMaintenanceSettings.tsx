@@ -18,6 +18,7 @@ import { NewWorktreeSettings } from "./NewWorktreeSettings";
 import { ArchivedThreadsSettings } from "./ArchivedThreadsSettings";
 import { WorkspaceCleanupSection } from "./WorkspaceCleanupSection";
 import { DatabaseStorageSettings } from "./DatabaseStorageSettings";
+import { StorageCleanupSettings } from "./StorageCleanupSettings";
 import { WorkspaceMaintenanceView, maintenanceBytes } from "./WorkspaceMaintenanceView";
 
 export default function WorkspaceMaintenanceSettings() {
@@ -206,6 +207,7 @@ export default function WorkspaceMaintenanceSettings() {
         retentionDays={cleanup.logsAfterDays}
         onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
       />
+      <StorageCleanupSettings onComplete={() => void perform(async () => {})} />
       <DatabaseStorageSettings />
       {confirmDialog}
     </div>

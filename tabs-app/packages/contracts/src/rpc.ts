@@ -19,7 +19,11 @@ import {
 } from "./provider.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import { WorkspaceCompatibilityRpcs } from "./workspaceCompatibilityRpc.ts";
-import { DatabaseReclaimError, DatabaseStorageStatus } from "./workspaceMaintenance.ts";
+import {
+  DatabaseReclaimError,
+  DatabaseStorageStatus,
+  StorageCleanupReport,
+} from "./workspaceMaintenance.ts";
 import { SecretReference } from "./secretReference.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { ComputerUsePermissionStatus } from "./computerUse.ts";
@@ -689,6 +693,8 @@ export const WS_METHODS = {
   serverRemoveKeybinding: "server.removeKeybinding",
   serverGetSettings: "server.getSettings",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
+  serverGetStorageCleanupReport: "server.getStorageCleanupReport",
+  serverRunStorageCleanup: "server.runStorageCleanup",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   serverUpdateSettings: "server.updateSettings",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1066,6 +1072,19 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
   }),
   success: ServerSettings,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(StorageCleanupReport),
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
+  payload: Schema.Struct({}),
+  success: StorageCleanupReport,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -2811,6 +2830,8 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsServerRemoveKeybindingRpc,
   WsServerGetSettingsRpc,
   WsServerUpdateSettingsRpc,
+  WsServerGetStorageCleanupReportRpc,
+  WsServerRunStorageCleanupRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerDiscoverSourceControlRpc,

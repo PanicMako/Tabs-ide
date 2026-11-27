@@ -35,6 +35,7 @@ import {
   type ContextMenuItem,
   type NativeApi,
   DatabaseStorageStatus,
+  StorageCleanupReport,
   type ServerConfig,
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
@@ -712,6 +713,16 @@ export function createWsNativeApi(options?: {
     },
     maintenance: {
       inspectStorage: () => transport.request("storage.inspect", {}),
+      subscribeStorageCleanupReport: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.serverGetStorageCleanupReport,
+          () => ({}),
+          Schema.decodeUnknownSync(Schema.NullOr(StorageCleanupReport)),
+          callback,
+          onError,
+        ),
+      runStorageCleanup: () =>
+        transport.request(WS_METHODS.serverRunStorageCleanup, {}, { timeoutMs: 300_000 }),
       subscribeDatabaseStorage: (callback, onError) =>
         transport.subscribeRpc(
           WS_METHODS.serverGetDatabaseStorage,

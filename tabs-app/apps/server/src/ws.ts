@@ -243,6 +243,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { makeDatabaseStorage } from "./persistence/DatabaseStorage.ts";
+import * as StorageCleanup from "./storageCleanup.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import {
   observeRpcEffect,
@@ -2204,6 +2205,7 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const databaseStorage = makeDatabaseStorage(sql);
+        const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const secretCheck = yield* SecretCheck.SecretCheck;
@@ -3798,6 +3800,16 @@ const layerWsRpc = (
               {
                 "rpc.aggregate": "server",
               },
+            ),
+          [WS_METHODS.serverGetStorageCleanupReport]: () =>
+            observeRpcStream(WS_METHODS.serverGetStorageCleanupReport, storageCleanup.reports, {
+              "rpc.aggregate": "server",
+            }),
+          [WS_METHODS.serverRunStorageCleanup]: () =>
+            observeRpcEffect(
+              WS_METHODS.serverRunStorageCleanup,
+              authorizeEffect(AuthTerminalOperateScope, storageCleanup.runNow),
+              { "rpc.aggregate": "server" },
             ),
           [WS_METHODS.serverGetDatabaseStorage]: () =>
             observeRpcStream(
