@@ -4,6 +4,7 @@ import { createModelSelection } from "@tabs/shared/model";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useServerConfig } from "~/state/settings";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
+import { useTextGenerationTargets } from "~/textGenerators";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
@@ -29,22 +30,21 @@ export function SourceControlWritingSettings() {
 
   const writer =
     settings.sourceControlWriterModelSelection ?? settings.textGenerationModelSelection;
-  const entries = useMemo(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(serverProviders), settings),
-      ),
-    [serverProviders, settings],
-  );
+  const targets = useTextGenerationTargets({
+    settings,
+    providers: serverProviders,
+    selections: [writer],
+  });
+  const entries = targets.entries;
   const optionsByInstance = useMemo(
     () =>
       getCustomModelOptionsByInstance(
         settings,
-        serverProviders,
+        targets.providers,
         writer?.instanceId ?? null,
         writer?.model ?? null,
       ),
-    [settings, serverProviders, writer?.instanceId, writer?.model],
+    [settings, targets.providers, writer?.instanceId, writer?.model],
   );
   const setStyle = (patch: Partial<typeof style>) =>
     updateSettings({ sourceControlWritingStyle: { ...style, ...patch } });

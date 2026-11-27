@@ -22,6 +22,7 @@ import {
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type TextGeneratorConfig,
   type UsageLimitSourceConfig,
   type ProviderInstanceMutation,
   ProviderDriverKind,
@@ -31,6 +32,7 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -149,7 +151,11 @@ function providerEnvironmentSecretName(input: {
  * real value lives in the secret store, mirroring provider environment
  * secrets. A client that sends the marker back means "keep what you have".
  */
-const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+function textGeneratorSecretName(generatorId: string): string {
+  return `text-generator-${Buffer.from(generatorId, "utf8").toString("base64url")}`;
+}
 
 function usageLimitSourceSecretName(sourceId: string): string {
   return `usage-limit-source-${Buffer.from(sourceId, "utf8").toString("base64url")}`;
@@ -249,6 +255,16 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
       },
     ]),
   );
+  const textGenerators = Object.fromEntries(
+    Object.entries(settings.textGenerators).map(([id, generator]) => [
+      id,
+      {
+        ...generator,
+        apiKey:
+          typeof generator.apiKey === "string" ? redactSecret(generator.apiKey) : generator.apiKey,
+      },
+    ]),
+  );
   const bitbucket = {
     ...settings.bitbucket,
     accessToken: redactSecret(settings.bitbucket.accessToken),
@@ -259,6 +275,7 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
     ...settings,
     providerInstances,
     usageLimitSources,
+    textGenerators,
     bitbucket,
     gitcafe,
     secretProviders: withoutUnknownSecretProviderConfigs(settings.secretProviders),
@@ -938,6 +955,24 @@ const make = Effect.gen(function* () {
           managementKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
         };
       }
+      const textGenerators: Record<string, TextGeneratorConfig> = {};
+      for (const [generatorId, generator] of Object.entries(settings.textGenerators)) {
+        if (generator.apiKey !== SECRET_REDACTED) {
+          textGenerators[generatorId] = generator;
+          continue;
+        }
+        const secret = yield* secretStore
+          .get(textGeneratorSecretName(generatorId))
+          .pipe(
+            Effect.mapError(
+              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+            ),
+          );
+        textGenerators[generatorId] = {
+          ...generator,
+          apiKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
+        };
+      }
       const bitbucket = { ...settings.bitbucket };
       for (const field of BITBUCKET_SECRET_FIELDS) {
         if (bitbucket[field] !== SECRET_REDACTED) continue;
@@ -968,6 +1003,7 @@ const make = Effect.gen(function* () {
         ...settings,
         providerInstances: providerInstances as ServerSettings["providerInstances"],
         usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
+        textGenerators: textGenerators as ServerSettings["textGenerators"],
         bitbucket,
         gitcafe,
       };
@@ -1126,6 +1162,45 @@ const make = Effect.gen(function* () {
         });
       }
 
+      const textGenerators: Record<string, TextGeneratorConfig> = {};
+      for (const [generatorId, generator] of Object.entries(next.textGenerators)) {
+        const secretName = textGeneratorSecretName(generatorId);
+        const previous = textGeneratorForSelection(current, ProviderInstanceId.make(generatorId));
+        if (typeof generator.apiKey !== "string") {
+          // A secret reference is not stored in the local secret store; remove any prior literal.
+          const prevApiKey = previous?.apiKey;
+          if (typeof prevApiKey === "string" && prevApiKey.length > 0) {
+            changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+          }
+          textGenerators[generatorId] = generator;
+          continue;
+        }
+        let value = generator.apiKey;
+        if (value === SECRET_REDACTED) {
+          const savedKey = previous?.baseUrl === generator.baseUrl ? previous.apiKey : "";
+          value = typeof savedKey === "string" && savedKey !== SECRET_REDACTED ? savedKey : "";
+        }
+        if (value.length === 0) {
+          changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+          textGenerators[generatorId] = { ...generator, apiKey: "" };
+          continue;
+        }
+        changes.push({
+          kind: "write",
+          secretName,
+          value: textEncoder.encode(value),
+        });
+        textGenerators[generatorId] = { ...generator, apiKey: SECRET_REDACTED };
+      }
+      for (const generatorId of Object.keys(current.textGenerators)) {
+        if (generatorId in next.textGenerators) continue;
+        changes.push({
+          kind: "remove",
+          secretName: textGeneratorSecretName(generatorId),
+          operation: "remove-stale-secret",
+        });
+      }
+
       const bitbucket = { ...next.bitbucket };
       for (const field of BITBUCKET_SECRET_FIELDS) {
         let value = bitbucket[field];
@@ -1175,6 +1250,7 @@ const make = Effect.gen(function* () {
           ...next,
           providerInstances: providerInstances as ServerSettings["providerInstances"],
           usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
+          textGenerators: textGenerators as ServerSettings["textGenerators"],
           bitbucket,
           gitcafe,
         },

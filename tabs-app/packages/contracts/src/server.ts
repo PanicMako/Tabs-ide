@@ -22,17 +22,32 @@ import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ModelCapabilities } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
-import { ServerSettings } from "./settings.ts";
+import { ServerSettings, TextGeneratorConfig, TextGeneratorModel } from "./settings.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
 
-export const ListTextGeneratorModelsInput = Schema.Struct({ id: Schema.Literal("ollama") });
+export const ListTextGeneratorModelsInput = Schema.Struct({
+  id: ProviderInstanceId,
+  /**
+   * Unsaved settings to check before saving, such as from the add dialog. A redacted key keeps
+   * the one saved under `id`.
+   */
+  config: Schema.optional(TextGeneratorConfig),
+  /** Skip the server's cached list and ask the API again. */
+  refresh: Schema.optional(Schema.Boolean),
+  /** Also have a model answer a tiny prompt, which proves the key, endpoint, and model. */
+  test: Schema.optional(Schema.Boolean),
+  /** With `test`, the model to try; a cheap listed one when omitted. */
+  model: Schema.optional(TrimmedNonEmptyString),
+});
 export type ListTextGeneratorModelsInput = typeof ListTextGeneratorModelsInput.Type;
 
 export const ListTextGeneratorModelsResult = Schema.Struct({
-  available: Schema.Boolean,
-  models: Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, name: TrimmedNonEmptyString })),
-  truncated: Schema.Boolean,
+  models: Schema.Array(TextGeneratorModel),
+  /** The model that answered, when `test` was set. */
+  testedModel: Schema.optional(TrimmedNonEmptyString),
+  available: Schema.optional(Schema.Boolean),
+  truncated: Schema.optional(Schema.Boolean),
 });
 export type ListTextGeneratorModelsResult = typeof ListTextGeneratorModelsResult.Type;
 

@@ -70,6 +70,7 @@ import {
 import * as GitCafeApi from "./sourceControl/GitCafeApi.ts";
 import * as GitCafeCredentials from "./sourceControl/GitCafeCredentials.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
+import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
@@ -365,7 +366,12 @@ const layerPullRequestReviewGuide = PullRequestReviewGuideService.layer.pipe(
   Layer.provide(PullRequestReviewGuides.layer),
   Layer.provide(layerPullRequestService),
   Layer.provide(layerServerSettings),
-  Layer.provide(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provide(
+    TextGeneration.layer.pipe(
+      Layer.provide(layerSourceControlProviderRegistry),
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+    ),
+  ),
 );
 
 const layerGitManager = GitManager.layer.pipe(
@@ -375,7 +381,12 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(WorktreeSetupTracker.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provideMerge(
+    TextGeneration.layer.pipe(
+      Layer.provide(layerSourceControlProviderRegistry),
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+    ),
+  ),
 );
 
 const layerGit = Layer.empty.pipe(
@@ -773,7 +784,10 @@ const layerMakeRoutes = Layer.mergeAll(
     ExtensionBrokerRoutes.layer,
     DeviceHubProxy.layer,
     ServerHttp.layerStaticAndDevRoute,
-    Ws.layer.pipe(Layer.tap(() => Effect.logDebug("startup phase: WebSocket routes constructed"))),
+    Ws.layer.pipe(
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+      Layer.tap(() => Effect.logDebug("startup phase: WebSocket routes constructed")),
+    ),
     speechStreamRouteLayer,
   ),
   // The MCP session registry is provided globally (shared with V2 provider

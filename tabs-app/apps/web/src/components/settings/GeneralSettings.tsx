@@ -40,6 +40,7 @@ import {
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionState,
 } from "../../modelSelection";
+import { useTextGenerationTargets } from "../../textGenerators";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
@@ -215,13 +216,12 @@ export function GeneralSettings() {
   const textGenModel = textGenerationModelSelection.model;
   const textGenModelOptions = textGenerationModelSelection.options;
 
-  const gitModelInstanceEntries = useMemo(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(serverProviders), settings),
-      ),
-    [serverProviders, settings],
-  );
+  const textGenerationTargets = useTextGenerationTargets({
+    settings,
+    providers: serverProviders,
+    selections: [textGenerationModelSelection],
+  });
+  const gitModelInstanceEntries = textGenerationTargets.entries;
   const textGenInstanceEntry = useMemo(
     () => gitModelInstanceEntries.find((entry) => entry.instanceId === textGenInstanceId),
     [gitModelInstanceEntries, textGenInstanceId],
@@ -233,8 +233,13 @@ export function GeneralSettings() {
   );
   const gitModelOptionsByInstance = useMemo(
     () =>
-      getCustomModelOptionsByInstance(settings, serverProviders, textGenInstanceId, textGenModel),
-    [settings, serverProviders, textGenInstanceId, textGenModel],
+      getCustomModelOptionsByInstance(
+        settings,
+        textGenerationTargets.providers,
+        textGenInstanceId,
+        textGenModel,
+      ),
+    [settings, textGenerationTargets.providers, textGenInstanceId, textGenModel],
   );
 
   return (
@@ -717,7 +722,7 @@ export function GeneralSettings() {
                         ...settings,
                         textGenerationModelSelection: createModelSelection(instanceId, model),
                       },
-                      serverProviders,
+                      textGenerationTargets.providers,
                     ),
                   });
                 }}

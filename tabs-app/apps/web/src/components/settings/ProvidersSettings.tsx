@@ -1,6 +1,7 @@
 import { SettingsPageTitle } from "./SettingsLayout";
 import { isSecretReference, settingsSecretLiteral } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
+import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
 import { ProviderFocusBar, type ProviderView } from "./ProviderFocusBar";
 import { CodexSavedSignIns } from "./CodexSavedSignIns";
@@ -2045,6 +2046,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         serverProviders={serverProviders}
         startProviderAction={startProviderAction}
       />
+      <TextGeneratorsSettings providers={serverProviders} />
       <SecretProvidersSettings />
     </div>
   );

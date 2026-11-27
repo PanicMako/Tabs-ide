@@ -13,6 +13,7 @@ import {
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -75,6 +76,10 @@ export function isModelSelectionProviderEnabled(
 ): boolean {
   if (!selection || !selection.instanceId) {
     return false;
+  }
+  const generator = textGeneratorForSelection(settings, selection.instanceId);
+  if (generator !== undefined) {
+    return generator.enabled;
   }
   const instanceConfig = settings.providerInstances[selection.instanceId];
   if (instanceConfig !== undefined) {
@@ -284,6 +289,7 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
+    textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -423,6 +429,11 @@ export function applyServerSettingsPatch(
             current.usageLimitSources,
             usageLimitSourcesPatch,
           ),
+        }
+      : {}),
+    ...(textGeneratorsPatch !== undefined
+      ? {
+          textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch),
         }
       : {}),
     ...(usagePriceOverridesPatch !== undefined

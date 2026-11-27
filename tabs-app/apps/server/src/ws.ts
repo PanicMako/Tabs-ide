@@ -1,5 +1,6 @@
 import { CommandOutputHub } from "./orchestration-v2/CommandOutputHub.ts";
 import { listLocalCommitModels } from "./textGeneration/LocalCommitDraft.ts";
+import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
@@ -84,6 +85,7 @@ import {
   type PreviewReportProfilesInput,
   type AuthEnvironmentScope,
   type ScheduledTaskListResult,
+  textGeneratorForSelection,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
@@ -1683,11 +1685,28 @@ const layerWsRpc = (
       })),
     ),
     TextGeneratorCatalogRpcGroup.toLayer(
-      Effect.succeed(
-        TextGeneratorCatalogRpcGroup.of({
-          [WS_METHODS.serverListTextGeneratorModels]: () => listLocalCommitModels,
-        }),
-      ),
+      Effect.gen(function* () {
+        const textGenerators = yield* TextGenerators.TextGenerators;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        return TextGeneratorCatalogRpcGroup.of({
+          [WS_METHODS.serverListTextGeneratorModels]: (input) =>
+            Effect.gen(function* () {
+              if (
+                (input.config !== undefined || input.test === true) &&
+                !currentSession.scopes.includes(AuthOrchestrationOperateScope)
+              ) {
+                return yield* rpcAuthorizationError(AuthOrchestrationOperateScope);
+              }
+              if (input.id === "ollama" && input.config === undefined && input.test !== true) {
+                const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+                if (textGeneratorForSelection(settings, input.id) === undefined) {
+                  return yield* listLocalCommitModels;
+                }
+              }
+              return yield* textGenerators.listModels(input);
+            }),
+        });
+      }),
     ),
     ObservabilityRpcGroup.toLayer(
       Effect.succeed(
