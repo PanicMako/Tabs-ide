@@ -101,3 +101,65 @@ export function suggestCloneDestination(
   const base = windowsStyle ? parent.replace(/[/\\]+$/, "") : parent.replace(/\/+$/, "");
   return `${base}${separator}${folders.join(separator)}`;
 }
+
+export type TransferCloneProtocol = "ssh" | "https";
+
+/** Uses the source transport by default and only offers a rewrite when the address is portable. */
+export function transferCloneUrls(remote: string) {
+  const unavailable = { original: "", protocol: null, ssh: null, https: null };
+  if (/[\\\s\p{Cc}]/u.test(remote) || remote.startsWith("-")) return unavailable;
+
+  const uri = remote.includes("://") ? URL.parse(remote) : null;
+  if (
+    remote.includes("://") &&
+    (!uri?.hostname || !REMOTE_SCHEMES.has(uri.protocol) || uri.protocol === "file:")
+  ) {
+    return unavailable;
+  }
+  const scp = !uri && !/^[a-z]:|[?#]/i.test(remote) ? SCP_REPOSITORY.exec(remote)?.groups : null;
+  if (!uri && !scp) return unavailable;
+
+  if (uri) {
+    if (uri.protocol !== "ssh:") uri.username = "";
+    uri.password = "";
+    uri.search = "";
+    uri.hash = "";
+  }
+  const original = uri?.toString() ?? remote;
+  const protocol: TransferCloneProtocol | null =
+    uri?.protocol === "https:" ? "https" : scp || uri?.protocol === "ssh:" ? "ssh" : null;
+  const host = uri?.hostname ?? scp?.host;
+  const path = uri?.pathname.slice(1) ?? scp?.path;
+  let alternate: string | null = null;
+  if (protocol && host && path && !uri?.port && !(scp && /^[~/]/.test(path))) {
+    // Azure and Bitbucket Cloud use different clone addresses for the two transports.
+    if (protocol === "ssh" && host.toLowerCase() === "ssh.dev.azure.com") {
+      const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(path);
+      if (azure) alternate = `https://dev.azure.com/${azure[1]}/${azure[2]}/_git/${azure[3]}`;
+    } else if (protocol === "https" && host.toLowerCase() === "dev.azure.com") {
+      const azure = /^([^/?#]+)\/([^/?#]+)\/_git\/([^/?#]+)$/.exec(path);
+      if (azure) alternate = `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2]}/${azure[3]}`;
+    } else {
+      const bitbucket = /^(?:(?:alt)?ssh\.)?bitbucket\.org$/i.test(host);
+      try {
+        if (protocol === "https") {
+          const decoded = decodeURIComponent(path);
+          if (!/^[/-]|[\\\s?#\p{Cc}]/u.test(decoded)) {
+            alternate = `git@${bitbucket ? "ssh.bitbucket.org" : host}:${decoded}`;
+          }
+        } else {
+          const encoded = scp ? path.split("/").map(encodeURIComponent).join("/") : path;
+          alternate = `https://${bitbucket ? "bitbucket.org" : host}/${encoded}`;
+        }
+      } catch {
+        // An invalid percent escape cannot be represented in the other transport.
+      }
+    }
+  }
+  return {
+    original,
+    protocol,
+    ssh: protocol === "ssh" ? original : alternate,
+    https: protocol === "https" ? original : alternate,
+  };
+}

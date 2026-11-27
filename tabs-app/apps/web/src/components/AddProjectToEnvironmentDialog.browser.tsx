@@ -10,7 +10,19 @@ const transfer = vi.hoisted(() => ({
   add: vi.fn(),
   environments: vi.fn(),
   verify: vi.fn(),
+  open: vi.fn(),
+  toast: vi.fn(),
 }));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useRouter: () => ({ state: { location: { pathname: "/settings" } }, navigate: vi.fn() }),
+}));
+vi.mock("../lib/openTransferredProject", () => ({
+  openTransferredProject: transfer.open,
+  selectedTransferDraft: () => null,
+}));
+vi.mock("./ui/toast", () => ({ toastManager: { add: transfer.toast } }));
 
 vi.mock("../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../env")>()),
@@ -55,10 +67,13 @@ it("copies only files selected from the source and reports failed copies", async
         }
       : { config: { settings: { addProjectBaseDirectory: "/workspace" } } },
   );
+  const destinationRef = { environmentId: destination, projectId: ProjectId.make("cloned") };
   transfer.add.mockImplementation(async ({ onStarted }) => {
     onStarted();
-    return ["example.local — File already exists."];
+    return { project: destinationRef, failures: ["example.local — File already exists."] };
   });
+  transfer.open.mockRejectedValueOnce(new Error("Destination is still loading"));
+  transfer.open.mockResolvedValueOnce({ keptSourceDraft: false });
   const view = await render(
     <AddProjectToEnvironmentButton
       project={{
@@ -79,6 +94,12 @@ it("copies only files selected from the source and reports failed copies", async
     await expect
       .element(dialog.getByRole("textbox", { name: "Clone destination folder" }))
       .toHaveValue("/workspace/project");
+    const cloneProtocol = dialog.getByRole("combobox", { name: "Clone protocol" });
+    await expect.element(cloneProtocol).toHaveTextContent("HTTPS");
+    (cloneProtocol.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("option", { name: "SSH", exact: true }).click();
+    await expect.element(dialog.getByText("git@example.test:project.git")).toBeVisible();
     await dialog.getByRole("button", { name: "Choose Git-ignored files" }).click();
     const secret = dialog.getByRole("checkbox", { name: ".env", exact: true });
     const selected = dialog.getByRole("checkbox", { name: "example.local", exact: true });
@@ -90,17 +111,27 @@ it("copies only files selected from the source and reports failed copies", async
     await userEvent.keyboard(" ");
     await expect.element(selected).toBeChecked();
     await dialog.getByRole("button", { name: "Add project", exact: true }).click();
-    await expect.element(dialog.getByRole("alert")).toHaveTextContent("File already exists.");
+    await expect.element(dialog.getByText("example.local — File already exists.")).toBeVisible();
+    await expect.element(dialog.getByText("Destination is still loading")).toBeVisible();
     expect(transfer.add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         source: { environmentId: source, projectId },
         targetId: destination,
+        protocol: "ssh",
         selectedPaths: ["example.local"],
       }),
     );
-    await userEvent.keyboard("{Escape}");
+    await dialog.getByRole("button", { name: "Open project" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
-    await expect.element(trigger).toHaveFocus();
+    expect(transfer.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ destination: destinationRef }),
+    );
+    expect(transfer.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        description: "example.local — File already exists.",
+      }),
+    );
   } finally {
     await view.unmount();
   }

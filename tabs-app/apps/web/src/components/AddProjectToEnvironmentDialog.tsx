@@ -5,6 +5,7 @@ import {
   type ProjectIgnoredFilesResult,
   type ProjectTransferSource,
 } from "@tabs/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { isElectron } from "../env";
 
@@ -14,9 +15,15 @@ import {
   transferErrorMessage,
   verifiedTransferEnvironment,
 } from "../lib/addProjectToEnvironment";
+import { openTransferredProject, selectedTransferDraft } from "../lib/openTransferredProject";
 import { useT } from "../i18n/I18nProvider";
 import type { Project } from "../types";
-import { defaultCloneParent, suggestCloneDestination } from "./cloneRepositoryValidation";
+import {
+  defaultCloneParent,
+  suggestCloneDestination,
+  transferCloneUrls,
+  type TransferCloneProtocol,
+} from "./cloneRepositoryValidation";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
@@ -30,6 +37,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { SimpleSelect } from "./ui/simple-select";
+import { toastManager } from "./ui/toast";
 
 export function AddProjectToEnvironmentButton({ project }: { project: Project }) {
   const t = useT();
@@ -69,6 +77,7 @@ function AddProjectToEnvironmentDialog({
 }) {
   const t = useT();
   const id = useId();
+  const router = useRouter();
   const source = useMemo(
     () => ({ environmentId: project.environmentId, projectId: project.id }),
     [project.environmentId, project.id],
@@ -80,6 +89,10 @@ function AddProjectToEnvironmentDialog({
   const [targetId, setTargetId] = useState("");
   const [checkedTargetId, setCheckedTargetId] = useState("");
   const [destination, setDestination] = useState("");
+  const [protocolOverride, setProtocolOverride] = useState<TransferCloneProtocol | null>(null);
+  const cloneUrls = transferCloneUrls(repository?.remoteUrl ?? "");
+  const protocol = protocolOverride ?? cloneUrls.protocol;
+  const cloneUrl = protocol ? cloneUrls[protocol] : cloneUrls.original;
   const [showFiles, setShowFiles] = useState(false);
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<ProjectIgnoredFilesResult | null>(null);
@@ -90,7 +103,10 @@ function AddProjectToEnvironmentDialog({
   const [transferError, setTransferError] = useState("");
   const [progress, setProgress] = useState("");
   const [started, setStarted] = useState(false);
-  const [result, setResult] = useState<readonly string[] | null>(null);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof addProjectToEnvironment>> | null>(
+    null,
+  );
+  const submittedDraft = useRef<ReturnType<typeof selectedTransferDraft>>(null);
   const busy = progress !== "";
 
   useEffect(() => {
@@ -167,31 +183,75 @@ function AddProjectToEnvironmentDialog({
     };
   }, [query, showFiles, source]);
 
+  const openDestination = async (
+    completed: Awaited<ReturnType<typeof addProjectToEnvironment>>,
+  ) => {
+    setTransferError("");
+    setProgress(t("Opening the destination project…"));
+    try {
+      const { keptSourceDraft } = await openTransferredProject({
+        source,
+        destination: completed.project,
+        selected: submittedDraft.current,
+        pathname: () => router.state.location.pathname,
+        navigate: (target) => router.navigate(target),
+      });
+      if (completed.failures.length > 0) {
+        toastManager.add({
+          type: "warning",
+          title: t("Project cloned. Some selected files could not be copied."),
+          description: completed.failures.join("\n"),
+          timeout: 0,
+          data: { dismissAfterVisibleMs: 0 },
+        });
+      } else {
+        toastManager.add({
+          type: "success",
+          title: t("Project added to the destination environment."),
+        });
+      }
+      if (keptSourceDraft) {
+        toastManager.add({
+          type: "info",
+          title: t("The draft was kept in the source project."),
+        });
+      }
+      onClose();
+    } catch (error) {
+      setTransferError(transferErrorMessage(error));
+    } finally {
+      setProgress("");
+    }
+  };
+
   const submit = async () => {
     if (
       !repository ||
       !targetId ||
       checkedTargetId !== targetId ||
       !destination.trim() ||
+      !cloneUrl ||
       busy ||
       started
     )
       return;
     setTransferError("");
     setProgress(t("Preparing transfer…"));
+    submittedDraft.current = selectedTransferDraft(source, router.state.location.pathname);
     try {
-      setResult(
-        await addProjectToEnvironment({
-          source,
-          repository,
-          targetId,
-          title: project.title ?? project.name,
-          destinationPath: destination.trim(),
-          selectedPaths: [...selected],
-          onStarted: () => setStarted(true),
-          onProgress: setProgress,
-        }),
-      );
+      const completed = await addProjectToEnvironment({
+        source,
+        repository,
+        targetId,
+        protocol,
+        title: project.title ?? project.name,
+        destinationPath: destination.trim(),
+        selectedPaths: [...selected],
+        onStarted: () => setStarted(true),
+        onProgress: setProgress,
+      });
+      setResult(completed);
+      await openDestination(completed);
     } catch (error) {
       setTransferError(transferErrorMessage(error));
     } finally {
@@ -269,6 +329,28 @@ function AddProjectToEnvironmentDialog({
                     {t("Checking the destination environment…")}
                   </p>
                 ) : null}
+                <div className="space-y-1.5">
+                  {cloneUrls.ssh && cloneUrls.https ? (
+                    <>
+                      <div className="text-sm font-medium">{t("Clone protocol")}</div>
+                      <SimpleSelect
+                        aria-label={t("Clone protocol")}
+                        disabled={busy || started}
+                        value={protocol ?? ""}
+                        options={[
+                          { value: "ssh", label: "SSH" },
+                          { value: "https", label: "HTTPS" },
+                        ]}
+                        onValueChange={(value) => {
+                          if (value === "ssh" || value === "https") setProtocolOverride(value);
+                        }}
+                      />
+                    </>
+                  ) : null}
+                  {cloneUrl ? (
+                    <p className="break-all font-mono text-xs text-muted-foreground">{cloneUrl}</p>
+                  ) : null}
+                </div>
                 <div className="space-y-1.5">
                   <label htmlFor={`${id}-path`} className="text-sm font-medium">
                     {t("Clone destination folder")}
@@ -404,14 +486,14 @@ function AddProjectToEnvironmentDialog({
                 {transferError}
               </p>
             ) : null}
-            {result?.length === 0 ? (
+            {result?.failures.length === 0 ? (
               <p role="status">{t("Project added to the destination environment.")}</p>
             ) : null}
-            {result && result.length > 0 ? (
+            {result && result.failures.length > 0 ? (
               <div role="alert" className="space-y-2 text-sm">
                 <p>{t("The project was cloned, but some selected files could not be copied.")}</p>
                 <ul className="list-disc space-y-1 ps-5">
-                  {result.map((failure) => (
+                  {result.failures.map((failure) => (
                     <li key={failure} className="break-all">
                       {failure}
                     </li>
@@ -425,8 +507,16 @@ function AddProjectToEnvironmentDialog({
               {started || connectionError || environments?.length === 0 ? t("Close") : t("Cancel")}
             </Button>
             {!started && repository ? (
-              <Button type="submit" disabled={busy || !checkedTargetId || !destination.trim()}>
+              <Button
+                type="submit"
+                disabled={busy || !checkedTargetId || !destination.trim() || !cloneUrl}
+              >
                 {t("Add project")}
+              </Button>
+            ) : null}
+            {result && !busy ? (
+              <Button type="button" onClick={() => void openDestination(result)}>
+                {t("Open project")}
               </Button>
             ) : null}
           </DialogFooter>

@@ -15,6 +15,10 @@ import {
 } from "../connection/environmentApiRegistry";
 import { listManualConnections } from "../connection/manualConnections";
 import { newProjectId } from "./utils";
+import {
+  transferCloneUrls,
+  type TransferCloneProtocol,
+} from "../components/cloneRepositoryValidation";
 
 export async function projectTransferEnvironments() {
   const primaryId = getPrimaryEnvironmentId() ?? (await initializePrimaryEnvironmentApi());
@@ -102,12 +106,16 @@ export async function addProjectToEnvironment(input: {
   source: ProjectTransferSourceInput;
   repository: ProjectTransferSource;
   targetId: string;
+  protocol: TransferCloneProtocol | null;
   title: string;
   destinationPath: string;
   selectedPaths: readonly string[];
   onStarted: () => void;
   onProgress: (message: string) => void;
-}): Promise<readonly string[]> {
+}): Promise<{
+  project: { environmentId: EnvironmentId; projectId: ProjectCloneStartResult["projectId"] };
+  failures: readonly string[];
+}> {
   if (input.targetId === input.source.environmentId) {
     throw new Error("Choose a different environment.");
   }
@@ -129,7 +137,12 @@ export async function addProjectToEnvironment(input: {
     throw new Error("The source repository has changed. Reopen the transfer dialog to continue.");
   }
 
-  const selected = [];
+  const urls = transferCloneUrls(latest.remoteUrl);
+  const remoteUrl = input.protocol ? urls[input.protocol] : urls.original;
+  if (!remoteUrl) throw new Error("This clone protocol is unavailable for the source repository.");
+
+  const selected: { relativePath: string; base64: string }[] = [];
+  const failures: string[] = [];
   for (const relativePath of input.selectedPaths) {
     input.onProgress(`Reading ${relativePath}…`);
     try {
@@ -139,7 +152,9 @@ export async function addProjectToEnvironment(input: {
       });
       selected.push({ relativePath, base64 });
     } catch (cause) {
-      throw new Error(`Could not read ${relativePath}. ${transferErrorMessage(cause)}`);
+      failures.push(
+        `${relativePath} — Could not read from the source. ${transferErrorMessage(cause)}`,
+      );
     }
   }
 
@@ -150,15 +165,23 @@ export async function addProjectToEnvironment(input: {
     projectId: newProjectId(),
     title: input.title,
     createdAt: new Date().toISOString(),
-    remoteUrl: latest.remoteUrl,
+    remoteUrl,
     destinationPath: input.destinationPath,
   });
   input.onStarted();
   await waitForClone(verifiedTarget.api.projects, started, input.onProgress);
 
-  if (selected.length === 0) return [];
-  const destination = await verifiedTransferEnvironment(verifiedTarget.environmentId);
-  const failures = [];
+  const project = { environmentId: verifiedTarget.environmentId, projectId: started.projectId };
+  if (selected.length === 0) return { project, failures };
+  const destination = await verifiedTransferEnvironment(verifiedTarget.environmentId).catch(
+    (cause: unknown) => {
+      for (const { relativePath } of selected) {
+        failures.push(`${relativePath} — ${transferErrorMessage(cause)}`);
+      }
+      return null;
+    },
+  );
+  if (!destination) return { project, failures };
   for (const { relativePath, base64 } of selected) {
     input.onProgress(`Copying ${relativePath}…`);
     try {
@@ -175,7 +198,7 @@ export async function addProjectToEnvironment(input: {
       failures.push(`${relativePath} — ${transferErrorMessage(cause)}`);
     }
   }
-  return failures;
+  return { project, failures };
 }
 
 export function transferErrorMessage(cause: unknown): string {
