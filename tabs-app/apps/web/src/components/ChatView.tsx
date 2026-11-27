@@ -186,6 +186,7 @@ import {
   loadQuestionAttachments,
   reconcileQuestionAttachments,
   retainRecoveredQuestionAttachments,
+  trackQuestionScreenshotTarget,
   updateQuestionAttachments,
   uploadQuestionAttachments,
   useQuestionAttachmentDrafts,
@@ -2130,6 +2131,38 @@ export default function ChatView({
     projectionKey,
     activePendingUserInput?.requestId,
     activePendingQuestion?.id,
+  ]);
+  const screenshotQuestionRequestId = activePendingUserInput?.requestId;
+  const screenshotQuestionId = activePendingQuestion?.id;
+  useLayoutEffect(() => {
+    if (
+      !isActivePane ||
+      threadSurface !== "chat" ||
+      !canAttachToQuestion ||
+      !screenshotQuestionRequestId ||
+      !screenshotQuestionId
+    ) {
+      return;
+    }
+    return trackQuestionScreenshotTarget(attachmentDraftThreadId, (file) => {
+      const responseKey = JSON.stringify([projectionKey, screenshotQuestionRequestId]);
+      if (questionResponsesInFlight.current.has(responseKey)) return false;
+      const scope = useQuestionAttachmentDrafts.getState()[projectionKey];
+      if (!scope) return false;
+      const current = scope.requests[screenshotQuestionRequestId] ?? emptyQuestionAttachmentDraft;
+      const next = addQuestionAttachments(current, screenshotQuestionId, [file]);
+      if (next.error) throw new Error(next.error);
+      updateQuestionAttachments(projectionKey, screenshotQuestionRequestId, () => next.draft);
+      return true;
+    });
+  }, [
+    attachmentDraftThreadId,
+    canAttachToQuestion,
+    isActivePane,
+    projectionKey,
+    screenshotQuestionId,
+    screenshotQuestionRequestId,
+    threadSurface,
   ]);
   const activeProposedPlan = useMemo(() => {
     if (!latestTurnSettled) {
@@ -4186,7 +4219,7 @@ export default function ChatView({
         event.stopPropagation();
         if (event.repeat || !window.desktopBridge?.captureDesktopScreen) return;
         // The capture reports its own failure to the user, so there is nothing more to say here.
-        void captureDesktopToComposer(threadId).catch(() => undefined);
+        void captureDesktopToComposer(activeThreadId, { environmentId }).catch(() => undefined);
         return;
       }
 
@@ -4414,6 +4447,7 @@ export default function ChatView({
     activeThreadId,
     closeTerminal,
     createNewTerminal,
+    environmentId,
     setTerminalOpen,
     runProjectScript,
     splitTerminal,

@@ -66,6 +66,25 @@ export const useQuestionAttachmentDrafts = create<Record<string, QuestionAttachm
 );
 const loadingScopes = new Map<string, Promise<void>>();
 
+type QuestionScreenshotTarget = (file: File) => boolean;
+const questionScreenshotTargets = new Map<string, QuestionScreenshotTarget>();
+
+export function getQuestionScreenshotTarget(draftThreadId: string) {
+  return questionScreenshotTargets.get(draftThreadId);
+}
+
+export function trackQuestionScreenshotTarget(
+  draftThreadId: string,
+  target: QuestionScreenshotTarget,
+): () => void {
+  questionScreenshotTargets.set(draftThreadId, target);
+  return () => {
+    if (questionScreenshotTargets.get(draftThreadId) === target) {
+      questionScreenshotTargets.delete(draftThreadId);
+    }
+  };
+}
+
 export function loadQuestionAttachments(scope: string): Promise<void> {
   if (useQuestionAttachmentDrafts.getState()[scope]) return Promise.resolve();
   if (typeof indexedDB === "undefined") {

@@ -1014,7 +1014,9 @@ function OpenCommandPaletteDialog(props: {
       title: "Capture screen to composer",
       icon: <CameraIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await captureDesktopToComposer(currentThreadId);
+        await captureDesktopToComposer(currentThreadId, {
+          environmentId: currentEnvironmentId ?? undefined,
+        });
       },
     });
   }
