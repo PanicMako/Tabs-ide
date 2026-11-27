@@ -300,6 +300,10 @@
       "types": "./src/testFiles.ts",
       "import": "./src/testFiles.ts"
     },
+    "./threadIssueLinks": {
+      "types": "./src/threadIssueLinks.ts",
+      "import": "./src/threadIssueLinks.ts"
+    },
     "./threadPullRequests": {
       "types": "./src/threadPullRequests.ts",
       "import": "./src/threadPullRequests.ts"

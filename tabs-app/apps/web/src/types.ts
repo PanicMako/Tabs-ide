@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  IssueLink,
   IssueRef,
   ModelSelection,
   OrchestrationLatestTurn,
@@ -168,6 +169,7 @@ export interface Thread {
   pinOrderKey?: string | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null;
   linkedIssue?: IssueRef | null;
+  issueLinks?: readonly IssueLink[];
   pullRequests?: ThreadPullRequestLink[];
   titleRegeneration?: ThreadTitleRegeneration | null;
   branch: string | null;

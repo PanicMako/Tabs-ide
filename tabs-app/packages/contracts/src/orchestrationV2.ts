@@ -55,7 +55,7 @@ import {
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
 } from "./threadPullRequest.ts";
-import { IssueRef } from "./issue.ts";
+import { IssueLink, IssueRef } from "./issue.ts";
 import {
   ProviderApprovalDecision,
   ProviderApprovalOption,
@@ -394,6 +394,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
       pre-linking servers still decode. */
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   linkedIssue: Schema.optional(Schema.NullOr(IssueRef)),
+  issueLinks: Schema.optionalKey(Schema.Array(IssueLink)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   /** Pull request discovered from the thread's current branch. */
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -1911,6 +1912,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Pull request the user linked to this thread (#8160). */
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   linkedIssue: Schema.optional(Schema.NullOr(IssueRef)),
+  issueLinks: Schema.optionalKey(Schema.Array(IssueLink)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   /** Pull request discovered from the thread's current branch. */
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2771,6 +2773,7 @@ export const OrchestrationV2Command = Schema.Union([
       }),
     ),
     linkedIssue: Schema.optional(IssueRef),
+    initialIssueLink: Schema.optionalKey(IssueLink),
     /** Marks the thread as a teammate home / look-around chat (`lineage.teammate`). */
     teammate: Schema.optional(Schema.Boolean),
   }),
@@ -2895,6 +2898,18 @@ export const OrchestrationV2Command = Schema.Union([
     expectedLinkedIssue: Schema.optional(Schema.NullOr(IssueRef)),
     /** Link (object) or unlink (null) a pull request (#8160); absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.issue.link"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    issue: IssueLink,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.issue.unlink"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    issue: IssueRef,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),

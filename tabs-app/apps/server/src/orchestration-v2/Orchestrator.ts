@@ -1,4 +1,9 @@
 import {
+  replacePrimaryThreadIssue,
+  sameThreadIssue,
+  threadIssueLinksOf,
+} from "@tabs/shared/threadIssueLinks";
+import {
   latestExecutedRun,
   latestRootProviderFailure,
   runRanAfter,
@@ -443,6 +448,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.issue.link":
+    case "thread.issue.unlink":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -2416,7 +2423,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.driver": command.modelSelection.instanceId,
     });
 
-    if (command.linkedIssue && command.linkedIssue.projectId !== command.projectId) {
+    const initialIssue = command.initialIssueLink?.ref ?? command.linkedIssue;
+    if (initialIssue && initialIssue.projectId !== command.projectId) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -2426,7 +2434,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
-      ...(command.linkedIssue ? { linkedIssue: command.linkedIssue } : {}),
+      ...(initialIssue
+        ? {
+            linkedIssue: initialIssue,
+            issueLinks: [command.initialIssueLink ?? { ref: initialIssue }],
+          }
+        : {}),
       createdBy: command.createdBy ?? "user",
       creationSource: command.creationSource ?? "web",
       id: command.threadId,
@@ -2616,6 +2629,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
+          | "thread.issue.link"
+          | "thread.issue.unlink"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
           | "thread.pull-request-link.sync"
@@ -2715,9 +2730,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      command.type === "thread.metadata.update" &&
-      command.linkedIssue &&
-      command.linkedIssue.projectId !== thread.projectId
+      (command.type === "thread.metadata.update" &&
+        command.linkedIssue &&
+        command.linkedIssue.projectId !== thread.projectId) ||
+      (command.type === "thread.issue.link" && command.issue.ref.projectId !== thread.projectId) ||
+      (command.type === "thread.issue.unlink" && command.issue.projectId !== thread.projectId)
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -3183,7 +3200,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
-            ...(command.linkedIssue === undefined ? {} : { linkedIssue: command.linkedIssue }),
+            ...(command.linkedIssue === undefined
+              ? {}
+              : replacePrimaryThreadIssue(thread, command.linkedIssue)),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -3236,6 +3255,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
+            updatedAt: now,
+          };
+        }
+        case "thread.issue.link": {
+          const links = threadIssueLinksOf(thread);
+          if (links.some((link) => sameThreadIssue(link.ref, command.issue.ref))) return thread;
+          return {
+            ...thread,
+            linkedIssue: thread.linkedIssue ?? command.issue.ref,
+            issueLinks: [...links, command.issue],
+            updatedAt: now,
+          };
+        }
+        case "thread.issue.unlink": {
+          const current = threadIssueLinksOf(thread);
+          const issueLinks = current.filter((link) => !sameThreadIssue(link.ref, command.issue));
+          if (issueLinks.length === current.length) return thread;
+          return {
+            ...thread,
+            linkedIssue: sameThreadIssue(thread.linkedIssue, command.issue)
+              ? (issueLinks[0]?.ref ?? null)
+              : (thread.linkedIssue ?? null),
+            issueLinks,
             updatedAt: now,
           };
         }
@@ -3471,6 +3513,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.metadata.update":
+        case "thread.issue.link":
+        case "thread.issue.unlink":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
@@ -3492,6 +3536,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    if (
+      updatedThread === thread &&
+      (command.type === "thread.issue.link" || command.type === "thread.issue.unlink")
+    )
+      return;
     yield* emit(
       events,
       command,
@@ -10714,6 +10763,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.active.reorder":
       case "thread.mark-unread":
       case "thread.metadata.update":
+      case "thread.issue.link":
+      case "thread.issue.unlink":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
       case "thread.pull-request-link.sync":

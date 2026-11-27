@@ -249,6 +249,7 @@ export const OrchestrationThread = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   linkedIssue: Schema.optional(Schema.NullOr(IssueRef)),
+  issueLinks: Schema.optionalKey(Schema.Array(IssueLink)),
   // Optional so payloads from pre-link servers still decode.
   pullRequests: Schema.Array(ThreadPullRequestLink).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -286,7 +287,7 @@ export const OrchestrationReadModel = Schema.Struct({
 });
 export type OrchestrationReadModel = typeof OrchestrationReadModel.Type;
 
-import { IssueRef } from "./issue.ts";
+import { IssueLink, IssueRef } from "./issue.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
 export const OrchestrationThreadShell = Schema.Struct({
@@ -302,6 +303,7 @@ export const OrchestrationThreadShell = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   linkedIssue: Schema.optional(Schema.NullOr(IssueRef)),
+  issueLinks: Schema.optionalKey(Schema.Array(IssueLink)),
   latestTurn: Schema.NullOr(OrchestrationLatestTurn),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,

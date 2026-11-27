@@ -24,10 +24,17 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
     INNER JOIN projection_projects AS project ON project.project_id = thread.project_id
     WHERE thread.deleted_at IS NULL AND project.deleted_at IS NULL
       AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
-      AND json_extract(thread.payload_json, '$.linkedIssue.tracker') = ${issue.tracker}
-      AND json_extract(thread.payload_json, '$.linkedIssue.host') = ${issue.host} COLLATE NOCASE
-      AND json_extract(thread.payload_json, '$.linkedIssue.scope') = ${issue.scope} COLLATE NOCASE
-      AND json_extract(thread.payload_json, '$.linkedIssue.key') = ${issue.key} COLLATE NOCASE
+      AND EXISTS (
+        SELECT 1
+        FROM json_each(COALESCE(
+          json_extract(thread.payload_json, '$.issueLinks'),
+          json_array(json_object('ref', json_extract(thread.payload_json, '$.linkedIssue')))
+        )) AS link
+        WHERE json_extract(link.value, '$.ref.tracker') = ${issue.tracker}
+          AND json_extract(link.value, '$.ref.host') = ${issue.host} COLLATE NOCASE
+          AND json_extract(link.value, '$.ref.scope') = ${issue.scope} COLLATE NOCASE
+          AND json_extract(link.value, '$.ref.key') = ${issue.key} COLLATE NOCASE
+      )
     ORDER BY thread.updated_at DESC, thread.thread_id ASC
   `;
     return yield* decodeResult({

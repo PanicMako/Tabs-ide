@@ -144,7 +144,8 @@ import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
 import { IssuesDialog } from "./issues/IssuesDialog";
 import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
-import { issueAgentPrompt, issueRef } from "./issues/issueLogic";
+import { issueAgentPrompt, issueLinkLabel, issueRef } from "./issues/issueLogic";
+import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
 import type { IssueDetail, IssueRef } from "@tabs/contracts";
 
 import {
@@ -288,7 +289,11 @@ import {
   newThreadId,
 } from "../lib/utils";
 import { APP_VERSION } from "../branding";
-import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
+import {
+  environmentApi,
+  environmentConfig,
+  isPrimaryEnvironment,
+} from "../connection/environmentApiRegistry";
 
 // On Windows the native title bar is hidden and the caption buttons are overlaid
 // (Window Controls Overlay) at the top-right, so the top bar reserves space on
@@ -14521,32 +14526,73 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     }
   };
 
+  const issueProjectEnvironment = activeProject?.environmentId;
+  const activeIssuesProject =
+    activeProject && issueProjectEnvironment
+      ? { ...activeProject, environmentId: issueProjectEnvironment }
+      : null;
+  const currentIssueThread =
+    activeTool?.kind === "agents" && activeIssuesProject
+      ? threads.find(
+          (thread) =>
+            thread.id === routeThreadId &&
+            thread.environmentId === activeIssuesProject.environmentId &&
+            thread.projectId === activeIssuesProject.id,
+        )
+      : undefined;
+  const activeIssueLinks = currentIssueThread ? threadIssueLinksOf(currentIssueThread) : [];
   const issuesControl =
-    activeProject?.environmentId && !isActivePendingTab ? (
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={() => {
-          const environmentId = activeProject.environmentId;
-          if (!environmentId) return;
-          const thread =
-            activeTool?.kind === "agents" &&
-            threads.find(
-              (candidate) =>
-                candidate.id === routeThreadId &&
-                candidate.environmentId === environmentId &&
-                candidate.projectId === activeProject.id,
-            );
-          setIssueProject({
-            project: { ...activeProject, environmentId },
-            initialIssue: thread ? (thread.linkedIssue ?? null) : null,
-          });
-        }}
-      >
-        <ListTodoIcon aria-hidden="true" /> Issues
-      </Button>
+    activeIssuesProject && !isActivePendingTab ? (
+      activeIssueLinks.length > 1 ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <ListTodoIcon aria-hidden="true" /> Issues <ChevronDownIcon aria-hidden="true" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {activeIssueLinks.map((link) => (
+              <MenuItem
+                key={threadIssueIdentity(link.ref)}
+                onClick={() =>
+                  setIssueProject({ project: activeIssuesProject, initialIssue: link.ref })
+                }
+              >
+                <span className="truncate">{link.displayKey ?? issueLinkLabel(link.ref)}</span>
+                {link.title && <span className="truncate text-muted-foreground">{link.title}</span>}
+              </MenuItem>
+            ))}
+            <MenuSeparator />
+            <MenuItem
+              onClick={() => setIssueProject({ project: activeIssuesProject, initialIssue: null })}
+            >
+              Browse issues
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+          onClick={() =>
+            setIssueProject({
+              project: activeIssuesProject,
+              initialIssue: activeIssueLinks[0]?.ref ?? null,
+            })
+          }
+        >
+          <ListTodoIcon aria-hidden="true" /> Issues
+        </Button>
+      )
     ) : null;
 
   const openIssueThread = async (
@@ -14573,6 +14619,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   ) => {
     const api = await environmentApi(project.environmentId);
     const threadId = newThreadId();
+    const ref = issueRef(issue);
+    const multi = environmentConfig(project.environmentId)?.environment.capabilities
+      .threadIssueLinks;
     await api.orchestration.dispatchCommand({
       type: "thread.create",
       commandId: newCommandId(),
@@ -14585,7 +14634,10 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       interactionMode: "default",
       branch: null,
       worktreePath: null,
-      linkedIssue: issueRef(issue),
+      linkedIssue: ref,
+      ...(multi
+        ? { initialIssueLink: { ref, displayKey: issue.displayKey, title: issue.title } }
+        : {}),
     });
     createScopedComposerDraftActions(project.environmentId).setPrompt(
       threadId,
@@ -14625,15 +14677,41 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
               );
             }}
             onStartAgent={(issue) => startIssueThread(issueProject.project, issue)}
-            onLinkThread={async (threadId, linkedIssue, expectedLinkedIssue) => {
-              const api = await environmentApi(issueProject.project.environmentId);
-              await api.orchestration.dispatchCommand({
-                type: "thread.metadata.update",
-                commandId: newCommandId(),
-                threadId,
-                linkedIssue,
-                expectedLinkedIssue,
-              });
+            multipleThreadLinks={
+              environmentConfig(issueProject.project.environmentId)?.environment.capabilities
+                .threadIssueLinks === true
+            }
+            onLinkThread={async (threadId, issue) => {
+              const environmentId = issueProject.project.environmentId;
+              const api = await environmentApi(environmentId);
+              const commandId = newCommandId();
+              await api.orchestration.dispatchCommand(
+                environmentConfig(environmentId)?.environment.capabilities.threadIssueLinks
+                  ? { type: "thread.issue.link", commandId, threadId, issue }
+                  : {
+                      type: "thread.metadata.update",
+                      commandId,
+                      threadId,
+                      linkedIssue: issue.ref,
+                      expectedLinkedIssue: null,
+                    },
+              );
+            }}
+            onUnlinkThread={async (threadId, issue) => {
+              const environmentId = issueProject.project.environmentId;
+              const api = await environmentApi(environmentId);
+              const commandId = newCommandId();
+              await api.orchestration.dispatchCommand(
+                environmentConfig(environmentId)?.environment.capabilities.threadIssueLinks
+                  ? { type: "thread.issue.unlink", commandId, threadId, issue }
+                  : {
+                      type: "thread.metadata.update",
+                      commandId,
+                      threadId,
+                      linkedIssue: null,
+                      expectedLinkedIssue: issue,
+                    },
+              );
             }}
           />
         )}

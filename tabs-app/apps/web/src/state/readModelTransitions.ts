@@ -457,6 +457,7 @@ export function syncServerReadModel(
         pinOrderKey: thread.pinOrderKey ?? null,
         linkedPullRequest: thread.linkedPullRequest ?? null,
         linkedIssue: thread.linkedIssue ?? null,
+        ...(thread.issueLinks === undefined ? {} : { issueLinks: thread.issueLinks }),
         pullRequests: thread.pullRequests ? thread.pullRequests.map((link) => ({ ...link })) : [],
         titleRegeneration: thread.titleRegeneration ?? null,
         branch: thread.branch,
@@ -889,6 +890,7 @@ function mapThreadFromV2Shell(
     pinOrderKey: shell.pinOrderKey ?? null,
     linkedPullRequest: shell.linkedPullRequest ?? null,
     linkedIssue: shell.linkedIssue ?? null,
+    ...(shell.issueLinks === undefined ? {} : { issueLinks: shell.issueLinks }),
     pullRequests: shell.pullRequests ? shell.pullRequests.map((link) => ({ ...link })) : [],
     titleRegeneration: existing?.titleRegeneration ?? null,
     branch: shell.branch ?? null,
@@ -1354,6 +1356,9 @@ export function applyThreadProjection(
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
     linkedIssue: projection.thread.linkedIssue ?? null,
+    ...(projection.thread.issueLinks === undefined
+      ? {}
+      : { issueLinks: projection.thread.issueLinks }),
     pullRequests: projection.thread.pullRequests
       ? projection.thread.pullRequests.map((link) => ({ ...link }))
       : [],

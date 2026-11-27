@@ -1592,6 +1592,9 @@ export function threadShellFromProjection(
     ...(projection.thread.linkedIssue === undefined
       ? {}
       : { linkedIssue: projection.thread.linkedIssue }),
+    ...(projection.thread.issueLinks === undefined
+      ? {}
+      : { issueLinks: projection.thread.issueLinks }),
     ...(projection.thread.linkedPullRequest === undefined
       ? {}
       : { linkedPullRequest: projection.thread.linkedPullRequest }),
@@ -1863,6 +1866,9 @@ function shellFromState(input: {
     ...(input.state.thread.linkedIssue === undefined
       ? {}
       : { linkedIssue: input.state.thread.linkedIssue }),
+    ...(input.state.thread.issueLinks === undefined
+      ? {}
+      : { issueLinks: input.state.thread.issueLinks }),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
       : { linkedPullRequest: input.state.thread.linkedPullRequest }),

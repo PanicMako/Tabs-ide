@@ -1,3 +1,4 @@
+import { sameThreadIssue } from "@tabs/shared/threadIssueLinks";
 import type {
   EnvironmentId,
   IssueDetail,
@@ -15,13 +16,11 @@ export function issueRef(issue: IssueListEntry | IssueRef): IssueRef {
 }
 
 export function sameIssue(left: IssueRef | null | undefined, right: IssueRef): boolean {
-  return (
-    left?.projectId === right.projectId &&
-    left.tracker === right.tracker &&
-    left.host === right.host &&
-    left.scope === right.scope &&
-    left.key === right.key
-  );
+  return left?.projectId === right.projectId && sameThreadIssue(left, right);
+}
+
+export function issueLinkLabel(ref: IssueRef): string {
+  return ref.tracker === "github" ? `${ref.scope}#${ref.key}` : ref.key;
 }
 
 export function trackerName(tracker: IssueScopeRef["tracker"]): string {

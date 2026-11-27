@@ -85,11 +85,13 @@ it("loads issues and comments, posts a comment, and links an existing conversati
         environmentId={environmentId}
         projectName="Tabs"
         initialIssue={null}
-        threads={[thread]}
+        threads={[{ ...thread, linkedIssue: { ...reference, key: "11" } }]}
+        multipleThreadLinks
         onClose={() => {}}
         onStartAgent={onStartAgent}
         onOpenThread={async () => {}}
         onLinkThread={onLinkThread}
+        onUnlinkThread={async () => {}}
       />
     </QueryClientProvider>,
   );
@@ -109,7 +111,11 @@ it("loads issues and comments, posts a comment, and links an existing conversati
     });
     await page.getByRole("button", { name: "Link conversation" }).click();
     await page.getByRole("button", { name: thread.title }).click();
-    expect(onLinkThread).toHaveBeenCalledWith(thread.id, reference satisfies IssueRef, null);
+    expect(onLinkThread).toHaveBeenCalledWith(thread.id, {
+      ref: reference satisfies IssueRef,
+      displayKey: issue.displayKey,
+      title: issue.title,
+    });
     await page.getByRole("button", { name: "Start agent work" }).click();
     expect(onStartAgent).toHaveBeenCalledWith(issue);
   } finally {
@@ -156,6 +162,7 @@ it("connects a Linear team and creates and updates an issue in the selected trac
         onStartAgent={async () => {}}
         onOpenThread={async () => {}}
         onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
       />
     </QueryClientProvider>,
   );
@@ -224,6 +231,7 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
             onStartAgent={async () => {}}
             onOpenThread={async () => {}}
             onLinkThread={async () => {}}
+            onUnlinkThread={async () => {}}
           />
         )}
       </>

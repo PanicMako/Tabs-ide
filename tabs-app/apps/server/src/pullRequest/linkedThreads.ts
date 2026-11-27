@@ -1,3 +1,4 @@
+import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -117,16 +118,20 @@ export function makeLinkedThreadsChangeDetector() {
         : visibleThreadPullRequests(thread.pullRequests ?? [])
             .map(threadPullRequestKeyOf)
             .toSorted();
-    const issue = thread.linkedIssue ?? null;
+    const issueKeys = threadIssueLinksOf(thread)
+      .map((link) => threadIssueIdentity(link.ref))
+      .toSorted();
     const settled =
       thread.settledOverride === "settled" ||
       (thread.settledOverride !== "active" && thread.settledAt !== null);
     const view =
-      thread.deletedAt !== null || thread.lineage.sideChat || (keys.length === 0 && issue === null)
+      thread.deletedAt !== null ||
+      thread.lineage.sideChat ||
+      (keys.length === 0 && issueKeys.length === 0)
         ? null
         : JSON.stringify([
             keys,
-            issue,
+            issueKeys,
             thread.title,
             thread.projectId,
             thread.archivedAt !== null,

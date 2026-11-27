@@ -85,6 +85,13 @@ export const IssueRef = Schema.Struct({
 });
 export type IssueRef = typeof IssueRef.Type;
 
+export const IssueLink = Schema.Struct({
+  ref: IssueRef,
+  displayKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  title: Schema.optionalKey(IssueTitle),
+});
+export type IssueLink = typeof IssueLink.Type;
+
 export const IssueLinkedThreadsResult = Schema.Struct({
   threads: Schema.Array(
     Schema.Struct({

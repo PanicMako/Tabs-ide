@@ -1,6 +1,7 @@
 import type {
   IssueDetail,
   IssueEvent,
+  IssueLink,
   IssueReactionContent,
   IssueRef,
   IssueUpdateInput,
@@ -8,6 +9,7 @@ import type {
   ProjectId,
   ThreadId,
 } from "@tabs/contracts";
+import { sameThreadIssue, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -19,17 +21,15 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Failure, TrackerSelect } from "./IssueControls";
 import { IssueForm, type IssueFields } from "./IssueForm";
-import { safeIssueUrl, sameIssue, sameNames, trackerName, type IssueQueryKey } from "./issueLogic";
+import { issueRef, safeIssueUrl, sameNames, trackerName, type IssueQueryKey } from "./issueLogic";
 
 export interface IssueThreadActions {
   readonly threads: readonly Thread[];
   readonly onStartAgent: (issue: IssueDetail) => Promise<void>;
   readonly onOpenThread: (threadId: ThreadId, projectId?: ProjectId) => Promise<void>;
-  readonly onLinkThread: (
-    threadId: ThreadId,
-    issue: IssueRef | null,
-    expectedIssue: IssueRef | null,
-  ) => Promise<void>;
+  readonly multipleThreadLinks?: boolean;
+  readonly onLinkThread: (threadId: ThreadId, issue: IssueLink) => Promise<void>;
+  readonly onUnlinkThread: (threadId: ThreadId, issue: IssueRef) => Promise<void>;
 }
 
 function issueEventText(event: IssueEvent): string {
@@ -107,14 +107,7 @@ export function IssueDetailView({
     retry: false,
   });
   useLinkedThreadRefresh(api, true, linked.refetch);
-  const changeThreadLink = async (
-    threadId: ThreadId,
-    next: IssueRef | null,
-    expected: IssueRef | null,
-  ) => {
-    await props.onLinkThread(threadId, next, expected);
-    await client.invalidateQueries({ queryKey: linkedKey, exact: true });
-  };
+  const refreshLinked = () => client.invalidateQueries({ queryKey: linkedKey, exact: true });
   const refreshIssues = async () => {
     await client.invalidateQueries({
       queryKey,
@@ -172,8 +165,10 @@ export function IssueDetailView({
   const threads = props.threads.filter((thread) => !thread.archivedAt);
   const included =
     linked.data?.threads ??
-    threads
-      .filter((thread) => sameIssue(thread.linkedIssue, selected))
+    props.threads
+      .filter((thread) =>
+        threadIssueLinksOf(thread).some((link) => sameThreadIssue(link.ref, selected)),
+      )
       .map((thread) => ({
         ...thread,
         settled:
@@ -182,7 +177,9 @@ export function IssueDetailView({
       }));
   const candidates = threads.filter(
     (thread) =>
-      !thread.linkedIssue &&
+      (props.multipleThreadLinks || !thread.linkedIssue) &&
+      !threadIssueLinksOf(thread).some((link) => sameThreadIssue(link.ref, selected)) &&
+      !included.some((linkedThread) => linkedThread.id === thread.id) &&
       thread.title.toLocaleLowerCase().includes(threadSearch.trim().toLocaleLowerCase()),
   );
 
@@ -359,13 +356,15 @@ export function IssueDetailView({
                       size="sm"
                       variant="ghost"
                       disabled={action.isPending}
+                      aria-label={`Unlink issue from ${thread.title || "untitled conversation"}`}
                       onClick={() =>
-                        action.mutate(() =>
-                          changeThreadLink(thread.id, null, {
+                        action.mutate(async () => {
+                          await props.onUnlinkThread(thread.id, {
                             ...selected,
                             projectId: thread.projectId,
-                          }),
-                        )
+                          });
+                          await refreshLinked();
+                        })
                       }
                     >
                       Unlink
@@ -397,13 +396,13 @@ export function IssueDetailView({
             {linkPicker && (
               <div className="grid gap-2">
                 <Input
-                  aria-label="Find an unlinked conversation"
+                  aria-label="Find a conversation to link"
                   placeholder="Find a conversation"
                   value={threadSearch}
                   onChange={(event) => setThreadSearch(event.target.value)}
                 />
                 {candidates.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No unlinked conversations found.</p>
+                  <p className="text-sm text-muted-foreground">No more conversations found.</p>
                 ) : (
                   <ul className="max-h-36 overflow-y-auto">
                     {candidates.map((thread) => (
@@ -416,7 +415,12 @@ export function IssueDetailView({
                           disabled={action.isPending}
                           onClick={() =>
                             action.mutate(async () => {
-                              await changeThreadLink(thread.id, selected, null);
+                              await props.onLinkThread(thread.id, {
+                                ref: issueRef(issue),
+                                displayKey: issue.displayKey,
+                                title: issue.title,
+                              });
+                              await refreshLinked();
                               setLinkPicker(false);
                             })
                           }
