@@ -69,6 +69,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { paginate, type OpenCode2StreamEvent } from "../../provider/opencode2/OpenCode2Client.ts";
+import { openCodeWorkspacePatterns } from "../../provider/openCodeWorkspacePermissions.ts";
 import * as OpenCode2Server from "../../provider/opencode2/OpenCode2Server.ts";
 import {
   parseOpenCodeModelSlug,
@@ -424,7 +425,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-  "runtimeMode" | "interactionMode"
+  "runtimeMode" | "interactionMode" | "extraRoots"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -494,6 +495,13 @@ const sessionRules = (
         rule("shell", "ask"),
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
         rule("external_directory", "ask"),
+        ...openCodeWorkspacePatterns(policy.extraRoots).map(
+          (resource): Rule => ({
+            action: "external_directory",
+            resource,
+            effect: "allow",
+          }),
+        ),
       ]),
   ...grants,
   // Plan mode writes only its plan, which `paths` allows again. Shell and read

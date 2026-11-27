@@ -2168,6 +2168,11 @@ describe("OpenCode2 adapter", () => {
     Effect.gen(function* () {
       const call = "call-resume";
       const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant_2", id: call };
+      const trackedRule = {
+        action: "external_directory",
+        resource: "/repos/approved/*",
+        effect: "allow",
+      };
       const { runtime, thread } = yield* resumed([
         // A first turn on Full access runs the subagent once.
         ...subagentAsks(CHILD).slice(0, -1),
@@ -2183,7 +2188,10 @@ describe("OpenCode2 adapter", () => {
         // The thread is now Supervised: the parent gets the narrower rules...
         out("agent.list", "<any>"),
         reply("agent.list", agentList),
-        out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+        out("session.update", {
+          sessionID: SESSION,
+          permissions: [...supervisedRules.slice(0, 3), trackedRule, ...supervisedRules.slice(3)],
+        }),
         reply("session.update", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -2204,7 +2212,7 @@ describe("OpenCode2 adapter", () => {
         // The subagent gets them too before its execution runs anything.
         out("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          permissions: [...supervisedRules.slice(0, 3), trackedRule, ...mcpRules],
         }),
         reply("session.update", null),
         event("session.execution.started", { sessionID: CHILD }),
@@ -2240,7 +2248,10 @@ describe("OpenCode2 adapter", () => {
         runOrdinal: 2,
         providerTurnOrdinal: 2,
         attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
-        runtimePolicy: policy("approval-required"),
+        runtimePolicy: {
+          ...policy("approval-required"),
+          extraRoots: ["/repos/approved/", "/repos/untrusted*"],
+        },
       });
       assert.deepEqual(
         [...(yield* Fiber.join(ended))].map((terminal) => terminal.status),

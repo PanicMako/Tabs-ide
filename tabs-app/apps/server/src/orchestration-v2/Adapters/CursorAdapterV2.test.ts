@@ -836,9 +836,15 @@ describe("CursorAdapterV2", () => {
           instanceId: ProviderInstanceId.make("cursor"),
           model: "composer-2.5",
         },
-        runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/workspace" },
+        runtimePolicy: {
+          runtimeMode,
+          interactionMode: "default",
+          cwd: "/workspace",
+          extraRoots: ["/approved/sibling"],
+        },
         threadId: ThreadId.make("thread-cursor-setting-sources"),
       });
+      assert.deepEqual(options.local?.dirs, ["/approved/sibling"]);
       assert.deepEqual(options.local?.settingSources, [
         "project",
         "user",

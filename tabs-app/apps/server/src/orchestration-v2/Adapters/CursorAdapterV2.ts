@@ -324,6 +324,9 @@ export function makeCursorAgentOptions(input: {
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
+      ...(input.runtimePolicy.extraRoots?.length
+        ? { dirs: [...input.runtimePolicy.extraRoots] }
+        : {}),
       autoReview: policy.autoReview,
       settingSources: [...CURSOR_AGENT_SETTING_SOURCES],
       sandboxOptions: {
@@ -845,6 +848,7 @@ interface ActiveCursorTurn {
 
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
+  readonly extraRootsKey: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -2080,10 +2084,14 @@ export function makeCursorAdapterV2(
           readonly agentId?: string;
         }) {
           const existing = yield* Ref.get(liveAgent);
+          const extraRootsKey = JSON.stringify(
+            [...(openInput.runtimePolicy.extraRoots ?? [])].toSorted(),
+          );
           if (
             existing !== null &&
             openInput.operation === "resume" &&
-            existing.nativeThreadId === openInput.agentId
+            existing.nativeThreadId === openInput.agentId &&
+            existing.extraRootsKey === extraRootsKey
           ) {
             return existing;
           }
@@ -2105,6 +2113,7 @@ export function makeCursorAdapterV2(
           });
           const next = {
             nativeThreadId: sdkSession.agentId,
+            extraRootsKey,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);

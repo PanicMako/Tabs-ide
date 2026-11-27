@@ -2884,6 +2884,21 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(approvalRequiredWorkspaceWrite, "edit"), "ask");
   });
 
+  it("allows approved workspace folders while preserving permission checks for edits", () => {
+    const rules = openCodePermissionRules(
+      runtimePolicy("approval-required", {
+        extraRoots: ["/repos/approved/", "/repos/has*wildcard", "/repos/has?wildcard"],
+      }),
+    );
+    assert.equal(permissionAction(rules, "edit"), "ask");
+    assert.deepEqual(rules.filter((rule) => rule.permission === "external_directory").at(-1), {
+      permission: "external_directory",
+      pattern: "/repos/approved/*",
+      action: "allow",
+    });
+    assert.isFalse(rules.some((rule) => rule.pattern.startsWith("/repos/has")));
+  });
+
   it("enforces non-interactive sandbox policy through OpenCode permissions", () => {
     const readOnly = openCodePermissionRules(
       runtimePolicy("full-access", {

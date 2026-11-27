@@ -58,6 +58,7 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { openCodeWorkspacePatterns } from "../../provider/openCodeWorkspacePermissions.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
@@ -765,6 +766,10 @@ export function openCodePermissionRules(
         }
       }
     }
+  }
+
+  for (const pattern of openCodeWorkspacePatterns(runtimePolicy.extraRoots)) {
+    rules.push({ permission: "external_directory", pattern, action: "allow" });
   }
 
   return rules;
