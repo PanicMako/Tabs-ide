@@ -880,6 +880,13 @@ function toReactions(
   );
 }
 
+export function gitLabRestAwardReactions(
+  awards: ReadonlyArray<{ readonly name: string; readonly user: { readonly username: string } }>,
+  viewer: string,
+): ReadonlyArray<PullRequestReaction> {
+  return toReactions({ nodes: awards }, viewer);
+}
+
 /** `gid://gitlab/DiffNote/42` is note 42, which is the id the REST conversation carries. */
 function noteIdOf(gid: string | null | undefined): string | null {
   const id = trimmed(gid)?.split("/").at(-1);

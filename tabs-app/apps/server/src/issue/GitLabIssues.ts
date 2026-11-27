@@ -7,6 +7,7 @@ import {
   type IssueDetail,
   type IssueListEntry,
   type IssueListInput,
+  type IssueReactionInput,
   type IssueScopeRef,
   type IssueState,
   type IssueTemplateList,
@@ -14,6 +15,12 @@ import {
 } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
+import {
+  decodeAwardEmojiJson,
+  gitLabAwardName,
+  gitLabRestAwardReactions,
+} from "../pullRequest/gitLabMergeRequestJson.ts";
 import type { GitLabCli } from "../sourceControl/GitLabCli.ts";
 import { issueError } from "./GitHubIssues.ts";
 
@@ -55,6 +62,25 @@ const Note = Schema.Struct({
   system: Schema.Boolean,
 });
 
+const Award = Schema.Struct({
+  id: PositiveInt,
+  name: TrimmedNonEmptyString,
+  user: Schema.Struct({ username: TrimmedNonEmptyString }),
+});
+const Viewer = Schema.Struct({ username: TrimmedNonEmptyString });
+
+const noteAwardQuery = `query($fullPath: ID!, $iid: String!, $cursor: String) {
+  currentUser { username }
+  project(fullPath: $fullPath) {
+    mergeRequest: issue(iid: $iid) {
+      notes(first: 30, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id awardEmoji { nodes { name user { username } } } }
+      }
+    }
+  }
+}`;
+
 const states = {
   opened: { category: "open", name: "Open" },
   closed: { category: "closed", name: "Closed" },
@@ -63,6 +89,7 @@ const states = {
 const candidateLimit = 100;
 const commentLimit = 30;
 const templateLimit = 20;
+const awardPageLimit = 10;
 
 function pageNumber(
   cursor: string | undefined,
@@ -105,7 +132,7 @@ export function gitlabIssues(
   const request = (
     path: string,
     options: {
-      method?: "PUT" | "POST";
+      method?: "PUT" | "POST" | "DELETE";
       body?: object;
       includeHeaders?: boolean;
     } = {},
@@ -161,6 +188,37 @@ export function gitlabIssues(
       }),
     );
 
+  const viewer = () => read("user", Viewer).pipe(Effect.map(({ username }) => username));
+  const collectAwards = Effect.fn("GitLabIssues.collectAwards")(function* (path: string) {
+    const awards: Array<typeof Award.Type> = [];
+    let page = 1;
+    for (let count = 0; count < awardPageLimit; count++) {
+      const result = yield* readPage(path, Award, page, candidateLimit);
+      awards.push(...result.rows);
+      if (result.nextCursor === null) return awards;
+      page = Number(result.nextCursor);
+    }
+    return yield* issueError("GitLab returned too many issue reactions to load safely.");
+  });
+
+  const noteAwards = (key: string, cursor: string | null) =>
+    request("graphql", {
+      method: "POST",
+      body: {
+        query: noteAwardQuery,
+        variables: { fullPath: scope.scope, iid: key, cursor },
+      },
+    }).pipe(
+      Effect.flatMap((body) => {
+        const decoded = decodeAwardEmojiJson(body);
+        // Older GitLab installations omit awards from Note. Leave their comments readable.
+        if (!Result.isSuccess(decoded)) {
+          return Effect.fail(issueError("Could not load GitLab comment reactions."));
+        }
+        return Effect.succeed(decoded.success);
+      }),
+    );
+
   const summary = (row: typeof Issue.Type): IssueListEntry => ({
     ...scope,
     key: String(row.iid),
@@ -177,21 +235,37 @@ export function gitlabIssues(
   const notes = (
     key: string,
     page: number,
+    awardCursor: string | null | undefined,
   ): Effect.Effect<IssueCommentsPage, ReturnType<typeof issueError>> =>
-    readPage(`${issues}/${key}/notes`, Note, page, commentLimit, {
-      order_by: "created_at",
-      sort: "asc",
-    }).pipe(
-      Effect.map(({ rows, nextCursor }) => ({
+    Effect.all(
+      [
+        readPage(`${issues}/${key}/notes`, Note, page, commentLimit, {
+          order_by: "created_at",
+          sort: "asc",
+        }),
+        awardCursor === undefined
+          ? Effect.succeed(null)
+          : noteAwards(key, awardCursor).pipe(Effect.orElseSucceed(() => null)),
+      ],
+      { concurrency: 2 },
+    ).pipe(
+      Effect.map(([{ rows, nextCursor }, awards]) => ({
         comments: rows
           .filter((note) => !note.system)
-          .map((note) => ({
-            id: String(note.id),
-            author: note.author?.username ?? "",
-            body: note.body,
-            createdAt: note.created_at,
-          })),
-        nextCursor,
+          .map((note) => {
+            const id = String(note.id);
+            return {
+              id,
+              author: note.author?.username ?? "",
+              body: note.body,
+              createdAt: note.created_at,
+              ...(awards ? { reactions: awards.reactionsByNoteId.get(id) ?? [] } : {}),
+            };
+          }),
+        nextCursor:
+          nextCursor !== null && awards?.nextCursor
+            ? `${nextCursor}:${encodeURIComponent(awards.nextCursor)}`
+            : nextCursor,
       })),
     );
 
@@ -231,19 +305,43 @@ export function gitlabIssues(
       return { entries: rows.map(summary), nextCursor };
     }),
     detail: (key: string) =>
-      Effect.all([read(`${issues}/${key}`, Issue), notes(key, 1)], { concurrency: 2 }).pipe(
+      Effect.all(
+        [
+          read(`${issues}/${key}`, Issue),
+          notes(key, 1, null),
+          Effect.all([viewer(), collectAwards(`${issues}/${key}/award_emoji`)], {
+            concurrency: 2,
+          }).pipe(
+            Effect.map(([login, awards]) => gitLabRestAwardReactions(awards, login)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        ],
+        { concurrency: 3 },
+      ).pipe(
         Effect.map(
-          ([row, page]): IssueDetail => ({
+          ([row, page, reactions]): IssueDetail => ({
             ...summary(row),
             body: row.description ?? "",
+            ...(reactions === undefined ? {} : { reactions }),
             states: [states.opened, states.closed],
             comments: page.comments,
             nextCommentCursor: page.nextCursor,
           }),
         ),
       ),
-    comments: (key: string, cursor: string) =>
-      pageNumber(cursor).pipe(Effect.flatMap((page) => notes(key, page))),
+    comments: Effect.fn("GitLabIssues.comments")(function* (key: string, cursor: string) {
+      const separator = cursor.indexOf(":");
+      if (separator === -1)
+        return yield* pageNumber(cursor).pipe(
+          Effect.flatMap((page) => notes(key, page, undefined)),
+        );
+      const page = yield* pageNumber(cursor.slice(0, separator));
+      const awardCursor = yield* Effect.try({
+        try: () => decodeURIComponent(cursor.slice(separator + 1)),
+        catch: () => issueError("Invalid GitLab comment cursor."),
+      });
+      return yield* notes(key, page, awardCursor);
+    }),
     candidates: () =>
       Effect.all(
         [
@@ -329,6 +427,28 @@ export function gitlabIssues(
       );
       return { templates, blankIssuesEnabled: true } satisfies IssueTemplateList;
     }),
-    setReaction: () => Effect.fail(issueError("GitLab issue reactions are unavailable in Tabs.")),
+    setReaction: Effect.fn("GitLabIssues.setReaction")(function* (input: IssueReactionInput) {
+      const { subjectId, key } = input;
+      if (subjectId !== undefined && !/^[1-9]\d{0,15}$/.test(subjectId)) {
+        return yield* issueError("Invalid GitLab comment reference.");
+      }
+      const issue = `${issues}/${key}`;
+      const path = `${subjectId === undefined ? issue : `${issue}/notes/${subjectId}`}/award_emoji`;
+      const name = gitLabAwardName(input.content);
+      if (input.reacted) {
+        return yield* request(`${path}?${new URLSearchParams({ name })}`, { method: "POST" }).pipe(
+          Effect.asVoid,
+        );
+      }
+
+      const login = (yield* viewer()).toLowerCase();
+      const awards = yield* collectAwards(path);
+      const ownedAward = awards.find(
+        (award) => award.name.toLowerCase() === name && award.user.username.toLowerCase() === login,
+      );
+      if (ownedAward) {
+        yield* request(`${path}/${ownedAward.id}`, { method: "DELETE" });
+      }
+    }),
   };
 }

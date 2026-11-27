@@ -299,7 +299,7 @@ export function IssueDetailView({
           ) : (
             <IssueMarkdown text={issue.body} empty="No description" />
           )}
-          {capabilities.reactions && issue.reactions && (
+          {issue.reactions && (
             <ReactionBar
               reactions={issue.reactions}
               save={saveReaction()}
@@ -494,7 +494,7 @@ export function IssueDetailView({
                             {timestamp}
                           </div>
                           <IssueMarkdown text={item.body} />
-                          {capabilities.reactions && item.reactions && (
+                          {item.reactions && (
                             <ReactionBar
                               reactions={item.reactions}
                               save={saveReaction(item.id)}

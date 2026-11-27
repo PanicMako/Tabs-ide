@@ -106,7 +106,76 @@ describe("GitLab issues", () => {
     await expect(Effect.runPromise(driver.comments("42", "https://example.org"))).rejects.toThrow(
       "Invalid GitLab page cursor",
     );
-    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute.mock.calls.filter(([{ args }]) => args[3]?.includes("/notes?"))).toHaveLength(2);
+  });
+
+  it("shows issue and comment reactions and uses the viewer's own award ID when removing one", async () => {
+    const issueAwards = `${path}/42/award_emoji`;
+    const noteAwards = `${path}/42/notes/1/award_emoji`;
+    const { driver, execute } = fixture((endpoint) => {
+      if (endpoint === "user") return { username: "alice" };
+      if (endpoint.startsWith(`${issueAwards}?`)) {
+        return page([{ id: 10, name: "eyes", user: { username: "ci" } }], "");
+      }
+      if (endpoint.startsWith(`${noteAwards}?`)) {
+        return page(
+          [
+            { id: 5, name: "thumbsup", user: { username: "reviewer" } },
+            { id: 6, name: "thumbsup", user: { username: "Alice" } },
+          ],
+          "",
+        );
+      }
+      if (endpoint.endsWith("/notes?order_by=created_at&sort=asc&page=1&per_page=30")) {
+        return page([note], "");
+      }
+      if (endpoint === "graphql") {
+        return {
+          data: {
+            currentUser: { username: "alice" },
+            project: {
+              mergeRequest: {
+                notes: {
+                  nodes: [
+                    {
+                      id: "gid://gitlab/Note/1",
+                      awardEmoji: { nodes: [{ name: "thumbsup", user: { username: "alice" } }] },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+      }
+      return issue;
+    });
+    await expect(Effect.runPromise(driver.detail("42"))).resolves.toMatchObject({
+      reactions: [{ content: "eyes", count: 1, actors: ["ci"], viewerHasReacted: false }],
+      comments: [{ reactions: [{ content: "thumbs-up", viewerHasReacted: true }] }],
+    });
+    await Effect.runPromise(
+      driver.setReaction({ ...scope, key: "42", content: "rocket", reacted: true }),
+    );
+    await Effect.runPromise(
+      driver.setReaction({
+        ...scope,
+        key: "42",
+        subjectId: "1",
+        content: "thumbs-up",
+        reacted: false,
+      }),
+    );
+    expect(execute.mock.calls.map(([{ args }]) => args.slice(3))).toContainEqual([
+      `${issueAwards}?name=rocket`,
+      "--method",
+      "POST",
+    ]);
+    expect(execute.mock.lastCall?.[0].args.slice(3)).toEqual([
+      `${noteAwards}/6`,
+      "--method",
+      "DELETE",
+    ]);
   });
 
   it("loads project issue templates from the workspace's configured host", async () => {
@@ -210,11 +279,19 @@ describe("GitLab issues", () => {
     ).toBe(true);
   });
 
-  it("refuses unsupported operations before calling glab", async () => {
+  it("refuses invalid references before calling glab", async () => {
     const { driver, execute } = fixture(() => issue);
-    await expect(Effect.runPromise(driver.setReaction())).rejects.toThrow(
-      "reactions are unavailable",
-    );
+    await expect(
+      Effect.runPromise(
+        driver.setReaction({
+          ...scope,
+          key: "42",
+          subjectId: "1/notes",
+          content: "eyes",
+          reacted: false,
+        }),
+      ),
+    ).rejects.toThrow("Invalid GitLab comment reference.");
     await expect(Effect.runPromise(driver.setState("42", "Merged"))).rejects.toThrow(
       "Choose a state",
     );
