@@ -32,14 +32,41 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { primaryVoiceConnection } from "../speech/primaryVoiceConnection";
+import { isPrimaryEnvironment } from "./environmentApiRegistry";
+import {
+  invalidateManualConnectionHttpAccess,
+  resolveManualConnectionHttpAccess,
+} from "./manualConnections";
+
+export interface LinkedThreadOpenTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId;
+  readonly viaEnvironmentId?: EnvironmentId | undefined;
+}
+
+type PeerThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
+
+async function peerSource(viaEnvironmentId?: EnvironmentId) {
+  if (isPrimaryEnvironment(viaEnvironmentId)) {
+    const primary = await primaryVoiceConnection();
+    return {
+      httpBaseUrl: primary.httpBaseUrl,
+      bearerToken:
+        primary.httpAuthorization?._tag === "Bearer" ? primary.httpAuthorization.token : null,
+    };
+  }
+  if (!viaEnvironmentId) throw new Error("Choose a source environment.");
+  return resolveManualConnectionHttpAccess(viaEnvironmentId);
+}
 
 export async function requestPeerLinkApi<A>(
   path: string,
   schema: Schema.Decoder<A>,
   body?: unknown,
   signal?: AbortSignal,
+  viaEnvironmentId?: EnvironmentId,
 ) {
-  const connection = await primaryVoiceConnection();
+  const connection = await peerSource(viaEnvironmentId);
   const response = await fetch(new URL(path, connection.httpBaseUrl), {
     method: body === undefined ? "GET" : "POST",
     credentials: "include",
@@ -47,12 +74,14 @@ export async function requestPeerLinkApi<A>(
     redirect: "error",
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(connection.httpAuthorization?._tag === "Bearer"
-        ? { Authorization: `Bearer ${connection.httpAuthorization.token}` }
-        : {}),
+      ...(connection.bearerToken ? { Authorization: `Bearer ${connection.bearerToken}` } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.any([AbortSignal.timeout(45_000), ...(signal ? [signal] : [])]),
+  }).catch((error: unknown) => {
+    if (viaEnvironmentId && !signal?.aborted)
+      invalidateManualConnectionHttpAccess(viaEnvironmentId);
+    throw error;
   });
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -60,6 +89,9 @@ export async function requestPeerLinkApi<A>(
       result,
     );
     if (Option.isSome(error)) throw new Error(error.value.message);
+    if (response.status === 401 && viaEnvironmentId) {
+      invalidateManualConnectionHttpAccess(viaEnvironmentId);
+    }
     if (response.status === 401 || response.status === 403) {
       throw new Error(
         "This connection does not have permission for the linked environment operation.",
@@ -71,8 +103,14 @@ export async function requestPeerLinkApi<A>(
 }
 
 export const listPeerLinks = () => requestPeerLinkApi(PEER_LINKS_PATH, PeerLinkList);
-export const listPeerLinkNames = () =>
-  requestPeerLinkApi(PEER_LINK_NAMES_PATH, Schema.Array(PeerLinkName));
+export const listPeerLinkNames = (viaEnvironmentId?: EnvironmentId) =>
+  requestPeerLinkApi(
+    PEER_LINK_NAMES_PATH,
+    Schema.Array(PeerLinkName),
+    undefined,
+    undefined,
+    viaEnvironmentId,
+  );
 
 export const createPeerLinkInvite = (input: typeof PeerLinkInviteInput.Encoded) =>
   requestPeerLinkApi(PEER_LINK_INVITE_PATH, PeerLinkInvite, input);
@@ -87,41 +125,67 @@ function withQuery(path: string, query: Readonly<Record<string, string>>) {
   return `${path}?${new URLSearchParams(query)}`;
 }
 
-export const listPeerThreads = (environmentId: EnvironmentId, signal?: AbortSignal) =>
+export const listPeerThreads = (
+  environmentId: EnvironmentId,
+  signal?: AbortSignal,
+  viaEnvironmentId?: EnvironmentId,
+) =>
   requestPeerLinkApi(
     withQuery(PEER_THREADS_PATH, { environmentId }),
     PeerThreadManifest,
     undefined,
     signal,
+    viaEnvironmentId,
   );
 
-export const getPeerThreadSnapshot = (target: PeerThreadRef, signal?: AbortSignal) =>
+export const getPeerThreadSnapshot = (
+  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  signal?: AbortSignal,
+) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_PATH, { ...target }),
     OrchestrationV2ThreadBoundedSnapshot,
     undefined,
     signal,
+    viaEnvironmentId,
   );
 
-export const getPeerThreadHistory = (target: PeerThreadRef, cursor: string) =>
+export const getPeerThreadHistory = (
+  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  cursor: string,
+) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_HISTORY_PATH, { ...target, cursor }),
     OrchestrationV2ThreadHistoryPage,
+    undefined,
+    undefined,
+    viaEnvironmentId,
   );
 
-export const getPeerThreadItem = (target: PeerThreadRef, itemId: TurnItemId) =>
+export const getPeerThreadItem = (
+  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  itemId: TurnItemId,
+) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_ITEM_PATH, { ...target, itemId }),
     OrchestrationV2GetTurnItemResult,
+    undefined,
+    undefined,
+    viaEnvironmentId,
   );
 
-export const actOnPeerThread = (environmentId: EnvironmentId, action: PeerThreadAction) =>
-  requestPeerLinkApi(PEER_THREAD_ACTION_PATH, PeerThreadIds, { environmentId, action });
-
-export interface LinkedThreadOpenTarget {
-  readonly environmentId: EnvironmentId;
-  readonly threadId?: ThreadId;
-}
+export const actOnPeerThread = (
+  environmentId: EnvironmentId,
+  action: PeerThreadAction,
+  viaEnvironmentId?: EnvironmentId,
+) =>
+  requestPeerLinkApi(
+    PEER_THREAD_ACTION_PATH,
+    PeerThreadIds,
+    { environmentId, action },
+    undefined,
+    viaEnvironmentId,
+  );
 
 let linkedThreadTarget: LinkedThreadOpenTarget | null = null;
 const linkedThreadListeners = new Set<() => void>();

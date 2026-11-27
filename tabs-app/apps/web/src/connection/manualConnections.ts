@@ -160,6 +160,7 @@ export async function registerRelayConnection(input: {
 }
 
 export async function removeManualConnection(environmentId: string) {
+  invalidateManualConnectionHttpAccess(environmentId);
   const catalog = await readCatalog();
   const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
   if (!target) return;
@@ -175,67 +176,118 @@ export async function removeManualConnection(environmentId: string) {
   await writeCatalog(removeConnectionFromCatalog(catalog, target));
 }
 
-export async function resolveManualConnectionSocketUrl(environmentId: string): Promise<string> {
-  const catalog = await readCatalog();
-  const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
-  if (!target) throw new Error("The saved environment no longer exists.");
+type DirectConnectionPreparation = {
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl: string;
+  readonly bearerToken: string;
+  readonly connectionMethod: "direct" | "ssh";
+};
 
-  let socketUrl: string;
-  if (target._tag === "BearerConnectionTarget") {
-    const profile = catalog.profiles.find(
-      (entry) =>
-        entry._tag === "BearerConnectionProfile" && entry.connectionId === target.connectionId,
-    );
-    const credential = catalog.credentials.find(
-      (entry) => entry.connectionId === target.connectionId,
-    );
-    if (
-      profile?._tag !== "BearerConnectionProfile" ||
-      credential?.credential._tag !== "BearerConnectionCredential"
-    ) {
-      throw new Error("This environment's saved connection details are incomplete.");
-    }
-    socketUrl = await Effect.runPromise(
-      resolveRemoteWebSocketConnectionUrl({
-        httpBaseUrl: profile.httpBaseUrl,
-        wsBaseUrl: profile.wsBaseUrl,
-        bearerToken: credential.credential.token,
-        connectionMethod: "direct",
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
-    );
-  } else if (target._tag === "SshConnectionTarget") {
-    const profile = catalog.profiles.find(
-      (entry) =>
-        entry._tag === "SshConnectionProfile" && entry.connectionId === target.connectionId,
-    );
-    if (profile?._tag !== "SshConnectionProfile") {
-      throw new Error("This SSH environment's saved connection details are incomplete.");
-    }
+type ManualCatalog = Awaited<ReturnType<typeof readCatalog>>;
+type ManualTarget = ManualCatalog["targets"][number];
+const sshHttpAccess = new Map<
+  string,
+  {
+    readonly expiresAt: number;
+    readonly pending: Promise<DirectConnectionPreparation>;
+  }
+>();
+
+export function invalidateManualConnectionHttpAccess(environmentId: string) {
+  sshHttpAccess.delete(environmentId);
+}
+
+function prepareManualSshHttpAccess(profile: typeof SshConnectionProfile.Type) {
+  const cached = sshHttpAccess.get(profile.environmentId);
+  if (cached && cached.expiresAt > Date.now()) return cached.pending;
+
+  const pending = (async (): Promise<DirectConnectionPreparation> => {
     const bridge = window.desktopBridge;
     if (!bridge) throw new Error("SSH environments are only available in the desktop app.");
     const bootstrap = await bridge.ensureSshEnvironment(profile.target, {
       issuePairingToken: true,
     });
-    if (!bootstrap.pairingToken)
+    if (!bootstrap.pairingToken) {
       throw new Error("The SSH environment did not issue a pairing token.");
+    }
     const access = await bridge.bootstrapSshBearerSession(
       bootstrap.httpBaseUrl,
       bootstrap.pairingToken,
     );
-    socketUrl = await Effect.runPromise(
-      resolveRemoteWebSocketConnectionUrl({
-        httpBaseUrl: bootstrap.httpBaseUrl,
-        wsBaseUrl: bootstrap.wsBaseUrl,
-        bearerToken: access.access_token,
-        connectionMethod: "ssh",
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
-    );
-  } else {
-    const { resolveRelayConnectionSocketUrl } = await import("~/cloud/runtime");
-    socketUrl = await resolveRelayConnectionSocketUrl(target.environmentId);
+    return {
+      httpBaseUrl: bootstrap.httpBaseUrl,
+      wsBaseUrl: bootstrap.wsBaseUrl,
+      bearerToken: access.access_token,
+      connectionMethod: "ssh",
+    };
+  })();
+  sshHttpAccess.set(profile.environmentId, { pending, expiresAt: Date.now() + 120_000 });
+  void pending.catch(() => {
+    if (sshHttpAccess.get(profile.environmentId)?.pending === pending) {
+      invalidateManualConnectionHttpAccess(profile.environmentId);
+    }
+  });
+  return pending;
+}
+
+async function prepareManualHttpAccess(
+  catalog: ManualCatalog,
+  target: Exclude<ManualTarget, { readonly _tag: "RelayConnectionTarget" }>,
+): Promise<DirectConnectionPreparation> {
+  const profile = catalog.profiles.find((entry) => entry.connectionId === target.connectionId);
+  if (target._tag === "SshConnectionTarget") {
+    if (profile?._tag !== "SshConnectionProfile") {
+      throw new Error("This SSH environment's saved connection details are incomplete.");
+    }
+    return prepareManualSshHttpAccess(profile);
   }
 
-  return socketUrl;
+  const credential = catalog.credentials.find(
+    (entry) => entry.connectionId === target.connectionId,
+  );
+  if (
+    profile?._tag !== "BearerConnectionProfile" ||
+    credential?.credential._tag !== "BearerConnectionCredential"
+  ) {
+    throw new Error("This environment's saved connection details are incomplete.");
+  }
+  return {
+    httpBaseUrl: profile.httpBaseUrl,
+    wsBaseUrl: profile.wsBaseUrl,
+    bearerToken: credential.credential.token,
+    connectionMethod: "direct",
+  };
+}
+
+export async function resolveManualConnectionHttpAccess(
+  environmentId: string,
+): Promise<DirectConnectionPreparation> {
+  const catalog = await readCatalog();
+  const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
+  if (!target) throw new Error("The saved environment no longer exists.");
+  if (target._tag === "RelayConnectionTarget") {
+    throw new Error("Open a direct or SSH connection to this environment first.");
+  }
+  return prepareManualHttpAccess(catalog, target);
+}
+
+export async function resolveManualConnectionSocketUrl(environmentId: string): Promise<string> {
+  const catalog = await readCatalog();
+  const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
+  if (!target) throw new Error("The saved environment no longer exists.");
+  if (target._tag === "RelayConnectionTarget") {
+    const { resolveRelayConnectionSocketUrl } = await import("~/cloud/runtime");
+    return resolveRelayConnectionSocketUrl(target.environmentId);
+  }
+  const access = await prepareManualHttpAccess(catalog, target);
+  try {
+    return await Effect.runPromise(
+      resolveRemoteWebSocketConnectionUrl(access).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+  } catch (error) {
+    invalidateManualConnectionHttpAccess(environmentId);
+    throw error;
+  }
 }
 
 export async function connectManualConnection(environmentId: string): Promise<never> {

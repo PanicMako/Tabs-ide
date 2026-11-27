@@ -42,6 +42,8 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 
+type ThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
+
 type WithoutCommand<T> = T extends PeerThreadAction ? Omit<T, "commandId"> : never;
 type LinkedAction = WithoutCommand<PeerThreadAction>;
 
@@ -149,12 +151,13 @@ function LinkedCommand({
   target,
 }: {
   readonly item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
-  readonly target: PeerThreadRef;
+  readonly target: ThreadTarget;
 }) {
   const [open, setOpen] = useState(false);
   const detail = useQuery({
     queryKey: [
       "peer-thread-item",
+      target.viaEnvironmentId,
       target.environmentId,
       target.threadId,
       item.id,
@@ -189,7 +192,7 @@ function LinkedTurnRow({
   onAct,
 }: {
   readonly row: OrchestrationV2TurnItem;
-  readonly target: PeerThreadRef;
+  readonly target: ThreadTarget;
   readonly busy: boolean;
   readonly pending: ReadonlySet<RuntimeRequestId>;
   readonly onAct: (action: LinkedAction) => void;
@@ -315,7 +318,7 @@ function LinkedThreadView({
   pendingAction,
   actionError,
 }: {
-  readonly target: PeerThreadRef;
+  readonly target: ThreadTarget;
   readonly canOperate: boolean;
   readonly onAct: (action: LinkedAction, complete?: () => void) => void;
   readonly pendingAction: boolean;
@@ -327,7 +330,7 @@ function LinkedThreadView({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const snapshot = useQuery({
-    queryKey: ["peer-thread", target.environmentId, target.threadId],
+    queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, target.threadId],
     queryFn: ({ signal }) => getPeerThreadSnapshot(target, signal),
     refetchInterval: 3_000,
     retry: 0,
@@ -548,13 +551,13 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const directory = useQuery({
-    queryKey: ["linked-environment-names"],
-    queryFn: listPeerLinkNames,
+    queryKey: ["linked-environment-names", target.viaEnvironmentId],
+    queryFn: () => listPeerLinkNames(target.viaEnvironmentId),
   });
-  const manifestKey = ["peer-threads", target.environmentId] as const;
+  const manifestKey = ["peer-threads", target.viaEnvironmentId, target.environmentId] as const;
   const manifest = useQuery({
     queryKey: manifestKey,
-    queryFn: ({ signal }) => listPeerThreads(target.environmentId, signal),
+    queryFn: ({ signal }) => listPeerThreads(target.environmentId, signal, target.viaEnvironmentId),
     refetchInterval: 12_000,
     retry: 0,
   });
@@ -564,7 +567,8 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
     readonly action: PeerThreadAction;
   } | null>(null);
   const operation = useMutation({
-    mutationFn: (action: PeerThreadAction) => actOnPeerThread(target.environmentId, action),
+    mutationFn: (action: PeerThreadAction) =>
+      actOnPeerThread(target.environmentId, action, target.viaEnvironmentId),
   });
 
   function onAct(input: LinkedAction, complete?: () => void) {
@@ -580,11 +584,11 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         previousAction.current = null;
         void queryClient.invalidateQueries({ queryKey: manifestKey });
         void queryClient.invalidateQueries({
-          queryKey: ["peer-thread", target.environmentId, threadId],
+          queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, threadId],
         });
         if (input.type === "launch") {
           setCreating(false);
-          openLinkedThread({ environmentId: target.environmentId, threadId });
+          openLinkedThread({ ...target, threadId });
         }
         complete?.();
       },
@@ -594,7 +598,7 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
   function select(threadId: ThreadId) {
     operation.reset();
     setCreating(false);
-    openLinkedThread({ environmentId: target.environmentId, threadId });
+    openLinkedThread({ ...target, threadId });
   }
 
   const currentPeerLabel = directory.data?.find(
@@ -612,7 +616,8 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
             value={target.environmentId}
             disabled={operation.isPending}
             onValueChange={(environmentId: EnvironmentId | null) => {
-              if (environmentId) openLinkedThread({ environmentId });
+              if (environmentId)
+                openLinkedThread({ environmentId, viaEnvironmentId: target.viaEnvironmentId });
             }}
           >
             <SelectTrigger aria-label="Linked environment" size="sm">
@@ -721,7 +726,7 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
           ) : target.threadId ? (
             <LinkedThreadView
               key={target.threadId}
-              target={{ environmentId: target.environmentId, threadId: target.threadId }}
+              target={{ ...target, threadId: target.threadId }}
               pendingAction={operation.isPending}
               actionError={operation.error}
               canOperate={manifest.data?.canOperate === true && !manifest.error}
@@ -750,7 +755,12 @@ export function LinkedThreadsHost() {
       }}
     >
       <DialogContent className="h-[min(720px,85dvh)] max-w-4xl" bottomStickOnMobile={false}>
-        {target && <LinkedThreadBrowser key={target.environmentId} target={target} />}
+        {target && (
+          <LinkedThreadBrowser
+            key={`${target.viaEnvironmentId ?? ""}/${target.environmentId}`}
+            target={target}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
