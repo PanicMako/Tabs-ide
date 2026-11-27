@@ -47,7 +47,7 @@ export async function requestPeerLinkApi<A>(
     }
     throw new Error(`The server could not complete the request (${response.status}).`);
   }
-  return Schema.decodeUnknownSync(schema)(result);
+  return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
 }
 
 export const listPeerLinks = () => requestPeerLinkApi(PEER_LINKS_PATH, PeerLinkList);

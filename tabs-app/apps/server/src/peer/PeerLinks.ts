@@ -45,10 +45,12 @@ const StoredLink = Schema.Struct({
 type StoredLink = typeof StoredLink.Type;
 
 const StoredLinks = Schema.fromJsonString(
-  Schema.Struct({
-    version: Schema.Literal(1),
-    links: Schema.Array(StoredLink),
-  }),
+  Schema.toCodecJson(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      links: Schema.Array(StoredLink),
+    }),
+  ),
 );
 const decodeStoredLinks = Schema.decodeUnknownEffect(StoredLinks);
 const encodeStoredLinks = Schema.encodeEffect(StoredLinks);
@@ -148,7 +150,7 @@ const make = Effect.gen(function* () {
       try: () => response.json() as Promise<unknown>,
       catch: () => undefined,
     }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.toCodecJson(schema))),
       Effect.catch(() =>
         fail(
           "incompatible",
