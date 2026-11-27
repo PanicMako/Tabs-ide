@@ -180,6 +180,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
   /** Server supports read-only terminal output observation. */
+  queuedRunStart: Schema.optionalKey(Schema.Boolean),
   terminalObservation: Schema.optionalKey(Schema.Boolean),
   /** Server streams invalidations for linked pull request and issue thread lists. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),

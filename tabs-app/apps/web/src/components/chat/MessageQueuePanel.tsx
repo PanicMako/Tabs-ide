@@ -80,6 +80,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
     updateSchedule: handleUpdateSchedule,
     reorder: handleReorder,
     sendOrRetry,
+    canSendNow,
   } = queue;
   const latest = useRef({ queuedItems, sendOrRetry });
   latest.current = { queuedItems, sendOrRetry };
@@ -128,8 +129,8 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
           </TooltipTrigger>
           <TooltipPopup>
             Messages send in order when the agent is idle and the composer is empty. Scheduled
-            messages wait until their time arrives. Send next moves a message to the front and
-            removes its schedule.
+            messages wait until their time arrives. Send now starts the selected message when the
+            thread is stopped. Send next moves it to the front while the agent runs.
           </TooltipPopup>
         </Tooltip>
         {queuedItems.length > 0 && (
@@ -359,7 +360,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     aria-label={
                       item.dispatchError
                         ? `Retry sending queued message ${index + 1}`
-                        : `Send queued message ${index + 1} next`
+                        : `Send queued message ${index + 1} ${canSendNow(item) ? "now" : "next"}`
                     }
                     disabled={
                       inFlightActionIds.has(item.id) ||
@@ -369,7 +370,9 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     className="h-6 gap-1 px-2 text-[11px] font-medium text-foreground hover:bg-accent cursor-pointer disabled:opacity-50"
                   >
                     <SendIcon className="size-3 text-foreground" />
-                    <span>{item.dispatchError ? "Retry" : "Send next"}</span>
+                    <span>
+                      {item.dispatchError ? "Retry" : canSendNow(item) ? "Send now" : "Send next"}
+                    </span>
                   </Button>
                 </div>
               </article>

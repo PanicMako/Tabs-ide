@@ -223,6 +223,7 @@ export const make = Effect.gen(function* () {
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
       pullRequestChecks: true,
+      queuedRunStart: true,
       terminalObservation: true,
       linkedThreadRefreshes: true,
       vcsBranchStatus: true,

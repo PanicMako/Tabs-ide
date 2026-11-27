@@ -3067,6 +3067,12 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
   }),
   Schema.Struct({
+    type: Schema.Literal("queued-run.start"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -3508,7 +3514,8 @@ export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSugges
 export const OrchestrationV2PromptSuggestionUpdate = Schema.Struct({
   suggestion: Schema.NullOr(OrchestrationV2PromptSuggestion),
 });
-export type OrchestrationV2PromptSuggestionUpdate = typeof OrchestrationV2PromptSuggestionUpdate.Type;
+export type OrchestrationV2PromptSuggestionUpdate =
+  typeof OrchestrationV2PromptSuggestionUpdate.Type;
 
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** Supports version-checked live body restoration and full-snapshot recovery. */

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import * as DateTime from "effect/DateTime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId, ThreadId } from "@tabs/contracts";
-import { environmentApi } from "~/connection/environmentApiRegistry";
+import { environmentApi, environmentConfig } from "~/connection/environmentApiRegistry";
 import {
   useMessageQueueStore,
   getThreadQueuedMessages,
@@ -10,6 +10,7 @@ import {
   retryQueuedMessage,
   type QueuedMessage,
 } from "~/stores/messageQueueStore";
+import { serverConfigAtom } from "~/state/settings";
 import { threadsAtom } from "~/state/threads";
 import { newCommandId } from "~/lib/utils";
 import { toastManager } from "../ui/toast";
@@ -51,6 +52,20 @@ export function useMessageQueue({
   const currentThread = threads.find(
     (t) =>
       t.id === activeThreadId && (environmentId === undefined || t.environmentId === environmentId),
+  );
+  const primaryConfig = useAtomValue(serverConfigAtom);
+  const config =
+    environmentId && environmentId !== primaryConfig?.environment.environmentId
+      ? environmentConfig(environmentId)
+      : primaryConfig;
+  const sendNowAvailable =
+    config?.environment.capabilities.queuedRunStart === true &&
+    currentThread !== undefined &&
+    currentThread.activeRunId == null;
+  const canSendNow = useCallback(
+    (item: UnifiedQueueItem) =>
+      sendNowAvailable && item.isServerAuthoritative && item.runId !== undefined,
+    [sendNowAvailable],
   );
   const serverQueuedRuns = currentThread?.queuedRuns ?? [];
   const localQueuedMessages = getThreadQueuedMessages(queueByThread, activeThreadId);
@@ -229,6 +244,16 @@ export function useMessageQueue({
       setInFlightActionIds((prev) => new Set(prev).add(item.id));
       try {
         const api = await environmentApi(environmentId);
+        if (canSendNow(item) && item.runId) {
+          await api.orchestration.dispatchCommand({
+            type: "queued-run.start",
+            commandId: newCommandId(),
+            threadId: activeThreadId,
+            runId: item.runId,
+          });
+          toastManager.add({ type: "success", title: "Queued message started" });
+          return true;
+        }
         await sendNextQueuedItem(
           activeThreadId,
           {
@@ -262,7 +287,7 @@ export function useMessageQueue({
         });
       }
     },
-    [activeThreadId, environmentId, inFlightActionIds, serverQueuedRuns],
+    [activeThreadId, canSendNow, environmentId, inFlightActionIds, serverQueuedRuns],
   );
 
   const handleRetry = useCallback(
@@ -478,6 +503,7 @@ export function useMessageQueue({
     clear: handleClear,
     remove: handleDelete,
     sendOrRetry,
+    canSendNow,
     updateSchedule: handleUpdateSchedule,
     reorder: handleReorder,
   };

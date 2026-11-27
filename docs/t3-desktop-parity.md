@@ -84,6 +84,8 @@ Tabs now has the initial multi-repository lifecycle. It chooses repositories bef
 
 Tabs already supports a preferred microphone order. Voice settings now also let users turn live transcription off for local models and transcribe after recording stops. T3’s singular microphone key is a legacy fallback for its ordered setting.
 
+Queued user messages now offer Send now when the thread is stopped. The selected run starts in one transaction with its launch effect, schedule change, and command receipt. Other queued messages keep their order and schedules. Active threads and older servers keep Send next.
+
 The audit compares source behavior and named interfaces. A green fixture proves the tested input and outcome. Live accounts, provider version differences, Windows/Linux desktop integration and assistive-technology behavior require their own validation.
 
 ## How to check the contract comparison
@@ -118,9 +120,8 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 
 ### Literal type tags in the orchestration command union
 
-63 T3 · 56 Tabs · 56 shared · 7 T3-only
+63 T3 · 57 Tabs · 57 shared · 6 T3-only
 
-- `queued-run.start`
 - `subagent.stop`
 - `thread.guest-message.dismiss`, `thread.guest-share.close`, `thread.issue.link`, `thread.issue.unlink`, `thread.tag.set`
 
