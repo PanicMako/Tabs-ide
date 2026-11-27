@@ -70,6 +70,7 @@ import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
+  decodeTerminalOutputChunk,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
   mergeToolCallState,
@@ -4370,7 +4371,12 @@ export function makeAcpAdapterV2(
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
+          const previous = agentTerminalsById.get(terminalKey);
+          const delta =
+            update.sessionUpdate === "terminal_output_chunk"
+              ? decodeTerminalOutputChunk(previous?.pendingOutputBytes, update.data)?.text
+              : undefined;
+          const next = applyAcpAgentTerminalUpdate(previous, update);
           agentTerminalsById.set(terminalKey, next);
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
           const status =
@@ -4396,6 +4402,10 @@ export function makeAcpAdapterV2(
                 ...(next.command === undefined ? {} : { command: next.command }),
                 data: { toolCallId },
               } satisfies AcpToolCallState);
+            if (delta !== undefined && delta.length > 0 && input.publishCommandOutput) {
+              const itemId = providerTurnItemId(`${context.nativeThreadId}:tool:${toolCallId}`);
+              yield* input.publishCommandOutput(context.input.threadId, itemId, delta);
+            }
             yield* emitTool(
               context,
               setToolOutputText(

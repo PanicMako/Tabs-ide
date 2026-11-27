@@ -1931,7 +1931,15 @@ export function makeCursorAdapterV2(
               if (shell === undefined) {
                 return;
               }
-              shell.streamedOutput += shellOutputText(update.event);
+              const delta = shellOutputText(update.event);
+              shell.streamedOutput += delta;
+              if (delta.length > 0 && input.publishCommandOutput) {
+                const itemId = idAllocator.derive.turnItemFromProviderItem({
+                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  nativeItemId: shell.callId,
+                });
+                yield* input.publishCommandOutput(shell.target.threadId, itemId, delta);
+              }
               yield* emitToolArtifacts({ active: shell, completed: false });
               return;
             }

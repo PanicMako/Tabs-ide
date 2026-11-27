@@ -18,7 +18,7 @@ import * as NodePath from "node:path";
 export interface AcpRuntimePolicy {
   readonly runtimeMode: RuntimeMode;
   readonly cwd: string | null;
-  readonly extraRoots?: ReadonlyArray<string>;
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
 }

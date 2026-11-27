@@ -25,6 +25,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type TurnItemId,
   type OrchestrationV2ProviderThread,
 } from "@tabs/contracts";
 import { HostProcessIsExecutable, HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -999,6 +1000,121 @@ describe("AcpAdapterV2", () => {
         ["before plan", "after plan"],
       );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "publishes decoded terminal_output_chunk deltas without publishing terminal_update snapshots",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const path = yield* Path.Path;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = path.resolve(process.cwd(), "apps/server/scripts/acp-mock-agent.ts");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptGate = yield* Deferred.make<void>();
+        const published: Array<{ threadId: ThreadId; itemId: TurnItemId; chunk: string }> = [];
+        const instanceId = ProviderInstanceId.make("acp-test-v2-terminal-chunk");
+        const adapter = makeAcpAdapterV2({
+          crypto: yield* Crypto.Crypto,
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Deferred.await(promptGate).pipe(Effect.as({ stopReason: "end_turn" } as never)),
+              }),
+            }),
+          },
+          fileSystem,
+          idAllocator,
+          serverConfig,
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-v2-terminal-chunk");
+        const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-v2-terminal-chunk"),
+          modelSelection,
+          runtimePolicy,
+          publishCommandOutput: (targetThreadId, itemId, chunk) =>
+            Effect.sync(() => {
+              published.push({ threadId: targetThreadId, itemId, chunk });
+            }),
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        assert.isDefined(sessionUpdateHandler);
+
+        // Split a two-byte UTF-8 character across two terminal_output_chunk updates.
+        const encoded = Buffer.from("café\n", "utf8");
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "term-1",
+            data: encoded.subarray(0, 4).toString("base64"),
+          } as never,
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "term-1",
+            data: encoded.subarray(4).toString("base64"),
+          } as never,
+        });
+        // Snapshot terminal_update must not re-publish to publishCommandOutput.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            output: { data: encoded.toString("base64") },
+          } as never,
+        });
+        yield* Deferred.succeed(promptGate, undefined);
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+
+        assert.deepEqual(
+          published.map((entry) => entry.chunk),
+          ["caf", "é\n"],
+        );
+        assert.isTrue(published.every((entry) => entry.threadId === threadId));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>

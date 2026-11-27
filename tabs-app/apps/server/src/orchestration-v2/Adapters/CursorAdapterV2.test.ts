@@ -12,6 +12,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type TurnItemId,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -938,4 +939,164 @@ describe("CursorAdapterV2", () => {
       },
     );
   });
+
+  it.effect("publishes real shell-output-delta chunks to publishCommandOutput", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "cursor-v2-shell-delta-",
+      });
+      const instanceId = ProviderInstanceId.make("cursor-shell-delta");
+      const threadId = ThreadId.make("thread-cursor-shell-delta");
+      const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const published: Array<{ threadId: ThreadId; itemId: TurnItemId; chunk: string }> = [];
+      const adapter = makeCursorAdapterV2({
+        instanceId,
+        settings: yield* decodeCursorSettings({}),
+        environment: { HOME: workspace },
+        fileSystem,
+        path,
+        idAllocator,
+        serverConfig: yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(ServerConfig.layerTest(workspace, { prefix: "cursor-v2-delta-cfg-" })),
+        ),
+        runner: {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-delta",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (input) =>
+                Effect.gen(function* () {
+                  const shellCall = {
+                    type: "shell" as const,
+                    args: { command: "echo hi" },
+                  };
+                  yield* input.onDelta!({
+                    type: "tool-call-started",
+                    modelCallId: "model-call-1",
+                    callId: "shell-call-1",
+                    toolCall: shellCall,
+                  }).pipe(Effect.orDie);
+                  yield* input.onDelta!({
+                    type: "shell-output-delta",
+                    event: { stdout: "hello " },
+                  } as unknown as InteractionUpdate).pipe(Effect.orDie);
+                  yield* input.onDelta!({
+                    type: "shell-output-delta",
+                    event: { stderr: "world\n" },
+                  } as unknown as InteractionUpdate).pipe(Effect.orDie);
+                  yield* input.onDelta!({
+                    type: "tool-call-completed",
+                    modelCallId: "model-call-1",
+                    callId: "shell-call-1",
+                    toolCall: {
+                      ...shellCall,
+                      result: {
+                        status: "success",
+                        value: {
+                          stdout: "hello ",
+                          stderr: "world\n",
+                          exitCode: 0,
+                          command: "echo hi",
+                          workingDirectory: workspace,
+                          interrupted: false,
+                        },
+                      },
+                    },
+                  } as unknown as InteractionUpdate).pipe(Effect.orDie);
+                  return {
+                    agentId: "native-cursor-delta",
+                    runId: "native-cursor-run-delta",
+                    wait: Effect.succeed({
+                      id: "native-cursor-run-delta",
+                      requestId: "native-request-delta",
+                      status: "completed",
+                      model: { id: "composer-2.5" },
+                      durationMs: 1,
+                    }),
+                    cancel: Effect.void,
+                  };
+                }),
+            }),
+        },
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-delta"),
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+        publishCommandOutput: (targetThreadId, itemId, chunk) =>
+          Effect.sync(() => {
+            published.push({ threadId: targetThreadId, itemId, chunk });
+          }),
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn({
+        threadId,
+        providerThread,
+        runId: RunId.make("run-cursor-delta"),
+        runOrdinal: 1,
+        attemptId: RunAttemptId.make("attempt-cursor-delta"),
+        rootNodeId: NodeId.make("node-cursor-delta"),
+        providerTurnOrdinal: 1,
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("cursor-delta-project"),
+          createdBy: "user",
+          creationSource: "web",
+          title: "Cursor command output",
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "composer-2.5" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        message: {
+          messageId: MessageId.make("msg-cursor-delta"),
+          text: "Run echo",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+      });
+      yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runDrain,
+      );
+      const expectedItemId = idAllocator.derive.turnItemFromProviderItem({
+        driver: Schema.decodeUnknownSync(Schema.Literal("cursor"))("cursor") as never,
+        nativeItemId: "shell-call-1",
+      });
+      assert.deepEqual(published, [
+        { threadId, itemId: expectedItemId, chunk: "hello " },
+        { threadId, itemId: expectedItemId, chunk: "world\n" },
+      ]);
+    }).pipe(Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer)), Effect.scoped),
+  );
 });
