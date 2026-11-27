@@ -587,6 +587,7 @@ describe("AcpSessionRuntime", () => {
       const created = requestEvents.find(
         (event) => event.method === "session/new" && event.status === "started",
       );
+      expect(created?.payload).not.toHaveProperty("additionalDirectories");
       expect(created?.payload).toMatchObject({
         mcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
       });
@@ -603,6 +604,7 @@ describe("AcpSessionRuntime", () => {
           authMethodId: "test",
           mcpServers: [{ type: "stdio", name: "t3-code", command: "/usr/bin/node", args: [] }],
           acpMcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+          extraRoots: ["/tmp/approved-workspace"],
           requestLogger: (event) =>
             Effect.sync(() => {
               requestEvents.push(event);
@@ -1278,8 +1280,9 @@ describe("AcpSessionRuntime", () => {
       expect(forked.sessionId).toBe("mock-session-1-fork");
       yield* runtime.prompt({ prompt: [{ type: "text", text: "on fork" }] });
 
-      const resumed = yield* runtime.resumeSession(started.sessionId);
+      const resumed = yield* runtime.resumeSession(started.sessionId, { extraRoots: [] });
       expect(resumed.sessionId).toBe("mock-session-1");
+      yield* runtime.loadSession(started.sessionId, { extraRoots: ["/tmp/active-workspace"] });
       yield* runtime.closeSession();
       yield* runtime.logout;
 
@@ -1288,9 +1291,19 @@ describe("AcpSessionRuntime", () => {
           (event) => event.method === "session/prompt" && event.status === "started",
         )?.payload,
       ).toMatchObject({ sessionId: "mock-session-1-fork" });
+      const startedRequests = requestEvents.filter((event) => event.status === "started");
+      for (const method of ["session/new", "session/fork"]) {
+        expect(startedRequests.find((event) => event.method === method)?.payload).toMatchObject({
+          additionalDirectories: ["/tmp/approved-workspace"],
+        });
+      }
       expect(
-        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
-      ).toEqual(
+        startedRequests.find((event) => event.method === "session/resume")?.payload,
+      ).toMatchObject({ additionalDirectories: [] });
+      expect(
+        startedRequests.find((event) => event.method === "session/load")?.payload,
+      ).toMatchObject({ additionalDirectories: ["/tmp/active-workspace"] });
+      expect(startedRequests.map((event) => event.method)).toEqual(
         expect.arrayContaining([
           "session/list",
           "session/fork",
@@ -1303,6 +1316,7 @@ describe("AcpSessionRuntime", () => {
       Effect.provide(
         AcpSessionRuntime.layer({
           authMethodId: "test",
+          extraRoots: ["/tmp/approved-workspace"],
           spawn: {
             command: mockAgentCommand,
             args: mockAgentArgs,

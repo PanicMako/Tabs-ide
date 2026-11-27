@@ -68,6 +68,38 @@ describe("acpPermissionDisposition", () => {
     );
   });
 
+  it("applies approved tracked roots only while workspace writes are allowed", () => {
+    const approvedRoot = NodePath.resolve(process.cwd(), "acp-tracked-root");
+    const request = permissionRequest("edit", [{ path: NodePath.join(approvedRoot, "file.ts") }]);
+    assert.equal(acpPermissionDisposition(policy, request), "deny");
+    assert.equal(
+      acpPermissionDisposition({ ...policy, extraRoots: [approvedRoot] }, request),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        {
+          ...policy,
+          approvalPolicy: "on-request",
+          extraRoots: [approvedRoot],
+        },
+        request,
+      ),
+      "ask",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        {
+          ...policy,
+          sandboxPolicy: { type: "readOnly" },
+          extraRoots: [approvedRoot],
+        },
+        request,
+      ),
+      "deny",
+    );
+  });
+
   it("denies missing or out-of-root mutation locations", () => {
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
     assert.equal(acpPermissionDisposition(policy, permissionRequest("edit")), "deny");

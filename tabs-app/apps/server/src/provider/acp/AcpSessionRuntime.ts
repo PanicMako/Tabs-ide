@@ -130,8 +130,10 @@ export interface AcpSessionRuntimeOptions {
    */
   readonly authenticateEagerly?: boolean;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  /** Extra workspace roots the agent may read and write besides `cwd`. */
+  /** Provider-specific directories that were part of session setup before capability negotiation. */
   readonly additionalDirectories?: ReadonlyArray<string>;
+  /** Approved workspace directories, sent only to agents that advertise support. */
+  readonly extraRoots?: ReadonlyArray<string>;
   /** Transforms provider stdout before protocol parsing and protocol logging. */
   readonly transformStdout?: EffectAcpClient.AcpClientOptions["transformStdout"];
   /** Normalizes provider-specific fields before notification queues or runtime state retain them. */
@@ -1130,6 +1132,7 @@ export interface AcpSessionRuntimeStartResult {
 }
 
 export interface AcpSessionActivationOptions {
+  readonly extraRoots?: ReadonlyArray<string>;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
 }
@@ -2255,6 +2258,24 @@ export const make = (
       return activationOptions?.mcpServers ?? options.mcpServers ?? [];
     };
 
+    const sessionWorkspaceDirectories = (
+      initialized: EffectAcpSchema.InitializeResponse,
+      activationOptions?: AcpSessionActivationOptions,
+    ) => {
+      const supportsAdditional =
+        initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories != null;
+      const approved = supportsAdditional
+        ? (activationOptions?.extraRoots ?? options.extraRoots)
+        : undefined;
+      const additionalDirectories = [
+        ...new Set([...(options.additionalDirectories ?? []), ...(approved ?? [])]),
+      ];
+      // An empty set on activation clears any directories remembered by the provider.
+      return additionalDirectories.length > 0 || approved !== undefined
+        ? { additionalDirectories }
+        : {};
+    };
+
     const startOnce = Effect.gen(function* () {
       const initializeResult = yield* initialize;
 
@@ -2309,9 +2330,7 @@ export const make = (
           | EffectAcpSchema.LoadSessionResponse
           | EffectAcpSchema.NewSessionResponse
           | EffectAcpSchema.ResumeSessionResponse;
-        const additionalDirectories = options.additionalDirectories?.length
-          ? { additionalDirectories: options.additionalDirectories }
-          : {};
+        const additionalDirectories = sessionWorkspaceDirectories(initializeResult);
         if (options.resumeSessionId) {
           sessionId = options.resumeSessionId;
           if (
@@ -2563,6 +2582,7 @@ export const make = (
               sessionId,
               cwd: options.cwd,
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+              ...sessionWorkspaceDirectories(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.LoadSessionRequest;
             return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
           }),
@@ -2575,6 +2595,7 @@ export const make = (
               sessionId,
               cwd: options.cwd,
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+              ...sessionWorkspaceDirectories(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.ResumeSessionRequest;
             return runLoggedRequest(
               "session/resume",
@@ -2591,6 +2612,7 @@ export const make = (
               sessionId,
               cwd: options.cwd,
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+              ...sessionWorkspaceDirectories(started.initializeResult, activationOptions),
               ...(meta === undefined ? {} : { _meta: meta }),
             } satisfies EffectAcpSchema.ForkSessionRequest;
             return runLoggedRequest(

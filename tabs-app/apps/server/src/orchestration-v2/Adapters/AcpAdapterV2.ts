@@ -156,6 +156,7 @@ export interface AcpAdapterV2RuntimeInput {
    * so flavors that encode permissions in the launch command (Grok) read it here.
    */
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly extraRoots?: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Scoped credentials for terminal fallback when an ACP agent drops `mcpServers`. */
@@ -306,18 +307,19 @@ export interface AcpAdapterV2Flavor {
    * Opts the session into the ACP client `fs` capability. Agents read and write
    * files themselves under their own permission model unless a flavor sets
    * this. Requests pass the runtime policy guard, then these handlers, which
-   * receive the cwd of the policy active when the request arrives (null when
-   * the session has no workspace). Antigravity sets it and confines requests
-   * to that workspace.
+   * receive the cwd and approved roots of the policy active when the request
+   * arrives. Antigravity confines requests to those workspace directories.
    */
   readonly clientFileSystem?: {
     readonly readTextFile: (
       request: EffectAcpSchema.ReadTextFileRequest,
       cwd: string | null,
+      extraRoots: ReadonlyArray<string>,
     ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
     readonly writeTextFile: (
       request: EffectAcpSchema.WriteTextFileRequest,
       cwd: string | null,
+      extraRoots: ReadonlyArray<string>,
     ) => Effect.Effect<EffectAcpSchema.WriteTextFileResponse, EffectAcpErrors.AcpError>;
   };
   /**
@@ -963,10 +965,17 @@ function acpMcpServers(
   return acpMcpContext(threadId, self).servers;
 }
 
-function acpMcpActivation(threadId: ThreadId | null, self: SelfInvocation) {
+function acpSessionActivation(
+  threadId: ThreadId | null,
+  self: SelfInvocation,
+  extraRoots: ReadonlyArray<string> = [],
+): AcpSessionRuntime.AcpSessionActivationOptions {
   const context = acpMcpContext(threadId, self);
-  return { mcpServers: context.servers, acpMcpServers: context.acpServers };
+  return { mcpServers: context.servers, acpMcpServers: context.acpServers, extraRoots };
 }
+
+const acpWorkspaceRootsKey = (roots: ReadonlyArray<string> = []) =>
+  JSON.stringify(roots.toSorted());
 
 function nativeThreadId(
   driver: ProviderDriverKind,
@@ -1904,6 +1913,7 @@ export function makeAcpAdapterV2(
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
+        let activeWorkspaceRootsKey = acpWorkspaceRootsKey(input.runtimePolicy.extraRoots);
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -2373,6 +2383,7 @@ export function makeAcpAdapterV2(
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
+            extraRoots: latestRuntimePolicy.extraRoots ?? [],
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             ...(mcpContext.processEnvironment === undefined
@@ -5979,12 +5990,16 @@ export function makeAcpAdapterV2(
           if (clientFileSystem !== undefined) {
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
-                Effect.flatMap(({ policy }) => clientFileSystem.readTextFile(request, policy.cwd)),
+                Effect.flatMap(({ policy }) =>
+                  clientFileSystem.readTextFile(request, policy.cwd, policy.extraRoots ?? []),
+                ),
               ),
             );
             yield* targetRuntime.handleWriteTextFile((request) =>
               clientPolicyContext.pipe(
-                Effect.flatMap(({ policy }) => clientFileSystem.writeTextFile(request, policy.cwd)),
+                Effect.flatMap(({ policy }) =>
+                  clientFileSystem.writeTextFile(request, policy.cwd, policy.extraRoots ?? []),
+                ),
               ),
             );
           }
@@ -6492,6 +6507,7 @@ export function makeAcpAdapterV2(
                   }
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
                   runtime = replacementExit.value.replacementRuntime;
+                  activeWorkspaceRootsKey = acpWorkspaceRootsKey(latestRuntimePolicy.extraRoots);
                   runtimeScope = replacementScope;
                   runtimeMcpBridge = replacementMcpBridge;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
@@ -6584,6 +6600,24 @@ export function makeAcpAdapterV2(
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
+        const supportsWorkspaceRoots =
+          started.initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories !=
+          null;
+        const changedWorkspaceRoots = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) => {
+          const changed =
+            supportsWorkspaceRoots &&
+            activeWorkspaceRootsKey !== acpWorkspaceRootsKey(policy.extraRoots);
+          if (changed && !canLoadSession && !canResumeSession) {
+            return Effect.fail(
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail:
+                  "Workspace folders have changed. Start a fresh provider session with /clear before continuing.",
+              }),
+            );
+          }
+          return Effect.succeed(changed);
+        };
         const supportsImagePrompts = acpSupportsImagePrompts({
           flavorSupportsImagePrompts: flavor.supportsImagePrompts,
           negotiatedImage:
@@ -6600,7 +6634,11 @@ export function makeAcpAdapterV2(
           if (initialFailure !== undefined) {
             return yield* initialFailure;
           }
-          const activationOptions = acpMcpActivation(threadId, self);
+          const activationOptions = acpSessionActivation(
+            threadId,
+            self,
+            latestRuntimePolicy.extraRoots,
+          );
           prepareTerminalEnvironment(threadId, sessionId);
           const activated = canLoadSession
             ? yield* runtime.loadSession(sessionId, activationOptions)
@@ -6610,6 +6648,7 @@ export function makeAcpAdapterV2(
                   driver,
                   detail: `ACP driver cannot load or resume session ${sessionId}`,
                 });
+          activeWorkspaceRootsKey = acpWorkspaceRootsKey(latestRuntimePolicy.extraRoots);
           rememberTerminalEnvironment(activated.sessionId, threadId);
           return activated;
         });
@@ -7424,8 +7463,11 @@ export function makeAcpAdapterV2(
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
             );
+            const rootsChanged = yield* changedWorkspaceRoots(turnInput.runtimePolicy);
             const needsSessionActivation =
-              (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
+              (yield* Ref.get(activeSessionId)) !== requestedSessionId ||
+              restartAfterInterrupt ||
+              rootsChanged;
             if (needsSessionActivation) {
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
               yield* Ref.set(activeSessionId, activated.sessionId);
@@ -8002,10 +8044,17 @@ export function makeAcpAdapterV2(
                   const restorePreviousItemIdentity = Effect.sync(() => {
                     itemIdentityVersion = previousItemIdentityVersion;
                   });
+                  const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
+                  const rootsChanged = yield* changedWorkspaceRoots(nextRuntimePolicy);
+                  latestRuntimePolicy = nextRuntimePolicy;
                   const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
                     threadInput.providerThread.appThreadId,
                   ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
-                  if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
+                  if (
+                    (yield* Ref.get(activeSessionId)) !== sessionId ||
+                    restartAfterInterrupt ||
+                    rootsChanged
+                  ) {
                     yield* Ref.set(snapshot, {
                       order: [],
                       messages: new Map(),
@@ -8020,7 +8069,6 @@ export function makeAcpAdapterV2(
                     yield* Ref.set(activeSessionId, activated.sessionId);
                     yield* Ref.set(activeSessionSetup, activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
-                    const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
                     yield* configureSession(activated, nextSelection, nextRuntimePolicy);
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
@@ -8492,10 +8540,21 @@ export function makeAcpAdapterV2(
                       loadingIndex: 0,
                     });
                     prepareTerminalEnvironment(snapshotInput.providerThread.appThreadId, sessionId);
-                    const activated = yield* runtime.loadSession(
-                      sessionId,
-                      acpMcpActivation(snapshotInput.providerThread.appThreadId, self),
-                    );
+                    const priorPolicy = latestRuntimePolicy;
+                    latestRuntimePolicy = { ...input.runtimePolicy, extraRoots: [] };
+                    const activated = yield* runtime
+                      .loadSession(
+                        sessionId,
+                        acpSessionActivation(snapshotInput.providerThread.appThreadId, self),
+                      )
+                      .pipe(
+                        Effect.tapError(() =>
+                          Effect.sync(() => {
+                            latestRuntimePolicy = priorPolicy;
+                          }),
+                        ),
+                      );
+                    activeWorkspaceRootsKey = acpWorkspaceRootsKey();
                     rememberTerminalEnvironment(
                       activated.sessionId,
                       snapshotInput.providerThread.appThreadId,
@@ -8661,11 +8720,29 @@ export function makeAcpAdapterV2(
                     forkInput.sourceProviderThread,
                   );
                   prepareTerminalEnvironment(forkInput.targetThreadId);
-                  const forked = yield* runtime.forkSession(
-                    sourceSessionId,
-                    acpMcpActivation(forkInput.targetThreadId, self),
-                    forkMeta,
-                  );
+                  const priorPolicy = latestRuntimePolicy;
+                  latestRuntimePolicy = forkInput.runtimePolicy ?? {
+                    ...input.runtimePolicy,
+                    extraRoots: [],
+                  };
+                  const forked = yield* runtime
+                    .forkSession(
+                      sourceSessionId,
+                      acpSessionActivation(
+                        forkInput.targetThreadId,
+                        self,
+                        latestRuntimePolicy.extraRoots,
+                      ),
+                      forkMeta,
+                    )
+                    .pipe(
+                      Effect.tapError(() =>
+                        Effect.sync(() => {
+                          latestRuntimePolicy = priorPolicy;
+                        }),
+                      ),
+                    );
+                  activeWorkspaceRootsKey = acpWorkspaceRootsKey(latestRuntimePolicy.extraRoots);
                   rememberTerminalEnvironment(forked.sessionId, forkInput.targetThreadId);
                   yield* Ref.set(activeSessionId, forked.sessionId);
                   yield* Ref.set(activeSessionSetup, forked);
