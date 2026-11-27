@@ -13,13 +13,14 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react";
-import type { EnvironmentId } from "@tabs/contracts";
+import { TurnItemId, type EnvironmentId } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
 
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import type { WorkLogEntry } from "../../session-logic";
 import { cn } from "~/lib/utils";
+import { CommandOutputPanel } from "./CommandOutputPanel";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { normalizeCompactToolLabel } from "./MessagesTimeline.logic";
@@ -163,6 +164,11 @@ const WorkStep = memo(function WorkStep(props: {
   const detail = stepDetail(entry);
   const failure = stepFailure(entry);
   const [failureOpen, setFailureOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const commandTarget =
+    entry.commandThreadId && entry.toolCallId
+      ? { threadId: entry.commandThreadId, itemId: TurnItemId.make(entry.toolCallId) }
+      : null;
   const files = entry.changedFiles ?? [];
   const showFiles = files.length > 0;
   return (
@@ -220,7 +226,27 @@ const WorkStep = memo(function WorkStep(props: {
             </ul>
           </div>
         ))}
-        {failure && (
+        {commandTarget && (
+          <>
+            <button
+              type="button"
+              onClick={() => setCommandOpen((open) => !open)}
+              aria-expanded={commandOpen}
+              className="mt-0.5 rounded-[var(--radius-control)] text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+            >
+              {commandOpen ? "Hide command output" : "Show command output"}
+            </button>
+            {commandOpen && (
+              <CommandOutputPanel
+                {...commandTarget}
+                environmentId={props.environmentId}
+                fallback={entry.detail}
+                active={entry.commandRunning === true}
+              />
+            )}
+          </>
+        )}
+        {failure && !commandOpen && (
           <button
             type="button"
             onClick={() => setFailureOpen((open) => !open)}

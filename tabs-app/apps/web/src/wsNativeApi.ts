@@ -16,6 +16,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2PromptSuggestionUpdate,
+  OrchestrationV2CommandOutputFrame,
   OrchestrationV2SearchThreadProgress,
   type OrchestrationV2ThreadFindMatch,
   OrchestrationV2ShellStreamItem,
@@ -1280,6 +1281,14 @@ export function createWsNativeApi(options?: {
           },
         );
       },
+      subscribeCommandOutput: (input, callback, onError) =>
+        transport.subscribeRpc(
+          ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+          () => input,
+          Schema.decodeUnknownSync(OrchestrationV2CommandOutputFrame),
+          callback,
+          onError,
+        ),
       subscribePromptSuggestion: (input, callback) =>
         transport.subscribeRpc(
           ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,

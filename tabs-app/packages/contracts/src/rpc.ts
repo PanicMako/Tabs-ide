@@ -272,6 +272,9 @@ import {
   OrchestrationV2RpcSchemas,
   OrchestrationV2PromptSuggestionUpdate,
   OrchestrationV2SubscribePromptSuggestionInput,
+  OrchestrationV2SubscribeCommandOutputInput,
+  OrchestrationV2CommandOutputError,
+  OrchestrationV2CommandOutputFrame,
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
@@ -2301,6 +2304,16 @@ const WsOrchestrationV2SubscribeShellRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.
   stream: true,
 });
 
+const WsOrchestrationV2SubscribeCommandOutputRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+  {
+    payload: OrchestrationV2SubscribeCommandOutputInput,
+    success: OrchestrationV2CommandOutputFrame,
+    error: Schema.Union([OrchestrationV2CommandOutputError, EnvironmentAuthorizationError]),
+    stream: true,
+  },
+);
+
 const WsOrchestrationV2SubscribePromptSuggestionRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
   {
@@ -3014,6 +3027,7 @@ export const ThreadForceStopRpcGroup = RpcGroup.make(
 
 export const PromptSuggestionRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsOrchestrationV2SubscribeCommandOutputRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const TextGeneratorCatalogRpcGroup = RpcGroup.make(

@@ -453,6 +453,8 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2PromptSuggestionUpdate,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2SubscribeCommandOutputInput,
 } from "./orchestrationV2.ts";
 import type {
   PersistChatAttachmentsInput,
@@ -2325,6 +2327,11 @@ export interface EnvironmentApi {
         omitIdleSubagents?: boolean;
         omitOlderSettled?: boolean;
       },
+    ) => () => void;
+    subscribeCommandOutput?: (
+      input: OrchestrationV2SubscribeCommandOutputInput,
+      callback: (frame: OrchestrationV2CommandOutputFrame) => void,
+      onError: (error: Error) => void,
     ) => () => void;
     subscribePromptSuggestion?: (
       input: { readonly threadId: ThreadId },

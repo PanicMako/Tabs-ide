@@ -22,6 +22,7 @@ import {
   ProviderApprovalDecision,
   ProviderInteractionMode,
   ProviderDriverKind,
+  type TurnItemId,
   ProviderInstanceId,
   PositiveInt,
   ProviderUserInputAnswers,
@@ -381,6 +382,11 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
+  readonly publishCommandOutput?: (
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    chunk: string,
+  ) => Effect.Effect<void>;
   readonly promptSuggestionsEnabled?: Effect.Effect<boolean>;
   readonly publishPromptSuggestion?: (
     threadId: ThreadId,

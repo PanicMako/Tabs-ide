@@ -1,3 +1,4 @@
+import { CommandOutputHub } from "./orchestration-v2/CommandOutputHub.ts";
 import { listLocalCommitModels } from "./textGeneration/LocalCommitDraft.ts";
 import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
@@ -1663,8 +1664,16 @@ const layerWsRpc = (
       ),
     ),
     PromptSuggestionRpcGroup.toLayer(
-      Effect.map(ProviderSessionManager.ProviderSessionManagerV2, (sessions) =>
-        PromptSuggestionRpcGroup.of({
+      Effect.gen(function* () {
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const commandOutput = yield* CommandOutputHub;
+        return PromptSuggestionRpcGroup.of({
+          [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
+            observeRpcStream(
+              ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+              commandOutput.subscribe(input),
+              { "rpc.aggregate": "orchestrationV2" },
+            ),
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: ({ threadId }) =>
             observeRpcStreamEffect(
               ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
@@ -1680,8 +1689,8 @@ const layerWsRpc = (
               ),
               { "rpc.aggregate": "orchestrationV2" },
             ),
-        }),
-      ),
+        });
+      }),
     ),
     PullRequestReviewRpcGroup.toLayer(
       Effect.map(PullRequestService.PullRequestService, (pullRequests) =>

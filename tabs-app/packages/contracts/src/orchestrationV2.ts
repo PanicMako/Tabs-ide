@@ -3345,9 +3345,29 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
+  subscribeCommandOutput: "orchestration.subscribeCommandOutput",
   reconcileIntake: "orchestration.reconcileIntake",
   recordCancellationIntent: "orchestration.recordCancellationIntent",
 } as const;
+
+export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
+  threadId: ThreadId,
+  itemId: TurnItemId,
+});
+export type OrchestrationV2SubscribeCommandOutputInput =
+  typeof OrchestrationV2SubscribeCommandOutputInput.Type;
+
+export const OrchestrationV2CommandOutputFrame = Schema.Struct({
+  text: Schema.String,
+  truncated: Schema.Boolean,
+  running: Schema.Boolean,
+});
+export type OrchestrationV2CommandOutputFrame = typeof OrchestrationV2CommandOutputFrame.Type;
+
+export class OrchestrationV2CommandOutputError extends Schema.TaggedError<OrchestrationV2CommandOutputError>()(
+  "OrchestrationV2CommandOutputError",
+  { threadId: ThreadId, message: Schema.String },
+) {}
 
 export const OrchestrationV2ArchivedShellSnapshot = Schema.Struct({
   schemaVersion: PositiveInt,

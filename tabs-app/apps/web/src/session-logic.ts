@@ -60,6 +60,8 @@ export interface WorkLogEntry {
   label: string;
   detail?: string;
   command?: string;
+  commandThreadId?: ThreadId;
+  commandRunning?: boolean;
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
@@ -611,6 +613,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (command) {
     entry.command = command;
+  }
+  if (typeof payload?.commandThreadId === "string") {
+    entry.commandThreadId = payload.commandThreadId as ThreadId;
+    entry.commandRunning = payload.commandRunning === true;
   }
   if (changedFiles.length > 0) {
     entry.changedFiles = changedFiles;

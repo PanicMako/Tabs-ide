@@ -61,6 +61,7 @@ import {
   type ProviderAdapterV2EventSubscription,
   type ProviderAdapterV2SessionRuntime,
 } from "./ProviderAdapter.ts";
+import { CommandOutputHub } from "./CommandOutputHub.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -397,6 +398,7 @@ export const layerWithOptions = (
         );
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const eventSink = yield* EventSink.EventSinkV2;
+      const commandOutput = yield* Effect.serviceOption(CommandOutputHub);
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -1952,6 +1954,12 @@ export const layerWithOptions = (
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestionsEnabled,
                     publishPromptSuggestion,
+                    ...(Option.isNone(commandOutput)
+                      ? {}
+                      : {
+                          publishCommandOutput: (threadId, itemId, chunk) =>
+                            commandOutput.value.append({ threadId, itemId }, chunk),
+                        }),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

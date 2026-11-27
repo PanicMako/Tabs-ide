@@ -136,6 +136,8 @@ export function activityFromTurnItem(
         summary: title ?? command ?? "Ran a command",
         payload: {
           itemType: "command_execution",
+          ...(typeof item.threadId === "string" ? { commandThreadId: item.threadId } : {}),
+          commandRunning: lifecycleKind(item.status) !== "tool.completed",
           ...(title ? { title } : {}),
           ...(output ? { detail: output } : {}),
           ...(command ? { data: { item: { command } } } : {}),
