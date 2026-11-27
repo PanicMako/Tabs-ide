@@ -23,6 +23,7 @@ import { isTrustedIpcFrame, isTrustedTabsUrl } from "./ipcSecurity";
 import { AgentsWindowManager } from "./agentsWindowManager";
 import { isLightDesktopTheme } from "./desktopTheme";
 import { desktopZoomFactor, desktopZoomMenu } from "./desktopZoom";
+import { resolveDesktopMenuLocale, translateDesktopMenu } from "./desktopMenuI18n";
 import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
 import { DataRecovery } from "./dataRecovery";
 import { probeBrowserReadiness } from "./browserReadiness";
@@ -180,6 +181,9 @@ const PICK_FILE_CHANNEL = "desktop:pick-file";
 const CONFIRM_CHANNEL = "desktop:confirm";
 const SET_THEME_CHANNEL = "desktop:set-theme";
 const SET_ICON_THEME_CHANNEL = "desktop:set-icon-theme";
+const GET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:get-language";
+const SET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:set-language";
+const GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL = "desktop:get-preferred-system-languages";
 const SET_AI_PROVIDER_CHANNEL = "desktop:set-ai-provider";
 const SET_ZOOM_FACTOR_CHANNEL = "desktop:set-zoom-factor";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
@@ -534,6 +538,7 @@ const LOG_FILE_MAX_FILES = 10;
 
 type DesktopPreferences = {
   iconTheme?: DesktopIconTheme;
+  language?: string;
   confirmBeforeQuit?: boolean;
   /** Absent means the quit key opens the confirmation dialog, as it always has. */
   quitKeyMode?: Exclude<QuitConfirmationMode, "direct"> | "dialog";
@@ -1636,6 +1641,12 @@ function getActiveAccelerator(command: string): string | undefined {
 function configureApplicationMenu(): void {
   nativeQuickActionsShortcut = getActiveShortcut("quickActions.toggle");
   const quickActionsAccelerator = getActiveAccelerator("quickActions.toggle");
+  const menuLocale = resolveDesktopMenuLocale(
+    currentDesktopLanguage,
+    app.getPreferredSystemLanguages(),
+  );
+  const tMenu = (key: string, variables?: Readonly<Record<string, string | number>>) =>
+    translateDesktopMenu(menuLocale, key, variables);
   const template: MenuItemConstructorOptions[] = [];
 
   if (process.platform === "darwin") {
@@ -1644,12 +1655,12 @@ function configureApplicationMenu(): void {
       submenu: [
         { role: "about" },
         {
-          label: "Check for Updates...",
+          label: tMenu("Check for Updates..."),
           click: () => handleCheckForUpdatesMenuClick(),
         },
         { type: "separator" },
         {
-          label: "Settings...",
+          label: tMenu("Settings..."),
           accelerator: getActiveAccelerator("window.settings") ?? "CmdOrCtrl+,",
           click: () => dispatchMenuAction("open-settings"),
         },
@@ -1667,10 +1678,10 @@ function configureApplicationMenu(): void {
 
   template.push(
     {
-      label: "Workspace",
+      label: tMenu("Workspace"),
       submenu: [
         {
-          label: "New Tab",
+          label: tMenu("New Tab"),
           accelerator: getActiveAccelerator("tab.new") ?? "CmdOrCtrl+Shift+N",
           click: () => dispatchMenuAction("tab-new"),
         },
@@ -1678,7 +1689,7 @@ function configureApplicationMenu(): void {
           ? []
           : [
               {
-                label: "Settings...",
+                label: tMenu("Settings..."),
                 accelerator: getActiveAccelerator("window.settings") ?? "CmdOrCtrl+,",
                 click: () => dispatchMenuAction("open-settings"),
               },
@@ -1697,50 +1708,50 @@ function configureApplicationMenu(): void {
     },
     { role: "editMenu" },
     {
-      label: "Tabs",
+      label: tMenu("Tabs"),
       submenu: [
         {
-          label: "Close Tab",
+          label: tMenu("Close Tab"),
           accelerator: getActiveAccelerator("tab.close") ?? "CmdOrCtrl+W",
           click: () => dispatchMenuAction("tab-close"),
         },
         { type: "separator" },
         {
-          label: "Next Tab",
+          label: tMenu("Next Tab"),
           accelerator: getActiveAccelerator("tab.next") ?? "CmdOrCtrl+Shift+]",
           click: () => dispatchMenuAction("tab-next"),
         },
         {
-          label: "Previous Tab",
+          label: tMenu("Previous Tab"),
           accelerator: getActiveAccelerator("tab.prev") ?? "CmdOrCtrl+Shift+[",
           click: () => dispatchMenuAction("tab-prev"),
         },
         // Hidden duplicates so Ctrl+Tab / Ctrl+Shift+Tab also cycle tabs.
         {
-          label: "Next Tab",
+          label: tMenu("Next Tab"),
           accelerator: "Control+Tab",
           visible: false,
           click: () => dispatchMenuAction("tab-next"),
         },
         {
-          label: "Previous Tab",
+          label: tMenu("Previous Tab"),
           accelerator: "Control+Shift+Tab",
           visible: false,
           click: () => dispatchMenuAction("tab-prev"),
         },
         { type: "separator" },
         ...Array.from({ length: 9 }, (_, index) => ({
-          label: `Go to Tab ${index + 1}`,
+          label: tMenu("Go to Tab {index}", { index: index + 1 }),
           accelerator: `Alt+${index + 1}`,
           click: () => dispatchMenuAction(`tab-go-${index + 1}`),
         })),
       ],
     },
     {
-      label: "Tools",
+      label: tMenu("Tools"),
       submenu: [
         {
-          label: "Quick Actions",
+          label: tMenu("Quick Actions"),
           enabled: nativeQuickActionsEnabled,
           ...(quickActionsAccelerator ? { accelerator: quickActionsAccelerator } : {}),
           click: () => dispatchMenuAction("quick-actions"),
@@ -1756,14 +1767,14 @@ function configureApplicationMenu(): void {
             ["Testing", "testing"],
           ] as const
         ).map(([label, kind]) => ({
-          label,
+          label: tMenu(label),
           click: () => dispatchMenuAction(`tool-kind-${kind}`),
         })),
         { type: "separator" },
         {
-          label: "Switch Tool by Position",
+          label: tMenu("Switch Tool by Position"),
           submenu: Array.from({ length: 9 }, (_, index) => ({
-            label: `Tool ${index + 1}`,
+            label: tMenu("Tool {index}", { index: index + 1 }),
             accelerator: `CmdOrCtrl+${index + 1}`,
             click: () => dispatchMenuAction(`tool-go-${index + 1}`),
           })),
@@ -1771,7 +1782,7 @@ function configureApplicationMenu(): void {
       ],
     },
     {
-      label: "View",
+      label: tMenu("View"),
       submenu: [
         ...(isDevelopment
           ? ([
@@ -1791,7 +1802,7 @@ function configureApplicationMenu(): void {
       role: "help",
       submenu: [
         {
-          label: "Check for Updates...",
+          label: tMenu("Check for Updates..."),
           click: () => handleCheckForUpdatesMenuClick(),
         },
       ],
@@ -1842,6 +1853,20 @@ function writeDesktopPreferences(preferences: DesktopPreferences): void {
   FS.mkdirSync(STATE_DIR, { recursive: true });
   FS.writeFileSync(DESKTOP_PREFERENCES_PATH, `${JSON.stringify(preferences, null, 2)}\n`, "utf8");
 }
+
+const LANGUAGE_PREFERENCE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+function getSafeLanguagePreference(rawLanguage: unknown): string | null {
+  if (typeof rawLanguage !== "string") return null;
+  const trimmed = rawLanguage.trim();
+  return LANGUAGE_PREFERENCE_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+function loadDesktopLanguagePreference(): string | null {
+  return getSafeLanguagePreference(readDesktopPreferences().language);
+}
+
+let currentDesktopLanguage: string | null = loadDesktopLanguagePreference();
 
 function loadDesktopIconThemePreference(): DesktopIconTheme {
   return getSafeIconTheme(readDesktopPreferences().iconTheme) ?? DEFAULT_DESKTOP_ICON_THEME;
@@ -3689,6 +3714,38 @@ function registerIpcHandlers(): void {
     }
 
     applyDesktopIconTheme(theme);
+  });
+
+  ipcMain.removeAllListeners(GET_LANGUAGE_PREFERENCE_CHANNEL);
+  ipcMain.on(GET_LANGUAGE_PREFERENCE_CHANNEL, (event) => {
+    if (!isTrustedTabsSender(event)) {
+      event.returnValue = null;
+      return;
+    }
+    event.returnValue = currentDesktopLanguage;
+  });
+
+  ipcMain.removeAllListeners(GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL);
+  ipcMain.on(GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL, (event) => {
+    if (!isTrustedTabsSender(event)) {
+      event.returnValue = [];
+      return;
+    }
+    event.returnValue = app.getPreferredSystemLanguages();
+  });
+
+  ipcMain.removeHandler(SET_LANGUAGE_PREFERENCE_CHANNEL);
+  handleTabsIpc(SET_LANGUAGE_PREFERENCE_CHANNEL, async (_event, rawLanguage: unknown) => {
+    const language = getSafeLanguagePreference(rawLanguage);
+    if (!language) {
+      return;
+    }
+    if (currentDesktopLanguage === language) {
+      return;
+    }
+    currentDesktopLanguage = language;
+    writeDesktopPreferences({ ...readDesktopPreferences(), language });
+    configureApplicationMenu();
   });
 
   ipcMain.removeHandler(SET_AI_PROVIDER_CHANNEL);

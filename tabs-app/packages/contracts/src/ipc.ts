@@ -1628,6 +1628,9 @@ export interface DesktopBridge {
   confirm: (message: string) => Promise<boolean>;
   setTheme: (theme: DesktopTheme) => Promise<void>;
   setIconTheme: (theme: DesktopIconTheme) => Promise<void>;
+  getLanguagePreference?: () => string | null;
+  setLanguagePreference?: (language: string) => Promise<void>;
+  getPreferredSystemLanguages?: () => readonly string[];
   setAiProvider?: (provider: "tabs" | "copilot") => Promise<void>;
   setZoomFactor: (factor: number) => Promise<void>;
   showContextMenu: <T extends string>(

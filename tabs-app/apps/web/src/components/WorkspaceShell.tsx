@@ -462,6 +462,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { useCodeHostPrewarm } from "../hooks/useCodeHostPrewarm";
 import { isUnderStartupTransform } from "../lib/startupStaging";
+import { useT } from "../i18n/I18nProvider";
 
 /** Horizontal step per nesting level in the thread list; the tree guides are drawn against it. */
 const THREAD_TREE_INDENT_PX = 20;
@@ -1272,6 +1273,7 @@ function ProjectTabs(props: {
   hasToolbar?: boolean;
   showWelcome?: boolean;
 }) {
+  const t = useT();
   const windowControlsInset = useWindowControlsInset(
     isWindowsDesktop || isMacDesktop,
     isMacDesktop ? { left: 92, right: 0 } : { left: 0, right: 140 },
@@ -1449,7 +1451,7 @@ function ProjectTabs(props: {
                     : "font-medium text-muted-foreground group-hover:text-foreground",
                 )}
               >
-                New Tab
+                {t("New Tab")}
               </button>
               <button
                 type="button"
@@ -1474,7 +1476,7 @@ function ProjectTabs(props: {
         <button
           type="button"
           className="no-drag mb-1 shrink-0 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
-          aria-label="New tab"
+          aria-label={t("New tab")}
           data-tour-new-tab
           onClick={props.onNewTab}
         >
@@ -1499,7 +1501,7 @@ function ProjectTabs(props: {
             onClick={props.onOpenSettings}
           >
             <SettingsIcon className="size-3.5" />
-            Settings
+            {t("Settings")}
           </Button>
         </div>
       ) : null}
@@ -1525,6 +1527,7 @@ function ProjectToolBar(props: {
   onOpenSettings: () => void;
   issuesControl?: ReactNode;
 }) {
+  const t = useT();
   const { toolbarStyle } = useSettings();
   const activeIndex = props.availableTools.findIndex((t) => t.id === props.activeToolId);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -1570,7 +1573,7 @@ function ProjectToolBar(props: {
         )}
         ref={trackRef}
         role="tablist"
-        aria-label="Project tools"
+        aria-label={t("Project tools")}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
@@ -1624,7 +1627,7 @@ function ProjectToolBar(props: {
                     (tool.icon ?? toolIcon(tool.kind))
                   )}
                 </span>
-                <span>{tool.label}</span>
+                <span>{t(tool.label)}</span>
                 {toolActivityIndicator && (
                   <span
                     className={cn(
@@ -1659,7 +1662,7 @@ function ProjectToolBar(props: {
           onClick={props.onOpenSettings}
         >
           <SettingsIcon className="size-4" />
-          Settings
+          {t("Settings")}
         </Button>
       </div>
     </div>

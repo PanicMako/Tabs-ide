@@ -1,9 +1,11 @@
 import { useSettingsPersistence } from "../../hooks/useSettings";
 import { useDirtyDraftSources } from "../../state/settingsDraftRegistry";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 
 export function SettingsPersistenceStatus({ className }: { readonly className?: string }) {
+  const t = useT();
   const persistence = useSettingsPersistence();
   const dirtySources = useDirtyDraftSources();
   const isAnyDraftDirty = dirtySources.length > 0;
@@ -18,7 +20,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         className={cn("flex items-center gap-2 text-xs", className)}
       >
         <div className="flex items-center gap-1.5 text-destructive font-medium">
-          <span>Failed to save</span>
+          <span>{t("Failed to save")}</span>
           {persistence.retry && (
             <Button
               size="xs"
@@ -28,7 +30,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
                 void persistence.retry?.();
               }}
             >
-              Retry
+              {t("Retry")}
             </Button>
           )}
         </div>
@@ -45,7 +47,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         role="status"
         className={cn("flex items-center gap-2 text-xs", className)}
       >
-        <span className="text-muted-foreground">Saving...</span>
+        <span className="text-muted-foreground">{t("Saving...")}</span>
       </div>
     );
   }
@@ -59,7 +61,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         role="status"
         className={cn("flex items-center gap-2 text-xs", className)}
       >
-        <span className="text-muted-foreground">Auto-save pending...</span>
+        <span className="text-muted-foreground">{t("Auto-save pending...")}</span>
       </div>
     );
   }
@@ -75,7 +77,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         className={cn("flex items-center gap-2 text-xs", className)}
       >
         <span className="text-amber-500 font-medium">
-          {labels ? `Unsaved changes (${labels})` : "Unsaved changes"}
+          {labels ? t("Unsaved changes ({labels})", { labels }) : t("Unsaved changes")}
         </span>
       </div>
     );
@@ -90,7 +92,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         role="status"
         className={cn("flex items-center gap-2 text-xs", className)}
       >
-        <span className="text-muted-foreground">Saved</span>
+        <span className="text-muted-foreground">{t("Saved")}</span>
       </div>
     );
   }

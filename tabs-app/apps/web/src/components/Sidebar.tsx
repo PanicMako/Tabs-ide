@@ -159,6 +159,7 @@ import {
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useConfirm } from "~/hooks/useConfirm";
+import { useT } from "../i18n/I18nProvider";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
 import { resolveSnoozePresets, selectedSnoozeTime } from "../state/snoozePresets";
 import { sortPinnedThreads } from "../state/pinnedThreadOrder";
@@ -335,6 +336,7 @@ function ProjectSortMenu({
   onProjectSortOrderChange: (sortOrder: SidebarProjectSortOrder) => void;
   onThreadSortOrderChange: (sortOrder: SidebarThreadSortOrder) => void;
 }) {
+  const t = useT();
   return (
     <Menu>
       <Tooltip>
@@ -345,12 +347,12 @@ function ProjectSortMenu({
         >
           <ArrowUpDownIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup side="right">Sort projects</TooltipPopup>
+        <TooltipPopup side="right">{t("Sort projects")}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end" side="bottom" className="min-w-44">
         <MenuGroup>
           <div className="px-2 py-1 sm:text-xs font-medium text-muted-foreground">
-            Sort projects
+            {t("Sort projects")}
           </div>
           <MenuRadioGroup
             value={projectSortOrder}
@@ -361,7 +363,7 @@ function ProjectSortMenu({
             {(Object.entries(SIDEBAR_SORT_LABELS) as Array<[SidebarProjectSortOrder, string]>).map(
               ([value, label]) => (
                 <MenuRadioItem key={value} value={value} className="min-h-7 py-1 sm:text-xs">
-                  {label}
+                  {t(label)}
                 </MenuRadioItem>
               ),
             )}
@@ -369,7 +371,7 @@ function ProjectSortMenu({
         </MenuGroup>
         <MenuGroup>
           <div className="px-2 pt-2 pb-1 sm:text-xs font-medium text-muted-foreground">
-            Sort threads
+            {t("Sort threads")}
           </div>
           <MenuRadioGroup
             value={threadSortOrder}
@@ -381,7 +383,7 @@ function ProjectSortMenu({
               Object.entries(SIDEBAR_THREAD_SORT_LABELS) as Array<[SidebarThreadSortOrder, string]>
             ).map(([value, label]) => (
               <MenuRadioItem key={value} value={value} className="min-h-7 py-1 sm:text-xs">
-                {label}
+                {t(label)}
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
@@ -429,6 +431,7 @@ function SortableProjectItem({
 }
 
 export default function Sidebar() {
+  const t = useT();
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
   const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
   // Side chats live in their parent's right panel, never in the sidebar.
@@ -2231,7 +2234,7 @@ export default function Sidebar() {
           }
         />
         <TooltipPopup side="bottom" sideOffset={2}>
-          Version {APP_VERSION}
+          {t("Version {version}", { version: APP_VERSION })}
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -2290,7 +2293,7 @@ export default function Sidebar() {
           <SidebarGroup className="px-2 pt-2 pb-0">
             <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
               <TriangleAlertIcon />
-              <AlertTitle>Intel build on Apple Silicon</AlertTitle>
+              <AlertTitle>{t("Intel build on Apple Silicon")}</AlertTitle>
               <AlertDescription>{arm64IntelBuildWarningDescription}</AlertDescription>
               {desktopUpdateButtonAction !== "none" ? (
                 <AlertAction>
@@ -2301,8 +2304,8 @@ export default function Sidebar() {
                     onClick={handleDesktopUpdateButtonClick}
                   >
                     {desktopUpdateButtonAction === "download"
-                      ? "Download ARM build"
-                      : "Install ARM build"}
+                      ? t("Download ARM build")
+                      : t("Install ARM build")}
                   </Button>
                 </AlertAction>
               ) : null}
@@ -2312,7 +2315,7 @@ export default function Sidebar() {
         <SidebarGroup className="px-2 py-2">
           <div className="mb-1 flex items-center justify-between px-2">
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60">
-              Projects
+              {t("Projects")}
             </span>
             <div className="flex items-center gap-1">
               <ProjectSortMenu
@@ -2330,7 +2333,9 @@ export default function Sidebar() {
                   render={
                     <button
                       type="button"
-                      aria-label={shouldShowProjectPathEntry ? "Cancel add project" : "Add project"}
+                      aria-label={
+                        shouldShowProjectPathEntry ? t("Cancel add project") : t("Add project")
+                      }
                       aria-pressed={shouldShowProjectPathEntry}
                       className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                       onClick={handleStartAddProject}
@@ -2344,7 +2349,7 @@ export default function Sidebar() {
                   />
                 </TooltipTrigger>
                 <TooltipPopup side="right">
-                  {shouldShowProjectPathEntry ? "Cancel add project" : "Add project"}
+                  {shouldShowProjectPathEntry ? t("Cancel add project") : t("Add project")}
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2360,7 +2365,7 @@ export default function Sidebar() {
                   disabled={isPickingFolder || isAddingProject}
                 >
                   <FolderIcon className="size-3.5" />
-                  {isPickingFolder ? "Picking folder..." : "Browse for folder"}
+                  {isPickingFolder ? t("Picking folder...") : t("Browse for folder")}
                 </button>
               )}
               <div className="flex gap-1.5">
@@ -2392,7 +2397,7 @@ export default function Sidebar() {
                   onClick={handleAddProject}
                   disabled={!canAddProject}
                 >
-                  {isAddingProject ? "Adding..." : "Add"}
+                  {isAddingProject ? t("Adding...") : t("Add")}
                 </button>
               </div>
               {addProjectError && (
@@ -2409,7 +2414,7 @@ export default function Sidebar() {
                     setAddProjectError(null);
                   }}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
               </div>
             </div>
@@ -2457,7 +2462,7 @@ export default function Sidebar() {
 
           {projects.length === 0 && !shouldShowProjectPathEntry && (
             <div className="px-2 pt-4 text-center text-xs text-muted-foreground/60">
-              No projects yet
+              {t("No projects yet")}
             </div>
           )}
         </SidebarGroup>
@@ -2474,7 +2479,7 @@ export default function Sidebar() {
                 onClick={() => window.history.back()}
               >
                 <ArrowLeftIcon className="size-3.5" />
-                <span className="text-xs">Back</span>
+                <span className="text-xs">{t("Back")}</span>
               </SidebarMenuButton>
             ) : (
               <SidebarMenuButton
@@ -2483,7 +2488,7 @@ export default function Sidebar() {
                 onClick={() => goToSettings(navigate)}
               >
                 <SettingsIcon className="size-3.5" />
-                <span className="text-xs">Settings</span>
+                <span className="text-xs">{t("Settings")}</span>
               </SidebarMenuButton>
             )}
           </SidebarMenuItem>
@@ -2495,6 +2500,7 @@ export default function Sidebar() {
 }
 
 function OlderSettledSidebarLoader({ project }: { project: Project }) {
+  const t = useT();
   const history = useOlderSettledThreads(project.environmentId, project.id);
   if (!history.hasMore && !history.error && !history.loading) return null;
   return (
@@ -2504,10 +2510,12 @@ function OlderSettledSidebarLoader({ project }: { project: Project }) {
         onClick={history.error ? history.retry : history.loadMore}
       >
         {history.loading
-          ? "Loading older tasks…"
+          ? t("Loading older tasks…")
           : history.error
-            ? "Retry older tasks"
-            : `Older tasks (${history.countsPending ? "…" : history.unloaded})`}
+            ? t("Retry older tasks")
+            : t("Older tasks ({count})", {
+                count: history.countsPending ? "…" : history.unloaded,
+              })}
       </SidebarMenuSubButton>
       {history.error && (
         <p role="alert" className="px-2 text-xs text-destructive">

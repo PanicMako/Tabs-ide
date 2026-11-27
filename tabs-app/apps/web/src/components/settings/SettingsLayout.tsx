@@ -5,6 +5,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { getActiveFontCombo, getFontComboPageHeading } from "../../lib/themes";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { interfaceStudyAccent } from "../../lib/interfaceStudy";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -199,6 +200,7 @@ export function SettingsRow({
 }
 
 export function SettingResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useT();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -206,14 +208,14 @@ export function SettingResetButton({ label, onClick }: { label: string; onClick:
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={`Reset ${label} to default`}
+            aria-label={t("Reset {label} to default", { label })}
             className="size-5 rounded-full p-0 text-muted-foreground hover:text-foreground cursor-pointer"
             onClick={(event) => {
               event.stopPropagation();
               onClick();
             }}
           >
-            <span className="sr-only">Reset {label}</span>
+            <span className="sr-only">{t("Reset {label}", { label })}</span>
             <svg
               className="size-3"
               viewBox="0 0 24 24"
@@ -229,7 +231,7 @@ export function SettingResetButton({ label, onClick }: { label: string; onClick:
           </Button>
         }
       />
-      <TooltipPopup side="top">Reset to default</TooltipPopup>
+      <TooltipPopup side="top">{t("Reset to default")}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -277,6 +279,10 @@ export function SettingsSectionHeader({
   preTitle?: ReactNode;
 }) {
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
+  const t = useT();
+  const editorialSummary = Object.entries(SETTINGS_PAGE_SUMMARIES).find(
+    ([key]) => key === title || t(key) === title,
+  )?.[1];
 
   return (
     <div data-slot="settings-page-header">
@@ -296,7 +302,7 @@ export function SettingsSectionHeader({
           fontStyle: "var(--font-supporting-style)" as React.CSSProperties["fontStyle"],
         }}
       >
-        {editorial ? (SETTINGS_PAGE_SUMMARIES[title] ?? description) : description}
+        {editorial && editorialSummary ? t(editorialSummary) : description}
       </p>
       <div
         data-slot="settings-divider"

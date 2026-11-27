@@ -31,6 +31,7 @@ import { cn, isMacPlatform, isWindowsPlatform } from "../lib/utils";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
+import { useT } from "../i18n/I18nProvider";
 
 const isMacDesktop =
   isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
@@ -97,6 +98,7 @@ export interface InterfaceStudyTopBarProps {
 export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
   props: InterfaceStudyTopBarProps,
 ) {
+  const t = useT();
   const [isDeckOpen, setIsDeckOpen] = useState(false);
   const deckRef = useRef<HTMLDivElement>(null);
   const projBtnRef = useRef<HTMLButtonElement>(null);
@@ -121,8 +123,14 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     (gitStatusQuery.data?.staged?.files?.length ?? 0);
 
   const activeSubtext = props.activePendingTabId
-    ? "Draft workspace"
-    : `${branch} · ${changeCount > 0 ? `${changeCount} change${changeCount > 1 ? "s" : ""}` : "clean"}`;
+    ? t("Draft workspace")
+    : `${branch} · ${
+        changeCount > 0
+          ? changeCount === 1
+            ? t("{count} change", { count: changeCount })
+            : t("{count} changes", { count: changeCount })
+          : t("clean")
+      }`;
 
   // Running threads in active project
   const activeProjectThreads = useMemo(() => {
@@ -204,8 +212,8 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
   }, []);
 
   const activeProjectTitle = props.activePendingTabId
-    ? "New Tab"
-    : (props.activeProject?.name ?? "No Project");
+    ? t("New Tab")
+    : (props.activeProject?.name ?? t("No Project"));
 
   // Build list of all open project items for the deck
   const deckItems = useMemo(() => {
@@ -239,8 +247,8 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
       items.push({
         id: pendingId,
         kind: "pending",
-        name: "New Tab",
-        subtext: "Draft workspace",
+        name: t("New Tab"),
+        subtext: t("Draft workspace"),
         isWorking: false,
         pendingId,
       });
@@ -254,6 +262,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     props.activeProject,
     props.activePendingTabId,
     activeSubtext,
+    t,
   ]);
 
   return (
@@ -286,7 +295,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                   key={proj.id}
                   type="button"
                   onClick={() => props.onActivateProject(proj.id)}
-                  title={`Switch to ${proj.name}`}
+                  title={t("Switch to {name}", { name: proj.name })}
                   className={cn(
                     "relative flex size-6 shrink-0 items-center justify-center rounded-full ring-2 ring-background overflow-hidden transition-transform duration-150 hover:scale-110 hover:z-20",
                     isCurrent && "z-10 ring-foreground/20",
@@ -316,7 +325,9 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
             data-tour-new-tab
             aria-expanded={isDeckOpen}
             aria-haspopup="menu"
-            aria-label={`Current project: ${activeProjectTitle}. Click to switch project.`}
+            aria-label={t("Current project: {title}. Click to switch project.", {
+              title: activeProjectTitle,
+            })}
             onClick={() => setIsDeckOpen((prev) => !prev)}
             className="study-project-button group"
           >
@@ -344,11 +355,11 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
               ref={deckRef}
               data-slot="study-project-deck"
               role="menu"
-              aria-label="Open projects"
+              aria-label={t("Open projects")}
               className="study-project-deck"
             >
               <div className="px-3 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Open projects
+                {t("Open projects")}
               </div>
 
               <div className="max-h-72 overflow-y-auto space-y-0.5 py-1 [scrollbar-width:thin]">
@@ -423,7 +434,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                       {deckItems.length > 1 && (
                         <button
                           type="button"
-                          aria-label={`Close ${item.name}`}
+                          aria-label={t("Close {name}", { name: item.name })}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (item.kind === "pending" && item.pendingId) {
@@ -452,7 +463,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                   className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-foreground hover:bg-foreground/5 transition-colors"
                 >
                   <PlusIcon className="size-3.5" />
-                  <span>New project</span>
+                  <span>{t("New project")}</span>
                   <kbd className="ml-auto text-[10px] font-mono text-muted-foreground bg-foreground/5 px-1.5 py-0.5 rounded">
                     {isMac ? "⌘N" : "Alt+N"}
                   </kbd>
@@ -468,7 +479,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         <nav
           ref={navRef}
           role="tablist"
-          aria-label="Project tools"
+          aria-label={t("Project tools")}
           onKeyDown={handleNavKeyDown}
           onWheel={handleNavWheel}
           className="study-tools-nav no-drag flex items-end justify-center gap-2 flex-1 min-w-0 h-full px-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -512,14 +523,14 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                       (tool.icon ?? resolveToolIcon(tool.kind))
                     )}
                   </span>
-                  <span>{tool.label}</span>
+                  <span>{t(tool.label)}</span>
 
                   {/* Agent live ping pulse */}
                   {isAgents && hasActiveAgents && (
                     <span
                       className="size-1.5 rounded-full bg-emerald-500 animate-pulse ml-0.5"
-                      title="Agents working"
-                      aria-label="Agents working"
+                      title={t("Agents working")}
+                      aria-label={t("Agents working")}
                     />
                   )}
 
@@ -559,8 +570,8 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         {/* Quick Search */}
         <button
           type="button"
-          aria-label="Search files (⌘P)"
-          title="Search files (⌘P)"
+          aria-label={t("Search files (⌘P)")}
+          title={t("Search files (⌘P)")}
           onClick={() => {
             window.dispatchEvent(
               new KeyboardEvent("keydown", {
@@ -580,9 +591,9 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         {/* Settings gear */}
         <button
           type="button"
-          aria-label="Settings"
+          aria-label={t("Settings")}
           data-slot="workspace-settings-trigger"
-          title="Settings (⌘,)"
+          title={t("Settings (⌘,)")}
           onClick={props.onOpenSettings}
           className="size-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors"
         >

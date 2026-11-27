@@ -107,11 +107,19 @@ export function rollbackServerSettings(previousSettings: ServerSettings) {
   );
 }
 
+function syncDesktopLanguagePreference(language: string): void {
+  if (typeof window === "undefined") return;
+  void Promise.resolve(window.desktopBridge?.setLanguagePreference?.(language)).catch(
+    () => undefined,
+  );
+}
+
 export function rollbackClientSettings(previousSettings: ClientSettings) {
   appAtomRegistry.set(clientSettingsAtom, previousSettings);
   if (typeof document !== "undefined" && document.documentElement) {
     document.documentElement.dataset.diffColorScheme = previousSettings.diffColorScheme;
   }
+  syncDesktopLanguagePreference(previousSettings.language);
   try {
     setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, previousSettings, ClientSettingsSchema);
   } catch (error) {
@@ -160,7 +168,18 @@ export function hydrateClientSettings(force = false) {
   clientSettingsHydrated = true;
   try {
     const persisted = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
-    const settings = persisted ?? DEFAULT_CLIENT_SETTINGS;
+    let settings = persisted ?? DEFAULT_CLIENT_SETTINGS;
+    if (typeof window !== "undefined") {
+      const desktopLanguage = window.desktopBridge?.getLanguagePreference?.();
+      if (typeof desktopLanguage === "string" && desktopLanguage.trim().length > 0) {
+        if (settings.language !== desktopLanguage) {
+          settings = { ...settings, language: desktopLanguage };
+          setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+        }
+      } else if (persisted?.language) {
+        syncDesktopLanguagePreference(persisted.language);
+      }
+    }
     appAtomRegistry.set(clientSettingsAtom, settings);
     if (typeof document !== "undefined" && document.documentElement) {
       document.documentElement.dataset.diffColorScheme = settings.diffColorScheme;
@@ -183,6 +202,9 @@ export function updateClientSettings(update: (current: ClientSettings) => Client
     }
     if (next.diffColorScheme && next.diffColorScheme !== current.diffColorScheme) {
       refreshTheme();
+    }
+    if (next.language !== current.language) {
+      syncDesktopLanguagePreference(next.language);
     }
     if (
       next.aiProvider &&

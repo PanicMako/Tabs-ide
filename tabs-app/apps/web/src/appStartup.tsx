@@ -12,6 +12,7 @@ import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicCo
 import { initializeComposerDraftsState } from "./state/composerDrafts";
 import { initializeWorkspaceShellState } from "./state/workspaceShell";
 import { installLinkInterceptor } from "./browserLinkTarget";
+import { startI18n, whenLocaleReady } from "./i18n/runtime";
 
 const history = isElectron ? createHashHistory() : createBrowserHistory();
 const router = getRouter(history);
@@ -20,6 +21,7 @@ document.title = APP_DISPLAY_NAME;
 initializeComposerDraftsState();
 initializeWorkspaceShellState();
 installLinkInterceptor();
+startI18n();
 
 const publishableKey = resolveCloudPublicConfig().clerkPublishableKey;
 const managedAuthShellModule =
@@ -31,7 +33,7 @@ const managedAuthShellModule =
 
 export const startup = Promise.all([
   managedAuthShellModule?.then((module) => module.default) ?? null,
-  router.load(),
+  router.load().then(() => whenLocaleReady()),
 ]).then(([ManagedAuthShell]) => {
   const rootEl = document.getElementById("root");
   if (rootEl) {

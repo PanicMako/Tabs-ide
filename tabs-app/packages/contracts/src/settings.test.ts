@@ -1172,3 +1172,13 @@ describe("ServerSettings default appearance", () => {
     expect(() => decodeServerSettings({ defaultAppearance: "midnight" })).toThrow();
   });
 });
+
+describe("ClientSettings.language", () => {
+  it("defaults to English and accepts system, known locales, and forward-compatible tags", () => {
+    expect(decodeClientSettings({}).language).toBe("en");
+    expect(decodeClientSettings({ language: "system" }).language).toBe("system");
+    expect(decodeClientSettings({ language: "pt-BR" }).language).toBe("pt-BR");
+    expect(decodeClientSettings({ language: "future-xx" }).language).toBe("future-xx");
+    expect(decodeClientSettingsPatch({ language: "ja" }).language).toBe("ja");
+  });
+});

@@ -98,6 +98,7 @@ import {
   buildThemeSubmenuItem,
 } from "./CommandPalette.logic";
 import { useTheme } from "../hooks/useTheme";
+import { useT } from "../i18n/I18nProvider";
 import {
   PICKABLE_THEME_DEFINITIONS,
   THEME_DEFINITIONS,
@@ -223,6 +224,7 @@ function CommandPaletteDialog(props: {
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
 }) {
+  const t = useT();
   if (!props.open) {
     return null;
   }
@@ -230,7 +232,7 @@ function CommandPaletteDialog(props: {
   if (props.mode === "files") {
     return (
       <CommandDialogPopup
-        aria-label="File picker"
+        aria-label={t("File picker")}
         className="overflow-hidden p-0"
         data-command-palette="true"
         data-palette-mode="files"
@@ -244,7 +246,7 @@ function CommandPaletteDialog(props: {
   if (props.mode === "content") {
     return (
       <CommandDialogPopup
-        aria-label="Search project contents"
+        aria-label={t("Search project contents")}
         className="h-105 overflow-hidden p-0"
         data-command-palette="true"
         data-palette-mode="content"
@@ -271,6 +273,7 @@ function OpenCommandPaletteDialog(props: {
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
   const peerLinksEnabled = useServerConfig()?.environment.capabilities.peerLinks === true;
@@ -880,10 +883,10 @@ function OpenCommandPaletteDialog(props: {
       kind: "submenu",
       value: "action:new-thread-in",
       searchTerms: ["new thread", "project", "pick", "choose", "select"],
-      title: "New thread in...",
+      title: t("New thread in..."),
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: "projects", label: "Projects", items: projectThreadItems }],
+      groups: [{ value: "projects", label: t("Projects"), items: projectThreadItems }],
     });
   }
 
@@ -901,7 +904,7 @@ function OpenCommandPaletteDialog(props: {
       "repo",
       "git",
     ],
-    title: "Add project",
+    title: t("Add project"),
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     run: async () => {
@@ -942,8 +945,8 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:settings",
-    searchTerms: ["settings", "preferences", "configuration", "keybindings"],
-    title: "Open settings",
+    searchTerms: ["settings", "preferences", "configuration", "keybindings", t("Open settings")],
+    title: t("Open settings"),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       goToSettings(navigate);
@@ -955,7 +958,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:linked-threads",
       searchTerms: ["linked", "peer", "environment", "remote", "threads"],
-      title: "Open linked threads",
+      title: t("Open linked threads"),
       icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         const links = await listPeerLinkNames();
@@ -964,8 +967,8 @@ function OpenCommandPaletteDialog(props: {
         } else {
           toastManager.add({
             type: "info",
-            title: "No linked environments",
-            description: "Pair another Tabs server in Settings → Connections.",
+            title: t("No linked environments"),
+            description: t("Pair another Tabs server in Settings → Connections."),
           });
         }
       },
@@ -977,8 +980,8 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:session-search",
       searchTerms: ["search", "past", "agent", "sessions", "history", "claude", "codex", "resume"],
-      title: "Search past agent sessions",
-      description: "Claude Code, Codex, Gemini and OpenCode on this machine",
+      title: t("Search past agent sessions"),
+      description: t("Claude Code, Codex, Gemini and OpenCode on this machine"),
       icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openSessionSearch();
@@ -1044,8 +1047,8 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:clean-up-worktrees",
     searchTerms: ["clean", "cleanup", "worktree", "worktrees", "stale", "prune", "disk", "remove"],
-    title: "Clean up worktrees",
-    description: "Review and remove finished worktrees",
+    title: t("Clean up worktrees"),
+    description: t("Review and remove finished worktrees"),
     icon: <BrushCleaningIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       goToSettings(navigate, "maintenance");
@@ -1317,7 +1320,7 @@ function OpenCommandPaletteDialog(props: {
     <CommandDialogPopup
       data-command-palette
       className={isProjectPicker ? "project-source-picker" : undefined}
-      aria-label={isProjectPicker ? "Project sources" : "Command palette"}
+      aria-label={isProjectPicker ? t("Project sources") : t("Command palette")}
     >
       {isProjectPicker && (
         <header className="project-source-heading">
@@ -1531,24 +1534,24 @@ function OpenCommandPaletteDialog(props: {
         <CommandFooter className={isProjectPicker ? "project-source-footer" : undefined}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="flex items-center gap-1 text-xs">
-              <kbd className="font-sans">↑↓</kbd> Navigate
+              <kbd className="font-sans">↑↓</kbd> {t("Navigate")}
             </span>
             {addProjectCloneFlow?.step === "repository" ? (
               <span className="flex items-center gap-1 text-xs">
                 <kbd className="font-sans">Enter</kbd>{" "}
-                {addProjectCloneFlow.provider === "git-url" ? "Continue" : "Lookup"}
+                {addProjectCloneFlow.provider === "git-url" ? t("Continue") : t("Lookup")}
               </span>
             ) : addProjectCloneFlow?.step === "confirm" ? (
               <span className="flex items-center gap-1 text-xs">
-                <kbd className="font-sans">Enter</kbd> Clone
+                <kbd className="font-sans">Enter</kbd> {t("Clone")}
               </span>
             ) : (
               <span className="flex items-center gap-1 text-xs">
-                <kbd className="font-sans">Enter</kbd> Select
+                <kbd className="font-sans">Enter</kbd> {t("Select")}
               </span>
             )}
             <span className="flex items-center gap-1 text-xs">
-              <kbd className="font-sans">Esc</kbd> Close
+              <kbd className="font-sans">Esc</kbd> {t("Close")}
             </span>
           </div>
         </CommandFooter>
