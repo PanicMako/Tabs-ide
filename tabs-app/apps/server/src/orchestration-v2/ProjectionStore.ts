@@ -304,6 +304,8 @@ export interface ProjectionRecordFilter {
   readonly messageRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly runIds?: ReadonlyArray<RunId>;
+  readonly latestRunLimit?: number;
+  readonly latestTurnItemLimit?: number;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
 }
@@ -2878,20 +2880,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
 
+        const turnItemFilter = sql`
+          WHERE thread_id = ${threadId}
+            ${filter?.turnItemTypes === undefined ? sql`` : sql`AND type IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
+            ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
+            ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
+            ${filter?.turnItemRunIds === undefined ? sql`` : sql`AND (run_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRunIds.filter((id): id is RunId => id !== null))})) OR (${filter.turnItemRunIds.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`}
+        `;
+
         const boundedTurnItemRows =
           fields !== undefined && !fields.includes("turnItems")
             ? []
             : window === undefined
-              ? yield* sql<PayloadRow>`
-                SELECT payload_json
-                FROM orchestration_v2_projection_turn_items
-                WHERE thread_id = ${threadId}
-                  ${filter?.turnItemTypes === undefined ? sql`` : sql`AND type IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
-                  ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
-                  ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
-                  ${filter?.turnItemRunIds === undefined ? sql`` : sql`AND (run_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRunIds.filter((id): id is RunId => id !== null))})) OR (${filter.turnItemRunIds.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`}
-                ORDER BY ordinal ASC, turn_item_id ASC
-              `
+              ? filter?.latestTurnItemLimit === undefined
+                ? yield* sql<PayloadRow>`
+                    SELECT payload_json
+                    FROM orchestration_v2_projection_turn_items
+                    ${turnItemFilter}
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `
+                : yield* sql<PayloadRow>`
+                    SELECT payload_json FROM (
+                      SELECT payload_json, ordinal, turn_item_id
+                      FROM orchestration_v2_projection_turn_items
+                      ${turnItemFilter}
+                      ORDER BY ordinal DESC, turn_item_id DESC
+                      LIMIT ${Math.max(0, Math.trunc(filter.latestTurnItemLimit))}
+                    )
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `
               : yield* sql<PayloadRow>`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.payload_json, item.ordinal, item.turn_item_id,
@@ -3095,11 +3112,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           fields !== undefined && !fields.includes("runs")
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
+              ? filter?.latestRunLimit === undefined
+                ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_runs
             WHERE thread_id = ${threadId}
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
+            ORDER BY ordinal ASC
+          `
+                : sql<PayloadRow>`
+            SELECT payload_json FROM (
+              SELECT payload_json, ordinal
+              FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId}
+                ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
+              ORDER BY ordinal DESC
+              LIMIT ${Math.max(0, Math.trunc(filter.latestRunLimit))}
+            )
             ORDER BY ordinal ASC
           `
               : sql<PayloadRow>`
@@ -6759,19 +6788,27 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 (filter?.messageIds === undefined || filter.messageIds.includes(row.id)) &&
                 (filter?.messageRoles === undefined || filter.messageRoles.includes(row.role)),
             ),
-            runs:
-              filter?.runIds === undefined
-                ? projection.runs
-                : projection.runs.filter((row) => filter.runIds!.includes(row.id)),
-            turnItems: projection.turnItems.filter(
-              (row) =>
-                (filter?.turnItemRunIds === undefined ||
-                  filter.turnItemRunIds.includes(row.runId)) &&
-                (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(row.type)) &&
-                (filter?.turnItemStatuses === undefined ||
-                  filter.turnItemStatuses.includes(row.status)) &&
-                (filter?.turnItemRunId === undefined || filter.turnItemRunId === row.runId),
-            ),
+            runs: (() => {
+              const filtered =
+                filter?.runIds === undefined
+                  ? projection.runs
+                  : projection.runs.filter((row) => filter.runIds!.includes(row.id));
+              return filter?.latestRunLimit === undefined
+                ? filtered
+                : filtered.slice(Math.max(0, filtered.length - filter.latestRunLimit));
+            })(),
+            turnItems: (() => {
+              const filtered = projection.turnItems.filter(
+                (row) =>
+                  (filter?.turnItemRunIds === undefined || filter.turnItemRunIds.includes(row.runId)) &&
+                  (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(row.type)) &&
+                  (filter?.turnItemStatuses === undefined || filter.turnItemStatuses.includes(row.status)) &&
+                  (filter?.turnItemRunId === undefined || filter.turnItemRunId === row.runId),
+              );
+              return filter?.latestTurnItemLimit === undefined
+                ? filtered
+                : filtered.slice(Math.max(0, filtered.length - filter.latestTurnItemLimit));
+            })(),
           };
           return Object.fromEntries([
             ["thread", projection.thread],

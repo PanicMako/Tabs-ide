@@ -1,4 +1,4 @@
-import { AgentFeedbackReport, OrchestratorMcpFailure } from "@tabs/contracts";
+import { AgentFeedbackRequestInput, OrchestratorMcpFailure } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/unstable/ai";
@@ -11,8 +11,8 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 export const FeedbackToolkit = Toolkit.make(
   Tool.make(AGENT_FEEDBACK_TOOL_NAME, {
     description:
-      "When the user asks you to report a problem with Tabs, show a feedback report for their approval. Describe Tabs behavior in your own words. Never quote the user, code, files, or secrets. The user can separately choose whether to include the conversation preview.",
-    parameters: AgentFeedbackReport,
+      "When the user asks you to report a problem with Tabs, show a feedback report for their approval. Describe Tabs behavior in your own words. Never quote the user, code, files, or secrets. A report opens a card where the user approves it and chooses whether to include the conversation of the `turns` you set, so never paste the conversation into the report.",
+    parameters: AgentFeedbackRequestInput,
     success: Schema.Struct({ status: Schema.Literal("awaiting_approval") }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",

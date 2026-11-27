@@ -2,6 +2,7 @@ import {
   AgentFeedbackConversation,
   AgentFeedbackReport,
   AgentFeedbackStatus,
+  AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { WORKSPACE_FOLDERS_MAX } from "./workspaceFolders.ts";
@@ -1495,6 +1496,8 @@ const OrchestrationV2SecretRequestFields = {
 const OrchestrationV2FeedbackRequestFields = {
   type: Schema.Literal("feedback_request"),
   report: AgentFeedbackReport,
+  trace: Schema.optionalKey(AgentFeedbackTrace),
+  conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   conversation: Schema.optionalKey(AgentFeedbackConversation),
   feedbackStatus: AgentFeedbackStatus,
 };

@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TurnItemId } from "./baseSchemas.ts";
@@ -20,6 +21,39 @@ export const AgentFeedbackReport = Schema.Struct({
 });
 export type AgentFeedbackReport = typeof AgentFeedbackReport.Type;
 
+export const AgentFeedbackRequestInput = Schema.Struct({
+  ...AgentFeedbackReport.fields,
+  turns: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+    .annotate({
+      description: "How many recent turns, counting this one, the problem spans.",
+    })
+    .pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))),
+});
+export type AgentFeedbackRequestInput = typeof AgentFeedbackRequestInput.Type;
+
+export const AgentFeedbackTraceEntry = Schema.Struct({
+  turn: Schema.Int,
+  type: Schema.Literals(["user", "assistant", "tool"]),
+  tool: Schema.optionalKey(Schema.String),
+  outcome: Schema.optionalKey(Schema.Literals(["ok", "error", "unfinished"])),
+  durationMs: Schema.optionalKey(Schema.Int),
+  /** A message's length in characters. */
+  length: Schema.optionalKey(Schema.Int),
+  text: Schema.optionalKey(Schema.String),
+});
+export type AgentFeedbackTraceEntry = typeof AgentFeedbackTraceEntry.Type;
+
+/** Built by the server from the thread's stored items; the agent never writes it. */
+export const AgentFeedbackTrace = Schema.Struct({
+  turns: Schema.Int,
+  textTurns: Schema.Int,
+  /** A cap dropped an entry or cut or dropped a message text. */
+  truncated: Schema.Boolean,
+  entries: Schema.Array(AgentFeedbackTraceEntry),
+});
+export type AgentFeedbackTrace = typeof AgentFeedbackTrace.Type;
+
+/** Legacy conversation snapshot retained for decoding stored feedback cards. */
 export const AgentFeedbackConversation = Schema.Array(
   Schema.Struct({
     role: Schema.Literals(["user", "assistant"]),
@@ -40,6 +74,9 @@ export const AgentFeedbackCard = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,
   report: AgentFeedbackReport,
+  trace: Schema.optionalKey(AgentFeedbackTrace),
+  /** Present on pending cards with conversation text; sent only if the user includes it. */
+  conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   conversation: Schema.optionalKey(AgentFeedbackConversation),
   feedbackStatus: AgentFeedbackStatus,
 });

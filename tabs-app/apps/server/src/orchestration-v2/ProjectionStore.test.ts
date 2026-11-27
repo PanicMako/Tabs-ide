@@ -332,7 +332,57 @@ it.effect("memory recovery selection includes unfinished items from missing runs
   }).pipe(Effect.provide(ProjectionStore.layerMemory)),
 );
 
+const boundedFeedbackHistory = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const threadId = yield* addRolledBackRecoveryCandidate("bounded-feedback");
+  const previous = yield* store.getThreadRecords(threadId, ["runs", "turnItems"]);
+  const run = {
+    ...previous.runs[0]!,
+    id: RunId.make("run:bounded-feedback:new"),
+    ordinal: 2,
+  };
+  const item = {
+    ...previous.turnItems[0]!,
+    id: TurnItemId.make("item:bounded-feedback:new"),
+    runId: run.id,
+    ordinal: 2,
+  };
+  const now = yield* DateTime.now;
+  yield* store.apply({
+    id: EventId.make("event:bounded-feedback:run"),
+    type: "run.created",
+    threadId,
+    occurredAt: now,
+    payload: run,
+  });
+  yield* store.apply({
+    id: EventId.make("event:bounded-feedback:item"),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload: item,
+  });
+  const records = yield* store.getThreadRecords(threadId, ["runs", "turnItems"], {
+    latestRunLimit: 1,
+    latestTurnItemLimit: 1,
+  });
+  assert.deepEqual(records.runs.map(({ id }) => id), [run.id]);
+  assert.deepEqual(records.turnItems.map(({ id }) => id), [item.id]);
+  const empty = yield* store.getThreadRecords(threadId, ["runs", "turnItems"], {
+    latestRunLimit: 0,
+    latestTurnItemLimit: 0,
+  });
+  assert.deepEqual(empty.runs, []);
+  assert.deepEqual(empty.turnItems, []);
+});
+
+it.effect("limits recent feedback records in memory", () =>
+  boundedFeedbackHistory.pipe(Effect.provide(ProjectionStore.layerMemory)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
+  it.effect("limits recent feedback records in SQLite", () => boundedFeedbackHistory);
+
   it.effect("finds old literal Unicode messages and bounds match lists and context", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -2,8 +2,10 @@ import * as OS from "node:os";
 import {
   type AgentFeedbackAnswerInput,
   type AgentFeedbackReport,
+  type AgentFeedbackRequestInput,
   AgentFeedbackRequestError,
   type AgentFeedbackStatus,
+  type AgentFeedbackTrace,
   CommandId,
   OrchestratorMcpFailure,
   type OrchestrationV2TurnItem,
@@ -21,15 +23,27 @@ import { ServerConfig } from "../config.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { TABS_ANALYTICS_PROJECT } from "../telemetry/ProjectConfig.ts";
-import { scrubFeedback, scrubFeedbackText } from "./scrubFeedback.ts";
+import {
+  buildFeedbackTrace,
+  DEFAULT_T3_FEEDBACK_TOOLS,
+  FEEDBACK_TRACE_ITEM_TYPES,
+  feedbackTraceWindow,
+  isTraceableFeedbackRun,
+} from "./FeedbackTrace.ts";
+import { scrubFeedback } from "./scrubFeedback.ts";
 
 export const AGENT_FEEDBACK_TOOL_NAME = "t3_feedback";
+const MAX_TRACE_RUN_SCAN = 256;
+const MAX_TRACE_ITEMS_READ = 512;
 
 type FeedbackItem = Extract<OrchestrationV2TurnItem, { type: "feedback_request" }>;
 type Delivery = {
   readonly report: AgentFeedbackReport;
+  readonly trace?: AgentFeedbackTrace;
   readonly conversation?: FeedbackItem["conversation"];
 };
 
@@ -38,7 +52,7 @@ export class AgentFeedback extends Context.Service<
   {
     readonly request: (
       caller: McpThreadCaller,
-      report: AgentFeedbackReport,
+      report: AgentFeedbackRequestInput | AgentFeedbackReport,
     ) => Effect.Effect<{ readonly status: "awaiting_approval" }, OrchestratorMcpFailure>;
     readonly answer: (
       input: AgentFeedbackAnswerInput,
@@ -51,11 +65,17 @@ const requestError = (message: string) =>
 const answerError = (reason: AgentFeedbackRequestError["reason"]) =>
   new AgentFeedbackRequestError({ reason });
 
-export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, desktop: boolean) =>
+export const make = (
+  deliver: (input: Delivery) => Effect.Effect<boolean>,
+  desktop: boolean,
+  t3Tools: () => ReadonlyArray<string> = () => DEFAULT_T3_FEEDBACK_TOOLS,
+) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
     const projects = yield* ProjectStoreV2;
     const settings = yield* ServerSettingsService;
+    const providers = yield* Effect.serviceOption(ProviderRegistry);
+    const enrichment = yield* Effect.serviceOption(ProjectEnrichmentService);
     const lock = yield* Semaphore.make(1);
 
     const record = (
@@ -64,7 +84,11 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
         readonly nodeId: NonNullable<FeedbackItem["nodeId"]>;
       },
       feedbackStatus: AgentFeedbackStatus,
-      conversation?: FeedbackItem["conversation"],
+      payload?: {
+        readonly trace?: AgentFeedbackTrace;
+        readonly conversationTrace?: AgentFeedbackTrace;
+        readonly conversation?: FeedbackItem["conversation"];
+      },
     ) =>
       threads
         .dispatch({
@@ -76,7 +100,11 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
           turnItemId: item.id,
           report: item.report,
           feedbackStatus,
-          ...(conversation === undefined ? {} : { conversation }),
+          ...(payload?.trace === undefined ? {} : { trace: payload.trace }),
+          ...(payload?.conversationTrace === undefined
+            ? {}
+            : { conversationTrace: payload.conversationTrace }),
+          ...(payload?.conversation === undefined ? {} : { conversation: payload.conversation }),
         })
         .pipe(
           Effect.asVoid,
@@ -92,28 +120,35 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
           }
           const thread = yield* threads.getThreadShell(caller.threadId);
           if (
-            thread?.activeRunId == null ||
+            thread === null ||
+            thread.deletedAt !== null ||
+            thread.activeRunId == null ||
             thread.providerInstanceId !== caller.providerInstanceId
           ) {
             return yield* requestError(
               "A feedback request needs an active run on the calling thread.",
             );
           }
-          const records = yield* threads.getThreadRecords(thread.id, ["runs", "turnItems"], {
+          const activeRecords = yield* threads.getThreadRecords(thread.id, ["runs", "turnItems"], {
             runIds: [thread.activeRunId],
             turnItemRunId: thread.activeRunId,
-            turnItemTypes: ["feedback_request", "user_message", "assistant_message"],
+            turnItemTypes: ["feedback_request"],
           });
-          const run = records.runs.find(({ id }) => id === thread.activeRunId);
+          const run = activeRecords.runs.find(({ id }) => id === thread.activeRunId);
           if (run?.rootNodeId == null || run.providerInstanceId !== caller.providerInstanceId) {
             return yield* requestError(
               "A feedback request needs an active run on the calling thread.",
             );
           }
-          if (records.turnItems.some((item) => item.type === "feedback_request")) {
+          if (activeRecords.turnItems.some((item) => item.type === "feedback_request")) {
             return yield* requestError("This run already has a feedback request.");
           }
           const project = Option.getOrUndefined(yield* projects.get(thread.projectId));
+          const projectEnrichment =
+            Option.isSome(enrichment) && project?.workspaceRoot
+              ? yield* enrichment.value.peek(project.workspaceRoot)
+              : null;
+          const repository = projectEnrichment?.repositoryIdentity ?? null;
           const sensitive = [
             thread.id,
             thread.projectId,
@@ -122,6 +157,15 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
             thread.worktreePath ?? "",
             project?.title ?? "",
             project?.workspaceRoot ?? "",
+            repository?.locator.remoteUrl ?? "",
+            repository?.webUrl ?? "",
+            repository?.canonicalKey ?? "",
+            repository?.rootPath ?? "",
+            repository?.origin?.canonicalKey ?? "",
+            repository?.origin?.displayName ?? "",
+            repository?.owner !== undefined && repository?.name !== undefined
+              ? `${repository.owner}/${repository.name}`
+              : "",
             OS.homedir(),
             OS.userInfo().username,
             OS.hostname(),
@@ -133,16 +177,55 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
             actual: scrubFeedback(report.actual, sensitive),
             workaround: scrubFeedback(report.workaround, sensitive),
           };
-          const conversation = records.turnItems
-            .filter((item) => item.type === "user_message" || item.type === "assistant_message")
-            .filter((item) => item.parentItemId === null)
-            .toSorted((a, b) => a.ordinal - b.ordinal)
-            .slice(-8)
-            .map((item) => ({
-              role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
-              text: scrubFeedbackText(item.text, sensitive, 1000).text,
-            }))
-            .filter(({ text }) => text.length > 0);
+          const turns = "turns" in report && typeof report.turns === "number" ? report.turns : 1;
+          const window = feedbackTraceWindow(turns);
+          let limit = window;
+          let traceRuns = (yield* threads.getThreadRecords(thread.id, ["runs"], {
+            latestRunLimit: limit,
+          })).runs;
+          while (
+            traceRuns.length === limit &&
+            limit < MAX_TRACE_RUN_SCAN &&
+            traceRuns.filter((candidate) => isTraceableFeedbackRun(candidate, thread.id)).length <
+              window
+          ) {
+            limit = Math.min(limit * 2, MAX_TRACE_RUN_SCAN);
+            traceRuns = (yield* threads.getThreadRecords(thread.id, ["runs"], {
+              latestRunLimit: limit,
+            })).runs;
+          }
+          const traceableRunIds = traceRuns
+            .filter((candidate) => isTraceableFeedbackRun(candidate, thread.id))
+            .map((candidate) => candidate.id);
+          const { turnItems: traceItems } =
+            traceableRunIds.length === 0
+              ? { turnItems: [] }
+              : yield* threads.getThreadRecords(thread.id, ["turnItems"], {
+                  turnItemRunIds: traceableRunIds,
+                  turnItemTypes: FEEDBACK_TRACE_ITEM_TYPES,
+                  latestTurnItemLimit: MAX_TRACE_ITEMS_READ,
+                });
+          const providerList = Option.isSome(providers) ? yield* providers.value.getProviders : [];
+          const buildTrace = (withText: boolean) =>
+            buildFeedbackTrace({
+              threadId: thread.id,
+              runs: traceRuns,
+              items: traceItems,
+              turns,
+              withText,
+              sensitive,
+              t3Tools: t3Tools(),
+              driverOf: (candidate) =>
+                providerList.find(
+                  (provider) => provider.instanceId === candidate.providerInstanceId,
+                )?.driver,
+              submittingRunId: run.id,
+              scanTruncated:
+                traceItems.length === MAX_TRACE_ITEMS_READ ||
+                (traceRuns.length === MAX_TRACE_RUN_SCAN && traceableRunIds.length < window),
+            });
+          const outline = buildTrace(false);
+          const conversation = buildTrace(true);
           yield* record(
             {
               id: TurnItemId.make(`turn-item:feedback-request:${run.id}`),
@@ -152,7 +235,10 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
               report: preview,
             },
             "pending",
-            conversation.length === 0 ? undefined : conversation,
+            {
+              trace: outline,
+              ...(conversation.textTurns > 0 ? { conversationTrace: conversation } : {}),
+            },
           );
           return { status: "awaiting_approval" } as const;
         }).pipe(
@@ -185,19 +271,38 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
           }
           if (item.feedbackStatus !== "pending") return yield* answerError("already_answered");
           const target = { ...item, runId: item.runId, nodeId: item.nodeId };
-          if (input.answer === "decline") return yield* record(target, "declined");
-          const conversation = input.includeConversation === true ? item.conversation : undefined;
+          const outlinePayload = item.trace === undefined ? {} : { trace: item.trace };
+          if (input.answer === "decline") {
+            return yield* record(target, "declined", outlinePayload);
+          }
+          const includeConversation = input.includeConversation === true;
+          const approvedTrace =
+            includeConversation && item.conversationTrace !== undefined
+              ? item.conversationTrace
+              : item.trace;
+          const approvedLegacyConversation =
+            includeConversation && item.conversationTrace === undefined
+              ? item.conversation
+              : undefined;
           // Claim before transmission. A crash after the claim leaves delivery unconfirmed and
-          // cannot result in another upload. The claim retains only the approved payload.
+          // cannot result in another upload. Unapproved conversation text is never retained past pending.
           const result = yield* settings
             .withSettingsSnapshot((snapshot) =>
               Effect.gen(function* () {
                 if (snapshot.agentFeedback !== "on-request")
                   return yield* answerError("feedback_off");
-                yield* record(target, "submitting", conversation);
+                yield* record(target, "submitting", {
+                  ...outlinePayload,
+                  ...(approvedLegacyConversation === undefined
+                    ? {}
+                    : { conversation: approvedLegacyConversation }),
+                });
                 return yield* deliver({
                   report: item.report,
-                  ...(conversation === undefined ? {} : { conversation }),
+                  ...(approvedTrace === undefined ? {} : { trace: approvedTrace }),
+                  ...(approvedLegacyConversation === undefined
+                    ? {}
+                    : { conversation: approvedLegacyConversation }),
                 });
               }),
             )
@@ -206,7 +311,18 @@ export const make = (deliver: (input: Delivery) => Effect.Effect<boolean>, deskt
                 error instanceof AgentFeedbackRequestError ? error : answerError("record_failed"),
               ),
             );
-          yield* record(target, result ? "sent" : "cancelled", conversation);
+          yield* record(
+            target,
+            result ? "sent" : "cancelled",
+            result
+              ? {
+                  ...(approvedTrace === undefined ? {} : { trace: approvedTrace }),
+                  ...(approvedLegacyConversation === undefined
+                    ? {}
+                    : { conversation: approvedLegacyConversation }),
+                }
+              : outlinePayload,
+          );
           if (!result) return yield* answerError("delivery_failed");
         }).pipe(Effect.uninterruptible),
       );
@@ -226,7 +342,7 @@ export const layer = Layer.effect(
       ),
       key: Config.string("TABS_POSTHOG_KEY").pipe(Config.withDefault(TABS_ANALYTICS_PROJECT.key)),
     });
-    return yield* make(({ report, conversation }) => {
+    return yield* make(({ report, trace, conversation }) => {
       if (!enabled || !key.trim()) return Effect.succeed(false);
       // Manual feedback uses the Tabs product project and a fresh anonymous id. It is sent alone
       // so its payload cannot be associated with the installation's batched usage events.
@@ -242,6 +358,7 @@ export const layer = Layer.effect(
                 distinct_id: uuid,
                 properties: {
                   ...report,
+                  ...(trace === undefined ? {} : { trace }),
                   ...(conversation === undefined ? {} : { conversation }),
                   $process_person_profile: false,
                 },

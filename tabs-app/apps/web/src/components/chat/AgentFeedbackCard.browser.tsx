@@ -17,7 +17,24 @@ const feedback: Feedback = {
   threadId,
   turnItemId,
   report: { kind: "bug", subject: "Tabs work log", expected: "A row", actual: "", workaround: "" },
-  conversation: [{ role: "user", text: "Scrubbed preview" }],
+  trace: {
+    turns: 2,
+    textTurns: 0,
+    truncated: false,
+    entries: [
+      { turn: 1, type: "user", length: 17 },
+      { turn: 2, type: "tool", tool: "shell", outcome: "error" },
+    ],
+  },
+  conversationTrace: {
+    turns: 2,
+    textTurns: 1,
+    truncated: false,
+    entries: [
+      { turn: 1, type: "user", length: 17, text: "Scrubbed preview" },
+      { turn: 2, type: "tool", tool: "shell", outcome: "error" },
+    ],
+  },
   feedbackStatus: "pending",
 };
 
@@ -30,6 +47,8 @@ it.each([false, true])("requires Send and respects preview consent (%s)", async 
     const preview = page.getByRole("checkbox", { name: "Include the conversation preview" });
     const summary = page.getByText("Feedback for Tabs", { exact: false }).first();
     await expect.element(preview).not.toBeChecked();
+    await page.getByRole("button", { name: /Outline of 2 recent turns/i }).click();
+    await expect.element(page.getByText("Turn 2 · shell · error")).toBeVisible();
     await preview.click();
     await expect.element(page.getByText("Scrubbed preview")).toBeVisible();
     await page.getByRole("button", { name: "Later" }).click();

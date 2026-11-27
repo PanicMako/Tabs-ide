@@ -7808,20 +7808,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (next === "declined" || next === "submitting")) ||
               (existing.feedbackStatus === "submitting" &&
                 (next === "sent" || next === "cancelled")));
-      if (run === undefined || run.rootNodeId !== command.nodeId || !validTransition) {
+      if (
+        run === undefined ||
+        (existing === undefined && run.rootNodeId !== command.nodeId) ||
+        !validTransition
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: "Feedback request is unavailable or already answered.",
         });
       }
+      const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
       const turnItem: OrchestrationV2TurnItem = {
         id: command.turnItemId,
         threadId: command.threadId,
         runId: command.runId,
-        nodeId: command.nodeId,
-        providerThreadId: run.providerThreadId,
+        nodeId,
+        providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
@@ -7833,6 +7838,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "feedback_request",
         report: command.report,
+        ...(command.trace === undefined ? {} : { trace: command.trace }),
+        ...(command.conversationTrace === undefined
+          ? {}
+          : { conversationTrace: command.conversationTrace }),
         ...(command.conversation === undefined ? {} : { conversation: command.conversation }),
         feedbackStatus: next,
       };

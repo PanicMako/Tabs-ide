@@ -102,6 +102,10 @@ export function activityFromTurnItem(
             threadId: item.threadId,
             turnItemId: item.id,
             report: item.report,
+            ...(item.trace === undefined ? {} : { trace: item.trace }),
+            ...(item.conversationTrace === undefined
+              ? {}
+              : { conversationTrace: item.conversationTrace }),
             ...(item.conversation === undefined ? {} : { conversation: item.conversation }),
             feedbackStatus: item.feedbackStatus,
           },
