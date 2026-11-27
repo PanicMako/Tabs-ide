@@ -1,3 +1,4 @@
+import { readMcpAppReference, type McpAppReference } from "@tabs/shared/mcpApp";
 import {
   ApprovalRequestId,
   type ChatFileAttachment,
@@ -61,6 +62,8 @@ export interface WorkLogEntry {
   detail?: string;
   command?: string;
   commandThreadId?: ThreadId;
+  mcpApp?: McpAppReference;
+  mcpAppThreadId?: ThreadId;
   commandRunning?: boolean;
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
@@ -613,6 +616,11 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (command) {
     entry.command = command;
+  }
+  const mcpApp = readMcpAppReference(payload?.mcpApp);
+  if (mcpApp && typeof payload?.mcpAppThreadId === "string") {
+    entry.mcpApp = mcpApp;
+    entry.mcpAppThreadId = payload.mcpAppThreadId as ThreadId;
   }
   if (typeof payload?.commandThreadId === "string") {
     entry.commandThreadId = payload.commandThreadId as ThreadId;

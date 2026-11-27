@@ -3,6 +3,7 @@ import { listLocalCommitModels } from "./textGeneration/LocalCommitDraft.ts";
 import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
+import { makeMcpAppRequests } from "./mcpApps/McpAppRequests.ts";
 import { readThreadFamilyPage } from "./orchestration-v2/ThreadFamilyQuery.ts";
 import type {
   OrchestrationV2ForceStopThreadInput,
@@ -39,6 +40,7 @@ import {
   SourceControlAccountRpcGroup,
   WorkspaceFoldersRpcGroup,
   ProviderMcpSignInRpcGroup,
+  McpAppsRpcGroup,
   ProviderAuthMethodRpcGroup,
 } from "@tabs/contracts";
 import { TestingRuntime } from "./testing/TestingRuntime.ts";
@@ -1655,6 +1657,14 @@ const layerWsRpc = (
       Effect.map(makeMcpSignIn, (signIn) => ({
         [WS_METHODS.providerMcpSignInStart]: signIn.start,
         [WS_METHODS.providerMcpSignInComplete]: signIn.complete,
+      })),
+    ),
+    McpAppsRpcGroup.toLayer(
+      Effect.map(makeMcpAppRequests, (apps) => ({
+        [WS_METHODS.mcpAppsInitialState]: apps.initialState,
+        [WS_METHODS.mcpAppsToolInfo]: apps.toolInfo,
+        [WS_METHODS.mcpAppsCallTool]: apps.callTool,
+        [WS_METHODS.mcpAppsReadResource]: apps.readResource,
       })),
     ),
     layerIssueRpc,

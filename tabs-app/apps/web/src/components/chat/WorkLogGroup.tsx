@@ -13,14 +13,15 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react";
-import { TurnItemId, type EnvironmentId } from "@tabs/contracts";
+import { TurnItemId, type EnvironmentId, type ThreadId } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import type { WorkLogEntry } from "../../session-logic";
 import { cn } from "~/lib/utils";
 import { CommandOutputPanel } from "./CommandOutputPanel";
+import { McpAppFrame } from "./McpAppFrame";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { normalizeCompactToolLabel } from "./MessagesTimeline.logic";
@@ -156,6 +157,7 @@ const WorkStep = memo(function WorkStep(props: {
   readonly entry: WorkLogEntry;
   readonly active: boolean;
   readonly environmentId?: EnvironmentId | undefined;
+  readonly conversationThreadId?: ThreadId | undefined;
 }) {
   const { entry, active } = props;
   const kind = workStepKind(entry);
@@ -165,6 +167,15 @@ const WorkStep = memo(function WorkStep(props: {
   const failure = stepFailure(entry);
   const [failureOpen, setFailureOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const app = entry.mcpApp;
+  const appTarget = useMemo(
+    () =>
+      entry.mcpAppThreadId && entry.toolCallId
+        ? { threadId: entry.mcpAppThreadId, itemId: TurnItemId.make(entry.toolCallId) }
+        : null,
+    [entry.mcpAppThreadId, entry.toolCallId],
+  );
+  const [appOpen, setAppOpen] = useState(true);
   const commandTarget =
     entry.commandThreadId && entry.toolCallId
       ? { threadId: entry.commandThreadId, itemId: TurnItemId.make(entry.toolCallId) }
@@ -226,6 +237,27 @@ const WorkStep = memo(function WorkStep(props: {
             </ul>
           </div>
         ))}
+        {app && appTarget && props.environmentId && (
+          <>
+            <button
+              type="button"
+              onClick={() => setAppOpen((open) => !open)}
+              aria-expanded={appOpen}
+              className="mt-0.5 rounded-[var(--radius-control)] text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+            >
+              {appOpen ? "Hide MCP App" : "Show MCP App"}
+            </button>
+            {appOpen && (
+              <McpAppFrame
+                key={app.attachmentId}
+                app={app}
+                target={appTarget}
+                environmentId={props.environmentId}
+                conversationThreadId={props.conversationThreadId}
+              />
+            )}
+          </>
+        )}
         {commandTarget && (
           <>
             <button
@@ -295,10 +327,14 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
   /** True only for the latest group while the agent is still working. */
   readonly active: boolean;
   readonly environmentId?: EnvironmentId | undefined;
+  readonly conversationThreadId?: ThreadId | undefined;
 }) {
   const { entries, expanded, onToggle, active } = props;
   const hidden = expanded ? 0 : Math.max(0, entries.length - VISIBLE_STEPS);
-  const visible = hidden > 0 ? entries.slice(-VISIBLE_STEPS) : entries;
+  const visible =
+    hidden > 0
+      ? entries.filter((entry, index) => index >= hidden || entry.mcpApp !== undefined)
+      : entries;
   const summary = summarizeWorkSteps(entries);
   const copyText = entries
     .map((entry) => {
@@ -371,6 +407,7 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
               key={`work-step:${entry.id}`}
               entry={entry}
               environmentId={props.environmentId}
+              conversationThreadId={props.conversationThreadId}
               active={active && index === visible.length - 1 && entry.tone !== "error"}
             />
           ))}

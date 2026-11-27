@@ -1,3 +1,4 @@
+import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
 /**
  * Turns the tool-related items of a V2 thread projection (shell commands, tool calls such as
  * `read`, file changes, searches and provider errors) into the activities the timeline already
@@ -147,7 +148,8 @@ export function activityFromTurnItem(
     }
     case "dynamic_tool": {
       const toolName = text(item.toolName);
-      const output = outputText(item.output);
+      const mcpApp = item.status === "completed" ? mcpAppFromToolOutput(item.output) : undefined;
+      const output = mcpApp ? undefined : outputText(item.output);
       const input = item.input && typeof item.input === "object" ? item.input : undefined;
       return toActivity(item, {
         tone: failed ? "error" : "tool",
@@ -155,6 +157,9 @@ export function activityFromTurnItem(
         summary: title ?? toolName ?? "Tool call",
         payload: {
           itemType: "dynamic_tool_call",
+          ...(mcpApp && typeof item.threadId === "string"
+            ? { mcpApp, mcpAppThreadId: item.threadId }
+            : {}),
           ...(title ? { title } : {}),
           ...(toolName ? { toolName } : {}),
           ...(output ? { detail: output } : {}),

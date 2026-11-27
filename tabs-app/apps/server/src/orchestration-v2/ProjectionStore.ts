@@ -83,7 +83,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type * as Statement from "effect/unstable/sql/Statement";
 
 import { matchThreadFindText } from "./threadFindText.ts";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { threadToolDocumentAttachmentIds } from "../attachmentStore.ts";
 import {
   isThreadHistoryUserTurn,
   isThreadHistoryTurnStart,
@@ -4847,13 +4847,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       FROM orchestration_v2_projection_turn_items
       WHERE thread_id = ${threadId}
         AND type = 'dynamic_tool'
-        AND payload_json LIKE '%htmlRender%'
+        AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%tabsMcpApp%')
     `,
       ]).pipe(
         Effect.map(([messages, renders]) => [
           ...new Set([
             ...messages.map((row) => row.id),
-            ...threadHtmlRenderAttachmentIds(
+            ...threadToolDocumentAttachmentIds(
               threadId,
               renders.map((row) => {
                 const item = parseEncodedPayload(row.payload_json);
@@ -6557,7 +6557,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               ...projection.messages.flatMap((message) =>
                 message.attachments.map((attachment) => attachment.id),
               ),
-              ...threadHtmlRenderAttachmentIds(
+              ...threadToolDocumentAttachmentIds(
                 threadId,
                 projection.turnItems.flatMap((item) =>
                   item.type === "dynamic_tool" ? [item] : [],

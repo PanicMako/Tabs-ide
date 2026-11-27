@@ -336,6 +336,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             <WorkLogGroup
               entries={steps}
               environmentId={environmentId}
+              conversationThreadId={threadId}
               expanded={expandedWorkGroups[row.id] ?? false}
               onToggle={() => onToggleWorkGroup(row.id)}
               active={isWorking && rows.at(-1)?.id === row.id}

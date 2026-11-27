@@ -1,4 +1,15 @@
 import {
+  McpAppCallToolInput,
+  McpAppCallToolResult,
+  McpAppInitialState,
+  McpAppInitialStateInput,
+  McpAppReadResourceInput,
+  McpAppReadResourceResult,
+  McpAppToolInfo,
+  McpAppToolInfoInput,
+  McpAppRequestError,
+} from "./mcpApps.ts";
+import {
   ProviderMcpSignInCompleteInput,
   ProviderMcpSignInCompleteResult,
   ProviderMcpSignInError,
@@ -571,6 +582,10 @@ export const WS_METHODS = {
 
   // Provider methods
   providerUploadFeedback: "provider.uploadFeedback",
+  mcpAppsInitialState: "mcpApps.initialState",
+  mcpAppsToolInfo: "mcpApps.toolInfo",
+  mcpAppsCallTool: "mcpApps.callTool",
+  mcpAppsReadResource: "mcpApps.readResource",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
@@ -3047,6 +3062,29 @@ export const ProviderAuthMethodRpcGroup = RpcGroup.make(WsProviderAuthRemoveMeth
   RpcScopeAuthorization,
 );
 
+export const McpAppsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.mcpAppsInitialState, {
+    payload: McpAppInitialStateInput,
+    success: McpAppInitialState,
+    error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.mcpAppsToolInfo, {
+    payload: McpAppToolInfoInput,
+    success: McpAppToolInfo,
+    error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.mcpAppsCallTool, {
+    payload: McpAppCallToolInput,
+    success: McpAppCallToolResult,
+    error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.mcpAppsReadResource, {
+    payload: McpAppReadResourceInput,
+    success: McpAppReadResourceResult,
+    error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+  }),
+).middleware(RpcScopeAuthorization);
+
 export const ProviderMcpSignInRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.providerMcpSignInStart, {
     payload: ProviderMcpSignInStartInput,
@@ -3110,6 +3148,7 @@ export const WsRpcGroup = CoreWsRpcGroup.merge(
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ProviderMcpSignInRpcGroup,
+  McpAppsRpcGroup,
   ProviderAuthMethodRpcGroup,
   TestingWsRpcGroup,
   WorkspaceCompatibilityRpcGroup,

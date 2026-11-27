@@ -1034,6 +1034,12 @@ export function createWsNativeApi(options?: {
       setSoul: (input) => transport.request(WS_METHODS.teammatesSoulSet, input),
       generateProfile: (input) => transport.request(WS_METHODS.teammatesProfileGenerate, input),
     },
+    mcpApps: {
+      initialState: (input) => transport.request(WS_METHODS.mcpAppsInitialState, input),
+      toolInfo: (input) => transport.request(WS_METHODS.mcpAppsToolInfo, input),
+      callTool: (input) => transport.request(WS_METHODS.mcpAppsCallTool, input),
+      readResource: (input) => transport.request(WS_METHODS.mcpAppsReadResource, input),
+    },
     providerMcpSignIn: {
       start: (input) => transport.request(WS_METHODS.providerMcpSignInStart, input),
       complete: (input) => transport.request(WS_METHODS.providerMcpSignInComplete, input),

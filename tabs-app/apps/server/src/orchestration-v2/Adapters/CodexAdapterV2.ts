@@ -1,3 +1,11 @@
+import {
+  MCP_APP_OUTPUT_KEY,
+  boundedMcpAppJson,
+  normalizeMcpAppToolResult,
+  mcpAppToolResourceUri,
+} from "@tabs/shared/mcpApp";
+import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
+import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ProviderMcpSignInError } from "@tabs/contracts";
 import { makeCodexMcpSignIn } from "../../providerMcp/CodexMcpSignIn.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
@@ -150,6 +158,7 @@ import {
   type ProviderAdapterV2RollbackThreadInput,
   type ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2SessionRuntime,
+  type ProviderMcpApps,
   type ProviderAdapterV2InterruptInput,
   type ProviderAdapterV2SteerInput,
   type ProviderAdapterV2TurnInput,
@@ -1781,6 +1790,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
         const runningDynamicToolsByTurn = yield* Ref.make(
           new Map<string, Map<string, CodexDynamicToolItem>>(),
         );
+        const pendingMcpAppCaptures = new Set<string>();
         const interruptingNativeTurns = yield* Ref.make(new Set<string>());
         const terminalizedNonCompletedNativeTurns = yield* Ref.make(new Set<string>());
         // Keep the run event stream open until descendant provider state is
@@ -2112,7 +2122,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               return false;
             }
             for (const item of tools.values()) {
-              if (isPersistentCodexDynamicTool(item)) {
+              if (
+                pendingMcpAppCaptures.has(JSON.stringify([nativeTurnId, item.id])) ||
+                isPersistentCodexDynamicTool(item)
+              ) {
                 return true;
               }
             }
@@ -2302,7 +2315,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               return;
             }
             for (const tracked of items.values()) {
-              if (!includePersistent && isPersistentCodexDynamicTool(tracked)) {
+              if (
+                !includePersistent &&
+                (pendingMcpAppCaptures.has(JSON.stringify([nativeTurnId, tracked.id])) ||
+                  isPersistentCodexDynamicTool(tracked))
+              ) {
                 continue;
               }
               const artifacts = yield* buildDynamicToolArtifacts(context, tracked);
@@ -2332,7 +2349,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               }
               const remaining = new Map(current.get(nativeTurnId) ?? []);
               for (const tracked of remaining.values()) {
-                if (includePersistent || !isPersistentCodexDynamicTool(tracked)) {
+                if (
+                  includePersistent ||
+                  (!pendingMcpAppCaptures.has(JSON.stringify([nativeTurnId, tracked.id])) &&
+                    !isPersistentCodexDynamicTool(tracked))
+                ) {
                   remaining.delete(tracked.id);
                 }
               }
@@ -3575,6 +3596,107 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             return { node, turnItem };
           });
 
+        const emitCompletedDynamicTool = Effect.fn("CodexAdapterV2.emitCompletedDynamicTool")(
+          function* (
+            context: ActiveCodexTurnContext,
+            item: CodexDynamicToolItem,
+            output?: unknown,
+          ) {
+            const artifacts = yield* buildDynamicToolArtifacts(context, item);
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: CODEX_PROVIDER,
+              node: artifacts.node,
+            });
+            const { turnItem } = artifacts;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CODEX_PROVIDER,
+              turnItem:
+                output === undefined || turnItem.type !== "dynamic_tool"
+                  ? turnItem
+                  : { ...turnItem, output },
+            });
+          },
+        );
+
+        const captureMcpApp = (
+          context: ActiveCodexTurnContext,
+          nativeTurnId: string,
+          item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
+          resourceUri: string,
+        ) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const reference = yield* restore(
+                Effect.gen(function* () {
+                  const threadId = yield* getNativeThreadId(context.providerThread);
+                  const response = yield* client.request("mcpServer/resource/read", {
+                    threadId,
+                    server: item.server,
+                    uri: resourceUri,
+                    originCallId: item.id,
+                  });
+                  return yield* snapshotMcpApp({
+                    attachmentsDir: serverConfig.attachmentsDir,
+                    threadId: context.projectionThreadId,
+                    server: item.server,
+                    tool: item.tool,
+                    resourceUri,
+                    contents: response.contents,
+                  }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+                }).pipe(
+                  Effect.timeout("5 seconds"),
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    () =>
+                      Effect.logWarning("Could not capture an MCP App.", {
+                        server: item.server,
+                        tool: item.tool,
+                      }).pipe(Effect.as(undefined)),
+                  ),
+                ),
+              );
+              yield* turnTerminalizationPermit.withPermits(1)(
+                Effect.gen(function* () {
+                  const active = (yield* Ref.get(runningDynamicToolsByTurn))
+                    .get(nativeTurnId)
+                    ?.get(item.id);
+                  if (active !== item) {
+                    const attachmentPath =
+                      reference &&
+                      resolveAttachmentPathById({
+                        attachmentsDir: serverConfig.attachmentsDir,
+                        attachmentId: reference.attachmentId,
+                      });
+                    if (attachmentPath) {
+                      yield* fileSystem.remove(attachmentPath, { force: true }).pipe(Effect.ignore);
+                    }
+                    return;
+                  }
+                  yield* emitCompletedDynamicTool(
+                    context,
+                    item,
+                    reference === undefined
+                      ? undefined
+                      : {
+                          [MCP_APP_OUTPUT_KEY]: reference,
+                          result: normalizeMcpAppToolResult(item.result),
+                        },
+                  );
+                  yield* clearRunningDynamicTool(nativeTurnId, item.id);
+                  yield* releaseSettledTurnIfIdle(nativeTurnId);
+                }),
+              );
+            }),
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                pendingMcpAppCaptures.delete(JSON.stringify([nativeTurnId, item.id]));
+              }),
+            ),
+          );
+
         const buildProposedPlanArtifacts = (input: {
           readonly context: ActiveCodexTurnContext;
           readonly nativeItemId: string;
@@ -4568,21 +4690,32 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             }
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
-              const artifacts = yield* buildDynamicToolArtifacts(context, payload.item);
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
-              });
-              if (settled) {
-                yield* releaseSettledTurnIfIdle(payload.turnId);
+              const item = payload.item;
+              if (
+                item.type === "mcpToolCall" &&
+                item.status === "completed" &&
+                item.error == null &&
+                item.result != null
+              ) {
+                const resourceUri =
+                  item.mcpAppUi?.resourceUri ??
+                  item.mcpAppResourceUri ??
+                  item.appContext?.resourceUri ??
+                  mcpAppToolResourceUri(item.result._meta);
+                if (resourceUri?.startsWith("ui://") && resourceUri.length <= 4096) {
+                  const captureKey = JSON.stringify([payload.turnId, item.id]);
+                  if (pendingMcpAppCaptures.has(captureKey)) return;
+                  pendingMcpAppCaptures.add(captureKey);
+                  yield* trackRunningDynamicTool(payload.turnId, item);
+                  yield* captureMcpApp(context, payload.turnId, item, resourceUri).pipe(
+                    Effect.forkIn(scope),
+                  );
+                  return;
+                }
               }
+              yield* clearRunningDynamicTool(payload.turnId, item.id);
+              yield* emitCompletedDynamicTool(context, item);
+              if (settled) yield* releaseSettledTurnIfIdle(payload.turnId);
               return;
             }
 
@@ -6114,7 +6247,59 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             ),
           );
 
+        const mcpAppError = (detail: string) => (cause: unknown) =>
+          new ProviderAdapterProtocolError({ driver: CODEX_PROVIDER, detail, cause });
+        const mcpApps: ProviderMcpApps = {
+          listTools: ({ providerThread, app }) =>
+            Effect.gen(function* () {
+              const threadId = yield* getNativeThreadId(providerThread);
+              yield* ensureInitialized;
+              const response = yield* client.request("mcpServerStatus/list", {
+                threadId,
+                serverName: app.server,
+                detail: "toolsAndAuthOnly",
+              });
+              const server = response.data.find((entry) => entry.name === app.server);
+              return Object.values(server?.tools ?? {});
+            }).pipe(Effect.mapError(mcpAppError("Could not load the app's MCP tools"))),
+          callTool: ({ providerThread, app, name, arguments: args }) =>
+            Effect.gen(function* () {
+              const threadId = yield* getNativeThreadId(providerThread);
+              yield* ensureInitialized;
+              const response = yield* client.request("mcpServer/tool/call", {
+                threadId,
+                server: app.server,
+                tool: name,
+                arguments: args,
+              });
+              if (!boundedMcpAppJson(response))
+                return yield* new ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "The app's MCP tool result is too large",
+                });
+              return normalizeMcpAppToolResult(response);
+            }).pipe(Effect.mapError(mcpAppError("MCP app tool call failed"))),
+          readResource: ({ providerThread, app, uri, nativeCallId }) =>
+            Effect.gen(function* () {
+              const threadId = yield* getNativeThreadId(providerThread);
+              yield* ensureInitialized;
+              const response = yield* client.request("mcpServer/resource/read", {
+                threadId,
+                server: app.server,
+                uri,
+                ...(nativeCallId ? { originCallId: nativeCallId } : {}),
+              });
+              if (!boundedMcpAppJson(response))
+                return yield* new ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "The app's MCP resource is too large",
+                });
+              return { contents: response.contents };
+            }).pipe(Effect.mapError(mcpAppError("MCP app resource read failed"))),
+        };
+
         const runtime: ProviderAdapterV2SessionRuntime = {
+          mcpApps,
           mcpSignIn: {
             start: ({ providerThread, server }) =>
               Effect.gen(function* () {

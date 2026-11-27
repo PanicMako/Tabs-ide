@@ -1,3 +1,13 @@
+import type {
+  McpAppCallToolInput,
+  McpAppCallToolResult,
+  McpAppInitialState,
+  McpAppInitialStateInput,
+  McpAppReadResourceInput,
+  McpAppReadResourceResult,
+  McpAppToolInfo,
+  McpAppToolInfoInput,
+} from "./mcpApps.ts";
 import type { ResolvedKeybindingsConfig } from "./keybindings.ts";
 import type {
   ProviderMcpSignInCompleteInput,
@@ -2015,6 +2025,12 @@ export interface LocalApi {
  * `environmentId` rather than reaching through the local desktop bridge.
  */
 export interface EnvironmentApi {
+  mcpApps?: {
+    initialState: (input: McpAppInitialStateInput) => Promise<McpAppInitialState>;
+    toolInfo: (input: McpAppToolInfoInput) => Promise<McpAppToolInfo>;
+    callTool: (input: McpAppCallToolInput) => Promise<McpAppCallToolResult>;
+    readResource: (input: McpAppReadResourceInput) => Promise<McpAppReadResourceResult>;
+  };
   providerMcpSignIn: {
     start: (input: ProviderMcpSignInStartInput) => Promise<ProviderMcpSignInStartResult>;
     complete: (input: ProviderMcpSignInCompleteInput) => Promise<ProviderMcpSignInCompleteResult>;

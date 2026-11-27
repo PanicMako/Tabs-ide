@@ -1,3 +1,5 @@
+import type { McpAppCallToolResult, McpAppReadResourceResult } from "@tabs/contracts";
+import type { McpAppReference } from "@tabs/shared/mcpApp";
 import type { ProviderMcpSignInError } from "@tabs/contracts";
 import type { OrchestrationV2HistoricalMessage } from "@tabs/contracts";
 import {
@@ -498,7 +500,36 @@ export interface ProviderAdapterV2HistoricalContext {
   readonly context: string;
 }
 
+export interface ProviderMcpAppLocation {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly app: McpAppReference;
+  readonly nativeCallId: string | undefined;
+}
+export interface ProviderMcpAppTool {
+  readonly name: string;
+  readonly title?: string | null;
+  readonly annotations?: unknown;
+  readonly _meta?: unknown;
+}
+export interface ProviderMcpApps {
+  readonly listTools: (
+    input: ProviderMcpAppLocation,
+  ) => Effect.Effect<readonly ProviderMcpAppTool[], ProviderAdapterProtocolError>;
+  readonly callTool: (
+    input: ProviderMcpAppLocation & {
+      readonly name: string;
+      readonly arguments: Readonly<Record<string, Schema.Json>>;
+    },
+  ) => Effect.Effect<McpAppCallToolResult, ProviderAdapterProtocolError>;
+  readonly readResource: (
+    input: ProviderMcpAppLocation & {
+      readonly uri: string;
+    },
+  ) => Effect.Effect<McpAppReadResourceResult, ProviderAdapterProtocolError>;
+}
+
 export interface ProviderAdapterV2SessionRuntime {
+  readonly mcpApps?: ProviderMcpApps;
   readonly mcpSignIn?: {
     readonly start: (input: {
       readonly providerThread: OrchestrationV2ProviderThread;
