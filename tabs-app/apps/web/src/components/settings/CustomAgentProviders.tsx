@@ -31,6 +31,7 @@ import { withProviderAccent } from "./providerAccent";
 import { instanceLoginCommand } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { AntigravityAccount } from "./AntigravityAccount";
+import { CodexSavedSignIns } from "./CodexSavedSignIns";
 import { getDriverOption } from "./providerDriverMeta";
 import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
@@ -273,6 +274,11 @@ export function CustomAgentProviders(props: {
                   </div>
                 }
               >
+                {instance.driver === "codex" && live?.setup?.canAuthenticate ? (
+                  <div className="-mx-4 mt-3 sm:-mx-5">
+                    <CodexSavedSignIns instanceId={live.instanceId} />
+                  </div>
+                ) : null}
                 {instance.driver === "antigravity" && enabled && live?.installed ? (
                   <div className="-mx-4 mt-3 sm:-mx-5">
                     <AntigravityAccount

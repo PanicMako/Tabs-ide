@@ -1381,7 +1381,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           />
                         ) : null}
 
-                        {providerCard.provider === "codex" && providerCard.liveProvider ? (
+                        {providerCard.provider === "codex" &&
+                        providerCard.liveProvider?.setup?.canAuthenticate ? (
                           <CodexSavedSignIns
                             key={providerCard.liveProvider.instanceId}
                             instanceId={providerCard.liveProvider.instanceId}

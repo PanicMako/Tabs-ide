@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstanceId }) {
   const [auth, setAuth] = useState<ProviderAuthState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const inFlight = useRef(false);
   useEffect(() => {
@@ -16,7 +17,14 @@ export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstance
       WS_METHODS.providerAuthSubscribe,
       () => ({ instanceId }),
       Schema.decodeUnknownSync(ProviderAuthState),
-      setAuth,
+      (next) => {
+        setAuth(next);
+        setStatusUnavailable(false);
+      },
+      () => {
+        setAuth(null);
+        setStatusUnavailable(true);
+      },
     );
   }, [instanceId]);
 
@@ -32,11 +40,10 @@ export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstance
       const transport = getWsTransport();
       if (!transport) throw new Error("The server connection is unavailable.");
       setRemoving(methodId);
-      const next = await transport.request<ProviderAuthState>(WS_METHODS.providerAuthRemoveMethod, {
+      await transport.request(WS_METHODS.providerAuthRemoveMethod, {
         instanceId,
         methodId,
       });
-      setAuth(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not remove the sign-in.");
     } finally {
@@ -45,16 +52,17 @@ export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstance
     }
   };
 
-  if (removable.length === 0 && !error) return null;
+  const visibleError = statusUnavailable ? "Could not load saved ChatGPT sign-ins." : error;
+  if (removable.length === 0 && !visibleError) return null;
   return (
     <section
       aria-label="Incomplete ChatGPT sign-ins"
       className="grid gap-2 border-t border-border/60 px-4 py-3 sm:px-5"
     >
       <h4 className="text-xs font-medium">Incomplete ChatGPT sign-ins</h4>
-      {error && (
+      {visibleError && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {visibleError}
         </p>
       )}
       <ul className="grid gap-2">
