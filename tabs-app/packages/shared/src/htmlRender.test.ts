@@ -88,6 +88,8 @@ describe("readHtmlRenderLinkRequest", () => {
     });
     expect(readHtmlRenderLinkRequest(link("javascript:alert(1)"))).toBeUndefined();
     expect(readHtmlRenderLinkRequest(link("file:///etc/passwd"))).toBeUndefined();
+    expect(readHtmlRenderLinkRequest(link("https://"))).toBeUndefined();
+    expect(readHtmlRenderLinkRequest(link("https://user:secret@example.com/"))).toBeUndefined();
     expect(
       readHtmlRenderLinkRequest({
         jsonrpc: "2.0",
@@ -98,6 +100,19 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+
+  it("keeps an explicit system-browser modifier and accepts older bootstrap messages", () => {
+    const request = { jsonrpc: "2.0", id: 2, method: "ui/open-link" };
+    expect(
+      readHtmlRenderLinkRequest({
+        ...request,
+        params: { url: "https://example.com/", metaKey: true, ctrlKey: "yes" },
+      }),
+    ).toEqual({ id: 2, url: "https://example.com/", metaKey: true });
+    expect(
+      readHtmlRenderLinkRequest({ ...request, params: { url: "https://example.com/" } }),
+    ).toEqual({ id: 2, url: "https://example.com/" });
   });
 });
 

@@ -1,15 +1,21 @@
 import "../../index.css";
 import { EnvironmentId } from "@tabs/contracts";
 import type { HtmlPreviewWidth } from "@tabs/contracts/settings";
+import { injectHtmlRenderBootstrap } from "@tabs/shared/htmlRender";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CSSProperties } from "react";
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { deriveTimelineEntries } from "../../session-logic";
+import { HtmlRenderPreview } from "./HtmlRenderPreview";
 import { MessagesTimeline } from "./MessagesTimeline";
 
-const api = vi.hoisted(() => ({ createUrl: vi.fn(), environment: vi.fn() }));
+const api = vi.hoisted(() => ({ createUrl: vi.fn(), environment: vi.fn(), openLink: vi.fn() }));
+vi.mock("../../browserLinkTarget", async (original) => ({
+  ...(await original<typeof import("../../browserLinkTarget")>()),
+  openLinkFromEvent: api.openLink,
+}));
 vi.mock("../../connection/environmentApiRegistry", async (original) => ({
   ...(await original<typeof import("../../connection/environmentApiRegistry")>()),
   environmentApi: async (id: string) => {
@@ -123,6 +129,46 @@ it("widens the artifact independently and refreshes an expired grant when expand
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(expand).toHaveFocus();
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("routes activated artifact links through the conversation's normal link handler", async () => {
+  const url = "https://example.com/reader-link";
+  const html = injectHtmlRenderBootstrap(`
+    <a href="${url}" style="position:fixed;inset:0;display:grid;place-items:center">Reader link</a>
+    <script>
+      parent.postMessage({jsonrpc:"2.0",method:"ui/open-link",id:"on-load",params:{url:"https://example.com/automatic"}},"*");
+    </script>`);
+  api.createUrl.mockResolvedValueOnce({
+    relativeUrl: `data:text/html,${encodeURIComponent(html)}`,
+    expiresAt: Date.now() + 3600_000,
+  });
+  const client = new QueryClient();
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <HtmlRenderPreview environmentId={environmentId} reference={reference} />
+    </QueryClientProvider>,
+  );
+  try {
+    const locator = page.getByTitle(reference.title);
+    await expect.element(locator).toBeVisible();
+    expect(api.openLink).not.toHaveBeenCalled();
+    await locator.click();
+    await expect.poll(() => api.openLink.mock.calls.length).toBe(1);
+    expect(api.openLink).toHaveBeenLastCalledWith(
+      url,
+      expect.objectContaining({ target: locator.element() }),
+    );
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    await locator.click({ modifiers: [isMac ? "Meta" : "Control"] });
+    await expect.poll(() => api.openLink.mock.calls.length).toBe(2);
+    expect(api.openLink).toHaveBeenLastCalledWith(
+      url,
+      expect.objectContaining({ [isMac ? "metaKey" : "ctrlKey"]: true }),
+    );
   } finally {
     await view.unmount();
     client.clear();

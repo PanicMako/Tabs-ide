@@ -3,16 +3,19 @@ import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderResult,
   htmlRenderTheme,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
+  readHtmlRenderLinkRequest,
   type HtmlRenderReference,
 } from "@tabs/shared/htmlRender";
 import { T3_CODE_DARK_THEME_COLORS, T3_CODE_LIGHT_THEME_COLORS } from "@tabs/shared/themePalettes";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { openLinkFromEvent } from "../../browserLinkTarget";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { useTheme } from "../../hooks/useTheme";
 import { Button } from "../ui/button";
@@ -53,21 +56,30 @@ function HtmlRenderFrame({
   const [contentHeight, setContentHeight] = useState<number>();
   const frame = useRef<HTMLIFrameElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const iframe = frame.current;
-    if (!iframe || expanded) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
-    });
-    observer.observe(iframe);
+    if (!iframe) return;
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== iframe.contentWindow) return;
+      if (event.source !== iframe.contentWindow || event.origin !== "null") return;
       const height = readHtmlRenderContentHeight(event.data);
-      if (height !== undefined) setContentHeight(height);
+      if (height !== undefined && !expanded) setContentHeight(height);
+      // A sandboxed page can send arbitrary messages. Only honor navigation while the reader
+      // is interacting with this frame, and pass the frame's conversation context to routing.
+      if (document.activeElement !== iframe || navigator.userActivation?.isActive !== true) return;
+      const request = readHtmlRenderLinkRequest(event.data);
+      if (request === undefined) return;
+      openLinkFromEvent(request.url, { ...request, target: iframe });
+      iframe.contentWindow?.postMessage(htmlRenderResult(request.id), "*");
     };
     window.addEventListener("message", onMessage);
+    const observer = expanded
+      ? undefined
+      : new ResizeObserver(([entry]) => {
+          if (entry) setWidth(entry.contentRect.width);
+        });
+    observer?.observe(iframe);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener("message", onMessage);
     };
   }, [expanded]);
