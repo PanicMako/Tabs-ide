@@ -15,6 +15,7 @@ import {
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+import { UsageModelFilter } from "./usage.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 export { ThreadEnvMode, WorktreeSubmodules };
 import { KeybindingShortcut } from "./keybindings.ts";
@@ -2118,6 +2119,11 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isLessThanOrEqualTo(100_000),
 );
 
+const UsageHistoryRetentionDays = Schema.Union([
+  Schema.Int.check(Schema.isGreaterThan(0)),
+  Schema.Literal("unlimited"),
+]);
+
 export const ServerSettings = Schema.Struct({
   /** Client-side list filtering; malformed entries are discarded independently. */
   hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
@@ -2436,6 +2442,11 @@ export const ServerSettings = Schema.Struct({
    * user opts in; macOS also needs Accessibility (and Screen Recording for screenshots).
    */
   computerUseEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Retention for cached usage after its original transcripts are gone. */
+  usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(92)),
+  ),
+  usageModelFilter: UsageModelFilter.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Exact model IDs, applied to past and future usage on this environment. */
   usagePriceOverrides: Schema.Record(TrimmedNonEmptyString, UsageModelPriceOverride).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2923,6 +2934,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   cursorKeychainUsageEnabled: Schema.optionalKey(Schema.Boolean),
   computerUseEnabled: Schema.optionalKey(Schema.Boolean),
+  usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
+  usageModelFilter: Schema.optionalKey(UsageModelFilter),
   /** Each entry replaces one model's rates; `null` restores automatic pricing. */
   usagePriceOverrides: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(UsageModelPriceOverride)),

@@ -158,6 +158,31 @@ describe("ServerSettings default permissions", () => {
   });
 });
 
+describe("ServerSettings usage history", () => {
+  it("supplies a 92-day retention and no filter for old settings", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      usageHistoryRetentionDays: 92,
+      usageModelFilter: {},
+    });
+  });
+
+  it("round-trips unlimited retention and combined model rules", () => {
+    const patch = {
+      usageHistoryRetentionDays: "unlimited",
+      usageModelFilter: {
+        include: [{ model: "model-1" }],
+        exclude: [{ provider: "codex", model: "model-2" }],
+      },
+    };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
+    expect(() => decodeServerSettingsPatch({ usageHistoryRetentionDays: 0 })).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ usageModelFilter: { include: [{ model: "" }] } }),
+    ).toThrow();
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 

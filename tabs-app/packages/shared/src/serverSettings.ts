@@ -313,6 +313,7 @@ export function applyServerSettingsPatch(
     secretProviders: secretProvidersPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    usageModelFilter: usageModelFilterPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     // Replaced whole, so a reset or a removed color does not survive a merge.
@@ -474,6 +475,7 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
+    ...(usageModelFilterPatch !== undefined ? { usageModelFilter: usageModelFilterPatch } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

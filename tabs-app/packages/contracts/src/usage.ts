@@ -210,6 +210,19 @@ export const UsagePricing = Schema.Struct({
 });
 export type UsagePricing = typeof UsagePricing.Type;
 
+export const UsageModelSelector = Schema.Struct({
+  provider: Schema.optionalKey(TrimmedNonEmptyString),
+  model: TrimmedNonEmptyString,
+});
+export type UsageModelSelector = typeof UsageModelSelector.Type;
+
+/** Matches original model IDs before usage aliases are applied. Exclusions take precedence. */
+export const UsageModelFilter = Schema.Struct({
+  include: Schema.optionalKey(Schema.Array(UsageModelSelector)),
+  exclude: Schema.optionalKey(Schema.Array(UsageModelSelector)),
+});
+export type UsageModelFilter = typeof UsageModelFilter.Type;
+
 export const UsageSummaryInput = Schema.Struct({
   /** Inclusive first day of the window, in `timeZone`. */
   sinceDay: UsageDay,
@@ -227,6 +240,7 @@ export const UsageSummaryInput = Schema.Struct({
   /** Exclusive UTC instant for an hourly rolling window. */
   untilTime: Schema.optional(TrimmedNonEmptyString),
   forceRefresh: Schema.optional(Schema.Boolean),
+  modelFilter: Schema.optionalKey(UsageModelFilter),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
@@ -241,6 +255,7 @@ export const UsageSummary = Schema.Struct({
   pricing: UsagePricing,
   /** Wall-clock cost of the scan, surfaced in diagnostics. */
   scanDurationMs: NonNegativeInt,
+  modelFilter: Schema.optionalKey(UsageModelFilter),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 

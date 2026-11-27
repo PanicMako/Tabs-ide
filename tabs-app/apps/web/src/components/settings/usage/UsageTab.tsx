@@ -25,6 +25,7 @@ import { useSurfaceMotionSettings } from "../../../panelAnimations";
 import { cn } from "../../../lib/utils";
 import { ledgerPeriods, sliceSummary } from "./usageLedger";
 import { ActivityChart } from "./UsageActivityChart";
+import { UsageHistorySettings } from "./UsageHistorySettings";
 
 type Metric = "cost" | "tokens";
 
@@ -132,7 +133,7 @@ export function UsageTab() {
             </button>
           ))}
         </div>
-        <div className="usage-ledger-toolbar-end">
+        <div className="usage-ledger-toolbar-end flex-wrap">
           <SegmentedControl
             value={metric}
             onValueChange={setMetric}
@@ -152,6 +153,9 @@ export function UsageTab() {
             <SlidersHorizontalIcon className="size-3.5" aria-hidden />
             Prices
           </Button>
+          <UsageHistorySettings
+            onSaved={() => void fetchUsageSummary(undefined, { force: true })}
+          />
         </div>
       </div>
 

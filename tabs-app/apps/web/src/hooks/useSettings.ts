@@ -64,6 +64,7 @@ function mergeServerSettingsPatch(
   const {
     usageLimitSources: usageLimitSourcesPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
+    usageModelFilter: usageModelFilterPatch,
     ...restPatch
   } = patch;
   let next = deepMerge(current, restPatch as any);
@@ -74,6 +75,8 @@ function mergeServerSettingsPatch(
   if (patch.terminalQuickCommands)
     next = { ...next, terminalQuickCommands: patch.terminalQuickCommands };
   if (patch.hiddenThreadTags) next = { ...next, hiddenThreadTags: patch.hiddenThreadTags };
+  if (usageModelFilterPatch !== undefined)
+    next = { ...next, usageModelFilter: usageModelFilterPatch };
 
   if (usageLimitSourcesPatch) {
     const updatedSources = { ...next.usageLimitSources };

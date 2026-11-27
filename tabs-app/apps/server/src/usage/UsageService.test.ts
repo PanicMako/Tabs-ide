@@ -158,6 +158,45 @@ function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens
 }
 
 describe("UsageService", () => {
+  it.live(
+    "filters each usage request and retains deleted transcripts only for the configured time",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-15T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5) + claudeLine(2, 9, "other-model"));
+          await NodeFSP.utimes(transcript, BEFORE_NARROW_WINDOW, BEFORE_NARROW_WINDOW);
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const config = yield* ServerSettings.ServerSettingsService;
+          const modelFilter = {
+            include: [{ provider: "claude", model: "claude-fable-5" }, { model: "other-model" }],
+            exclude: [{ model: "other-model" }],
+          };
+          const filtered = yield* service.readSummary({ ...WINDOW, modelFilter });
+          assert.strictEqual(totalOutputTokens(filtered), 5);
+          assert.deepStrictEqual(filtered.modelFilter, modelFilter);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 14);
+
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 14);
+          yield* config.updateSettings({ usageHistoryRetentionDays: 92 });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 0);
+          yield* config.updateSettings({ usageHistoryRetentionDays: "unlimited" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 0);
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-history-settings-test",
+              home,
+              settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
   it.live.each([
     { explicitDefault: true, label: "explicit" },
     { explicitDefault: false, label: "legacy" },
@@ -1124,7 +1163,7 @@ describe("UsageService", () => {
 
   it.live("reports saved usage of a removed directory only for windows it reaches", () =>
     Effect.gen(function* () {
-      // Keep the historical fixture inside the 90-day retention window.
+      // Keep the historical fixture inside the retention window.
       yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
       const { transcript, settings, home } = yield* setup;
       yield* Effect.promise(async () => {

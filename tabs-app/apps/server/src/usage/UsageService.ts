@@ -103,9 +103,6 @@ const ANTIGRAVITY_SAVE_INTERVAL_MS = 30_000;
 const gzip = NodeUtil.promisify(NodeZlib.gzip);
 const gunzip = NodeUtil.promisify(NodeZlib.gunzip);
 
-/** Longest window the UI offers, plus slack. Older entries are pruned. */
-const CACHE_RETENTION_DAYS = 90;
-
 /** Transcripts parsed at once. More gains little once the disk stays busy. */
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
@@ -893,7 +890,9 @@ export const make = Effect.gen(function* () {
     const windowStartMs =
       (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
 
-    const retentionCutoffMs = startedAtMs - CACHE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const retention = settings.usageHistoryRetentionDays;
+    const retentionCutoffMs =
+      retention === "unlimited" ? 0 : Math.max(0, startedAtMs - retention * 24 * 60 * 60 * 1000);
 
     // Pricing only matters once records are aggregated, so the rate table
     // loads while transcripts stream instead of gating them: a cold rates
@@ -912,6 +911,7 @@ export const make = Effect.gen(function* () {
       rates,
       priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
       modelAliases: resolveModelAliases(settings.usageModelAliases),
+      ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     });
 
     const sources: UsageSource[] = [];
@@ -994,8 +994,17 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    const pruned = pruneScanCache(fileCache, retentionCutoffMs);
-    if (pruned > 0) cacheDirty = true;
+    // A slow scan may finish after the user changes retention. Only prune under the current setting.
+    yield* settingsService
+      .withSettingsSnapshot((current) =>
+        Effect.sync(() => {
+          if (current.usageHistoryRetentionDays !== retention || retention === "unlimited") return;
+          if (pruneScanCache(fileCache, retentionCutoffMs) > 0) cacheDirty = true;
+        }),
+      )
+      .pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not verify usage cache retention", cause)),
+      );
     yield* persistScanCache();
     yield* persistAntigravityMetadata().pipe(Effect.forkDetach);
 
@@ -1013,6 +1022,7 @@ export const make = Effect.gen(function* () {
       sources,
       pricing: pricing(),
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     } satisfies UsageSummary;
   });
 
@@ -1034,6 +1044,8 @@ export const make = Effect.gen(function* () {
       settings.usagePriceOverrides,
       settings.usageModelAliases,
       settings.cursorKeychainUsageEnabled,
+      settings.usageHistoryRetentionDays,
+      input.modelFilter ?? null,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (input: UsageSummaryInput) {
