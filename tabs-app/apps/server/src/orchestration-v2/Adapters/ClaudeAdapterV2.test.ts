@@ -44,6 +44,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/unstable/ai";
 import { formatClaudeResumeCompactionQuestion } from "@tabs/shared/claudeCompaction";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -62,6 +63,7 @@ import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { ClaudeExecutableFileCheck } from "../../provider/Drivers/ClaudeExecutable.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import {
+  type ProviderAdapterV2OpenSessionInput,
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2Event,
   type ProviderAdapterV2TurnInput,
@@ -2100,6 +2102,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
     readonly stopTask?: (taskId: string, messages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
+    readonly readTaskOutput?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["readTaskOutput"];
+    readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
     readonly mcpAuth?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpAuth"];
     readonly environment?: NodeJS.ProcessEnv;
   }) =>
@@ -2176,6 +2180,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 ...(options?.stopTask
                   ? { stopTask: (taskId: string) => options.stopTask!(taskId, sdkMessages) }
                   : {}),
+                ...(options?.readTaskOutput ? { readTaskOutput: options.readTaskOutput } : {}),
                 close: options?.close?.(sdkMessages) ?? Effect.void,
               };
             }),
@@ -2190,6 +2195,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerSessionId: ProviderSessionId.make("provider-session-claude-wake"),
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        ...(options?.publishCommandOutput
+          ? { publishCommandOutput: options.publishCommandOutput }
+          : {}),
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -4680,10 +4688,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("stores a Bash result's stdout and stderr as command output", () =>
+  it.effect("stores a Bash result's stdout and stderr with an older SDK", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const chunks: string[] = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          publishCommandOutput: (_threadId, _itemId, chunk) =>
+            Effect.sync(() => {
+              chunks.push(chunk);
+            }),
+        });
         const now = yield* DateTime.now;
         const attemptId = RunAttemptId.make("attempt-claude-bash-output");
         const bashToolUseId = "toolu_01BashOutput";
@@ -4718,6 +4732,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             },
             parent_tool_use_id: null,
             uuid: "00000000-0000-4000-8000-000000000790",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_type: "local_bash",
+            task_id: "bash-without-live-output",
+            tool_use_id: bashToolUseId,
+            description: "git status",
+            uuid: "bash-without-live-output-started",
             session_id: WAKE_NATIVE_SESSION,
           }),
         );
@@ -4759,6 +4786,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : undefined,
           "On branch main\nwarning: dirty",
         );
+        assert.deepEqual(chunks, []);
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
   );
@@ -5900,6 +5928,147 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
+
+  it.effect("streams only new bytes to the subagent command and stops at its tool result", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const reads: string[] = [];
+        const chunks: Array<{ threadId: ThreadId; itemId: string; chunk: string }> = [];
+        const taskId = "foreground-bash";
+        const toolUseId = "toolu-foreground-bash";
+        const parentToolUseId = "toolu-bash-owner";
+        let snapshot = { output: "café\n", total_bytes: 6, truncated: false };
+        const harness = yield* makeWakeHarnessWithOptions({
+          readTaskOutput: (id) =>
+            Effect.sync(() => {
+              reads.push(id);
+              return snapshot;
+            }),
+          publishCommandOutput: (threadId, itemId, chunk) =>
+            Effect.sync(() => {
+              chunks.push({ threadId, itemId, chunk });
+            }),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-foreground-bash"),
+            text: "Ask an agent to run a command.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeSubagentTaskStartedFrame({
+            taskId: "bash-owner",
+            toolUseId: parentToolUseId,
+            uuid: "bash-owner-started",
+          }),
+        );
+        for (const frame of makeSubagentAssistantFrames({
+          parentToolUseId,
+          uuid: "foreground-bash-call",
+          bashToolUseId: toolUseId,
+        })) {
+          yield* harness.offerAndWait(frame);
+        }
+        const started = {
+          type: "system",
+          subtype: "task_started",
+          task_type: "local_bash",
+          task_id: taskId,
+          tool_use_id: toolUseId,
+          description: "git log -5",
+          is_backgrounded: false,
+          session_id: WAKE_NATIVE_SESSION,
+        };
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...started,
+            task_id: "foreign-process",
+            session_id: "foreign",
+            uuid: "foreign",
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...started,
+            task_id: "unowned-task",
+            tool_use_id: "unknown",
+            uuid: "unowned",
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...started,
+            task_id: "background-task",
+            is_backgrounded: true,
+            uuid: "background",
+          }),
+        );
+        assert.deepEqual(reads, []);
+        yield* harness.offerAndWait(claudeSdkFrame({ ...started, uuid: "bash-start" }));
+        yield* TestClock.adjust("1 millis");
+        assert.deepEqual(
+          chunks.map(({ chunk }) => chunk),
+          ["café\n"],
+        );
+        yield* harness.offerAndWait(claudeSdkFrame({ ...started, uuid: "duplicate-bash-start" }));
+        yield* TestClock.adjust("250 millis");
+        assert.lengthOf(chunks, 1);
+        snapshot = { output: "fé\nnext\n", total_bytes: 11, truncated: true };
+        yield* TestClock.adjust("250 millis");
+
+        const item = harness.events.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === toolUseId,
+        );
+        const child = harness.events.find((event) => event.type === "subagent.updated");
+        assert.equal(item?.type, "turn_item.updated");
+        if (item?.type !== "turn_item.updated") throw new Error("Missing command item.");
+        assert.equal(child?.subagent.childThreadId, item.turnItem.threadId);
+        assert.notEqual(item.turnItem.threadId, harness.threadId);
+        assert.deepEqual(
+          chunks,
+          ["café\n", "next\n"].map((chunk) => ({
+            threadId: item.turnItem.threadId,
+            itemId: item.turnItem.id,
+            chunk,
+          })),
+        );
+        assert.deepEqual(reads, [taskId, taskId, taskId]);
+
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...makeSubagentToolResultFrame({
+              parentToolUseId,
+              toolUseId,
+              uuid: "foreground-bash-result",
+            }),
+            tool_use_result: { stdout: "final stdout", stderr: "final stderr" },
+          }),
+        );
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(reads, [taskId, taskId, taskId]);
+        assert.lengthOf(chunks, 2);
+        assert.lengthOf(harness.offeredMessages, 1);
+        const final = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === toolUseId,
+        );
+        assert.equal(
+          final?.type === "turn_item.updated" && final.turnItem.type === "command_execution"
+            ? final.turnItem.output
+            : undefined,
+          "final stdout\nfinal stderr",
+        );
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
+
   const subagentRouting = (
     events: ReadonlyArray<ProviderAdapterV2Event>,
     nativeToolIds: ReadonlyArray<string>,

@@ -84,6 +84,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -383,8 +384,42 @@ export interface ClaudeAgentSdkQuerySession {
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask?: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  readonly readTaskOutput?: (
+    taskId: string,
+  ) => Effect.Effect<ClaudeTaskOutput, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
+
+const ClaudeTaskOutput = Schema.Struct({
+  output: Schema.String,
+  total_bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  truncated: Schema.Boolean,
+});
+type ClaudeTaskOutput = typeof ClaudeTaskOutput.Type;
+
+const followClaudeTaskOutput = Effect.fnUntraced(function* (
+  read: Effect.Effect<ClaudeTaskOutput, ClaudeAgentSdkQueryRunnerError>,
+  publish: (chunk: string) => Effect.Effect<void>,
+) {
+  let seen = 0;
+  while (true) {
+    const { output, total_bytes: total, truncated } = yield* read.pipe(Effect.timeout("2 seconds"));
+    if (total > seen && output.length > 0) {
+      const bytes = Buffer.from(output);
+      // Defer a full snapshot decoded across an incomplete UTF-8 write.
+      if (truncated || bytes.length === total) {
+        const added = total - seen;
+        const skipped = added > bytes.length;
+        let start = Math.max(0, bytes.length - added);
+        while (((bytes[start] ?? 0) & 0xc0) === 0x80) start += 1;
+        const chunk = bytes.toString("utf8", start);
+        if (chunk.length > 0) yield* publish(skipped && seen > 0 ? `\n${chunk}` : chunk);
+        seen = total;
+      }
+    }
+    yield* Effect.sleep("250 millis");
+  }
+});
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
 
@@ -716,6 +751,8 @@ export const layerQueryRunner: Layer.Layer<
             }),
           catch: (cause) => queryRunnerError(cause, "query"),
         });
+        // SDK 0.3.292 implements this read-only control but omits it from Query's public type.
+        const getTaskOutput: unknown = Reflect.get(queryRuntime, "getTaskOutput");
         yield* logProtocolEvent({
           direction: "outgoing",
           stage: "decoded",
@@ -863,6 +900,19 @@ export const layerQueryRunner: Layer.Layer<
                 }),
               ),
             ),
+          ...(typeof getTaskOutput === "function"
+            ? {
+                readTaskOutput: (taskId: string) =>
+                  Effect.tryPromise({
+                    try: async (): Promise<unknown> =>
+                      Reflect.apply(getTaskOutput, queryRuntime, [taskId]),
+                    catch: (cause) => cause,
+                  }).pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(ClaudeTaskOutput)),
+                    Effect.mapError((cause) => queryRunnerError(cause, "getTaskOutput")),
+                  ),
+              }
+            : {}),
           close: Queue.shutdown(promptQueue).pipe(
             Effect.andThen(closeClaudeQuery(queryRuntime)),
             Effect.tap(() =>
@@ -2897,6 +2947,7 @@ interface ActiveClaudeTurnContext {
     >;
   };
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
+  readonly commandOutputReaders: Map<string, Fiber.Fiber<void>>;
   readonly ignoredTaskIds: Set<string>;
   readonly announcedUsageLimits: Set<string>;
   authenticationFailureMessage: string | undefined;
@@ -3216,7 +3267,7 @@ export function makeClaudeAdapterV2(
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
-        const { publishPromptSuggestion, promptSuggestionsEnabled } = input;
+        const { publishCommandOutput, publishPromptSuggestion, promptSuggestionsEnabled } = input;
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -3228,6 +3279,15 @@ export function makeClaudeAdapterV2(
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
+        const stopCommandOutput = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          toolUseId: string,
+        ) {
+          const reader = context.commandOutputReaders.get(toolUseId);
+          if (reader === undefined) return;
+          context.commandOutputReaders.delete(toolUseId);
+          yield* Fiber.interrupt(reader);
+        });
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         const promptSuggestionTurns = new WeakMap<
@@ -5135,6 +5195,7 @@ export function makeClaudeAdapterV2(
           }
           yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
           for (const toolCall of input.context.toolCalls.values()) {
+            yield* stopCommandOutput(input.context, toolCall.nativeItemId);
             const artifacts = buildToolCallArtifacts({
               context: input.context,
               nativeItemId: toolCall.nativeItemId,
@@ -6268,6 +6329,28 @@ export function makeClaudeAdapterV2(
 
           if (message.type === "system" && message.subtype === "task_started") {
             if (isClaudeNonSubagentTask(message)) {
+              const toolCall = context.toolCalls.get(message.tool_use_id ?? "");
+              const readTaskOutput = liveQuery.query.readTaskOutput;
+              if (
+                publishCommandOutput !== undefined &&
+                readTaskOutput !== undefined &&
+                message.task_type === "local_bash" &&
+                message.is_backgrounded !== true &&
+                message.session_id === liveQuery.nativeThreadId &&
+                toolCall?.classification.itemType === "command_execution" &&
+                !context.ignoredTaskIds.has(message.task_id) &&
+                !context.commandOutputReaders.has(toolCall.nativeItemId)
+              ) {
+                const itemId = idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId: toolCall.nativeItemId,
+                });
+                const reader = yield* followClaudeTaskOutput(
+                  readTaskOutput(message.task_id),
+                  (chunk) => publishCommandOutput(toolCall.threadId, itemId, chunk),
+                ).pipe(Effect.ignore, Effect.forkIn(sessionScope));
+                context.commandOutputReaders.set(toolCall.nativeItemId, reader);
+              }
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
@@ -6495,6 +6578,7 @@ export function makeClaudeAdapterV2(
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
                 parentToolUseId,
               }));
+            yield* stopCommandOutput(context, toolCall.nativeItemId);
             const completedAt = yield* DateTime.now;
             const toolNonExecutionKind = claudeToolNonExecutionKind(
               message,
@@ -7628,6 +7712,7 @@ export function makeClaudeAdapterV2(
                 blocks: new Map(),
               },
               toolCalls: new Map(),
+              commandOutputReaders: new Map(),
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
               authenticationFailureMessage: undefined,
