@@ -248,7 +248,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             listShells: () => Effect.succeed([]),
           }),
           Layer.mock(GitManager.GitManager)({}),
-          Layer.mock(PullRequestService.PullRequestService)({}),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
           Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
           Layer.succeed(
