@@ -1,13 +1,19 @@
+import { randomUUID } from "node:crypto";
+import type { ManagedPolicyDocument } from "@tabs/contracts";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { Argument, Command } from "effect/unstable/cli";
+import * as Path from "effect/Path";
+import { Argument, Command, Flag } from "effect/unstable/cli";
+import { UserError } from "effect/unstable/cli/CliError";
 
 import { deriveServerPaths } from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
-import { checkFile, load } from "../policy/ManagedPolicy.ts";
+import { checkFile, fromDocument, load } from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
+import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { authLocationFlags } from "./config.ts";
@@ -103,7 +109,90 @@ const settings = Command.make("settings").pipe(
   ),
 );
 
+const samplePolicy = {
+  schemaVersion: 1,
+  organization: "Example Corp",
+  settings: { enableAgentBrowserAccess: { value: false, locked: true } },
+  limits: { maxRuntimeMode: "auto-accept-edits" },
+} satisfies ManagedPolicyDocument;
+
+const templates = Command.make("templates", {
+  directory: Argument.string("directory").pipe(
+    Argument.withDescription("Directory to write the templates to."),
+  ),
+  policy: Flag.string("policy").pipe(
+    Flag.withDescription("Policy JSON for the macOS profile. Defaults to a sample."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Write Windows Group Policy templates and a macOS configuration profile without overwriting files.",
+  ),
+  Command.withHandler(
+    Effect.fnUntraced(function* ({ directory, policy }) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { installed } = Option.isSome(policy)
+        ? yield* checkFile(yield* expandHomePath(policy.value))
+        : yield* fromDocument("sample policy", samplePolicy);
+      const profile = macosProfile(installed.document, {
+        profile: randomUUID(),
+        payload: randomUUID(),
+      });
+      if ("reason" in profile) {
+        return yield* new UserError({ cause: profile.reason });
+      }
+
+      const output = yield* expandHomePath(directory);
+      const files = [
+        [path.join(output, "windows", "tabs.admx"), windowsAdmx()],
+        [path.join(output, "windows", "en-US", "tabs.adml"), windowsAdml()],
+        [path.join(output, "macos", "tabs.mobileconfig"), profile.profile],
+      ] as const;
+      const created: string[] = [];
+      const encoder = new TextEncoder();
+      yield* Effect.gen(function* () {
+        for (const [file] of files) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        }
+        for (const [file, contents] of files) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              // Register ownership before interruption can run the rollback.
+              const handle = yield* Effect.gen(function* () {
+                const handle = yield* fs.open(file, { flag: "wx" }).pipe(
+                  Effect.catchReason(
+                    "PlatformError",
+                    "AlreadyExists",
+                    (_, cause) =>
+                      new UserError({
+                        cause,
+                        userMessage: `Template already exists at ${file}.`,
+                      }),
+                  ),
+                );
+                created.push(file);
+                return handle;
+              }).pipe(Effect.uninterruptible);
+              yield* handle.writeAll(encoder.encode(contents));
+            }),
+          );
+        }
+      }).pipe(
+        Effect.onError(() =>
+          Effect.forEach(
+            created,
+            (file) => fs.remove(file, { force: true }).pipe(Effect.ignore({ log: true })),
+            { discard: true },
+          ),
+        ),
+      );
+      for (const [file] of files) yield* Console.log(file);
+    }),
+  ),
+);
+
 export const policyCommand = Command.make("policy").pipe(
   Command.withDescription("Inspect machine-managed Tabs settings."),
-  Command.withSubcommands([show, check, settings]),
+  Command.withSubcommands([show, check, settings, templates]),
 );

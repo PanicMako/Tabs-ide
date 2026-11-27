@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
-import { Effect, FileSystem, Layer, PlatformError, Result } from "effect";
+import { Console, Effect, FileSystem, Path, PlatformError, Result } from "effect";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/unstable/cli";
 
@@ -15,33 +15,39 @@ const document = {
 };
 const policyPath = managedPolicyPath("linux")!;
 
-function run(args: readonly string[], files: Readonly<Record<string, string>> = {}) {
+function runWithFileSystem(args: readonly string[], fs: FileSystem.FileSystem) {
   return Effect.gen(function* () {
+    const console = yield* TestConsole.make;
     const result = yield* Command.runWith(policyCommand, { version: "0.0.0" })(args).pipe(
+      Effect.provideService(Console.Console, console),
       Effect.result,
     );
-    return { result, output: (yield* TestConsole.logLines).join("\n") };
+    return { result, output: (yield* console.logLines).join("\n") };
   }).pipe(
-    Effect.provideService(
-      FileSystem.FileSystem,
-      FileSystem.makeNoop({
-        readFileString: (path) => {
-          const contents = files[path] ?? files[path.split(/[/\\]/).at(-1) ?? ""];
-          return contents === undefined
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "FileSystem",
-                  method: "readFileString",
-                  pathOrDescriptor: path,
-                }),
-              )
-            : Effect.succeed(contents);
-        },
-      }),
-    ),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer)),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provide(NodeServices.layer),
     Effect.provideService(HostProcessPlatform, "linux"),
+  );
+}
+
+function run(args: readonly string[], files: Readonly<Record<string, string>> = {}) {
+  return runWithFileSystem(
+    args,
+    FileSystem.makeNoop({
+      readFileString: (path) => {
+        const contents = files[path] ?? files[path.split(/[/\\]/).at(-1) ?? ""];
+        return contents === undefined
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "FileSystem",
+                method: "readFileString",
+                pathOrDescriptor: path,
+              }),
+            )
+          : Effect.succeed(contents);
+      },
+    }),
   );
 }
 
@@ -90,4 +96,104 @@ it.effect("compares the installed policy to the running server's fingerprint", (
     assert.include((yield* show(null)).output, "Restart it to apply the installed policy");
     assert.include((yield* show()).output, "does not report a policy fingerprint");
   }),
+);
+
+it.effect("writes machine policy templates and embeds a validated draft in the macOS profile", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-policy-templates-" });
+    const output = path.join(root, "templates");
+    const draft = path.join(root, "policy.json");
+    const macos = path.join(output, "macos", "tabs.mobileconfig");
+    const admx = path.join(output, "windows", "tabs.admx");
+    const adml = path.join(output, "windows", "en-US", "tabs.adml");
+    yield* fs.writeFileString(
+      draft,
+      JSON.stringify({
+        ...document,
+        organization: "Example & <Partners>",
+        supportUrl: "https://example.com/help?a=1&b=2",
+        limits: { maxRuntimeMode: "approval-required" },
+      }),
+    );
+
+    const generated = yield* runWithFileSystem(["templates", output, "--policy", draft], fs);
+    assert.isTrue(Result.isSuccess(generated.result));
+    assert.deepEqual(generated.output.split("\n"), [admx, adml, macos]);
+    const profile = yield* fs.readFileString(macos);
+    assert.include(profile, "<key>com.tabs.app</key>");
+    assert.include(profile, "<key>mcx_preference_settings</key>");
+    assert.include(profile, "<string>Example &amp; &lt;Partners&gt;</string>");
+    assert.match(profile, /<key>maxRuntimeMode<\/key>\s*<string>approval-required<\/string>/);
+    const definition = yield* fs.readFileString(admx);
+    assert.include(definition, 'class="Machine"');
+    assert.include(definition, String.raw`key="SOFTWARE\Policies\Tabs"`);
+    assert.deepEqual(
+      [...definition.matchAll(/valueName="([^"]+)"/g)].map((match) => match[1]),
+      ["Organization", "SupportUrl", "Settings", "MaxRuntimeMode", "Policy"],
+    );
+    const resources = yield* fs.readFileString(adml);
+    for (const [, id] of definition.matchAll(/\$\(string\.([^)]+)\)/g)) {
+      assert.include(resources, `<string id="${id}">`);
+    }
+
+    const repeated = yield* runWithFileSystem(["templates", output], fs);
+    assert.isTrue(Result.isFailure(repeated.result));
+    assert.equal(yield* fs.readFileString(macos), profile);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("validates before writing and rolls back on a later template collision", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-policy-templates-" });
+    const output = path.join(root, "templates");
+    const draft = path.join(root, "policy.json");
+    const runTemplates = (...args: string[]) =>
+      runWithFileSystem(["templates", output, ...args], fs);
+
+    assert.isTrue(Result.isFailure((yield* runTemplates("--policy", draft)).result));
+    yield* fs.writeFileString(
+      draft,
+      JSON.stringify({
+        ...document,
+        settings: {
+          defaultRuntimeMode: { value: "full-access", locked: true },
+        },
+        limits: { maxRuntimeMode: "approval-required" },
+      }),
+    );
+    assert.isTrue(Result.isFailure((yield* runTemplates("--policy", draft)).result));
+    yield* fs.writeFileString(
+      draft,
+      JSON.stringify({ ...document, organization: "Example\u0000Corp" }),
+    );
+    assert.isTrue(Result.isFailure((yield* runTemplates("--policy", draft)).result));
+    yield* fs.writeFileString(
+      draft,
+      JSON.stringify({
+        ...document,
+        settings: { defaultModelSelection: { value: null, locked: true } },
+      }),
+    );
+    assert.isTrue(Result.isSuccess((yield* runWithFileSystem(["check", draft], fs)).result));
+    assert.isTrue(Result.isFailure((yield* runTemplates("--policy", draft)).result));
+    assert.isFalse(yield* fs.exists(output));
+
+    const macos = path.join(output, "macos", "tabs.mobileconfig");
+    yield* fs.makeDirectory(path.dirname(macos), { recursive: true });
+    yield* fs.writeFileString(macos, "existing profile");
+    const collision = yield* runTemplates();
+    assert.isTrue(Result.isFailure(collision.result));
+    assert.equal(collision.output, "");
+    assert.equal(yield* fs.readFileString(macos), "existing profile");
+    assert.isFalse(yield* fs.exists(path.join(output, "windows", "tabs.admx")));
+    assert.isFalse(yield* fs.exists(path.join(output, "windows", "en-US", "tabs.adml")));
+
+    yield* fs.remove(macos);
+    assert.isTrue(Result.isSuccess((yield* runTemplates()).result));
+    assert.include(yield* fs.readFileString(macos), "Example Corp");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
