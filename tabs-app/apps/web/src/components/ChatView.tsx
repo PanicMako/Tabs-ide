@@ -8253,6 +8253,7 @@ export default function ChatView({
                     scrollContainer={messagesScrollElement}
                     findActive={findOpen && !paintOnlyDisplayedTimeline}
                     timelineEntries={visibleTimeline}
+                    htmlPreviewWidth={settings.htmlPreviewWidth}
                     completionDividerBeforeEntryId={
                       paintOnlyDisplayedTimeline ? null : completionDividerBeforeEntryId
                     }

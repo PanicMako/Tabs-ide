@@ -18,7 +18,7 @@ export function visibleChatTimeline(
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
     if (!entry) continue;
-    if (entry.kind === "work" && !entry.entry.mcpApp) {
+    if (entry.kind === "work" && !entry.entry.mcpApp && !entry.entry.htmlRender) {
       const hidden =
         visibility === "hideSuccessful"
           ? successIds.has(entry.id)

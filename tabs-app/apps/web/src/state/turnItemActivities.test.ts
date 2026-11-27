@@ -54,6 +54,50 @@ describe("activitiesFromTurnItems", () => {
     expect(entries[1]!.detail).toContain("Missing key");
   });
 
+  it("keeps a validated html_render artifact as a render reference", () => {
+    const htmlRender = { attachmentId: "render-1", title: "Chart", height: 420 };
+    const [entry] = deriveWorkLogEntries(
+      activitiesFromTurnItems([
+        {
+          id: "render-1",
+          type: "dynamic_tool",
+          status: "completed",
+          ordinal: 7,
+          title: "Render HTML",
+          toolName: "mcp__t3-code__html_render",
+          output: { structuredContent: { htmlRender, message: "shown" }, content: [] },
+          updatedAt: "2026-11-14T07:30:00.000Z",
+        },
+      ]),
+      undefined,
+    );
+    expect(entry?.htmlRender).toEqual(htmlRender);
+    expect(entry?.detail).toBeUndefined();
+  });
+
+  it("leaves legacy or unsupported html_render results as ordinary tool output", () => {
+    const [entry] = deriveWorkLogEntries(
+      activitiesFromTurnItems([
+        {
+          id: "legacy-render",
+          type: "dynamic_tool",
+          status: "completed",
+          ordinal: 8,
+          toolName: "mcp__t3-code__html_render",
+          output: {
+            structuredContent: {
+              htmlRender: { attachmentId: "", title: "bad", height: "tall" },
+            },
+          },
+          updatedAt: "2026-11-14T07:30:00.000Z",
+        },
+      ]),
+      undefined,
+    );
+    expect(entry?.htmlRender).toBeUndefined();
+    expect(entry?.detail).toContain("htmlRender");
+  });
+
   it("orders entries by the server's committed order, not by arrival", () => {
     const entries = deriveWorkLogEntries(activitiesFromTurnItems([failedRead, command]), undefined);
     expect(entries.map((entry) => entry.command ?? entry.toolName)).toEqual([

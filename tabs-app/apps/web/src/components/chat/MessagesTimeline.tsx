@@ -29,6 +29,8 @@ import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./timelineScrollAnchoring";
 import { TaskProgressCard } from "./TaskProgressCard";
 import { WorkLogGroup } from "./WorkLogGroup";
+import { HtmlRenderPreview } from "./HtmlRenderPreview";
+import type { HtmlRenderReference } from "@tabs/shared/htmlRender";
 import { type TurnDiffSummary } from "../../types";
 import { summarizeTurnDiffStats } from "../../lib/turnDiffTree";
 import ChatMarkdown from "../ChatMarkdown";
@@ -73,7 +75,7 @@ import {
   type ParsedTerminalContextEntry,
 } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
-import { type TimestampFormat } from "@tabs/contracts/settings";
+import { type HtmlPreviewWidth, type TimestampFormat } from "@tabs/contracts/settings";
 import { formatTimestamp } from "../../timestampFormat";
 import {
   buildInlineTerminalContextText,
@@ -110,6 +112,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   environmentId?: EnvironmentId | undefined;
+  htmlPreviewWidth?: HtmlPreviewWidth;
   latestTaskDescription: string | null;
   /** Provider instanceId for the active thread (e.g. "claudeAgent", "codex", "grok") */
   providerInstanceId?: string;
@@ -147,6 +150,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   timestampFormat,
   workspaceRoot,
   environmentId,
+  htmlPreviewWidth = "chat",
   latestTaskDescription,
   providerInstanceId,
   providerDriverKind,
@@ -174,11 +178,25 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
 
       if (timelineEntry.kind === "work") {
+        if (environmentId && timelineEntry.entry.htmlRender) {
+          nextRows.push({
+            kind: "html-render",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            reference: timelineEntry.entry.htmlRender,
+          });
+          continue;
+        }
         const groupedEntries = [timelineEntry.entry];
         let cursor = index + 1;
         while (cursor < timelineEntries.length) {
           const nextEntry = timelineEntries[cursor];
-          if (!nextEntry || nextEntry.kind !== "work") break;
+          if (
+            !nextEntry ||
+            nextEntry.kind !== "work" ||
+            (environmentId && nextEntry.entry.htmlRender)
+          )
+            break;
           groupedEntries.push(nextEntry.entry);
           cursor += 1;
         }
@@ -240,7 +258,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     }
 
     return positionedRows;
-  }, [timelineEntries, completionDividerBeforeEntryId, isWorking, activeTurnStartedAt]);
+  }, [
+    timelineEntries,
+    completionDividerBeforeEntryId,
+    isWorking,
+    activeTurnStartedAt,
+    environmentId,
+  ]);
 
   const seenPromptIds = useMemo(() => seenUserMessageIds(rows), [rows]);
   const timelineRootRef = useRef<HTMLDivElement>(null);
@@ -345,6 +369,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         })()}
 
       {row.kind === "tasks" && <TaskProgressCard tasks={row.tasks} />}
+
+      {row.kind === "html-render" && environmentId && (
+        <HtmlRenderPreview
+          key={`${environmentId}:${row.reference.attachmentId}`}
+          environmentId={environmentId}
+          reference={row.reference}
+        />
+      )}
 
       {row.kind === "message" && row.message.freshContext && (
         <p className="mb-3 text-center text-xs text-muted-foreground">Fresh session started</p>
@@ -678,7 +710,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       ref={timelineRootRef}
       data-timeline-root="true"
       data-assistant-citation-viewport="true"
-      className="mx-auto w-full min-w-0 max-w-(--chat-column-width) overflow-x-hidden"
+      className="mx-auto w-full min-w-0 overflow-x-hidden"
     >
       {onCiteAssistantText && citationThreadRef ? (
         <AssistantSelectionToolbar
@@ -702,9 +734,24 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           ]}
         >
           <div key={`timeline-row-group:${row.id}`} data-timeline-row-id={row.id}>
-            <div key={`timeline-row:${row.id}`}>{renderRowContent(row)}</div>
+            <div
+              key={`timeline-row:${row.id}`}
+              className={cn(
+                "mx-auto w-full min-w-0",
+                row.kind !== "html-render" || htmlPreviewWidth === "chat"
+                  ? "max-w-(--chat-column-width)"
+                  : htmlPreviewWidth === "wide" && "max-w-6xl",
+              )}
+            >
+              {renderRowContent(row)}
+            </div>
             {changedFilesMapByIndex.get(index)?.map((msgId) => (
-              <div key={`changed-files-for:${msgId}`}>{renderChangedFilesForMessage(msgId)}</div>
+              <div
+                key={`changed-files-for:${msgId}`}
+                className="mx-auto w-full max-w-(--chat-column-width)"
+              >
+                {renderChangedFilesForMessage(msgId)}
+              </div>
             ))}
           </div>
         </RenderErrorBoundary>
@@ -740,6 +787,7 @@ type TimelineRow =
       proposedPlan: TimelineProposedPlan;
     }
   | { kind: "tasks"; id: string; createdAt: string; tasks: TimelineTasks }
+  | { kind: "html-render"; id: string; createdAt: string; reference: HtmlRenderReference }
   | { kind: "working"; id: string; createdAt: string | null };
 
 export function placeTaskRowsAtTurnEnds(rows: ReadonlyArray<TimelineRow>): TimelineRow[] {

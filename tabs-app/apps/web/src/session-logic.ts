@@ -1,4 +1,5 @@
 import { readMcpAppReference, type McpAppReference } from "@tabs/shared/mcpApp";
+import { readHtmlRenderReference, type HtmlRenderReference } from "@tabs/shared/htmlRender";
 import {
   ApprovalRequestId,
   type ChatFileAttachment,
@@ -63,6 +64,7 @@ export interface WorkLogEntry {
   command?: string;
   commandThreadId?: ThreadId;
   mcpApp?: McpAppReference;
+  htmlRender?: HtmlRenderReference;
   mcpAppThreadId?: ThreadId;
   commandRunning?: boolean;
   changedFiles?: ReadonlyArray<string>;
@@ -621,6 +623,15 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (mcpApp && typeof payload?.mcpAppThreadId === "string") {
     entry.mcpApp = mcpApp;
     entry.mcpAppThreadId = payload.mcpAppThreadId as ThreadId;
+  }
+  if (
+    itemType === "dynamic_tool_call" &&
+    payload?.toolName &&
+    payload.htmlRender &&
+    payload.status === "completed"
+  ) {
+    const reference = readHtmlRenderReference(payload.htmlRender);
+    if (reference) entry.htmlRender = reference;
   }
   if (typeof payload?.commandThreadId === "string") {
     entry.commandThreadId = payload.commandThreadId as ThreadId;

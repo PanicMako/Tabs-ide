@@ -1,0 +1,199 @@
+import type { EnvironmentId } from "@tabs/contracts";
+import {
+  HTML_RENDER_COLUMN_WIDTH,
+  htmlRenderFileName,
+  htmlRenderFrameHeight,
+  htmlRenderTheme,
+  htmlRenderThemeFragment,
+  htmlRenderThemeMessage,
+  readHtmlRenderContentHeight,
+  type HtmlRenderReference,
+} from "@tabs/shared/htmlRender";
+import { T3_CODE_DARK_THEME_COLORS, T3_CODE_LIGHT_THEME_COLORS } from "@tabs/shared/themePalettes";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { environmentApi } from "../../connection/environmentApiRegistry";
+import { useTheme } from "../../hooks/useTheme";
+import { Button } from "../ui/button";
+import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+
+const MIN_GRANT_LIFETIME_MS = 60_000;
+
+function usePreviewTheme() {
+  const { activeThemeId, resolvedTheme, customThemeConfig, fontPreferences } = useTheme();
+  return useMemo(() => {
+    const palette =
+      resolvedTheme === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+    const theme = htmlRenderTheme(palette, resolvedTheme);
+    const styles = getComputedStyle(document.documentElement);
+    const variables = Object.fromEntries(
+      Object.entries(theme.variables).map(([name, fallback]) => {
+        const token = name === "--accent" || name === "--chart-1" ? "--primary" : name;
+        return [name, styles.getPropertyValue(token).trim() || fallback];
+      }),
+    );
+    return { appearance: resolvedTheme, variables };
+  }, [activeThemeId, resolvedTheme, customThemeConfig, fontPreferences]);
+}
+
+function HtmlRenderFrame({
+  url,
+  reference,
+  expanded,
+}: {
+  readonly url: string;
+  readonly reference: HtmlRenderReference;
+  readonly expanded: boolean;
+}) {
+  const theme = usePreviewTheme();
+  // A signed URL or theme refresh must not reset the artifact's running document.
+  const [src] = useState(() => `${url}${htmlRenderThemeFragment(theme)}`);
+  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [contentHeight, setContentHeight] = useState<number>();
+  const frame = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    const iframe = frame.current;
+    if (!iframe || expanded) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    observer.observe(iframe);
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframe.contentWindow) return;
+      const height = readHtmlRenderContentHeight(event.data);
+      if (height !== undefined) setContentHeight(height);
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("message", onMessage);
+    };
+  }, [expanded]);
+
+  const postTheme = useCallback(() => {
+    frame.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+  }, [theme]);
+  useEffect(postTheme, [postTheme]);
+
+  return (
+    <iframe
+      ref={frame}
+      title={reference.title}
+      src={src}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      onLoad={postTheme}
+      className="block w-full min-h-0 border-0"
+      style={{
+        height: expanded
+          ? "min(75dvh, 60rem)"
+          : htmlRenderFrameHeight(reference, width, contentHeight),
+      }}
+    />
+  );
+}
+
+function GrantedHtmlRender({
+  environmentId,
+  reference,
+  expanded = false,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly reference: HtmlRenderReference;
+  readonly expanded?: boolean;
+}) {
+  const placeholder = useRef<HTMLParagraphElement>(null);
+  const [requestGrant, setRequestGrant] = useState(expanded);
+  useEffect(() => {
+    if (requestGrant || !placeholder.current) return;
+    // Mint shortly before the frame is loaded, even in long conversations left open for hours.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setRequestGrant(true);
+      },
+      { rootMargin: "300px" },
+    );
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [requestGrant]);
+
+  const asset = useQuery({
+    queryKey: ["html-render", environmentId, reference.attachmentId, reference.title],
+    enabled: requestGrant,
+    queryFn: async () =>
+      (await environmentApi(environmentId)).assets.createUrl({
+        resource: {
+          _tag: "attachment",
+          attachmentId: reference.attachmentId,
+          fileName: htmlRenderFileName(reference.title),
+          mimeType: "text/html",
+          disposition: "inline",
+        },
+      }),
+    staleTime: ({ state }) =>
+      Math.max(0, (state.data?.expiresAt ?? 0) - state.dataUpdatedAt - MIN_GRANT_LIFETIME_MS),
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: 1,
+  });
+  // Once mounted, keep the loaded frame even when a later grant request fails.
+  const [loadedUrl, setLoadedUrl] = useState<string>();
+  if (
+    requestGrant &&
+    loadedUrl === undefined &&
+    asset.data &&
+    asset.data.expiresAt > Date.now() + (expanded ? MIN_GRANT_LIFETIME_MS : 0)
+  ) {
+    setLoadedUrl(asset.data.relativeUrl);
+  }
+  if (loadedUrl !== undefined) {
+    return <HtmlRenderFrame url={loadedUrl} reference={reference} expanded={expanded} />;
+  }
+
+  return (
+    <p
+      ref={placeholder}
+      role="status"
+      className="grid place-items-center px-3 py-4 text-xs text-muted-foreground"
+      style={{
+        minHeight: expanded
+          ? "min(75dvh, 60rem)"
+          : htmlRenderFrameHeight(reference, HTML_RENDER_COLUMN_WIDTH),
+      }}
+    >
+      {asset.isError ? "HTML preview unavailable." : "Loading HTML preview…"}
+    </p>
+  );
+}
+
+export function HtmlRenderPreview({
+  environmentId,
+  reference,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly reference: HtmlRenderReference;
+}) {
+  return (
+    <Dialog>
+      <div className="min-w-0 overflow-hidden rounded-[var(--radius-surface)] border border-border/70 bg-background">
+        <GrantedHtmlRender environmentId={environmentId} reference={reference} />
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
+          <span className="truncate text-xs text-muted-foreground">{reference.title}</span>
+          <DialogTrigger
+            render={<Button size="xs" variant="ghost" />}
+            aria-label={`Expand ${reference.title}`}
+          >
+            Expand
+          </DialogTrigger>
+        </div>
+      </div>
+      <DialogPopup bottomStickOnMobile={false} className="w-full max-w-6xl overflow-hidden">
+        <DialogTitle className="min-h-14 truncate px-4 py-4 pe-14">{reference.title}</DialogTitle>
+        <GrantedHtmlRender environmentId={environmentId} reference={reference} expanded />
+      </DialogPopup>
+    </Dialog>
+  );
+}

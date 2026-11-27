@@ -69,4 +69,23 @@ describe("visibleChatTimeline", () => {
     ]);
     expect(visibleChatTimeline(entries, activities, "showAll")).toBe(entries);
   });
+
+  it.each(["hideSuccessful", "hideAll", "zen"] as const)(
+    "keeps rendered HTML in %s",
+    (visibility) => {
+      const artifact: TimelineEntry = {
+        kind: "work",
+        id: "successful",
+        createdAt,
+        entry: {
+          id: "successful",
+          createdAt,
+          tone: "tool",
+          label: "Rendered HTML",
+          htmlRender: { attachmentId: "chart-html", title: "Chart", height: 420 },
+        },
+      };
+      expect(visibleChatTimeline([artifact], activities, visibility)).toEqual([artifact]);
+    },
+  );
 });

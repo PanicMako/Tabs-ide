@@ -369,6 +369,23 @@ describe("ClientSettings chat width", () => {
   });
 });
 
+describe("ClientSettings HTML preview width", () => {
+  it("defaults to the chat width for existing settings without a saved width", () => {
+    expect(decodeClientSettings({}).htmlPreviewWidth).toBe("chat");
+  });
+
+  it.each(["chat", "wide", "full"])("round-trips the %s width", (htmlPreviewWidth) => {
+    const settings = decodeClientSettings({ htmlPreviewWidth });
+    expect(encodeClientSettings(settings).htmlPreviewWidth).toBe(htmlPreviewWidth);
+    expect(decodeClientSettingsPatch({ htmlPreviewWidth }).htmlPreviewWidth).toBe(htmlPreviewWidth);
+  });
+
+  it("rejects unsupported widths", () => {
+    expect(() => decodeClientSettings({ htmlPreviewWidth: "huge" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ htmlPreviewWidth: "huge" })).toThrow();
+  });
+});
+
 describe("ClientSettings load balancing", () => {
   it("requires opt-in when settings are new or omit load balancing", () => {
     expect(decodeClientSettings({}).loadBalancingEnabled).toBe(false);

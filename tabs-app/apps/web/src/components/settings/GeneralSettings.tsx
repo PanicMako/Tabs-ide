@@ -8,6 +8,7 @@ import {
   DEFAULT_PANEL_ANIMATION_DURATION_MS,
   DEFAULT_REDUCED_MOTION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
+  type HtmlPreviewWidth,
 } from "@tabs/contracts/settings";
 import type { AiProvider, ServerProvider } from "@tabs/contracts";
 import { createModelSelection } from "@tabs/shared/model";
@@ -61,6 +62,12 @@ import {
   requestOsNotificationPermission,
   setOsNotificationsEnabled,
 } from "../../stores/notificationStore";
+
+const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
+  chat: "Match chat",
+  wide: "Wide",
+  full: "Full width",
+};
 
 const DESKTOP_ICON_OPTIONS = [
   {
@@ -342,6 +349,37 @@ export function GeneralSettings() {
                 {SUPPORTED_LOCALES.map((locale) => (
                   <SelectItem hideIndicator key={locale} value={locale}>
                     {nativeLanguageName(locale)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={t("HTML preview width")}
+          description={t("Choose how much of the conversation pane inline HTML previews can use.")}
+          resetAction={
+            settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
+              <SettingResetButton
+                label={t("HTML preview width")}
+                onClick={() =>
+                  updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select<HtmlPreviewWidth>
+              value={settings.htmlPreviewWidth}
+              onValueChange={(value) => value && updateSettings({ htmlPreviewWidth: value })}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("HTML preview width")}>
+                <SelectValue>{t(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {Object.entries(HTML_PREVIEW_WIDTH_LABELS).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {t(label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
