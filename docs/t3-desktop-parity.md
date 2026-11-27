@@ -95,6 +95,7 @@ Focused test counts supplied for these integration slices: rewind client (3) and
 - **MCP App context and host lifecycle (`c4d76b2de`, `5f6ae1d5d`, `c2ce54a06`):** Persisted MCP App model context is delivered to Codex turns. The desktop host can stay awake during active agent runs. Windows can Stop only terminal-owned preview servers; T3 provides no Windows Stop action.
 - **Find, output, appearance, and localization (`e065e5927`, `67808ef03`, `2a80923d2`, `23e910858`, `d3baf8007`):** Find includes rendered Markdown/Mermaid text; inline skill live wiring and artifact action matching remain open. Cursor and ACP command output stream into the work log. Light/dark palettes persist per device, appearance is independently set per environment through the CLI, and desktop navigation/core settings have localization coverage.
 - **Review guides and thread tags (`16875a920`, `efa705311`, `da1f5fa91`, `8afd29077`).** Pull request guide generation honors the selected environment’s enablement, model, and instructions. Desktop thread menus can add and remove persisted tags. Hidden tags filter the sidebar, command palette, and archive list.
+- **Peer controls and Claude workflow runtime (`bf7ff871d`, `368769a26`, `68d39d469`).** Direct peer operations honor an environment setting that defaults to off. Saved links remain available for re-enabling or unlinking. Claude workflow progress is stored with the subagent, and the provider runtime can stop an individual live task. The desktop Stop action still needs its RPC and UI.
 
 Focused source-backed coverage for these changes includes RPC typing, mention selection, text generator driver/settings, MCP App model-context delivery, keep-awake behavior, Windows preview port handling, rendered Find text, Cursor/ACP output, per-device theme state, CLI appearance, and localization fixtures. The Code OSS git hook could not run because the checkout lacks the `event-stream` dependency; changes were recorded with hook bypass after focused whitespace validation. No broad checks or app launches were performed for this documentation refresh.
 
@@ -103,7 +104,7 @@ Focused source-backed coverage for these changes includes RPC typing, mention se
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
 - Machine-wide managed policy, configurable usage history, and broader server maintenance are still open.
 - **Remaining desktop/web/server gaps:**
-  - *Peer & remote transport:* Tabs uses `EnvironmentHttpApi` HTTP peer routes rather than T3’s `peerLinks.*` WebSocket RPCs (`peerLinks.pairClient`, `peerLinks.answerRequest`, `peerLinks.link`/`list`/`names`/`pairLink`/`subscribeThread`/`threadHistoryPage`/`threadItem`/`unlink`) and `linkedEnvironmentsEnabled` setting.
+  - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Opening a linked conversation directly on its owning environment still needs client pairing and onboarding.
   - *Orchestration and history.* Individual subagent Stop, hidden-tag inheritance for child and linked threads, live remote tag-setting updates, agent feedback requests, Claude-native workflow Stop from the parent thread, thread link metadata, title and worktree lookups, generated math, inline skills, artifact actions, file chips for inline code and images, live command output beyond Codex V2, Cursor and ACP, and Zen and restart edge cases.
   - *Issues, PRs, and workflows.* Tracker connection and project bindings, additional issue hosts and attachments, offered provider and host settings, in-app pull request link preference, line-count breakdown, project-specific review guide overrides, and triage.
   - *Projects, server, storage, and preview.* Create Project from Thread, cross-machine project transfer with ignored-file selection, fast worktree checkout, ghq clone layout, idle compaction, broader storage cleanup and release information, and the reference WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
@@ -114,7 +115,7 @@ Focused source-backed coverage for these changes includes RPC typing, mention se
 The audit compares source behavior, contracts, and focused fixtures; live accounts, Electron shell integration, and platform-specific hosts still require manual verification:
 
 - Launch the desktop Electron shell (`bun run dev:desktop` from `tabs-app` with only one running instance) and verify checkpoint rewind, proposed-plan/streamed Find, task-folder layout approvals, and `CommandOutputPanel` live streaming during an active Codex run.
-- Pair two live desktop/server environments via address and pairing code, browse/operate/stream a linked thread, share an existing thread read-only and revoke access, and run a durable workflow agent step targeting the paired environment.
+- Enable Linked environments on both servers, pair via address and pairing code, browse/operate/stream a linked thread, share an existing thread read-only and revoke access, and run a durable workflow agent step targeting the paired environment. Disable linked operations and confirm saved links remain available for cleanup and re-enabling.
 - Trigger a Codex MCP App tool call in a live session to verify inline iframe rendering, read-only vs confirmed `callTool`, and `readResource`.
 - Exercise GitHub repository sign-in, starring, multi-issue linking, issue-link navigation from chat, and per-repository PR ownership in a multi-repo task folder against live GitHub/Linear accounts.
 - Verify Windows `netstat` custom-port preview discovery, macOS/Linux terminal-owned preview Stop, usage-limit fallback model selection on a limited account, and native OS registration/signing/accessibility behavior.
@@ -169,9 +170,9 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Top-level server settings
 
-90 T3 · 87 Tabs · 71 shared · 19 T3-only
+90 T3 · 88 Tabs · 72 shared · 18 T3-only
 
-`agentFeedback`, `cloudSpeechCredentials`, `compactIdleThreads`, `easDeviceHosts`, `enablePreviewTunnel`, `fastWorktreeCheckout`, `favorites`, `ghqCloneLayout`, `guestSharingEnabled`, `idleCompaction`, `linkedEnvironmentsEnabled`, `offeredSourceControlProviders`, `providerModelPreferences`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`, `sourceControlHosts`, `usageHistoryRetentionDays`, `usageModelFilter`
+`agentFeedback`, `cloudSpeechCredentials`, `compactIdleThreads`, `easDeviceHosts`, `enablePreviewTunnel`, `fastWorktreeCheckout`, `favorites`, `ghqCloneLayout`, `guestSharingEnabled`, `idleCompaction`, `offeredSourceControlProviders`, `providerModelPreferences`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`, `sourceControlHosts`, `usageHistoryRetentionDays`, `usageModelFilter`
 
 ### Different literal defaults on shared settings
 
