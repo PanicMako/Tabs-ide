@@ -592,7 +592,7 @@ it("saves and reapplies named issue filters after closing the project dialog", a
   }
 });
 
-it("creates a GitLab issue on the selected project without fetching templates", async () => {
+it("creates a GitLab issue from a project template on the selected environment", async () => {
   const gitlab = {
     projectId,
     tracker: "gitlab",
@@ -611,7 +611,20 @@ it("creates a GitLab issue on the selected project without fetching templates", 
   api.issues.list.mockResolvedValue({ entries: [], errors: [], nextCursor: null });
   api.issues.detail.mockResolvedValue(createdIssue);
   api.issues.create.mockResolvedValue({ key: "42", displayKey: "#42", url: createdIssue.url });
-  api.issues.templates.mockClear();
+  api.issues.templates.mockResolvedValue({
+    blankIssuesEnabled: true,
+    templates: [
+      {
+        key: "bug",
+        name: "Bug report",
+        about: "",
+        title: "",
+        body: "Steps to reproduce",
+        labels: [],
+        assignees: [],
+      },
+    ],
+  });
 
   const view = await render(
     <QueryClientProvider client={client}>
@@ -631,16 +644,17 @@ it("creates a GitLab issue on the selected project without fetching templates", 
   );
   try {
     await page.getByRole("button", { name: "New issue" }).click();
+    await page.getByRole("button", { name: "Bug report" }).click();
     const title = page.getByRole("textbox", { name: "Title" });
     await expect.element(title).toHaveFocus();
     await title.fill(createdIssue.title);
     await page.getByRole("button", { name: "Create issue" }).click();
     await expect.element(page.getByRole("heading", { name: createdIssue.title })).toBeVisible();
-    expect(api.issues.templates).not.toHaveBeenCalled();
+    expect(api.issues.templates).toHaveBeenCalledWith(gitlab);
     expect(api.issues.create).toHaveBeenCalledWith({
       ...gitlab,
       title: createdIssue.title,
-      body: "",
+      body: "Steps to reproduce",
       labels: [],
       assignees: [],
     });

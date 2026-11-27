@@ -22,7 +22,7 @@ import { IssueDetailView, type IssueThreadActions } from "./IssueDetailView";
 import { SavedIssueViews, type IssueViewFilters } from "./SavedIssueViews";
 import { ProjectIssueTrackerSettings } from "./ProjectIssueTrackerSettings";
 import { issueTrackerFailureMessage, refreshIssueTrackerSettings } from "./issueTrackerSettings";
-import { issueRef, issueTrackerCapabilities, sameIssue, trackerName } from "./issueLogic";
+import { issueRef, sameIssue, trackerName } from "./issueLogic";
 
 interface Props extends IssueThreadActions {
   readonly environmentId: EnvironmentId;
@@ -54,9 +54,7 @@ function NewIssue({
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState<{ template?: IssueTemplate } | null>(null);
-  const { templates } = issueTrackerCapabilities(scope.tracker);
   const choices = useQuery({
-    enabled: templates,
     queryKey: ["issue-templates", environmentId, scope],
     queryFn: () => api.issues.templates(scope),
     gcTime: 0,
@@ -69,8 +67,9 @@ function NewIssue({
   const options = choices.data;
   const hasTemplates =
     Boolean(options?.templates.length) || Boolean(options?.externalTemplates?.length);
-  const showForm =
-    !templates || draft !== null || (options?.blankIssuesEnabled === true && !hasTemplates);
+  const showForm = draft !== null || (options?.blankIssuesEnabled === true && !hasTemplates);
+  const canStartBlank =
+    options?.blankIssuesEnabled === true || (scope.tracker === "gitlab" && choices.isError);
   useEffect(() => {
     if (!showForm) heading.current?.focus();
   }, [showForm]);
@@ -159,7 +158,7 @@ function NewIssue({
             <Button type="button" variant="ghost" onClick={onCancel}>
               Cancel
             </Button>
-            {options?.blankIssuesEnabled && (
+            {canStartBlank && (
               <Button type="button" variant="outline" onClick={() => setDraft({})}>
                 Blank issue
               </Button>

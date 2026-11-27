@@ -28,6 +28,11 @@ const Label = Schema.Struct({
   color: Schema.optionalKey(Schema.NullOr(Schema.String)),
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+const TemplateEntry = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const Template = Schema.Struct({ content: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 const CreatedIssue = Schema.Struct({
   iid: PositiveInt,
   web_url: TrimmedNonEmptyString,
@@ -57,6 +62,7 @@ const states = {
 
 const candidateLimit = 100;
 const commentLimit = 30;
+const templateLimit = 20;
 
 function pageNumber(
   cursor: string | undefined,
@@ -302,8 +308,27 @@ export function gitlabIssues(
             body: { state_event: stateEvent },
           }).pipe(Effect.asVoid);
     },
-    templates: (): Effect.Effect<IssueTemplateList, ReturnType<typeof issueError>> =>
-      Effect.fail(issueError("GitLab issue templates are unavailable in Tabs.")),
+    templates: Effect.fn("GitLabIssues.templates")(function* () {
+      const path = `${project}/templates/issues`;
+      const entries = yield* read(path, Schema.Array(TemplateEntry));
+      const templates = yield* Effect.forEach(
+        entries.filter(({ key }) => key !== "." && key !== "..").slice(0, templateLimit),
+        ({ key, name }) =>
+          read(`${path}/${encodeURIComponent(key)}`, Template).pipe(
+            Effect.map(({ content }) => ({
+              key,
+              name: name?.trim() || key,
+              about: "",
+              title: "",
+              body: (content ?? "").slice(0, 65_536),
+              labels: [],
+              assignees: [],
+            })),
+          ),
+        { concurrency: 4 },
+      );
+      return { templates, blankIssuesEnabled: true } satisfies IssueTemplateList;
+    }),
     setReaction: () => Effect.fail(issueError("GitLab issue reactions are unavailable in Tabs.")),
   };
 }

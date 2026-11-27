@@ -29,7 +29,7 @@ export function trackerName(tracker: IssueScopeRef["tracker"]): string {
 
 export function issueTrackerCapabilities(tracker: IssueScopeRef["tracker"]) {
   const gitlab = tracker === "gitlab";
-  return { templates: !gitlab, reactions: !gitlab, history: !gitlab };
+  return { reactions: !gitlab, history: !gitlab };
 }
 
 export function splitIssueNames(value: string): string[] {

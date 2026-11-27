@@ -109,6 +109,34 @@ describe("GitLab issues", () => {
     expect(execute).toHaveBeenCalledTimes(3);
   });
 
+  it("loads project issue templates from the workspace's configured host", async () => {
+    const templatesPath = "projects/org%2Fteam%2Frepo/templates/issues";
+    const { driver, execute } = fixture((endpoint) =>
+      endpoint === templatesPath
+        ? [{ key: "Bug report", name: "Report a bug" }, { key: ".." }]
+        : { content: "Describe the steps to reproduce." },
+    );
+
+    await expect(Effect.runPromise(driver.templates())).resolves.toEqual({
+      blankIssuesEnabled: true,
+      templates: [
+        {
+          key: "Bug report",
+          name: "Report a bug",
+          about: "",
+          title: "",
+          body: "Describe the steps to reproduce.",
+          labels: [],
+          assignees: [],
+        },
+      ],
+    });
+    expect(execute.mock.calls.map(([{ args }]) => args.slice(1))).toEqual([
+      ["--hostname", scope.host, templatesPath],
+      ["--hostname", scope.host, `${templatesPath}/Bug%20report`],
+    ]);
+  });
+
   it("loads candidates and writes JSON over stdin, including explicit clears and state changes", async () => {
     const { driver, execute } = fixture((endpoint) => {
       if (endpoint.startsWith("users?")) return [{ id: 5, username: "alice" }];
@@ -184,9 +212,6 @@ describe("GitLab issues", () => {
 
   it("refuses unsupported operations before calling glab", async () => {
     const { driver, execute } = fixture(() => issue);
-    await expect(Effect.runPromise(driver.templates())).rejects.toThrow(
-      "templates are unavailable",
-    );
     await expect(Effect.runPromise(driver.setReaction())).rejects.toThrow(
       "reactions are unavailable",
     );
