@@ -1008,6 +1008,8 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.serverBatchRemoveKeybindings, input),
       removeKeybinding: (input) => transport.request(WS_METHODS.serverRemoveKeybinding, input),
       getSettings: () => transport.request(WS_METHODS.serverGetSettings),
+      answerAgentFeedbackRequest: (input) =>
+        transport.request(WS_METHODS.agentFeedbackAnswerRequest, input),
       updateSettings: (patch) => transport.request(WS_METHODS.serverUpdateSettings, { patch }),
       listTextGeneratorModels: (input) =>
         transport.request(WS_METHODS.serverListTextGeneratorModels, input),

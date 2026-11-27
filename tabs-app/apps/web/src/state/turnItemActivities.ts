@@ -92,6 +92,21 @@ export function activityFromTurnItem(
   const title = text(item.title);
 
   switch (item.type) {
+    case "feedback_request":
+      return toActivity(item, {
+        tone: "info",
+        kind: "agent-feedback.request",
+        summary: "Feedback for Tabs",
+        payload: {
+          feedback: {
+            threadId: item.threadId,
+            turnItemId: item.id,
+            report: item.report,
+            ...(item.conversation === undefined ? {} : { conversation: item.conversation }),
+            feedbackStatus: item.feedbackStatus,
+          },
+        },
+      });
     case "user_input_request": {
       const requestId = text(item.requestId);
       if (!requestId || !pendingUserInputRequests) return null;

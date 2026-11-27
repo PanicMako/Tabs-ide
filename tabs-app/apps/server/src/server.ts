@@ -1,3 +1,4 @@
+import * as AgentFeedback from "./feedback/AgentFeedback.ts";
 import * as TestingRuntime from "./testing/TestingRuntime.ts";
 import * as ExtensionBrokerRoutes from "./extensionBrokerRoutes.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@tabs/contracts/relay";
@@ -805,6 +806,7 @@ const layerMakeRoutes = Layer.mergeAll(
 ).pipe(
   // Both transports consume the same service instance, so caches single-flight across clients
   // and mutations observed on WebSocket invalidate patches subsequently read over HTTP.
+  Layer.provide(AgentFeedback.layer.pipe(Layer.provide(layerServerSettings))),
   Layer.provide(layerPullRequestService),
   Layer.provide(layerPullRequestReviewGuide),
   Layer.provide(

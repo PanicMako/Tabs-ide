@@ -1,3 +1,4 @@
+import type { AgentFeedbackAnswerInput } from "./agentFeedback.ts";
 import type {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -2001,6 +2002,7 @@ export interface LocalApi {
     ) => Promise<ServerBatchRemoveKeybindingsResult>;
     removeKeybinding: (input: ServerRemoveKeybindingInput) => Promise<ServerRemoveKeybindingResult>;
     getSettings: () => Promise<ServerSettings>;
+    answerAgentFeedbackRequest: (input: AgentFeedbackAnswerInput) => Promise<void>;
     updateSettings: (patch: ServerSettingsPatch) => Promise<ServerSettings>;
     listTextGeneratorModels: (
       input: ListTextGeneratorModelsInput,

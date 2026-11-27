@@ -1,3 +1,4 @@
+import { AgentFeedbackMode } from "./agentFeedback.ts";
 import { SshDeviceHostConfigs } from "./device.ts";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
@@ -2214,6 +2215,7 @@ export const ServerSettings = Schema.Struct({
   ),
   // Labs: Teammates (Notch), AI teammates with their own home chat. Server-side so background
   // look-arounds stop when it is off. Off until the user opts in.
+  agentFeedback: AgentFeedbackMode.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   teammatesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2824,6 +2826,7 @@ export const ServerSettingsPatch = Schema.Struct({
   projectAutoPullOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
+  agentFeedback: Schema.optionalKey(AgentFeedbackMode),
   teammatesEnabled: Schema.optionalKey(Schema.Boolean),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

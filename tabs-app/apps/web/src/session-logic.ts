@@ -1,3 +1,4 @@
+import { AgentFeedbackCard } from "@tabs/contracts";
 import { readMcpAppReference, type McpAppReference } from "@tabs/shared/mcpApp";
 import { readHtmlRenderReference, type HtmlRenderReference } from "@tabs/shared/htmlRender";
 import {
@@ -65,6 +66,7 @@ export interface WorkLogEntry {
   commandThreadId?: ThreadId;
   mcpApp?: McpAppReference;
   htmlRender?: HtmlRenderReference;
+  agentFeedback?: AgentFeedbackCard;
   mcpAppThreadId?: ThreadId;
   commandRunning?: boolean;
   changedFiles?: ReadonlyArray<string>;
@@ -566,6 +568,7 @@ function isPlanBoundaryToolActivity(activity: OrchestrationThreadActivity): bool
 }
 
 const MAX_WORK_LOG_DETAIL_LENGTH = 32_768;
+const isAgentFeedbackCard = Schema.is(AgentFeedbackCard);
 const isUserInputAttachments = Schema.is(UserInputAttachments);
 
 function boundToolDetail(detail: string): string {
@@ -593,6 +596,9 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     tone: activity.tone === "approval" ? "info" : activity.tone,
     activityKind: activity.kind,
   };
+  if (activity.kind === "agent-feedback.request" && isAgentFeedbackCard(payload?.feedback)) {
+    entry.agentFeedback = payload.feedback;
+  }
   const itemType = extractWorkLogItemType(payload);
   const attachmentHistory = payload?.attachmentsByQuestionId;
   if (activity.kind === "user-input.resolved" && isUserInputAttachments(attachmentHistory)) {

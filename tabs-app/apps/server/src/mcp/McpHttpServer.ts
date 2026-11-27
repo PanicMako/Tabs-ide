@@ -37,6 +37,8 @@ import * as ExtensionProjects from "../orchestration-v2/ProjectStore.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as PreviewBrowser from "../htmlRender/PreviewBrowser.ts";
+import { AGENT_FEEDBACK_TOOL_NAME } from "../feedback/AgentFeedback.ts";
+import { FeedbackToolkit, feedbackHandlers } from "./toolkits/feedback.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -287,6 +289,13 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
       (yield* teammates.isTeammateThread(invocation.thread.threadId));
     const hideTeammate = !inTeammateChat;
     const isHidden = (name: string) => {
+      if (name === AGENT_FEEDBACK_TOOL_NAME) {
+        return (
+          config?.mode !== "desktop" ||
+          invocation.thread === undefined ||
+          current?.agentFeedback !== "on-request"
+        );
+      }
       if (name === WORKFLOW_TOOL_NAME) return !workflowClient || current?.workflowsEnabled !== true;
       if (workflowClient) return true;
       return (
@@ -1172,7 +1181,10 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
 );
 
-export const layer = layerTools.pipe(
+export const layer = Layer.merge(
+  layerTools,
+  toolkit(FeedbackToolkit).pipe(Layer.provide(feedbackHandlers)),
+).pipe(
   Layer.provideMerge(layerMcpTransport),
   Layer.provideMerge(layerMcpServer),
   Layer.tapCause((cause) =>

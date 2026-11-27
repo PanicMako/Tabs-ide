@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ImageIcon, MicIcon, PaletteIcon } from "lucide-react";
 import { TabsExtensionIcon } from "../Icons";
+import { useServerConfig } from "../../state/settings";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { useTheme } from "../../hooks/useTheme";
 import { useT } from "../../i18n/I18nProvider";
@@ -74,6 +75,8 @@ function SidebarDensitySettings() {
 }
 
 export default function LabsSettings() {
+  const t = useT();
+  const supportsAgentFeedback = useServerConfig()?.environment.capabilities.agentFeedback === true;
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
   const settingsOnly = useSettingsLabsStore((state) => state.editorialSettingsOnly);
   const setSettingsOnly = useSettingsLabsStore((state) => state.setEditorialSettingsOnly);
@@ -99,6 +102,7 @@ export default function LabsSettings() {
   const voiceInputEnabled = useSettings((settings) => settings.voiceInputEnabled);
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
   const promptSuggestionsEnabled = useSettings((settings) => settings.promptSuggestionsEnabled);
+  const agentFeedback = useSettings((settings) => settings.agentFeedback);
   const teammatesEnabled = useSettings((settings) => settings.teammatesEnabled);
 
   useEffect(() => {
@@ -141,6 +145,23 @@ export default function LabsSettings() {
     <div className="space-y-8">
       <SettingsSectionHeader title="Labs" description="Try what comes next." />
       <SettingsSection title="Experiments">
+        {supportsAgentFeedback && typeof window !== "undefined" && window.desktopBridge && (
+          <SettingsRow
+            title={t("Agent feedback")}
+            description={t(
+              "Let agents prepare reports about Tabs for your approval. You choose whether to send each report and include its conversation preview.",
+            )}
+            control={
+              <Switch
+                aria-label={t("Agent feedback")}
+                checked={agentFeedback === "on-request"}
+                onCheckedChange={(enabled) =>
+                  void updateSettings({ agentFeedback: enabled ? "on-request" : "off" })
+                }
+              />
+            }
+          />
+        )}
         <SettingsRow
           title="Interface study"
           description={

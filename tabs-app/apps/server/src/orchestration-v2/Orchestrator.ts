@@ -506,6 +506,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.created.record":
       return command.parentThreadId;
     case "secret_request.record":
+    case "feedback_request.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -7743,6 +7744,81 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchFeedbackRequestRecord = Effect.fn("orchestrationV2.dispatch.feedbackRequestRecord")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "feedback_request.record" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const projection = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "turnItems"], {
+          runIds: [command.runId],
+          turnItemRunId: command.runId,
+          turnItemTypes: ["feedback_request"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const run = projection.runs.find((candidate) => candidate.id === command.runId);
+      const existing = projection.turnItems.find(
+        (candidate) => candidate.id === command.turnItemId,
+      );
+      const next = command.feedbackStatus;
+      const validTransition =
+        existing === undefined
+          ? next === "pending" && run?.startedAt != null && run.completedAt === null
+          : existing.type === "feedback_request" &&
+            ((existing.feedbackStatus === "pending" &&
+              (next === "declined" || next === "submitting")) ||
+              (existing.feedbackStatus === "submitting" &&
+                (next === "sent" || next === "cancelled")));
+      if (run === undefined || run.rootNodeId !== command.nodeId || !validTransition) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Feedback request is unavailable or already answered.",
+        });
+      }
+      const now = yield* DateTime.now;
+      const turnItem: OrchestrationV2TurnItem = {
+        id: command.turnItemId,
+        threadId: command.threadId,
+        runId: command.runId,
+        nodeId: command.nodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+        status: next === "declined" || next === "cancelled" ? "cancelled" : "completed",
+        title: "Feedback for Tabs",
+        startedAt: existing?.startedAt ?? now,
+        completedAt: now,
+        updatedAt: now,
+        type: "feedback_request",
+        report: command.report,
+        ...(command.conversation === undefined ? {} : { conversation: command.conversation }),
+        feedbackStatus: next,
+      };
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: command.runId,
+        nodeId: command.nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: turnItem,
+      });
+    },
+  );
+
   const dispatchRuntimeRequestRespond = (
     command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -11240,6 +11316,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
+        break;
+      case "feedback_request.record":
+        yield* dispatchFeedbackRequestRecord(command, events);
         break;
       default:
         return yield* dispatchUnsupported(command);

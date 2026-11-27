@@ -137,6 +137,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  AgentFeedbackRequestError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -203,6 +204,7 @@ import { makeWorkflowCliHandlers } from "./workflows/WorkflowCliRpc.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import { makeTeammatesHandlers } from "./teammates/teammatesHandlers.ts";
+import * as AgentFeedback from "./feedback/AgentFeedback.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   archivedShellStreamItemFromThreadShell,
@@ -1434,6 +1436,7 @@ const layerIssueRpc = IssuesRpcGroup.toLayer(
 
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
+  agentFeedback: Option.Option<AgentFeedback.AgentFeedback["Service"]>,
   clientOrigin: OrchestrationClientOrigin,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
@@ -3327,6 +3330,10 @@ const layerWsRpc = (
               scheduledTasks.rotateWebhookToken(input),
               { "rpc.aggregate": "scheduledTasks", "scheduled_task.id": input.id },
             ),
+          [WS_METHODS.agentFeedbackAnswerRequest]: (input) =>
+            Option.isSome(agentFeedback)
+              ? agentFeedback.value.answer(input)
+              : Effect.fail(new AgentFeedbackRequestError({ reason: "feedback_off" })),
           [WS_METHODS.secretsAnswerRequest]: (input) =>
             observeRpcEffect(WS_METHODS.secretsAnswerRequest, secretRequests.answer(input), {
               "rpc.aggregate": "secrets",
@@ -5006,6 +5013,7 @@ const layerWsRpc = (
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const agentFeedback = yield* Effect.serviceOption(AgentFeedback.AgentFeedback);
     const previewAutomationBroker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -5063,7 +5071,13 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(session, clientOrigin, clientAnalyticsProps, previewAutomationBroker).pipe(
+            layerWsRpc(
+              session,
+              agentFeedback,
+              clientOrigin,
+              clientAnalyticsProps,
+              previewAutomationBroker,
+            ).pipe(
               Layer.merge(TeammatesRpcGroup.toLayer(makeTeammatesHandlers)),
               Layer.merge(layerWorkflowRpc(session, workflows, workflowDefinitions)),
               Layer.provideMerge(RpcSerialization.layerJson),

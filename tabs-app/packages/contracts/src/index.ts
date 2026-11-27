@@ -88,6 +88,7 @@ export * from "./worktreeMcp.ts";
 export * from "./worktreeSetup.ts";
 export * from "./secretReference.ts";
 export * from "./secretRequest.ts";
+export * from "./agentFeedback.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./computerUse.ts";
 export * from "./providerPolicy.ts";

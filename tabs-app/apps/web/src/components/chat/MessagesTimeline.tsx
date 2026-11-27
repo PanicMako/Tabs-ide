@@ -1,3 +1,5 @@
+import type { AgentFeedbackCard as AgentFeedbackCardData } from "@tabs/contracts";
+import { AgentFeedbackCard } from "./AgentFeedbackCard";
 import { UserMessageImages } from "./UserMessageImages";
 import { AssistantMessageBorder } from "./AssistantMessageBorder";
 import { resolveProviderIcon } from "../providerIcons";
@@ -185,6 +187,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
 
       if (timelineEntry.kind === "work") {
+        if (timelineEntry.entry.agentFeedback) {
+          nextRows.push({
+            kind: "agent-feedback",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            feedback: timelineEntry.entry.agentFeedback,
+          });
+          continue;
+        }
         if (environmentId && timelineEntry.entry.htmlRender) {
           nextRows.push({
             kind: "html-render",
@@ -201,6 +212,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
+            nextEntry.entry.agentFeedback ||
             (environmentId && nextEntry.entry.htmlRender)
           )
             break;
@@ -376,6 +388,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         })()}
 
       {row.kind === "tasks" && <TaskProgressCard tasks={row.tasks} />}
+
+      {row.kind === "agent-feedback" && (
+        <AgentFeedbackCard
+          key={row.id}
+          feedback={row.feedback}
+          environmentId={environmentId}
+          threadId={threadId}
+        />
+      )}
 
       {row.kind === "html-render" && environmentId && (
         <HtmlRenderPreview
@@ -798,6 +819,7 @@ type TimelineRow =
       proposedPlan: TimelineProposedPlan;
     }
   | { kind: "tasks"; id: string; createdAt: string; tasks: TimelineTasks }
+  | { kind: "agent-feedback"; id: string; createdAt: string; feedback: AgentFeedbackCardData }
   | { kind: "html-render"; id: string; createdAt: string; reference: HtmlRenderReference }
   | { kind: "working"; id: string; createdAt: string | null };
 
