@@ -258,7 +258,12 @@ interface ComposerDraftStoreState {
   setPreviewAnnotations: (threadId: ThreadId, annotations: PreviewAnnotationPayload[]) => void;
   removePreviewAnnotation: (threadId: ThreadId, annotationId: string) => void;
   addReviewComment: (threadId: ThreadId, comment: ReviewCommentContext) => void;
-  setReviewComments: (threadId: ThreadId, comments: ReadonlyArray<ReviewCommentContext>) => void;
+  setReviewComments: (
+    threadId: ThreadId,
+    comments:
+      | ReadonlyArray<ReviewCommentContext>
+      | ((current: ReadonlyArray<ReviewCommentContext>) => ReadonlyArray<ReviewCommentContext>),
+  ) => void;
   removeReviewComment: (threadId: ThreadId, commentId: string) => void;
   setModelSelection: (
     threadId: ThreadId,
@@ -1911,10 +1916,13 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
         if (threadId.length === 0) return;
         set((state) => {
           const existing = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
+          const next =
+            typeof comments === "function" ? comments(existing.reviewComments) : comments;
+          if (next === existing.reviewComments) return state;
           return {
             draftsByThreadId: {
               ...state.draftsByThreadId,
-              [threadId]: { ...existing, reviewComments: [...comments] },
+              [threadId]: { ...existing, reviewComments: [...next] },
             },
           };
         });

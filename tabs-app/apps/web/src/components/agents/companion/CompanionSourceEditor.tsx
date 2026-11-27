@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/button";
 import { useComposerReviewComments } from "~/hooks/useComposerReviewComments";
 import { randomUUID } from "~/lib/utils";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import { fileReviewCommentRemapper } from "./remapFileReviewComments";
 
 function currentSelection(editor: HTMLTextAreaElement): SelectedLineRange {
   const lineAt = (offset: number) => editor.value.slice(0, offset).split("\n").length;
@@ -35,7 +36,7 @@ export function CompanionSourceEditor({
   onSave: () => void;
 }) {
   const editorRef = useRef<HTMLTextAreaElement>(null);
-  const { comments, addComment, removeComment } = useComposerReviewComments(
+  const { comments, addComment, removeComment, updateComments } = useComposerReviewComments(
     threadId,
     environmentId,
   );
@@ -123,7 +124,15 @@ export function CompanionSourceEditor({
           aria-label={`Edit ${path}`}
           spellCheck={false}
           value={contents}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            const { value, selectionEnd } = event.currentTarget;
+            if (comment || fileComments.length > 0) {
+              const remap = fileReviewCommentRemapper(path, contents, value, selectionEnd);
+              if (comment) setComment(remap(comment));
+              if (fileComments.length > 0) updateComments(remap);
+            }
+            onChange(value);
+          }}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === "s") {
               event.preventDefault();

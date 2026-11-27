@@ -46,6 +46,13 @@ export function useComposerReviewComments(
       removeComment(commentId: string) {
         if (threadId) actions.removeReviewComment(threadId, commentId);
       },
+      updateComments(update: (comment: ReviewCommentContext) => ReviewCommentContext) {
+        if (!threadId) return;
+        actions.setReviewComments(threadId, (current) => {
+          const next = current.map(update);
+          return next.some((comment, index) => comment !== current[index]) ? next : current;
+        });
+      },
     };
   }, [environmentId, threadId]);
 
