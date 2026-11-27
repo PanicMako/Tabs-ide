@@ -6,6 +6,7 @@ import { Input } from "~/components/ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { ConnectionGuideDialog } from "./ConnectionGuideDialog";
 import { RemoteAccessSection } from "./RemoteAccessSettings";
+import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { toastManager } from "~/components/ui/toast";
@@ -405,6 +406,7 @@ export function ConnectionsSettings() {
       </SettingsSection>
 
       <RemoteAccessSection />
+      <LinkedEnvironmentsSettings />
 
       <LoadBalancingSettings />
 

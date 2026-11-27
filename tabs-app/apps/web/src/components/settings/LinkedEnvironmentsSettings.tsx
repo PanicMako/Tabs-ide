@@ -1,0 +1,392 @@
+import type { PeerLinkAccess, PeerLinkInvite, PeerLinkSummary } from "@tabs/contracts";
+import { useCallback, useEffect, useId, useState } from "react";
+
+import {
+  createPeerLinkInvite,
+  linkPeerEnvironment,
+  listPeerLinks,
+  unlinkPeerEnvironment,
+} from "~/connection/peerLinks";
+import { useConfirm } from "~/hooks/useConfirm";
+import { useServerConfig } from "~/state/settings";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+  DialogTrigger,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
+import { toastManager } from "../ui/toast";
+import { SettingsRow, SettingsSection } from "./SettingsLayout";
+
+const ACCESS_LABELS: Record<PeerLinkAccess, string> = {
+  read: "Read threads",
+  operate: "Run and answer threads",
+};
+
+const LINK_STATUS: Record<PeerLinkSummary["status"], string> = {
+  reachable: "Reachable",
+  unreachable: "Unreachable",
+  expired: "Expired",
+  revoked: "Access revoked",
+};
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Try again.";
+}
+
+function AccessPicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  readonly value: PeerLinkAccess;
+  readonly onChange: (value: PeerLinkAccess) => void;
+  readonly disabled: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium" id={id}>
+        Access
+      </label>
+      <Select
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next === "read" || next === "operate") onChange(next);
+        }}
+      >
+        <SelectTrigger aria-labelledby={id}>{ACCESS_LABELS[value]}</SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="read">{ACCESS_LABELS.read}</SelectItem>
+          <SelectItem value="operate">{ACCESS_LABELS.operate}</SelectItem>
+        </SelectPopup>
+      </Select>
+    </div>
+  );
+}
+
+function LinkDialog({ onLinked }: { readonly onLinked: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [code, setCode] = useState("");
+  const [access, setAccess] = useState<PeerLinkAccess>("read");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+
+  function close() {
+    setOpen(false);
+    setUrl("");
+    setCode("");
+    setAccess("read");
+    setError(null);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setOpen(true);
+        else if (!pending) close();
+      }}
+    >
+      <DialogTrigger render={<Button size="sm" variant="outline" />}>
+        Link environment
+      </DialogTrigger>
+      <DialogContent showCloseButton={!pending}>
+        <DialogHeader>
+          <DialogTitle>Link environment</DialogTitle>
+          <DialogDescription>
+            Get a pairing code from Connections on the environment you want to reach.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            className="space-y-3"
+            aria-busy={pending}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (pending) return;
+              setPending(true);
+              setError(null);
+              void linkPeerEnvironment({ url: url.trim(), pairingCode: code.trim(), access })
+                .then(({ label }) => {
+                  close();
+                  onLinked();
+                  toastManager.add({ type: "success", title: `Linked ${label}` });
+                })
+                .catch((failure: unknown) => setError(errorMessage(failure)))
+                .finally(() => setPending(false));
+            }}
+          >
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor={`${id}-url`}>
+                Environment address
+              </label>
+              <Input
+                id={`${id}-url`}
+                required
+                placeholder="https://example.ts.net"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                disabled={pending}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor={`${id}-code`}>
+                Pairing code
+              </label>
+              <Input
+                id={`${id}-code`}
+                type="password"
+                autoComplete="off"
+                required
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                disabled={pending}
+              />
+            </div>
+            <AccessPicker value={access} onChange={setAccess} disabled={pending} />
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <DialogFooter variant="bare">
+              <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>
+                Cancel
+              </DialogClose>
+              <Button type="submit" disabled={pending || !url.trim() || !code.trim()}>
+                {pending ? "Linking…" : "Link"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPanel>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InviteDialog() {
+  const [open, setOpen] = useState(false);
+  const [access, setAccess] = useState<PeerLinkAccess>("read");
+  const [pending, setPending] = useState(false);
+  const [invite, setInvite] = useState<PeerLinkInvite | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (pending) return;
+        setOpen(next);
+        if (!next) {
+          setInvite(null);
+          setAccess("read");
+          setCopied(false);
+          setError(null);
+        }
+      }}
+    >
+      <DialogTrigger render={<Button size="sm" variant="outline" />}>
+        Create pairing code
+      </DialogTrigger>
+      <DialogContent showCloseButton={!pending}>
+        <DialogHeader>
+          <DialogTitle>Create pairing code</DialogTitle>
+          <DialogDescription>
+            Enter this one-time code on the other environment to let it connect here.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            className="space-y-3"
+            aria-busy={pending}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (pending || invite) return;
+              setPending(true);
+              setError(null);
+              void createPeerLinkInvite({ access })
+                .then(setInvite)
+                .catch((failure: unknown) => setError(errorMessage(failure)))
+                .finally(() => setPending(false));
+            }}
+          >
+            <AccessPicker
+              value={access}
+              onChange={setAccess}
+              disabled={pending || invite !== null}
+            />
+            {invite && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium" htmlFor={`${id}-invite`}>
+                  Pairing code
+                </label>
+                <Input id={`${id}-invite`} readOnly value={invite.credential} />
+                <p className="text-xs text-muted-foreground">
+                  Expires at{" "}
+                  {new Date(invite.expiresAt.epochMilliseconds).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </p>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <DialogFooter variant="bare">
+              <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>
+                {invite ? "Done" : "Cancel"}
+              </DialogClose>
+              {invite ? (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(invite.credential)
+                      .then(() => setCopied(true))
+                      .catch((failure: unknown) => setError(errorMessage(failure)));
+                  }}
+                >
+                  {copied ? "Copied" : "Copy code"}
+                </Button>
+              ) : (
+                <Button type="submit" disabled={pending}>
+                  {pending ? "Creating…" : "Create code"}
+                </Button>
+              )}
+            </DialogFooter>
+          </form>
+        </DialogPanel>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function LinkedEnvironmentsSettings() {
+  const supported = useServerConfig()?.environment.capabilities.peerLinks === true;
+  const [data, setData] = useState<Awaited<ReturnType<typeof listPeerLinks>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<PeerLinkSummary["environmentId"] | null>(null);
+  const { confirm, confirmDialog } = useConfirm();
+  const refresh = useCallback(async () => {
+    try {
+      setData(await listPeerLinks());
+      setError(null);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch permission and health from the active server when the section opens
+  useEffect(() => {
+    if (supported) void refresh();
+  }, [supported, refresh]);
+
+  if (!supported) return null;
+
+  return (
+    <SettingsSection
+      title="Linked environments"
+      description="Pair Tabs servers directly to work across environments."
+      headerAction={
+        data?.canManage && (
+          <div className="flex flex-wrap gap-2">
+            <InviteDialog />
+            <LinkDialog
+              onLinked={() => {
+                void refresh();
+              }}
+            />
+          </div>
+        )
+      }
+    >
+      {confirmDialog}
+      {error && (
+        <SettingsRow
+          title="Could not load linked environments"
+          description={error}
+          control={
+            <Button size="sm" variant="outline" onClick={() => void refresh()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+      {!error && !data && (
+        <p className="px-5 py-4 text-sm text-muted-foreground" role="status">
+          Loading linked environments…
+        </p>
+      )}
+      {data?.links.length === 0 && (
+        <SettingsRow
+          title="No linked environments"
+          description="Add another Tabs environment using its address and pairing code."
+        />
+      )}
+      {data?.links.map((link) => (
+        <SettingsRow
+          key={link.environmentId}
+          title={link.label}
+          description={`${ACCESS_LABELS[link.access]} · ${LINK_STATUS[link.status]} · ${link.urls.join(", ")}`}
+          control={
+            data.canManage && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy !== null}
+                aria-label={`Unlink ${link.label}`}
+                onClick={() => {
+                  void (async () => {
+                    if (!(await confirm(`Unlink ${link.label}?`))) return;
+                    setBusy(link.environmentId);
+                    try {
+                      const { removed, endedThere } = await unlinkPeerEnvironment(
+                        link.environmentId,
+                      );
+                      if (removed && !endedThere) {
+                        toastManager.add({
+                          type: "warning",
+                          title: "Link removed from this machine",
+                          description:
+                            "The peer could not confirm revocation. Revoke its session from Connections there.",
+                        });
+                      }
+                      await refresh();
+                    } catch (failure) {
+                      toastManager.add({
+                        type: "error",
+                        title: "Could not unlink environment",
+                        description: errorMessage(failure),
+                      });
+                    } finally {
+                      setBusy(null);
+                    }
+                  })();
+                }}
+              >
+                {busy === link.environmentId ? "Unlinking…" : "Unlink"}
+              </Button>
+            )
+          }
+        />
+      ))}
+    </SettingsSection>
+  );
+}

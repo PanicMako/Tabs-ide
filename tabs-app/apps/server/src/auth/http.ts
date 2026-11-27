@@ -4,6 +4,8 @@ import {
   AuthStandardClientScopes,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthPeerReadScope,
+  AuthPeerOperateScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthReviewWriteScope,
@@ -333,6 +335,8 @@ export const layer = HttpApiBuilder.group(
                       AuthAccessWriteScope,
                       AuthRelayReadScope,
                       AuthRelayWriteScope,
+                      AuthPeerReadScope,
+                      AuthPeerOperateScope,
                     ]),
                   });
             if (requestedScopes === null) {

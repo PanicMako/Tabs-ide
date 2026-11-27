@@ -43,6 +43,24 @@ import {
   OrchestrationV2ThreadHistoryPage,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import {
+  PEER_LINK_INVITE_PATH,
+  PEER_LINK_NAMES_PATH,
+  PEER_LINK_SESSION_END_PATH,
+  PEER_LINK_SESSION_PATH,
+  PEER_LINK_UNLINK_PATH,
+  PEER_LINKS_PATH,
+  PeerLink,
+  PeerLinkCreateInput,
+  PeerLinkError,
+  PeerLinkInvite,
+  PeerLinkInviteInput,
+  PeerLinkList,
+  PeerLinkName,
+  PeerLinkRemoveInput,
+  PeerLinkRemoveResult,
+  PeerLinkSession,
+} from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   CloudSpeechApiKey,
@@ -536,6 +554,50 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const PeerLinkOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError] as const;
+
+export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks")
+  .add(
+    HttpApiEndpoint.get("list", PEER_LINKS_PATH, {
+      headers: OptionalBearerHeaders,
+      success: PeerLinkList,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.get("names", PEER_LINK_NAMES_PATH, {
+      headers: OptionalBearerHeaders,
+      success: Schema.Array(PeerLinkName),
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("invite", PEER_LINK_INVITE_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkInviteInput,
+      success: PeerLinkInvite,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("link", PEER_LINKS_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkCreateInput,
+      success: PeerLink,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("unlink", PEER_LINK_UNLINK_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkRemoveInput,
+      success: PeerLinkRemoveResult,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.get("session", PEER_LINK_SESSION_PATH, {
+      headers: OptionalBearerHeaders,
+      success: PeerLinkSession,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("endSession", PEER_LINK_SESSION_END_PATH, {
+      headers: OptionalBearerHeaders,
+      success: Schema.Struct({ ended: Schema.Boolean }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
   threadId: ThreadId,
 });
@@ -856,6 +918,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
+  .add(EnvironmentPeerLinksHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)
