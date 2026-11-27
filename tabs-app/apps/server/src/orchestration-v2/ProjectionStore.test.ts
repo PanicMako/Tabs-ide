@@ -410,7 +410,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* addMessage(
         threadId,
         0,
-        "old [É] 😀 needle\n\nSolar **logger** and [solar logger](https://example.com/hidden-target).",
+        [
+          "old [É] 😀 needle",
+          "Solar **logger** and [solar logger](https://example.com/hidden-target).",
+          "Open `app/a/page.tsx:4` and ![source](app/b/page.tsx). Then `app/a/page.tsx:8`.",
+        ].join("\n\n"),
       );
       yield* addMessage(threadId, 1, "large advice ".repeat(30_000));
       yield* addMessage(threadId, 82, "Run $code-review next.");
@@ -499,6 +503,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         { _tag: "Matches", matches: skillSearch.matches },
         { _tag: "Complete", totalMatches: 1 },
       ]);
+      const fileFindInput = { threadId, query: "page.tsx", cwd: "/repo" };
+      const fileSearch = yield* store.searchThread(fileFindInput);
+      assert.deepEqual(
+        fileSearch.matches.map(({ snippet, occurrenceCount }) => ({ snippet, occurrenceCount })),
+        [
+          {
+            snippet: "Open page.tsx · app/a and page.tsx · app/b. Then page.tsx · app/a.",
+            occurrenceCount: 3,
+          },
+        ],
+      );
+      assert.deepEqual(yield* Stream.runCollect(store.searchThreadStream(fileFindInput)), [
+        { _tag: "Matches", matches: fileSearch.matches },
+        { _tag: "Complete", totalMatches: 3 },
+      ]);
+
       const capped = yield* store.searchThread({ threadId, query: "visible" });
       assert.lengthOf(capped.matches, 50);
       assert.equal(capped.matches[0]?.snippet, "visible reply 81");

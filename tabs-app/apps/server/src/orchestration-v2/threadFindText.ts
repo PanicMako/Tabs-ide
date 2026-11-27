@@ -7,13 +7,7 @@ import {
 import { expandInlineSkills, type InlineSkill } from "@tabs/shared/inlineSkills";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@tabs/shared/proposedPlanText";
 import { remarkGithubAlerts } from "@tabs/shared/markdownGithubAlerts";
-import { splitFilePathPosition } from "@tabs/shared/filePathDisplay";
-import {
-  buildFileLinkParentSuffixByPath,
-  extractMarkdownLinkHrefs,
-  markdownFileLinkLabel,
-  resolveMarkdownFileLinkTarget,
-} from "@tabs/shared/markdownFileLinks";
+import { collectMarkdownFileChips } from "@tabs/shared/markdownFileLinks";
 import { formatWorkspaceRelativePath } from "@tabs/shared/filePathDisplay";
 import { parseReviewCommentMessageSegments } from "@tabs/shared/reviewCommentText";
 import { composerThreadReferences } from "@tabs/shared/threadReference";
@@ -77,7 +71,9 @@ function parseCodexArtifactTemplateDirective(
     attrs[key] = rawValue.replace(/\\(.)/g, "$1");
   }
   const artifactKind = attrs.artifact_kind;
-  const presentationLabel = artifactKind ? ARTIFACT_TEMPLATE_LABEL_BY_KIND[artifactKind] : undefined;
+  const presentationLabel = artifactKind
+    ? ARTIFACT_TEMPLATE_LABEL_BY_KIND[artifactKind]
+    : undefined;
   const displayName = attrs.display_name?.trim();
   const galleryKind = attrs.gallery_kind;
   const skillDirectory = attrs.skill_directory;
@@ -99,14 +95,11 @@ function parseCodexArtifactTemplateDirective(
 function markdownSegments(
   source: string,
   cwd: string | undefined,
+  assistantFileChips = false,
   skills: readonly InlineSkill[] = [],
 ): string[] {
-  const paths = extractMarkdownLinkHrefs(source).flatMap((href) => {
-    const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
-    const target = hasProtocol ? null : resolveMarkdownFileLinkTarget(href, cwd);
-    return target ? [splitFilePathPosition(target).path] : [];
-  });
-  const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
+  const tree = markdown.runSync(markdown.parse(source));
+  const fileChips = collectMarkdownFileChips(tree, cwd, assistantFileChips);
 
   const segments: string[] = [];
   let text = "";
@@ -150,26 +143,10 @@ function markdownSegments(
         return;
       }
     }
-    if (
-      node.type === "element" &&
-      node.tagName === "a" &&
-      typeof node.properties.href === "string"
-    ) {
-      const href = node.properties.href;
-      // React Markdown strips URL protocols before passing links to the file chip.
-      const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
-      const target = hasProtocol ? null : resolveMarkdownFileLinkTarget(href, cwd);
-      if (target) {
-        const child = node.children.length === 1 ? node.children[0] : undefined;
-        text += normalizeChatFindText(
-          markdownFileLinkLabel(
-            target,
-            child?.type === "text" ? child.value : undefined,
-            parentSuffixes,
-          ),
-        );
-        return;
-      }
+    const chip = fileChips.get(node);
+    if (chip) {
+      text += normalizeChatFindText(chip.label);
+      return;
     }
     const tag = node.type === "element" ? node.tagName : "";
     const block = CHAT_FIND_BLOCK_TAGS.has(tag);
@@ -185,7 +162,7 @@ function markdownSegments(
     for (const child of node.children) visit(child, inPre || tag === "pre", renderSkills);
     if (block) flush();
   };
-  visit(markdown.runSync(markdown.parse(source)));
+  visit(tree);
   flush();
   return segments;
 }
@@ -278,6 +255,7 @@ function searchableSegments(
       return markdownSegments(
         text || (streaming ? "" : "(empty response)"),
         options.cwd,
+        true,
         options.skills,
       );
   }

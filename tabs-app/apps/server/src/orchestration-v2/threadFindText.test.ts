@@ -83,6 +83,39 @@ describe("thread Find rendered text", () => {
     ).toBeNull();
   });
 
+  it("finds only visible chip labels, counting each streamed occurrence", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const response = [
+      "Compare `app/a/page.tsx:4:2` with ![hidden alt](app/b/page.tsx#L5).",
+      "",
+      "[page.tsx][other] then `app/a/page.tsx:8`.",
+      "",
+      "[other]: app/c/page.tsx",
+      "",
+      "![preview](app/d/page.png) ![external](//example.com/page.tsx)",
+      "",
+      "[`app/d/page.tsx`](https://example.com) `example.com/a.ts`",
+      "",
+      "```text",
+      "`app/f/page.tsx`",
+      "```",
+    ].join("\n");
+    for (const streaming of [false, true]) {
+      const find = (query: string) =>
+        matchThreadFindText(response, query, assistant, streaming, { cwd: "/repo" });
+      expect(find("page.tsx · app/a")?.occurrenceCount).toBe(2);
+      expect(find("page.tsx · app/b")?.snippet).toBe(
+        "Compare page.tsx · app/a with page.tsx · app/b.",
+      );
+      expect(find("page.tsx · app/c")?.occurrenceCount).toBe(1);
+      expect(find("page.tsx · app/d")).toBeNull();
+      expect(find("hidden alt")).toBeNull();
+      expect(find("example.com/a.ts")?.occurrenceCount).toBe(1);
+      expect(find("app/f/page.tsx")?.occurrenceCount).toBe(1);
+      expect(find("4:2")).toBeNull();
+    }
+  });
+
   it("indexes Codex artifact template display names and labels without raw directive syntax", () => {
     const assistant = { ...anchor, role: "assistant" as const };
     const response = [
@@ -92,9 +125,9 @@ describe("thread Find rendered text", () => {
       '::artifact-template{artifact_kind="document" display_name="CodeLiteral" skill_directory="/skills/doc" skill_name="artifact-template-code"}',
       "```",
     ].join("\n");
-    expect(
-      matchThreadFindText(response, "Project Brief", assistant, false)?.occurrenceCount,
-    ).toBe(1);
+    expect(matchThreadFindText(response, "Project Brief", assistant, false)?.occurrenceCount).toBe(
+      1,
+    );
     expect(
       matchThreadFindText(response, "Document template", assistant, false)?.occurrenceCount,
     ).toBe(1);
@@ -115,9 +148,9 @@ describe("thread Find rendered text", () => {
     expect(
       matchThreadFindText(text, "$code-review", assistant, false, { skills })?.occurrenceCount,
     ).toBe(1);
-    expect(
-      matchThreadFindText(text, "Code Review", user, false, { skills })?.occurrenceCount,
-    ).toBe(1);
+    expect(matchThreadFindText(text, "Code Review", user, false, { skills })?.occurrenceCount).toBe(
+      1,
+    );
     expect(matchThreadFindText(text, "Code Review", plan, false, { skills })).toBeNull();
   });
 

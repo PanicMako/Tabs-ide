@@ -64,12 +64,7 @@ import { createIncrementalMarkdownPlugin } from "../markdown-incremental";
 import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-math";
 import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
 import { splitFilePathPosition } from "../filePathDisplay";
-import {
-  buildFileLinkParentSuffixByPath,
-  extractMarkdownLinkHrefs,
-  markdownFileLinkLabel,
-  resolveMarkdownFileLinkTarget,
-} from "@tabs/shared/markdownFileLinks";
+import { collectMarkdownFileChips, type MarkdownFileChip } from "@tabs/shared/markdownFileLinks";
 import {
   codexArtifactTemplatePresentationLabel,
   type CodexArtifactTemplate,
@@ -114,6 +109,7 @@ interface ChatMarkdownProps {
   skills?: readonly ServerProviderSkill[] | undefined;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   renderImage?: boolean;
+  assistantFileChips?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
    * show a card on hover. Return the link itself, or a wrapper around it; null leaves it alone.
@@ -591,7 +587,7 @@ function MarkdownFileLink({
             {...props}
             className={cn(
               CHAT_FILE_TAG_CHIP_CLASS_NAME,
-              "cursor-pointer no-underline select-text inline-flex",
+              "cursor-pointer no-underline select-text inline-flex focus-visible:ring-2 focus-visible:ring-ring",
               props.className,
             )}
             onClick={(event) => {
@@ -739,26 +735,22 @@ function CodexArtifactTemplateCard({
   );
 }
 
+// React Markdown passes the same HAST element to the component after sanitizing its URL.
+const markdownFileChips = new WeakMap<object, MarkdownFileChip & { copyMarkdown?: string }>();
+
 function ChatMarkdown({
   text,
   cwd,
   environmentId,
   isStreaming = false,
   renderImage = true,
+  assistantFileChips = false,
   skills,
   onUseArtifactTemplate,
   decorateLink,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
-  const parentSuffixByPath = useMemo(() => {
-    const paths = extractMarkdownLinkHrefs(text).flatMap((href) => {
-      const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
-      const target = hasProtocol ? null : resolveMarkdownFileLinkTarget(href, cwd);
-      return target ? [splitFilePathPosition(target).path] : [];
-    });
-    return buildFileLinkParentSuffixByPath(paths);
-  }, [cwd, text]);
   const markdownComponents = useMemo<Components>(
     () => ({
       ...(!renderImage
@@ -819,9 +811,9 @@ function ChatMarkdown({
           </div>
         );
       },
-      a({ node: _node, href, children, ...props }) {
-        const targetPath = resolveMarkdownFileLinkTarget(href, cwd);
-        if (!targetPath) {
+      a({ node, href, children, ...props }) {
+        const chip = node ? markdownFileChips.get(node) : undefined;
+        if (!chip) {
           const link = (
             <a
               {...props}
@@ -841,19 +833,14 @@ function ChatMarkdown({
           return (href ? decorateLink?.(href, link) : null) ?? link;
         }
 
-        const label = markdownFileLinkLabel(
-          targetPath,
-          typeof children === "string" ? children : undefined,
-          parentSuffixByPath,
-        );
-
         return (
           <MarkdownFileLink
             {...props}
-            href={href}
-            targetPath={targetPath}
+            href={href || "#"}
+            targetPath={chip.targetPath}
             environmentId={environmentId}
-            label={label}
+            label={chip.label}
+            data-markdown-copy={chip.copyMarkdown}
             theme={resolvedTheme === "light" ? "light" : "dark"}
           />
         );
@@ -906,13 +893,11 @@ function ChatMarkdown({
       },
     }),
     [
-      cwd,
       decorateLink,
       diffThemeName,
       environmentId,
       isStreaming,
       onUseArtifactTemplate,
-      parentSuffixByPath,
       renderImage,
       resolvedTheme,
       skills,
@@ -950,8 +935,35 @@ function ChatMarkdown({
     [hasMath, incrementalParsing, mathSkillSource, skillNames],
   );
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-    () => (hasMath ? [rehypeChatMath] : []),
-    [hasMath],
+    () => [
+      function rehypeFileChips(): ReturnType<typeof rehypeChatMath> {
+        return (tree, file) => {
+          const source = assistantFileChips ? String(file) : "";
+          for (const [node, chip] of collectMarkdownFileChips(
+            tree,
+            cwd,
+            assistantFileChips,
+            renderImage,
+          )) {
+            if (node.tagName !== "a") {
+              // Keep the normal code and image renderers for all other nodes.
+              node.tagName = "a";
+              node.properties = { href: "#" };
+              node.children = [];
+            }
+            const start = node.position?.start.offset;
+            const end = node.position?.end.offset;
+            const copyMarkdown =
+              assistantFileChips && start !== undefined && end !== undefined
+                ? source.slice(start, end)
+                : undefined;
+            markdownFileChips.set(node, { ...chip, ...(copyMarkdown ? { copyMarkdown } : {}) });
+          }
+        };
+      },
+      ...(hasMath ? [rehypeChatMath] : []),
+    ],
+    [assistantFileChips, cwd, hasMath, renderImage],
   );
 
   return (

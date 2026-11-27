@@ -1,3 +1,5 @@
+import { filePreviewKind } from "./filePreview.ts";
+import { isNetworkPath } from "./path.ts";
 import { fileBasename, splitFilePathPosition } from "./filePathDisplay.ts";
 
 const WINDOWS_DRIVE_PATH_PATTERN = /^[A-Za-z]:[\\/]/;
@@ -220,9 +222,12 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   return `${resolvedPath}:${line}${column ? `:${column}` : ""}`;
 }
 
+function filePathSuffixKey(path: string): string {
+  return path.replaceAll("\\", "/").replace(/\/(?:\.\/)+/g, "/");
+}
+
 function pathParentSegments(path: string): string[] {
-  const normalized = path.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0);
+  const segments = path.split("/").filter((segment) => segment.length > 0);
   return segments.slice(0, -1);
 }
 
@@ -235,7 +240,7 @@ export function buildFileLinkParentSuffixByPath(
 ): Map<string, string> {
   const groups = new Map<string, Set<string>>();
   for (const filePath of filePaths) {
-    const normalizedPath = filePath.replaceAll("\\", "/");
+    const normalizedPath = filePathSuffixKey(filePath);
     const pathSegments = normalizedPath.split("/").filter((segment) => segment.length > 0);
     const basename = pathSegments[pathSegments.length - 1];
     if (!basename) continue;
@@ -279,18 +284,6 @@ export function buildFileLinkParentSuffixByPath(
   return suffixByPath;
 }
 
-const MARKDOWN_LINK_DESTINATION_PATTERN = /!?\[[^\]]*\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
-
-/** Collects raw Markdown link destinations from a message for path disambiguation. */
-export function extractMarkdownLinkHrefs(markdown: string): string[] {
-  const hrefs: string[] = [];
-  for (const match of markdown.matchAll(MARKDOWN_LINK_DESTINATION_PATTERN)) {
-    const href = (match[1] ?? match[2] ?? "").trim();
-    if (href.length > 0) hrefs.push(href);
-  }
-  return hrefs;
-}
-
 export function markdownFileLinkLabel(
   targetPath: string,
   authoredLabel: string | undefined,
@@ -300,6 +293,196 @@ export function markdownFileLinkLabel(
   if (label) return label;
   const filePath = splitFilePathPosition(targetPath).path;
   const basename = fileBasename(filePath);
-  const suffix = parentSuffixByPath?.get(filePath.replaceAll("\\", "/"));
+  const suffix = parentSuffixByPath?.get(filePathSuffixKey(filePath));
   return (suffix ? `${basename} · ${suffix}` : basename).normalize("NFC");
+}
+
+const INLINE_CODE_FILE_EXTENSION_PATTERN = /\.[\p{L}\p{N}_-]+$/u;
+const INLINE_CODE_EXTENSIONLESS_NAMES = new Set([
+  "Makefile",
+  "makefile",
+  "GNUmakefile",
+  "Dockerfile",
+  "Containerfile",
+  "Justfile",
+  "Rakefile",
+  "Gemfile",
+  "Procfile",
+  "Brewfile",
+  "Caddyfile",
+  "Vagrantfile",
+  "Jenkinsfile",
+  "Podfile",
+  "Fastfile",
+  "BUILD",
+  "WORKSPACE",
+  "LICENSE",
+  "LICENCE",
+  "COPYING",
+  "NOTICE",
+  "AUTHORS",
+  "CONTRIBUTORS",
+  "CHANGELOG",
+  "README",
+  "CODEOWNERS",
+]);
+const INLINE_CODE_HOST_PATTERN =
+  /^(?:localhost|\d+(?:\.\d+)+|[^/:]+\.(?:com|net|org|io|dev|app|ai|co|edu|gov|info|biz|xyz|me|tv|gg|chat|cloud|site|online|tech|store|link))(?=[:/]|$)/i;
+const INLINE_CODE_COUNTRY_HOST_PATTERN =
+  /^[^/:]+\.(?:uk|de|fr|nl|se|no|fi|dk|ch|at|be|es|it|pt|eu|us|ca|au|nz|jp|kr|cn|br|ru|mx|ie|cz|tr|sg|hk|cc)\//i;
+const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:\/)/;
+const SPACED_PATH_SEGMENT_PATTERN =
+  /^[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: (?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*$/u;
+
+function isSpacedInlineCodePath(path: string): boolean {
+  const root = SPACED_ABSOLUTE_PATH_ROOT_PATTERN.exec(path)?.[0];
+  if (!root) return false;
+  const segments = path.slice(root.length).split("/");
+  const basename = segments.pop() ?? "";
+  if (!INLINE_CODE_FILE_EXTENSION_PATTERN.test(basename)) return false;
+  if (!SPACED_PATH_SEGMENT_PATTERN.test(basename)) return false;
+  if (
+    segments.some(
+      (segment) => /^(?:s?bin)$/.test(segment) || !SPACED_PATH_SEGMENT_PATTERN.test(segment),
+    )
+  ) {
+    return false;
+  }
+  return (
+    root !== "/" || /^\/(?:Users|home)\//.test(path) || segments.some((part) => part.includes(" "))
+  );
+}
+
+function inlineCodeFilePath(value: string): string | undefined {
+  const candidate = value.trim().replaceAll("\\", "/");
+  const path = candidate.replace(POSITION_SUFFIX_PATTERN, "");
+  if (
+    /[`?#<>"|*]/u.test(candidate) ||
+    (/\s/u.test(candidate) && !isSpacedInlineCodePath(path)) ||
+    /(?:^|\/)(?:\.{3,}|…)(?:\/|$)/u.test(path) ||
+    path.endsWith("/") ||
+    (!path.includes("/") && path === candidate)
+  ) {
+    return undefined;
+  }
+  const explicitPath =
+    path.startsWith("/") ||
+    WINDOWS_DRIVE_PATH_PATTERN.test(path) ||
+    RELATIVE_PATH_PREFIX_PATTERN.test(path);
+  if (!explicitPath) {
+    const basename = fileBasename(path);
+    if (
+      (!path.startsWith(".") && INLINE_CODE_HOST_PATTERN.test(candidate)) ||
+      (path === candidate && INLINE_CODE_COUNTRY_HOST_PATTERN.test(path)) ||
+      /\d\.\d[^.]*$/.test(basename)
+    ) {
+      return undefined;
+    }
+    if (
+      !INLINE_CODE_FILE_EXTENSION_PATTERN.test(basename) &&
+      !INLINE_CODE_EXTENSIONLESS_NAMES.has(basename)
+    ) {
+      return undefined;
+    }
+  }
+  return candidate;
+}
+
+// Markdown can display media whose extensions are absent from the workspace preview allowlist.
+const MARKDOWN_MEDIA_EXTENSION_PATTERN = /\.(?:apng|bmp|heic|heif|tiff?|webm-audio|weba)$/i;
+
+interface MarkdownFileChipNode {
+  type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  value?: string;
+  position?:
+    | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
+    | undefined;
+  children?: readonly MarkdownFileChipNode[];
+}
+
+export interface MarkdownFileChip {
+  readonly targetPath: string;
+  readonly label: string;
+}
+
+function resolveAssistantFileChip(href: string, cwd: string | undefined): string | null {
+  if (isNetworkPath(href) || isNetworkPath(safeDecode(href))) return null;
+  if (/^file:/i.test(href)) {
+    const url = URL.canParse(href) ? new URL(href) : undefined;
+    if (!url || url.host || isNetworkPath(safeDecode(url.pathname))) return null;
+  }
+  const target = resolveMarkdownFileLinkTarget(href, cwd);
+  return target && !isNetworkPath(target) ? target : null;
+}
+
+/** Collect actual rendered file targets across the whole Markdown message. */
+export function collectMarkdownFileChips(
+  root: MarkdownFileChipNode,
+  cwd: string | undefined,
+  assistantFileChips: boolean,
+  renderImage = true,
+): ReadonlyMap<MarkdownFileChipNode, MarkdownFileChip> {
+  const targets = new Map<MarkdownFileChipNode, string>();
+  const visit = (node: MarkdownFileChipNode, insideLink = false) => {
+    if (node.tagName === "pre") return;
+
+    const { href, src } = node.properties ?? {};
+    const child = node.children?.length === 1 ? node.children[0] : undefined;
+    let target: string | null = null;
+    if (node.tagName === "a" && typeof href === "string") {
+      if (assistantFileChips) {
+        target = resolveAssistantFileChip(href, cwd);
+      } else if (!href.split(/[/?#]/, 1)[0]?.includes(":")) {
+        target = resolveMarkdownFileLinkTarget(href, cwd);
+      }
+    } else if (assistantFileChips && !insideLink) {
+      if (node.tagName === "code" && !node.properties?.className && child?.type === "text") {
+        const candidate = inlineCodeFilePath(child.value ?? "");
+        if (candidate) target = resolveAssistantFileChip(candidate, cwd);
+      } else if (node.tagName === "img" && renderImage && typeof src === "string") {
+        target = resolveAssistantFileChip(src, cwd);
+        if (target) {
+          const path = splitFilePathPosition(target).path;
+          const kind = filePreviewKind({ name: path });
+          if (
+            kind === "image" ||
+            kind === "video" ||
+            kind === "audio" ||
+            MARKDOWN_MEDIA_EXTENSION_PATTERN.test(path)
+          ) {
+            target = null;
+          }
+        }
+      }
+    }
+    if (target) {
+      targets.set(node, target);
+      return;
+    }
+    for (const child of node.children ?? []) visit(child, insideLink || node.tagName === "a");
+  };
+  visit(root);
+
+  const parentSuffixes = buildFileLinkParentSuffixByPath(
+    [...targets.values()].map((target) => splitFilePathPosition(target).path),
+  );
+  const chips = new Map<MarkdownFileChipNode, MarkdownFileChip>();
+  for (const [node, targetPath] of targets) {
+    const child = node.children?.length === 1 ? node.children[0] : undefined;
+    const authoredLabel =
+      node.tagName === "a" && child?.type === "text" ? child.value?.trim() : undefined;
+    const path = splitFilePathPosition(targetPath).path;
+    const useAuthoredLabel = !assistantFileChips || authoredLabel !== fileBasename(path);
+    chips.set(node, {
+      targetPath,
+      label: markdownFileLinkLabel(
+        targetPath,
+        useAuthoredLabel ? authoredLabel : undefined,
+        parentSuffixes,
+      ),
+    });
+  }
+  return chips;
 }

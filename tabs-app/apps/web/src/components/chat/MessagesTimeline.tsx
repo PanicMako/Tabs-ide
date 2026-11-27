@@ -557,6 +557,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   >
                     <ChatMarkdown
                       text={messageText}
+                      assistantFileChips
                       skills={skills}
                       onUseArtifactTemplate={onUseArtifactTemplate}
                       cwd={markdownCwd}

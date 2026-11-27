@@ -63,6 +63,63 @@ describe("ChatMarkdown Features", () => {
     expect(markup.match(/class="katex"/g)).toHaveLength(1);
   });
 
+  it("renders assistant file chips with shared suffixes and keeps their exact Markdown source", () => {
+    const code = "`` app/a/page.tsx:4:2 ``";
+    const image = '![document](app/b/page.tsx#L5 "Open file")';
+    const text = [
+      `Compare ${code} with ${image} and [page.tsx][third].`,
+      "",
+      "[third]: ./app/c/page.tsx",
+      "",
+      "![preview](app/d/page.png) ![bitmap](app/d/preview.bmp) ![remote](//example.com/page.tsx)",
+      "",
+      "[`app/d/page.tsx`](https://example.com) `npm run build` `example.com/a.ts`",
+      "",
+      "```text",
+      "[](/repo/app/e/page.tsx) and `app/f/page.tsx`",
+      "```",
+    ].join("\n");
+    const html = renderToStaticMarkup(<ChatMarkdown text={text} cwd="/repo" assistantFileChips />);
+
+    expect(html.match(/data-markdown-copy=/g)).toHaveLength(3);
+    expect(html).toContain("page.tsx · app/a");
+    expect(html).toContain("page.tsx · app/b");
+    expect(html).toContain("page.tsx · app/c");
+    expect(html).toContain(`data-markdown-copy="${code}"`);
+    expect(html).toContain(`data-markdown-copy="${image.replaceAll('"', "&quot;")}"`);
+    expect(html).toContain('src="app/d/page.png"');
+    expect(html).toContain('src="app/d/preview.bmp"');
+    expect(html).toContain('src="//example.com/page.tsx"');
+    expect(html).toContain("<code>app/d/page.tsx</code>");
+    expect(html).toContain("<code>npm run build</code>");
+    expect(html).toContain("<code>example.com/a.ts</code>");
+    expect(html).toContain(
+      '<code class="language-text">[](/repo/app/e/page.tsx) and `app/f/page.tsx`',
+    );
+  });
+
+  it("keeps media and paths without an environment cwd in their existing renderers", () => {
+    const text = "`src/main.ts` ![file](src/doc.md) ![preview](file:///tmp/preview.png)";
+    const html = renderToStaticMarkup(
+      <ChatMarkdown text={text} cwd={undefined} assistantFileChips />,
+    );
+    expect(html).toContain("<code>src/main.ts</code>");
+    expect(html).toContain('src="src/doc.md"');
+    expect(html).toContain('alt="preview"');
+    expect(html).not.toContain("data-markdown-copy");
+
+    const disabledImages = renderToStaticMarkup(
+      <ChatMarkdown
+        text="![label](src/doc.md)"
+        cwd="/repo"
+        assistantFileChips
+        renderImage={false}
+      />,
+    );
+    expect(disabledImages).toContain("<span>label</span>");
+    expect(disabledImages).not.toContain("href=");
+  });
+
   describe("GitHub Alert Callouts", () => {
     it("renders [!NOTE] as a styled note callout", () => {
       const html = renderToStaticMarkup(

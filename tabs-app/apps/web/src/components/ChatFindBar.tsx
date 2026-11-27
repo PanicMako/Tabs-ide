@@ -214,6 +214,7 @@ function EarlierMessages({
                 <div data-chat-find-text>
                   <ChatMarkdown
                     text={item.text || (item.streaming ? "" : "(empty response)")}
+                    assistantFileChips
                     cwd={cwd}
                     environmentId={environmentId}
                     skills={skills}

@@ -1,5 +1,5 @@
 import "../index.css";
-import { MessageId, PlanId, ThreadId, TurnItemId } from "@tabs/contracts";
+import { MessageId, PlanId, ThreadId, TurnItemId, type NativeApi } from "@tabs/contracts";
 import { useRef } from "react";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vitest";
@@ -8,6 +8,9 @@ import { render } from "vitest-browser-react";
 import { ChatFindBar, type ChatFindHistory } from "./ChatFindBar";
 import ChatMarkdown from "./ChatMarkdown";
 import { ProposedPlanCard } from "./chat/ProposedPlanCard";
+import { environmentApi } from "../connection/environmentApiRegistry";
+
+vi.mock("../connection/environmentApiRegistry", { spy: true });
 
 function SkillsHarness() {
   const root = useRef<HTMLDivElement>(null);
@@ -41,6 +44,85 @@ it("highlights the rendered skill label and opens its instructions popover from 
     await expect.element(skill).toHaveFocus();
   } finally {
     await view.unmount();
+  }
+});
+
+function activeFileFindMatch() {
+  return [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+}
+
+function AssistantFilesHarness({ text, streaming }: { text: string; streaming: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <div className="relative pt-12">
+      <ChatFindBar root={root} focusTick={0} onClose={() => undefined} />
+      <div ref={root} data-chat-find-text>
+        <ChatMarkdown text={text} cwd="/repo" assistantFileChips isStreaming={streaming} />
+      </div>
+    </div>
+  );
+}
+
+it("finds rendered assistant file chips as the message streams", async () => {
+  const text = "Open `app/a/page.tsx:4` and ![hidden alt](app/b/page.tsx).";
+  const view = await render(<AssistantFilesHarness text={text} streaming />);
+  try {
+    const input = page.getByRole("searchbox", { name: "Find in conversation" });
+    await input.fill("page.tsx · app/a");
+    await expect.element(page.getByRole("status")).toHaveTextContent("1 of 1");
+    await expect.poll(activeFileFindMatch).toBe("page.tsx · app/a");
+    await view.rerender(
+      <AssistantFilesHarness text={text + " Again: `app/a/page.tsx:8`."} streaming />,
+    );
+    await expect.element(page.getByRole("status")).toHaveTextContent("1 of 2");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("status")).toHaveTextContent("2 of 2");
+    await view.rerender(
+      <AssistantFilesHarness text={text + " Again: `app/a/page.tsx:8`."} streaming={false} />,
+    );
+    await input.fill("page.tsx · app/b");
+    await expect.element(page.getByRole("status")).toHaveTextContent("1 of 1");
+    await expect.poll(activeFileFindMatch).toBe("page.tsx · app/b");
+    await input.fill("hidden alt");
+    await expect.element(page.getByRole("status")).toHaveTextContent("No matches");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("opens assistant file chips on the owning environment by keyboard", async () => {
+  const openInEditor = vi.fn().mockResolvedValue(undefined);
+  const getMetadata = vi.fn().mockResolvedValue({ entries: [] });
+  vi.mocked(environmentApi).mockResolvedValue({
+    shell: { openInEditor },
+    filesystem: { getMetadata },
+    server: { getConfig: async () => ({ availableEditors: ["vscode"] }) },
+  } as unknown as NativeApi);
+  const view = await render(
+    <ChatMarkdown
+      text={"`src/main.ts:4:2` ![ignored alt](file:///workspace/repo/src/notes.md#L5)"}
+      cwd="/workspace/repo"
+      environmentId="remote-assistant"
+      assistantFileChips
+    />,
+  );
+  try {
+    await expect
+      .poll(() => getMetadata.mock.calls.flatMap(([input]) => input.paths))
+      .toEqual(["/workspace/repo/src/main.ts", "/workspace/repo/src/notes.md"]);
+    const chip = page.getByRole("link", { name: "notes.md" });
+    (chip.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => openInEditor.mock.calls)
+      .toEqual([["/workspace/repo/src/notes.md:5", "vscode"]]);
+    expect(vi.mocked(environmentApi).mock.calls).toEqual([
+      ["remote-assistant"],
+      ["remote-assistant"],
+    ]);
+  } finally {
+    await view.unmount();
+    vi.mocked(environmentApi).mockReset();
   }
 });
 
@@ -293,6 +375,80 @@ it("renders the selected match within a historical plan", async () => {
     await expect.poll(active).toBe("Cedar migration");
     await userEvent.keyboard("{Enter}");
     await expect.poll(active).toBe("cedar migration");
+    expect(context).toHaveBeenCalledTimes(1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("highlights a file chip in historical assistant context", async () => {
+  const sourceThreadId = ThreadId.make("thread");
+  const sourceItemId = TurnItemId.make("old-assistant-item");
+  const messageId = MessageId.make("old-assistant-message");
+  const search = vi.fn<ChatFindHistory["search"]>(async () => ({
+    matches: [
+      {
+        sourceThreadId,
+        sourceItemId,
+        messageId,
+        role: "assistant",
+        occurrenceCount: 1,
+        snippet: "Open page.tsx · app/a and page.tsx · app/b.",
+      },
+    ],
+    truncated: false,
+  }));
+  const context = vi.fn<ChatFindHistory["context"]>(async () => ({
+    items: [
+      {
+        position: 0,
+        sourceThreadId,
+        sourceItemId,
+        visibility: "local",
+        item: {
+          id: sourceItemId,
+          threadId: sourceThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-11-27T00:00:00.000Z"),
+          type: "assistant_message",
+          messageId,
+          text: "Open `app/a/page.tsx` and ![source](app/b/page.tsx).",
+          streaming: false,
+        },
+      },
+    ],
+  }));
+  function HistoryHarness() {
+    const root = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <ChatFindBar
+          root={root}
+          focusTick={0}
+          onClose={() => undefined}
+          history={{ search, context }}
+          cwd="/repo"
+        />
+        <div ref={root} />
+      </>
+    );
+  }
+  const view = await render(<HistoryHarness />);
+  try {
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("page.tsx · app/b");
+    const earlier = page.getByRole("region", { name: "Earlier conversation messages" });
+    await expect.element(earlier.getByRole("link", { name: "page.tsx · app/b" })).toBeVisible();
+    await expect.poll(activeFileFindMatch).toBe("page.tsx · app/b");
     expect(context).toHaveBeenCalledTimes(1);
   } finally {
     await view.unmount();
