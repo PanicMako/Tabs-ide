@@ -130,6 +130,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerLinksHttp from "./peer/PeerLinksHttp.ts";
+import * as PeerThreadOwnership from "./peer/PeerThreadOwnership.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -721,6 +722,7 @@ const layerRuntimeDependencies = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(IssueService.layer),
   Layer.provideMerge(PeerLinks.layer),
+  Layer.provideMerge(PeerThreadOwnership.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
   // Misc.
   Layer.provideMerge(layerBackground),

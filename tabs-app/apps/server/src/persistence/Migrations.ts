@@ -79,6 +79,7 @@ import Migration0061 from "./Migrations/061_Teammates.ts";
 import Migration0062 from "./Migrations/062_DurableWorkflows.ts";
 import Migration0063 from "./Migrations/063_ProjectionProjectsTrackedFolders.ts";
 import Migration0064 from "./Migrations/064_TaskFolders.ts";
+import Migration0066 from "./Migrations/066_PeerThreadOwnership.ts";
 import Migration0065 from "./Migrations/065_LayoutCommandApprovals.ts";
 
 /**
@@ -156,6 +157,7 @@ export const migrationEntries = [
   [62, "DurableWorkflows", Migration0062],
   [63, "ProjectionProjectsTrackedFolders", Migration0063],
   [64, "TaskFolders", Migration0064],
+  [66, "PeerThreadOwnership", Migration0066],
   [65, "LayoutCommandApprovals", Migration0065],
 ] as const;
 
