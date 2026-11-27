@@ -726,6 +726,30 @@ export function GeneralSettings() {
             />
           }
         />
+        <SettingsRow
+          title={t("Working shelf")}
+          description={t("Group running and monitoring conversations in the Agents sidebar.")}
+          resetAction={
+            settings.sidebarWorkingShelfEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
+              <SettingResetButton
+                label={t("Working shelf")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarWorkingShelfEnabled}
+              onCheckedChange={(checked) => updateSettings({ sidebarWorkingShelfEnabled: checked })}
+              aria-label={t("Working shelf")}
+            />
+          }
+        />
       </SettingsSection>
 
       {/* Group 2: Assistant & Code Generation */}

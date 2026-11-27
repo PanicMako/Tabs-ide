@@ -1078,6 +1078,34 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("groups working conversations in a keyboard-accessible shelf", async () => {
+    const storageKey = "tabs:agents-working-shelf-expanded:v1";
+    localStorage.removeItem(storageKey);
+    const running = createSnapshotForTargetUser({
+      targetMessageId: "working-shelf-message" as MessageId,
+      targetText: "Check the shelf",
+      messagePairs: 1,
+      sessionStatus: "running",
+    });
+    const snapshot = addThreadToSnapshot(running, "working-shelf-idle" as ThreadId);
+    const sidebar = page.elementLocator(document.body).getByRole("button", { name: "Working 1" });
+    try {
+      await using _mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
+      (sidebar.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+      await expect.element(sidebar).toHaveFocus();
+      await expect
+        .element(
+          page.elementLocator(document.body).getByRole("button", { name: /^Browser test thread,/ }),
+        )
+        .toHaveAttribute("aria-current", "page");
+    } finally {
+      localStorage.removeItem(storageKey);
+    }
+  });
+
   it("keeps the active thread visible when the compact project folder is collapsed", async () => {
     updateClientSettings((settings) => ({
       ...settings,

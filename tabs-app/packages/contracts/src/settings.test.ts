@@ -768,6 +768,13 @@ describe("ClientSettings follow-up behavior", () => {
   });
 });
 
+it("defaults the Working shelf on and preserves an explicit opt-out", () => {
+  expect(decodeClientSettings({}).sidebarWorkingShelfEnabled).toBe(true);
+  expect(
+    decodeClientSettings({ sidebarWorkingShelfEnabled: false }).sidebarWorkingShelfEnabled,
+  ).toBe(false);
+});
+
 it("defaults math rendering off and keeps a saved opt-in", () => {
   const enabled = { mathRenderingEnabled: true };
   expect(decodeClientSettings({}).mathRenderingEnabled).toBe(false);

@@ -162,6 +162,13 @@ export interface Thread {
   createdAt: string;
   updatedAt?: string | undefined;
   latestTurn: OrchestrationLatestTurn | null;
+  /** Current work from the thread shell, available before loading its conversation. */
+  sidebarWork?: {
+    readonly running: boolean;
+    readonly needsAttention: boolean;
+    readonly lastSentAt: string | null;
+    readonly lastCompletedAt: string | null;
+  };
   lastVisitedAt?: string | undefined;
   archivedAt: string | null;
   settledOverride?: "settled" | "active" | null;

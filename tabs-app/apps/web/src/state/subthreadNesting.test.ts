@@ -2,12 +2,14 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vitest";
 
+import { sidebarThreadIsWorking } from "../components/Sidebar.logic";
 import { buildThreadTree } from "../lib/threadTree";
 import { syncV2ShellSnapshot } from "./readModelTransitions";
 
@@ -93,4 +95,30 @@ describe("sub-threads from the server to the sidebar tree", () => {
       ["child-2", "active", 1],
     ]);
   });
+});
+
+it("keeps a pending runtime request in the inbox while other running work uses the shelf", () => {
+  const running = { ...shell("running", null, false), status: "running" as const };
+  const waitingForApproval = {
+    ...running,
+    id: ThreadId.make("waiting"),
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("approval"),
+      kind: "user_input",
+      createdAt: at,
+    },
+  } satisfies OrchestrationV2ThreadShell;
+  const state = syncV2ShellSnapshot(
+    { projects: [], threads: [], threadsHydrated: false },
+    {
+      schemaVersion: 1,
+      snapshotSequence: 1,
+      projects: [],
+      archivedThreads: [],
+      threads: [running, waitingForApproval],
+      olderSettled: { before: "2026-10-15T00:00:00.000Z", asOfSequence: 1, counts: [] },
+    },
+    EnvironmentId.make("local"),
+  );
+  expect(state.threads.filter(sidebarThreadIsWorking).map(({ id }) => id)).toEqual([running.id]);
 });

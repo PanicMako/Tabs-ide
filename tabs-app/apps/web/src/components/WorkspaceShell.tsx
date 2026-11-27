@@ -326,7 +326,7 @@ import { TabsExtensionIcon, type Icon } from "./Icons";
 import GitCommitComposer from "./GitCommitComposer";
 import { FusedModelPicker } from "./chat/FusedModelPicker";
 import type { ProviderPickerKind } from "../session-logic";
-import { normalizeThreadRenameTitle } from "./Sidebar.logic";
+import { normalizeThreadRenameTitle, sidebarThreadIsWorking } from "./Sidebar.logic";
 import { readModelStateAtom } from "../state/readModel";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { useServerConfig } from "../state/settings";
@@ -1999,6 +1999,12 @@ function AgentsThreadList(props: {
     serverConfig?.environment.capabilities.peerLinks === true &&
     projectIsLocal;
   const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
+  const workingShelfEnabled = useSettings((settings) => settings.sidebarWorkingShelfEnabled);
+  const [workingShelfOpen, setWorkingShelfOpen] = useLocalStorage(
+    "tabs:agents-working-shelf-expanded:v1",
+    true,
+    Schema.Boolean,
+  );
   const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
   const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
     "tabs:collapsed-agent-project-folders:v1",
@@ -2347,6 +2353,8 @@ function AgentsThreadList(props: {
     boringSidebarEnabled && !collapsed && view === "current" && !normalizedThreadSearch;
   const activeTaskView =
     view === "current" && (projectFolderLayout || (!showSettledView && !showSnoozedView));
+  const showWorkingShelf =
+    activeTaskView && workingShelfEnabled && !projectFolderLayout && !collapsed && !normalizedThreadSearch;
   const matchesThreadSearch = (thread: Thread): boolean => {
     if (!normalizedThreadSearch) return true;
     return [
@@ -2370,6 +2378,7 @@ function AgentsThreadList(props: {
 
     const pinned: Thread[] = [];
     const active: Thread[] = [];
+    const working: Thread[] = [];
     const snoozed: Thread[] = [];
     const settled: Thread[] = [];
     for (const thread of searchedActiveThreads) {
@@ -2380,6 +2389,8 @@ function AgentsThreadList(props: {
         settled.push(thread);
       } else if (entry.pinnedAt) {
         pinned.push(thread);
+      } else if (showWorkingShelf && sidebarThreadIsWorking(thread)) {
+        working.push(thread);
       } else {
         active.push(thread);
       }
@@ -2403,7 +2414,20 @@ function AgentsThreadList(props: {
       return rightAttention - leftAttention || eventTime(right) - eventTime(left);
     };
     pinned.splice(0, pinned.length, ...sortPinnedThreads(pinned));
-    active.sort(byAttentionThenEvent);
+    active.sort(
+      showWorkingShelf
+        ? (left, right) =>
+            (right.sidebarWork?.needsAttention ? 1 : 0) -
+              (left.sidebarWork?.needsAttention ? 1 : 0) ||
+            Math.max(eventTime(right), Date.parse(right.sidebarWork?.lastCompletedAt ?? "") || 0) -
+              Math.max(eventTime(left), Date.parse(left.sidebarWork?.lastCompletedAt ?? "") || 0)
+        : byAttentionThenEvent,
+    );
+    working.sort(
+      (left, right) =>
+        Date.parse(right.sidebarWork?.lastSentAt ?? right.createdAt) -
+          Date.parse(left.sidebarWork?.lastSentAt ?? left.createdAt),
+    );
     snoozed.sort((left, right) => {
       const leftWake = Date.parse(left.snoozedUntil ?? "");
       const rightWake = Date.parse(right.snoozedUntil ?? "");
@@ -2427,6 +2451,7 @@ function AgentsThreadList(props: {
     return [
       { name: "pinned" as const, threads: pinned },
       { name: "active" as const, threads: active },
+      { name: "working" as const, threads: working },
     ];
   }, [
     lifecycleNow,
@@ -2435,6 +2460,7 @@ function AgentsThreadList(props: {
     searchedArchivedThreads,
     showSettledView,
     showSnoozedView,
+    showWorkingShelf,
     view,
   ]);
   // Plain sub-agents are helpers of the thread that started them, reached from
@@ -2480,12 +2506,17 @@ function AgentsThreadList(props: {
     searchedActiveThreads.length - searchedSettledCount - searchedSnoozedCount;
   const searchedArchivedCount = searchedArchivedThreads.length;
   type SidebarItem =
-    | { kind: "disclosure"; section: "active" | "snoozed" | "settled" }
+    | { kind: "disclosure"; section: "active" | "working" | "snoozed" | "settled" }
     | (typeof visibleThreads)[number];
-  const sidebarItems = projectFolderLayout
+  const workingCount = visibleThreads.filter(
+    (entry) => entry.kind === "thread" && entry.section === "working" && entry.depth === 0,
+  ).length;
+  const sidebarItems = projectFolderLayout || showWorkingShelf
     ? threadSections.flatMap<SidebarItem>(({ name }) => {
         const rows = visibleThreads.filter((entry) => entry.section === name);
         if (name === "pinned" || name === "archived") return rows;
+        if (name === "active" && !projectFolderLayout) return rows;
+        if (name === "working" && rows.length === 0) return [];
         if (name === "snoozed" && snoozedCount === 0) return [];
         if (
           name === "settled" &&
@@ -2497,12 +2528,12 @@ function AgentsThreadList(props: {
         )
           return [];
         const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
-        const open =
-          name === "active"
-            ? !folderCollapsed
-            : name === "snoozed"
-              ? snoozedShelfOpen
-              : settledShelfOpen;
+        const open = {
+          active: !folderCollapsed,
+          working: workingShelfOpen,
+          snoozed: snoozedShelfOpen,
+          settled: settledShelfOpen,
+        }[name];
         return items.concat(
           open
             ? rows
@@ -2993,6 +3024,18 @@ function AgentsThreadList(props: {
                         </p>
                       )}
                     </Fragment>
+                  );
+                }
+                if (section === "working") {
+                  return (
+                    <AgentsSidebarDisclosure
+                      key={section}
+                      icon={ZapIcon}
+                      label={t("Working")}
+                      count={workingCount}
+                      open={workingShelfOpen}
+                      onToggle={() => setWorkingShelfOpen((previous) => !previous)}
+                    />
                   );
                 }
                 const snoozed = section === "snoozed";

@@ -881,6 +881,28 @@ function mapThreadFromV2Shell(
     error: shell.lastError ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
+    sidebarWork: {
+      running:
+        shell.activityRunStatus != null ||
+        (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+        shell.status === "preparing" ||
+        shell.status === "starting" ||
+        shell.status === "running" ||
+        shell.status === "waiting",
+      needsAttention:
+        shell.pendingRuntimeRequest !== null ||
+        shell.status === "failed" ||
+        shell.status === "interrupted" ||
+        (shell.interactionMode === "plan" &&
+          shell.hasActionableProposedPlan &&
+          shell.activityRunStatus == null),
+      lastSentAt: shell.latestUserAuthoredMessageAt
+        ? toIsoDate(shell.latestUserAuthoredMessageAt)
+        : shell.latestRunRequestedAt
+          ? toIsoDate(shell.latestRunRequestedAt)
+          : null,
+      lastCompletedAt: shell.latestRunCompletedAt ? toIsoDate(shell.latestRunCompletedAt) : null,
+    },
     latestTurn: existing?.latestTurn ?? null,
     lastVisitedAt: existing?.lastVisitedAt ?? updatedAtIso,
     archivedAt: shell.archivedAt ? toIsoDate(shell.archivedAt) : null,
@@ -1348,6 +1370,7 @@ export function applyThreadProjection(
     error: existing?.error ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
+    ...(existing?.sidebarWork ? { sidebarWork: existing.sidebarWork } : {}),
     latestTurn: existing?.latestTurn ?? null,
     lastVisitedAt: existing?.lastVisitedAt ?? updatedAtIso,
     archivedAt: projection.thread.archivedAt ? toIsoDate(projection.thread.archivedAt) : null,

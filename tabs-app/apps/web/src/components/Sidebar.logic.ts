@@ -2,6 +2,8 @@ import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@tabs/cont
 import type { Thread } from "../types";
 import { cn } from "../lib/utils";
 import {
+  derivePendingApprovals,
+  derivePendingUserInputs,
   findLatestProposedPlan,
   hasActionableProposedPlan,
   isLatestTurnSettled,
@@ -60,6 +62,17 @@ export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">):
     return true;
   }
   return false;
+}
+
+export function sidebarThreadIsWorking(thread: Thread): boolean {
+  if (thread.sidebarWork) {
+    return thread.sidebarWork.running && !thread.sidebarWork.needsAttention;
+  }
+  return (
+    isThreadWorking(thread) &&
+    !derivePendingApprovals(thread.activities).length &&
+    !derivePendingUserInputs(thread.activities).length
+  );
 }
 
 export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
