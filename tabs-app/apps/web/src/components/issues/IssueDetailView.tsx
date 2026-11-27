@@ -25,7 +25,14 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Failure, TrackerSelect } from "./IssueControls";
 import { IssueForm, type IssueFields } from "./IssueForm";
-import { issueRef, safeIssueUrl, sameNames, trackerName, type IssueQueryKey } from "./issueLogic";
+import {
+  issueRef,
+  issueTrackerCapabilities,
+  safeIssueUrl,
+  sameNames,
+  trackerName,
+  type IssueQueryKey,
+} from "./issueLogic";
 
 export interface IssueThreadActions {
   readonly threads: readonly Thread[];
@@ -63,7 +70,7 @@ function issueEventText(event: IssueEvent): string {
 const pullRequestStateLabels = { open: "Open", closed: "Closed", merged: "Merged" } as const;
 
 function safeLinkedPullRequestUrl(issue: IssueRef, url: string): string | null {
-  if (issue.tracker === "github") return safeIssueUrl({ host: issue.host, url });
+  if (issue.tracker !== "linear") return safeIssueUrl({ host: issue.host, url });
   return safeIssueUrl({ host: "github.com", url }) ?? safeIssueUrl({ host: "gitlab.com", url });
 }
 
@@ -133,6 +140,7 @@ export function IssueDetailView({
     void client.invalidateQueries({ queryKey: detailKey, exact: true });
   };
   const issue = detail.data?.pages[0]?.issue;
+  const capabilities = issueTrackerCapabilities(selected.tracker);
   const issueUrl = issue && safeIssueUrl(issue);
   const linkedPullRequests = issue
     ? (issue.linkedPullRequests ?? []).flatMap((link) => {
@@ -291,7 +299,7 @@ export function IssueDetailView({
           ) : (
             <IssueMarkdown text={issue.body} empty="No description" />
           )}
-          {issue.reactions && (
+          {capabilities.reactions && issue.reactions && (
             <ReactionBar
               reactions={issue.reactions}
               save={saveReaction()}
@@ -450,7 +458,7 @@ export function IssueDetailView({
             aria-labelledby={activityHeadingId}
           >
             <h4 id={activityHeadingId} className="text-sm font-semibold">
-              Activity
+              {capabilities.history ? "Activity" : "Comments"}
             </h4>
             {issue.events === null ? (
               <p role="status" className="text-sm text-muted-foreground">
@@ -459,7 +467,9 @@ export function IssueDetailView({
             ) : (
               timeline.length === 0 &&
               !detail.hasNextPage && (
-                <p className="text-sm text-muted-foreground">No activity yet.</p>
+                <p className="text-sm text-muted-foreground">
+                  {capabilities.history ? "No activity yet." : "No comments yet."}
+                </p>
               )
             )}
             {timeline.length > 0 && (
@@ -484,7 +494,7 @@ export function IssueDetailView({
                             {timestamp}
                           </div>
                           <IssueMarkdown text={item.body} />
-                          {item.reactions && (
+                          {capabilities.reactions && item.reactions && (
                             <ReactionBar
                               reactions={item.reactions}
                               save={saveReaction(item.id)}

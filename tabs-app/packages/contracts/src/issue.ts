@@ -20,7 +20,7 @@ export type IssueReaction = typeof IssueReaction.Type;
 export const IssueReactionContent = PullRequestReactionContent;
 export type IssueReactionContent = typeof IssueReactionContent.Type;
 
-export const IssueTrackerKind = Schema.Literals(["github", "linear"]);
+export const IssueTrackerKind = Schema.Literals(["github", "gitlab", "linear"]);
 export type IssueTrackerKind = typeof IssueTrackerKind.Type;
 
 export const IssueListState = Schema.Literals(["all", "open", "closed"]);

@@ -21,6 +21,7 @@ import {
   type ProjectId,
 } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { isGitLabProjectPath, parseGitLabIssuePath } from "@tabs/shared/threadIssueLinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,8 +31,10 @@ import * as Redacted from "effect/Redacted";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
+import { gitlabIssues } from "./GitLabIssues.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import { findLinearTeam, linearHost, linearIssues } from "./LinearIssues.ts";
 
@@ -46,10 +49,10 @@ const storedConnection = Schema.fromJsonString(
 );
 
 const validIssueKey = ({ tracker, key, scope }: IssueRef) =>
-  tracker === "github"
-    ? /^[1-9][0-9]{0,11}$/.test(key)
-    : /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i.test(key) &&
-      key.toUpperCase().startsWith(`${scope.toUpperCase()}-`);
+  tracker === "linear"
+    ? /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i.test(key) &&
+      key.toUpperCase().startsWith(`${scope.toUpperCase()}-`)
+    : /^[1-9][0-9]{0,11}$/.test(key);
 
 export class IssueService extends Context.Service<
   IssueService,
@@ -76,6 +79,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const gh = yield* GitHubCli.GitHubCli;
+  const glab = yield* GitLabCli.GitLabCli;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
 
   const projectRoot = Effect.fn("IssueService.projectRoot")(function* (projectId: ProjectId) {
@@ -117,14 +121,20 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const githubScope = Effect.fn("IssueService.githubScope")(function* (
+  const repositoryScope = Effect.fn("IssueService.repositoryScope")(function* (
     projectId: ProjectId,
     cwd: string,
   ) {
     const handle = yield* sourceControl.resolveHandle({ cwd }).pipe(Effect.option);
     const context = Option.getOrUndefined(handle)?.context;
-    if (context?.provider.kind !== "github") return null;
+    if (context?.provider.kind !== "github" && context?.provider.kind !== "gitlab") return null;
     const identity = normalizeGitRemoteUrl(context.remoteUrl);
+    if (context.provider.kind === "gitlab") {
+      const projectPath = identity.slice(identity.indexOf("/") + 1);
+      const host = URL.parse(context.provider.baseUrl)?.host;
+      if (!host || !isGitLabProjectPath(projectPath)) return null;
+      return { projectId, tracker: "gitlab", host, scope: projectPath } satisfies IssueScopeRef;
+    }
     const [host, owner, name] = identity.split("/");
     if (
       !host ||
@@ -148,11 +158,11 @@ const make = Effect.gen(function* () {
 
   const trackers = Effect.fn("IssueService.trackers")(function* (projectId: ProjectId) {
     const cwd = yield* projectRoot(projectId);
-    const [github, linear] = yield* Effect.all(
-      [githubScope(projectId, cwd), readLinear(projectId)],
+    const [repository, linear] = yield* Effect.all(
+      [repositoryScope(projectId, cwd), readLinear(projectId)],
       { concurrency: "unbounded" },
     );
-    const scopes: IssueScopeRef[] = github ? [github] : [];
+    const scopes: IssueScopeRef[] = repository ? [repository] : [];
     if (Option.isSome(linear)) {
       scopes.push({ projectId, tracker: "linear", host: linearHost, scope: linear.value.team });
     }
@@ -164,7 +174,7 @@ const make = Effect.gen(function* () {
     tracker?: IssueTrackerKind,
   ) {
     const cwd = yield* projectRoot(projectId);
-    if (tracker !== "github") {
+    if (tracker === undefined || tracker === "linear") {
       const connection = yield* readLinear(projectId);
       if (Option.isSome(connection)) {
         const { token, team, teamId } = connection.value;
@@ -179,13 +189,21 @@ const make = Effect.gen(function* () {
       if (tracker === "linear")
         return yield* issueError("Connect a Linear team in the project's Issues tab.");
     }
-    const scope = yield* githubScope(projectId, cwd);
-    if (scope === null) {
-      return yield* issueError(
-        "Add a GitHub remote or connect Linear to browse this project's issues.",
-      );
+    const scope = yield* repositoryScope(projectId, cwd);
+    if (scope === null || (tracker !== undefined && scope.tracker !== tracker)) {
+      const message =
+        tracker === "gitlab"
+          ? "Add a GitLab remote to browse this project's GitLab issues."
+          : tracker === "github"
+            ? "Add a GitHub remote to browse this project's GitHub issues."
+            : "Add a GitHub or GitLab remote or connect Linear to browse this project's issues.";
+      return yield* issueError(message);
     }
-    return { scope, api: githubIssues(gh, cwd, scope) };
+    return {
+      scope,
+      api:
+        scope.tracker === "gitlab" ? gitlabIssues(glab, cwd, scope) : githubIssues(gh, cwd, scope),
+    };
   });
 
   const forScope = Effect.fn("IssueService.forScope")(function* (ref: IssueScopeRef) {
@@ -231,21 +249,28 @@ const make = Effect.gen(function* () {
         try: () => new URL(value),
         catch: () => issueError("Enter a valid issue URL."),
       });
-      if (url.protocol !== "https:" || url.username || url.password || url.port)
+      if (url.protocol !== "https:" || url.username || url.password)
         return yield* issueError("Enter a valid issue URL.");
       const [owner, name, resource, number] = url.pathname.split("/").slice(1);
-      const tracker = url.hostname === linearHost ? "linear" : "github";
+      const gitlab = parseGitLabIssuePath(url.pathname);
+      const tracker = gitlab ? "gitlab" : url.hostname === linearHost ? "linear" : "github";
+      if (tracker !== "gitlab" && url.port) return yield* issueError("Enter a valid issue URL.");
       const { scope, api } = yield* openDriver(projectId, tracker);
-      if (url.hostname !== scope.host)
+      if (url.host !== scope.host)
         return yield* issueError("This issue belongs to a different host.");
       const key =
-        tracker === "linear"
-          ? name === "issue" && resource?.toUpperCase().startsWith(`${scope.scope.toUpperCase()}-`)
-            ? resource
+        gitlab !== null
+          ? gitlab.scope.toLowerCase() === scope.scope.toLowerCase()
+            ? gitlab.key
             : undefined
-          : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
-            ? number
-            : undefined;
+          : tracker === "linear"
+            ? name === "issue" &&
+              resource?.toUpperCase().startsWith(`${scope.scope.toUpperCase()}-`)
+              ? resource
+              : undefined
+            : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
+              ? number
+              : undefined;
       if (!key)
         return yield* issueError("This URL does not identify an issue in the project's tracker.");
       if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");

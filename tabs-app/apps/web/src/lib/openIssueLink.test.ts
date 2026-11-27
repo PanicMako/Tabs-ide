@@ -19,7 +19,7 @@ const makeProject = (
 });
 
 describe("issue link navigation", () => {
-  it("recognizes exact GitHub and Linear issue shapes and rejects unsafe or unrelated URLs", () => {
+  it("recognizes GitHub, GitLab, and Linear issue links and rejects unsafe or unrelated URLs", () => {
     expect(
       parseIssueLink("https://github.example/acme/Repo/issues/42#issuecomment-10"),
     ).toMatchObject({
@@ -34,7 +34,14 @@ describe("issue link navigation", () => {
       host: "linear.app",
       scope: "FRONT-END",
     });
+    expect(parseIssueLink("https://gitlab.example:8443/Org/Team/Repo/-/issues/42")).toMatchObject({
+      tracker: "gitlab",
+      host: "gitlab.example:8443",
+      scope: "Org/Team/Repo",
+    });
     for (const url of [
+      "https://gitlab.example/Org/Team/Repo/-/merge_requests/42",
+      "https://gitlab.example/Org/Team/Repo/-/issues/42/edit",
       "http://github.com/acme/repo/issues/42",
       "https://user:secret@github.com/acme/repo/issues/42",
       "https://github.com:8080/acme/repo/issues/42",

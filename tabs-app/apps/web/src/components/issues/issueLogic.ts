@@ -20,11 +20,16 @@ export function sameIssue(left: IssueRef | null | undefined, right: IssueRef): b
 }
 
 export function issueLinkLabel(ref: IssueRef): string {
-  return ref.tracker === "github" ? `${ref.scope}#${ref.key}` : ref.key;
+  return ref.tracker === "linear" ? ref.key : `${ref.scope}#${ref.key}`;
 }
 
 export function trackerName(tracker: IssueScopeRef["tracker"]): string {
-  return tracker === "github" ? "GitHub" : "Linear";
+  return { github: "GitHub", gitlab: "GitLab", linear: "Linear" }[tracker];
+}
+
+export function issueTrackerCapabilities(tracker: IssueScopeRef["tracker"]) {
+  const gitlab = tracker === "gitlab";
+  return { templates: !gitlab, reactions: !gitlab, history: !gitlab };
 }
 
 export function splitIssueNames(value: string): string[] {
@@ -65,11 +70,7 @@ export function sameNames(left: readonly string[], right: readonly string[]): bo
 
 export function safeIssueUrl(issue: Pick<IssueListEntry, "host" | "url">): string | null {
   const url = URL.parse(issue.url);
-  return url?.protocol === "https:" &&
-    url.hostname === issue.host &&
-    !url.username &&
-    !url.password &&
-    !url.port
+  return url?.protocol === "https:" && url.host === issue.host && !url.username && !url.password
     ? url.href
     : null;
 }

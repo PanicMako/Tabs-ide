@@ -277,7 +277,7 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
     const trigger = page.getByRole("button", { name: "Project issues" });
     await trigger.click();
     await expect
-      .element(page.getByText("Add a GitHub remote or connect a Linear team."))
+      .element(page.getByText("Add a GitHub or GitLab remote, or connect a Linear team."))
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
@@ -589,5 +589,64 @@ it("saves and reapplies named issue filters after closing the project dialog", a
     await view.unmount();
     client.clear();
     localStorage.removeItem(storageKey);
+  }
+});
+
+it("creates a GitLab issue on the selected project without fetching templates", async () => {
+  const gitlab = {
+    projectId,
+    tracker: "gitlab",
+    host: "gitlab.example",
+    scope: "org/group/project",
+  } as const;
+  const createdIssue = {
+    ...issue,
+    ...gitlab,
+    url: "https://gitlab.example/org/group/project/-/issues/42",
+    title: "Group project regression",
+    nextCommentCursor: null,
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.issues.trackers.mockResolvedValue([gitlab]);
+  api.issues.list.mockResolvedValue({ entries: [], errors: [], nextCursor: null });
+  api.issues.detail.mockResolvedValue(createdIssue);
+  api.issues.create.mockResolvedValue({ key: "42", displayKey: "#42", url: createdIssue.url });
+  api.issues.templates.mockClear();
+
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="GitLab project"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: "New issue" }).click();
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.element(title).toHaveFocus();
+    await title.fill(createdIssue.title);
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect.element(page.getByRole("heading", { name: createdIssue.title })).toBeVisible();
+    expect(api.issues.templates).not.toHaveBeenCalled();
+    expect(api.issues.create).toHaveBeenCalledWith({
+      ...gitlab,
+      title: createdIssue.title,
+      body: "",
+      labels: [],
+      assignees: [],
+    });
+    expect(api.issues.detail).toHaveBeenCalledWith({ ...gitlab, key: "42" });
+  } finally {
+    await view.unmount();
+    client.clear();
   }
 });

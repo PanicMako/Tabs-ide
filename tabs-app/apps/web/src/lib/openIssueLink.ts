@@ -1,5 +1,6 @@
 import type { EnvironmentId, IssueRef, IssueScopeRef, ProjectId } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { parseGitLabIssuePath } from "@tabs/shared/threadIssueLinks";
 import type { Project } from "../types";
 
 type IssueLinkProject = Project & { environmentId: EnvironmentId };
@@ -19,7 +20,10 @@ export interface IssueLinkTarget {
 export function parseIssueLink(value: string): IssueLinkTarget | null {
   if (value.length > 4096) return null;
   const url = URL.parse(value);
-  if (url?.protocol !== "https:" || url.username || url.password || url.port) return null;
+  if (url?.protocol !== "https:" || url.username || url.password) return null;
+  const gitlab = parseGitLabIssuePath(url.pathname);
+  if (gitlab) return { tracker: "gitlab", host: url.host, scope: gitlab.scope, url: url.href };
+  if (url.port) return null;
   if (url.hostname === "linear.app") {
     const match = /^\/[a-z0-9_-]+\/issue\/([a-z0-9_-]+)-[1-9]\d*(?:\/[^/]+)?\/?$/i.exec(
       url.pathname,
@@ -54,11 +58,16 @@ export async function resolveIssueLink(
     if (target.tracker === "linear") return true;
     if (!project.repositoryIdentity) return false;
     const identity = project.repositoryIdentity;
+    const targetRepository = new URL(target.url).hostname + "/" + target.scope.toLowerCase();
     return [
       identity.canonicalKey,
       identity.origin?.canonicalKey,
       normalizeGitRemoteUrl(identity.locator.remoteUrl),
-    ].some((value) => value?.toLowerCase() === expectedRepository);
+    ].some(
+      (value) =>
+        value?.toLowerCase() === expectedRepository ||
+        (target.tracker === "gitlab" && value?.toLowerCase() === targetRepository),
+    );
   });
   const priority = (project: IssueLinkProject) => {
     if (project.id === origin.projectId) return 2;

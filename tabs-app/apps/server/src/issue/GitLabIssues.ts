@@ -1,0 +1,309 @@
+import {
+  PositiveInt,
+  TrimmedNonEmptyString,
+  type IssueCandidates,
+  type IssueCommentsPage,
+  type IssueCreateInput,
+  type IssueDetail,
+  type IssueListEntry,
+  type IssueListInput,
+  type IssueScopeRef,
+  type IssueState,
+  type IssueTemplateList,
+  type IssueUpdateInput,
+} from "@tabs/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { GitLabCli } from "../sourceControl/GitLabCli.ts";
+import { issueError } from "./GitHubIssues.ts";
+
+const User = Schema.Struct({
+  id: PositiveInt,
+  username: TrimmedNonEmptyString,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  avatar_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const Label = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  color: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const CreatedIssue = Schema.Struct({
+  iid: PositiveInt,
+  web_url: TrimmedNonEmptyString,
+});
+const Issue = Schema.Struct({
+  ...CreatedIssue.fields,
+  title: TrimmedNonEmptyString,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  created_at: Schema.String,
+  updated_at: Schema.String,
+  state: Schema.Literals(["opened", "closed"]),
+  labels: Schema.Array(Schema.String),
+  assignees: Schema.Array(User),
+});
+const Note = Schema.Struct({
+  id: PositiveInt,
+  author: Schema.NullOr(User),
+  body: Schema.String,
+  created_at: Schema.String,
+  system: Schema.Boolean,
+});
+
+const states = {
+  opened: { category: "open", name: "Open" },
+  closed: { category: "closed", name: "Closed" },
+} as const satisfies Record<string, IssueState>;
+
+const candidateLimit = 100;
+const commentLimit = 30;
+
+function pageNumber(
+  cursor: string | undefined,
+): Effect.Effect<number, ReturnType<typeof issueError>> {
+  if (cursor === undefined) return Effect.succeed(1);
+  return /^[1-9]\d{0,6}$/.test(cursor)
+    ? Effect.succeed(Number(cursor))
+    : Effect.fail(issueError("Invalid GitLab page cursor."));
+}
+
+function pageBody(stdout: string, page: number, limit: number) {
+  const separator = /^HTTP\/[\s\S]*?\r?\n\r?\n/.exec(stdout)?.[0];
+  const header = /^x-next-page:[ \t]*([1-9]\d{0,6})?[ \t]*\r?$/im.exec(separator ?? "");
+  return {
+    body: separator === undefined ? stdout : stdout.slice(separator.length),
+    next(size: number) {
+      if (header !== null) return header[1] && Number(header[1]) > page ? header[1] : null;
+      return size >= limit && page < 9_999_999 ? String(page + 1) : null;
+    },
+  };
+}
+
+function pagedPath(
+  path: string,
+  page: number,
+  limit: number,
+  params: Record<string, string> = {},
+): string {
+  return `${path}?${new URLSearchParams({ ...params, page: String(page), per_page: String(limit) })}`;
+}
+
+export function gitlabIssues(
+  glab: Pick<GitLabCli["Service"], "execute">,
+  cwd: string,
+  scope: IssueScopeRef,
+) {
+  const project = `projects/${encodeURIComponent(scope.scope)}`;
+  const issues = `${project}/issues`;
+
+  const request = (
+    path: string,
+    options: {
+      method?: "PUT" | "POST";
+      body?: object;
+      includeHeaders?: boolean;
+    } = {},
+  ) =>
+    glab
+      .execute({
+        cwd,
+        args: [
+          "api",
+          "--hostname",
+          scope.host,
+          path,
+          ...(options.includeHeaders ? ["--include"] : []),
+          ...(options.method ? ["--method", options.method] : []),
+          ...(options.body === undefined
+            ? []
+            : ["--input", "-", "--header", "Content-Type: application/json"]),
+        ],
+        ...(options.body === undefined ? {} : { stdin: JSON.stringify(options.body) }),
+      })
+      .pipe(
+        Effect.mapError((error) => issueError(error.detail)),
+        Effect.flatMap(({ stdout, stdoutTruncated }) =>
+          stdoutTruncated
+            ? Effect.fail(
+                issueError("GitLab returned an issue response that exceeded the size limit."),
+              )
+            : Effect.succeed(stdout),
+        ),
+      );
+
+  const decode = <A>(schema: Schema.Codec<A>, body: string) =>
+    Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(body).pipe(
+      Effect.mapError(() => issueError("GitLab returned an unreadable issue response.")),
+    );
+
+  const read = <A>(path: string, schema: Schema.Codec<A>) =>
+    request(path).pipe(Effect.flatMap((body) => decode(schema, body)));
+
+  const readPage = <A>(
+    path: string,
+    schema: Schema.Codec<A>,
+    page: number,
+    limit: number,
+    params?: Record<string, string>,
+  ) =>
+    request(pagedPath(path, page, limit, params), { includeHeaders: true }).pipe(
+      Effect.flatMap((stdout) => {
+        const { body, next } = pageBody(stdout, page, limit);
+        return decode(Schema.Array(schema), body).pipe(
+          Effect.map((rows) => ({ rows, nextCursor: next(rows.length) })),
+        );
+      }),
+    );
+
+  const summary = (row: typeof Issue.Type): IssueListEntry => ({
+    ...scope,
+    key: String(row.iid),
+    displayKey: `#${row.iid}`,
+    title: row.title,
+    url: row.web_url,
+    state: states[row.state],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    labels: row.labels,
+    assignees: row.assignees.map((user) => user.username),
+  });
+
+  const notes = (
+    key: string,
+    page: number,
+  ): Effect.Effect<IssueCommentsPage, ReturnType<typeof issueError>> =>
+    readPage(`${issues}/${key}/notes`, Note, page, commentLimit, {
+      order_by: "created_at",
+      sort: "asc",
+    }).pipe(
+      Effect.map(({ rows, nextCursor }) => ({
+        comments: rows
+          .filter((note) => !note.system)
+          .map((note) => ({
+            id: String(note.id),
+            author: note.author?.username ?? "",
+            body: note.body,
+            createdAt: note.created_at,
+          })),
+        nextCursor,
+      })),
+    );
+
+  // Candidate picks carry a numeric ID. Existing assignees and typed values use usernames.
+  const assigneeIds = (names: readonly string[]) =>
+    Effect.forEach(
+      names,
+      (name) => {
+        const id = Number(name);
+        if (/^[1-9]\d*$/.test(name) && Number.isSafeInteger(id)) return Effect.succeed(id);
+        return read(`users?${new URLSearchParams({ username: name })}`, Schema.Array(User)).pipe(
+          Effect.flatMap((users) => {
+            const user = users.find(
+              (candidate) => candidate.username.toLowerCase() === name.toLowerCase(),
+            );
+            return user === undefined
+              ? Effect.fail(issueError(`GitLab could not find the user "${name}".`))
+              : Effect.succeed(user.id);
+          }),
+        );
+      },
+      { concurrency: 4 },
+    ).pipe(Effect.map((ids) => [...new Set(ids)]));
+
+  return {
+    list: Effect.fn("GitLabIssues.list")(function* (input: IssueListInput) {
+      const page = yield* pageNumber(input.cursor);
+      const { rows, nextCursor } = yield* readPage(issues, Issue, page, input.limit ?? 30, {
+        scope: "all",
+        order_by: input.sort === "created" ? "created_at" : "updated_at",
+        sort: "desc",
+        ...(input.state === "all" ? {} : { state: input.state === "open" ? "opened" : "closed" }),
+        ...(input.query === undefined ? {} : { search: input.query, in: "title,description" }),
+        ...(input.labels?.length ? { labels: input.labels.join(",") } : {}),
+        ...(input.assignee === undefined ? {} : { assignee_username: input.assignee }),
+      });
+      return { entries: rows.map(summary), nextCursor };
+    }),
+    detail: (key: string) =>
+      Effect.all([read(`${issues}/${key}`, Issue), notes(key, 1)], { concurrency: 2 }).pipe(
+        Effect.map(
+          ([row, page]): IssueDetail => ({
+            ...summary(row),
+            body: row.description ?? "",
+            states: [states.opened, states.closed],
+            comments: page.comments,
+            nextCommentCursor: page.nextCursor,
+          }),
+        ),
+      ),
+    comments: (key: string, cursor: string) =>
+      pageNumber(cursor).pipe(Effect.flatMap((page) => notes(key, page))),
+    candidates: () =>
+      Effect.all(
+        [
+          readPage(`${project}/labels`, Label, 1, candidateLimit),
+          readPage(`${project}/members/all`, User, 1, candidateLimit),
+        ],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.map(
+          ([labels, members]): IssueCandidates => ({
+            labels: labels.rows.map((label) => ({
+              name: label.name,
+              color: label.color ?? null,
+              description: label.description ?? null,
+            })),
+            assignees: members.rows.map((member) => ({
+              id: String(member.id),
+              login: member.username,
+              name: member.name ?? null,
+              avatarUrl: member.avatar_url ?? null,
+            })),
+            truncated: labels.nextCursor !== null || members.nextCursor !== null,
+          }),
+        ),
+      ),
+    create: Effect.fn("GitLabIssues.create")(function* (input: IssueCreateInput) {
+      const assignee_ids = yield* assigneeIds(input.assignees);
+      const body = yield* request(issues, {
+        method: "POST",
+        body: {
+          title: input.title,
+          description: input.body,
+          labels: input.labels.join(","),
+          assignee_ids,
+        },
+      });
+      const created = yield* decode(CreatedIssue, body);
+      return { key: String(created.iid), displayKey: `#${created.iid}`, url: created.web_url };
+    }),
+    update: Effect.fn("GitLabIssues.update")(function* (key: string, input: IssueUpdateInput) {
+      const assignee_ids =
+        input.assignees === undefined ? undefined : yield* assigneeIds(input.assignees);
+      yield* request(`${issues}/${key}`, {
+        method: "PUT",
+        body: {
+          title: input.title,
+          description: input.body,
+          labels: input.labels?.join(","),
+          assignee_ids,
+        },
+      });
+    }),
+    comment: (key: string, body: string) =>
+      request(`${issues}/${key}/notes`, { method: "POST", body: { body } }).pipe(Effect.asVoid),
+    setState: (key: string, state: string) => {
+      const stateEvent =
+        state === states.closed.name ? "close" : state === states.opened.name ? "reopen" : null;
+      return stateEvent === null
+        ? Effect.fail(issueError("Choose a state supported by GitLab."))
+        : request(`${issues}/${key}`, {
+            method: "PUT",
+            body: { state_event: stateEvent },
+          }).pipe(Effect.asVoid);
+    },
+    templates: (): Effect.Effect<IssueTemplateList, ReturnType<typeof issueError>> =>
+      Effect.fail(issueError("GitLab issue templates are unavailable in Tabs.")),
+    setReaction: () => Effect.fail(issueError("GitLab issue reactions are unavailable in Tabs.")),
+  };
+}

@@ -24,6 +24,7 @@ import { SecretStoreRemoveError, ServerSecretStore } from "../auth/ServerSecretS
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { GitHubCli } from "../sourceControl/GitHubCli.ts";
+import { GitLabCli } from "../sourceControl/GitLabCli.ts";
 import type { SourceControlProvider } from "../sourceControl/SourceControlProvider.ts";
 import { SourceControlProviderRegistry } from "../sourceControl/SourceControlProviderRegistry.ts";
 import { IssueService, layer } from "./IssueService.ts";
@@ -80,6 +81,7 @@ function fixture() {
             }),
         }),
         Layer.mock(GitHubCli)({}),
+        Layer.mock(GitLabCli)({}),
         Layer.mock(ServerSecretStore)({
           get: (name) => Effect.sync(() => Option.fromUndefinedOr(secrets.get(name))),
           set: (name, bytes) =>

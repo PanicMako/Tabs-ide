@@ -1,5 +1,17 @@
 import type { IssueLink, IssueRef } from "@tabs/contracts";
 
+/** GitLab issue URLs use a separator after the full namespace, including subgroups. */
+export function parseGitLabIssuePath(pathname: string): { scope: string; key: string } | null {
+  const match = /^\/(.+)\/-\/issues\/([1-9]\d{0,11})\/?$/.exec(pathname);
+  return match?.[1] && match[2] && isGitLabProjectPath(match[1])
+    ? { scope: match[1], key: match[2] }
+    : null;
+}
+
+export function isGitLabProjectPath(value: string): boolean {
+  return /^[a-z0-9_][a-z0-9_.-]*(?:\/[a-z0-9_][a-z0-9_.-]*)+$/i.test(value);
+}
+
 export interface ThreadIssueLinks {
   readonly linkedIssue?: IssueRef | null;
   readonly issueLinks?: readonly IssueLink[];

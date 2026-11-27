@@ -1,0 +1,198 @@
+import { ProjectId } from "@tabs/contracts";
+import * as Effect from "effect/Effect";
+import { ChildProcessSpawner } from "effect/unstable/process";
+import { describe, expect, it, vi } from "vitest";
+import type { GitLabCli } from "../sourceControl/GitLabCli.ts";
+import { gitlabIssues } from "./GitLabIssues.ts";
+
+const scope = {
+  projectId: ProjectId.make("gitlab-issues"),
+  tracker: "gitlab",
+  host: "gitlab.example.com",
+  scope: "org/team/repo",
+} as const;
+const path = "projects/org%2Fteam%2Frepo/issues";
+const timestamp = "2026-11-25T10:00:00Z";
+const issue = {
+  iid: 42,
+  title: "Restore focus",
+  web_url: "https://gitlab.example.com/org/team/repo/-/issues/42",
+  state: "opened",
+  created_at: timestamp,
+  updated_at: timestamp,
+  description: "Return focus to the trigger.",
+  assignees: [{ id: 5, username: "alice" }],
+  labels: ["a11y"],
+};
+const note = {
+  id: 1,
+  author: { id: 5, username: "alice" },
+  body: "Please confirm.",
+  system: false,
+  created_at: timestamp,
+};
+
+function fixture(respond: (path: string) => unknown) {
+  const execute = vi.fn<GitLabCli["Service"]["execute"]>(({ args }) => {
+    const response = respond(args[3] ?? "");
+    return Effect.succeed({
+      stdout: typeof response === "string" ? response : JSON.stringify(response),
+      stderr: "",
+      exitCode: ChildProcessSpawner.ExitCode(0),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+  });
+  return { execute, driver: gitlabIssues({ execute }, "/workspace", scope) };
+}
+
+function page(rows: readonly unknown[], next: string) {
+  return `HTTP/2 200 OK\r\nX-Next-Page: ${next}\r\n\r\n${JSON.stringify(rows)}`;
+}
+
+describe("GitLab issues", () => {
+  it("passes project, search, sort, labels, and assignee filters and reads pagination headers", async () => {
+    const { driver, execute } = fixture(() => page([issue], "5"));
+    const result = await Effect.runPromise(
+      driver.list({
+        ...scope,
+        state: "open",
+        query: "focus & restore",
+        labels: ["a11y", "needs review"],
+        assignee: "alice",
+        sort: "created",
+        cursor: "4",
+      }),
+    );
+    expect(result.entries).toMatchObject([
+      { ...scope, key: "42", displayKey: "#42", state: { category: "open", name: "Open" } },
+    ]);
+    expect(result.nextCursor).toBe("5");
+    expect(execute).toHaveBeenCalledWith({
+      cwd: "/workspace",
+      args: [
+        "api",
+        "--hostname",
+        scope.host,
+        `${path}?scope=all&order_by=created_at&sort=desc&state=opened&search=focus+%26+restore&in=title%2Cdescription&labels=a11y%2Cneeds+review&assignee_username=alice&page=4&per_page=30`,
+        "--include",
+      ],
+    });
+  });
+
+  it("pages notes even when GitLab returns a page containing only system notes", async () => {
+    const { driver, execute } = fixture((endpoint) => {
+      if (endpoint.includes("/notes?")) {
+        return endpoint.includes("page=1")
+          ? page([{ ...note, system: true }], "2")
+          : page([note], "");
+      }
+      return issue;
+    });
+    const result = await Effect.runPromise(driver.detail("42"));
+    expect(result).toMatchObject({
+      body: issue.description,
+      comments: [],
+      nextCommentCursor: "2",
+      states: [
+        { category: "open", name: "Open" },
+        { category: "closed", name: "Closed" },
+      ],
+    });
+    await expect(Effect.runPromise(driver.comments("42", "2"))).resolves.toEqual({
+      comments: [{ id: "1", author: "alice", body: note.body, createdAt: timestamp }],
+      nextCursor: null,
+    });
+    await expect(Effect.runPromise(driver.comments("42", "https://example.org"))).rejects.toThrow(
+      "Invalid GitLab page cursor",
+    );
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it("loads candidates and writes JSON over stdin, including explicit clears and state changes", async () => {
+    const { driver, execute } = fixture((endpoint) => {
+      if (endpoint.startsWith("users?")) return [{ id: 5, username: "alice" }];
+      if (endpoint.startsWith("projects/org%2Fteam%2Frepo/labels?")) {
+        return page([{ name: "a11y" }], "");
+      }
+      if (endpoint.startsWith("projects/org%2Fteam%2Frepo/members/all?")) {
+        return page([{ id: 5, username: "alice" }], "2");
+      }
+      return issue;
+    });
+    await expect(Effect.runPromise(driver.candidates())).resolves.toMatchObject({
+      labels: [{ name: "a11y" }],
+      assignees: [{ id: "5", login: "alice" }],
+      truncated: true,
+    });
+    await expect(
+      Effect.runPromise(
+        driver.create({
+          ...scope,
+          title: "Restore focus",
+          body: "Private issue description",
+          labels: ["a11y"],
+          assignees: ["alice", "5"],
+        }),
+      ),
+    ).resolves.toMatchObject({ key: "42", displayKey: "#42", url: issue.web_url });
+
+    await Effect.runPromise(
+      driver.update("42", { ...scope, key: "42", body: "", labels: [], assignees: [] }),
+    );
+    await Effect.runPromise(driver.comment("42", "Private note"));
+    await Effect.runPromise(driver.setState("42", "Closed"));
+    await Effect.runPromise(driver.setState("42", "Open"));
+    const writes = execute.mock.calls.flatMap(([call]) =>
+      call.stdin === undefined
+        ? []
+        : [
+            {
+              path: call.args[3],
+              method: call.args[5],
+              body: JSON.parse(call.stdin),
+              args: call.args.slice(6),
+            },
+          ],
+    );
+    expect(writes.map(({ path, method, body }) => ({ path, method, body }))).toEqual([
+      {
+        path,
+        method: "POST",
+        body: {
+          title: "Restore focus",
+          description: "Private issue description",
+          labels: "a11y",
+          assignee_ids: [5],
+        },
+      },
+      {
+        path: `${path}/42`,
+        method: "PUT",
+        body: { description: "", labels: "", assignee_ids: [] },
+      },
+      { path: `${path}/42/notes`, method: "POST", body: { body: "Private note" } },
+      { path: `${path}/42`, method: "PUT", body: { state_event: "close" } },
+      { path: `${path}/42`, method: "PUT", body: { state_event: "reopen" } },
+    ]);
+    expect(
+      writes.every(
+        ({ args }) => args.join(" ") === "--input - --header Content-Type: application/json",
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses unsupported operations before calling glab", async () => {
+    const { driver, execute } = fixture(() => issue);
+    await expect(Effect.runPromise(driver.templates())).rejects.toThrow(
+      "templates are unavailable",
+    );
+    await expect(Effect.runPromise(driver.setReaction())).rejects.toThrow(
+      "reactions are unavailable",
+    );
+    await expect(Effect.runPromise(driver.setState("42", "Merged"))).rejects.toThrow(
+      "Choose a state",
+    );
+    expect(execute).not.toHaveBeenCalled();
+  });
+});

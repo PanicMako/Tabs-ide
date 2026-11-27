@@ -22,7 +22,7 @@ import { IssueDetailView, type IssueThreadActions } from "./IssueDetailView";
 import { SavedIssueViews, type IssueViewFilters } from "./SavedIssueViews";
 import { ProjectIssueTrackerSettings } from "./ProjectIssueTrackerSettings";
 import { issueTrackerFailureMessage, refreshIssueTrackerSettings } from "./issueTrackerSettings";
-import { issueRef, sameIssue, trackerName } from "./issueLogic";
+import { issueRef, issueTrackerCapabilities, sameIssue, trackerName } from "./issueLogic";
 
 interface Props extends IssueThreadActions {
   readonly environmentId: EnvironmentId;
@@ -54,7 +54,9 @@ function NewIssue({
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState<{ template?: IssueTemplate } | null>(null);
+  const { templates } = issueTrackerCapabilities(scope.tracker);
   const choices = useQuery({
+    enabled: templates,
     queryKey: ["issue-templates", environmentId, scope],
     queryFn: () => api.issues.templates(scope),
     gcTime: 0,
@@ -67,7 +69,8 @@ function NewIssue({
   const options = choices.data;
   const hasTemplates =
     Boolean(options?.templates.length) || Boolean(options?.externalTemplates?.length);
-  const showForm = draft !== null || (options?.blankIssuesEnabled === true && !hasTemplates);
+  const showForm =
+    !templates || draft !== null || (options?.blankIssuesEnabled === true && !hasTemplates);
   useEffect(() => {
     if (!showForm) heading.current?.focus();
   }, [showForm]);
@@ -646,7 +649,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </p>
             ) : !scope && !trackers.error ? (
               <p className="p-4 text-sm text-muted-foreground">
-                Add a GitHub remote or connect a Linear team.
+                Add a GitHub or GitLab remote, or connect a Linear team.
               </p>
             ) : !list.error && entries.length === 0 ? (
               <p role="status" className="p-4 text-sm text-muted-foreground">

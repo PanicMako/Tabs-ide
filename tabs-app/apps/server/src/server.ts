@@ -642,7 +642,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SessionSearch.layer),
   Layer.provideMerge(layerServerSettings),
   // The asset route uses the registry's GitHub credential for private PR media.
-  Layer.provideMerge(Layer.mergeAll(layerSourceControlProviderRegistry, GitHubCli.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(layerSourceControlProviderRegistry, GitHubCli.layer, GitLabCli.layer),
+  ),
   Layer.provideMerge(GitHubRepositorySignIn.layer.pipe(Layer.provide(ProcessRunner.layer))),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
@@ -731,10 +733,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = Layer.mergeAll(
-  TestingRuntime.layer,
-  WorkflowRuntime.layer,
-).pipe(
+const layerRuntimeDependencies = Layer.mergeAll(TestingRuntime.layer, WorkflowRuntime.layer).pipe(
   Layer.provideMerge(WorkflowAgentThreads.layer),
   Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
   Layer.provideMerge(IssueService.layer),
