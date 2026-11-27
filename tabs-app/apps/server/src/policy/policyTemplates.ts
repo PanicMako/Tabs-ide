@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { RuntimeMode, type ManagedPolicyDocument } from "@tabs/contracts";
 
+import { knownProviderDrivers } from "./managedProviders.ts";
 import { macPreferencesPath, windowsPolicySource } from "./ManagedPolicy.ts";
 
 const registryKey = windowsPolicySource.slice("HKLM\\".length);
@@ -23,6 +24,7 @@ type Control =
       readonly required?: true;
       readonly json?: true;
     }
+  | { readonly kind: "driver"; readonly value: string; readonly label: string }
   | { readonly kind: "runtimeMode"; readonly value: "MaxRuntimeMode"; readonly label: string };
 
 interface WindowsPolicy {
@@ -57,6 +59,30 @@ const windowsPolicies: readonly WindowsPolicy[] = [
     controls: [{ kind: "runtimeMode", value: "MaxRuntimeMode", label: "Broadest permission mode" }],
   },
   {
+    id: "AllowedDrivers",
+    title: "Allowed providers",
+    help: "Only checked providers can run. Select at least one provider when enabling this policy.",
+    controls: knownProviderDrivers.map((driver) => ({
+      kind: "driver",
+      value: driver,
+      label: driver,
+    })),
+  },
+  {
+    id: "ProviderInstances",
+    title: "Provider launch settings (JSON)",
+    help: 'Enter the limits.providers.instances object. Each driver can specify binaryPath, launchArgs and environment, and must specify locked. For example, {"codex":{"locked":true,"binaryPath":"C:/Managed/codex.exe"}}. Use environment entries with a name and value. Every user can read this policy.',
+    controls: [
+      {
+        kind: "text",
+        value: "ProviderInstances",
+        label: "Provider settings JSON",
+        required: true,
+        json: true,
+      },
+    ],
+  },
+  {
     id: "Policy",
     title: "Complete Tabs policy (JSON)",
     help: 'Enter the entire version 1 Tabs policy as JSON, including schemaVersion and organization. Validate it with "tabs policy check" before deployment. Leave every other Tabs Group Policy setting Not Configured when using this policy.',
@@ -78,6 +104,9 @@ function admxControl(control: Control): string {
     const maxLength = control.json ? ' maxLength="32767"' : "";
     return `<text id="${value}" valueName="${value}"${required}${maxLength} />`;
   }
+  if (control.kind === "driver") {
+    return `<boolean id="AllowedDrivers_${value}" key="${registryKey}\\AllowedDrivers" valueName="${value}"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>`;
+  }
   return [
     `<enum id="${value}" valueName="${value}" required="true">`,
     ...RuntimeMode.literals.map(
@@ -93,9 +122,15 @@ export function windowsAdmx(): string {
     ({
       id,
       controls,
-    }) => `    <policy name="${id}" class="Machine" displayName="$(string.${id})" explainText="$(string.${id}_Help)" key="${registryKey}" presentation="$(presentation.${id})">
+    }) => `    <policy name="${id}" class="Machine" displayName="$(string.${id})" explainText="$(string.${id}_Help)" key="${registryKey}"${id === "AllowedDrivers" ? ' valueName="AllowedDrivers"' : ""} presentation="$(presentation.${id})">
       <parentCategory ref="Tabs" />
-      <supportedOn ref="SUPPORTED_Tabs" />
+      <supportedOn ref="SUPPORTED_Tabs" />${
+        id === "AllowedDrivers"
+          ? `
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>`
+          : ""
+      }
       <elements>
         ${controls.map(admxControl).join("\n        ")}
       </elements>
@@ -124,6 +159,9 @@ ${definitions.join("\n")}
 
 function admlControl(control: Control): string {
   const label = escapeXml(control.label);
+  if (control.kind === "driver") {
+    return `<checkBox refId="AllowedDrivers_${control.value}" defaultChecked="${control.value === "codex" || control.value === "claudeAgent"}">${label}</checkBox>`;
+  }
   return control.kind === "text"
     ? `<textBox refId="${control.value}"><label>${label}</label></textBox>`
     : `<dropdownList refId="${control.value}" noSort="true">${label}</dropdownList>`;

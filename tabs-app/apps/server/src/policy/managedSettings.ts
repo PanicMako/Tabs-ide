@@ -61,12 +61,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function getAt(tree: unknown, [head, ...tail]: readonly string[]): unknown {
+export function getAt(tree: unknown, [head, ...tail]: readonly string[]): unknown {
   if (head === undefined) return tree;
   return isRecord(tree) && Object.hasOwn(tree, head) ? getAt(tree[head], tail) : undefined;
 }
 
-function setAt(tree: unknown, [head, ...tail]: readonly string[], value: unknown): unknown {
+export function setAt(tree: unknown, [head, ...tail]: readonly string[], value: unknown): unknown {
   if (head === undefined) return value;
   const record = isRecord(tree) ? tree : {};
   return { ...record, [head]: setAt(getAt(record, [head]), tail, value) };

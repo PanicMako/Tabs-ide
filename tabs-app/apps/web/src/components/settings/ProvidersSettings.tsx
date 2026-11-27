@@ -94,7 +94,12 @@ import {
   type ServerProviderModel,
 } from "@tabs/contracts";
 
-import { PROVIDER_SETTINGS_KEYS, type ProviderSettingsKey } from "./providerSettings.shared";
+import {
+  managedProviderFields,
+  managedProviderFieldLabels,
+  PROVIDER_SETTINGS_KEYS,
+  type ProviderSettingsKey,
+} from "./providerSettings.shared";
 
 export type { ProviderSettingsKey } from "./providerSettings.shared";
 
@@ -664,6 +669,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
           providerModelPreferences?.[providerSettings.provider as any]?.modelOrder ?? [],
         ),
       );
+      const managedFields = managedProviderFields(policy, providerSettings.provider);
       const binaryPathValue = "binaryPath" in providerConfig ? providerConfig.binaryPath : "";
       const isDirty = !Equal.equals(providerConfig, defaultProviderConfig);
 
@@ -680,6 +686,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         homePlaceholder: providerSettings.homePlaceholder,
         homeDescription: providerSettings.homeDescription,
         binaryPathValue,
+        managedFields,
         isDirty,
         hasPendingOrderChanges,
         liveProvider,
@@ -714,6 +721,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
     });
   }, [
     allowedDrivers,
+    policy,
     draftModelOrders,
     serverProviders,
     providerModelPreferences,
@@ -983,7 +991,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </TooltipPopup>
                           </Tooltip>
                         ) : null}
-                        {providerCard.isDirty ? (
+                        {providerCard.isDirty &&
+                        !providerCard.managedFields.some((field) => field.startsWith("config.")) ? (
                           <Tooltip>
                             <TooltipTrigger
                               render={
@@ -1188,6 +1197,14 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 aria-label="DeepSeek Harness executable"
                                 className="mt-1.5"
                                 value={settings.providers.openrouter.deepseekBinaryPath}
+                                readOnly={providerCard.managedFields.includes(
+                                  "config.deepseekBinaryPath",
+                                )}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.deepseekBinaryPath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(deepseekBinaryPath) =>
                                   updateSettings({
                                     providers: {
@@ -1209,6 +1226,15 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </label>
                           </div>
                         ) : null}
+                        {providerCard.managedFields.length > 0 ? (
+                          <p
+                            id={`provider-policy-${providerCard.provider}`}
+                            className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5"
+                          >
+                            Managed by {policy?.organization}.{" "}
+                            {managedProviderFieldLabels(providerCard.managedFields)}.
+                          </p>
+                        ) : null}
                         {/* Binary path */}
                         {providerCard.hasBinaryPath && providerCard.provider !== "openrouter" ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5">
@@ -1223,6 +1249,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 id={`provider-install-${providerCard.provider}-binary-path`}
                                 className="mt-1.5"
                                 value={providerCard.binaryPathValue}
+                                readOnly={providerCard.managedFields.includes("config.binaryPath")}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.binaryPath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(val) => {
                                   return updateSettings({
                                     providers: {
@@ -1311,6 +1343,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 id={`provider-install-${providerCard.homePathKey}`}
                                 className="mt-1.5"
                                 value={codexHomePath}
+                                readOnly={providerCard.managedFields.includes("config.homePath")}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.homePath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(val) =>
                                   updateSettings({
                                     providers: {

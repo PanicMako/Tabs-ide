@@ -97,7 +97,11 @@ it.effect("loads provider driver allowlists alongside the runtime ceiling", () =
     for (const providers of [
       { allowedDrivers: [] },
       { allowedDrivers: ["unknown"] },
-      { allowedDrivers: ["codex"], instances: {} },
+      { instances: { unknown: { locked: true } } },
+      { instances: { grok: { locked: true, launchArgs: "--mock" } } },
+      { instances: { openrouter: { locked: true, binaryPath: "/unsupported" } } },
+      { instances: { codex: { locked: true, environment: [{ name: "NOT VALID", value: "" }] } } },
+      { instances: { codex: { locked: true, binaryPath: " " } } },
     ]) {
       const result = yield* fromDocument("test", {
         ...document,
@@ -251,4 +255,123 @@ it.effect("reads Windows JSON and settings Group Policy and refuses native reade
       if (Result.isFailure(result)) assert.strictEqual(result.failure.source, windowsPolicySource);
     }
   }),
+);
+
+const registryFixtureValue = (name: string, data: string | number, kind = "String") => ({
+  name,
+  kind,
+  data,
+});
+
+it.effect(
+  "reads native provider policy alongside other limits and keeps whole policy forms working",
+  () =>
+    Effect.gen(function* () {
+      const providers = {
+        allowedDrivers: ["claudeAgent"],
+        instances: {
+          claudeAgent: {
+            locked: true,
+            binaryPath: "C:/Managed/claude.exe",
+            launchArgs: "--model mock",
+            environment: [{ name: "MOCK_PROVIDER_MODE", value: "managed" }],
+          },
+        },
+      };
+      const full = { ...document, limits: { maxRuntimeMode: "auto", providers } };
+      const native = (
+        group: number,
+        checkboxes = [
+          registryFixtureValue("CLAUDEAGENT", 1, "DWord"),
+          registryFixtureValue("codex", 0, "DWord"),
+        ],
+      ) =>
+        JSON.stringify({
+          values: [
+            registryFixtureValue("Organization", document.organization),
+            registryFixtureValue("MaxRuntimeMode", "auto"),
+            registryFixtureValue("AllowedDrivers", group, "DWord"),
+            registryFixtureValue("ProviderInstances", JSON.stringify(providers.instances)),
+            registryFixtureValue("Settings", JSON.stringify(document.settings)),
+          ],
+          subkeys: [{ name: "allowedDRIVERS", values: checkboxes }],
+        });
+      const registry = yield* read("win32", {}, native(1));
+      assert.deepEqual<unknown>(registry.installed?.document, full);
+      assert.equal(
+        (yield* read("win32", {}, native(0))).summary?.limits?.providers?.allowedDrivers,
+        undefined,
+      );
+      assert.isTrue(Result.isFailure(yield* read("win32", {}, native(1, [])).pipe(Effect.result)));
+      assert.isTrue(
+        Result.isFailure(
+          yield* read("win32", {}, native(1, [registryFixtureValue("claudeAgent", "1")])).pipe(
+            Effect.result,
+          ),
+        ),
+      );
+      assert.isTrue(
+        Result.isFailure(
+          yield* read("win32", {}, native(1, [registryFixtureValue("unknown", 0, "DWord")])).pipe(
+            Effect.result,
+          ),
+        ),
+      );
+      assert.isTrue(Result.isFailure(yield* read("win32", {}, native(2)).pipe(Effect.result)));
+
+      const whole = JSON.stringify({
+        values: [registryFixtureValue("Policy", JSON.stringify(full))],
+        subkeys: [],
+      });
+      const mac = JSON.stringify({ Forced: [{ mcx_preference_settings: full }] });
+      for (const equivalent of [
+        yield* read("win32", {}, whole),
+        yield* read("darwin", { [macPreferencesPath]: "plist" }, mac),
+      ]) {
+        assert.deepEqual<unknown>(equivalent.installed?.document, full);
+        assert.equal(equivalent.installed?.fingerprint, registry.installed?.fingerprint);
+      }
+      assert.notInclude(JSON.stringify(registry.summary), "C:/Managed/claude.exe");
+    }),
+);
+
+it.effect(
+  "validates Windows environment names without regard to case and rejects Claude permission overrides",
+  () =>
+    Effect.gen(function* () {
+      const path = managedPolicyPath("win32")!;
+      const duplicate = {
+        ...document,
+        limits: {
+          providers: {
+            instances: {
+              codex: {
+                locked: true,
+                environment: [
+                  { name: "MOCK_MODE", value: "first" },
+                  { name: "mock_mode", value: "second" },
+                ],
+              },
+            },
+          },
+        },
+      };
+      assert.isTrue(
+        Result.isFailure(
+          yield* read("win32", { [path]: JSON.stringify(duplicate) }).pipe(Effect.result),
+        ),
+      );
+      const policy = yield* fromDocument("test", {
+        ...document,
+        limits: {
+          maxRuntimeMode: "auto",
+          providers: {
+            instances: {
+              claudeAgent: { locked: true, launchArgs: "--permission-mode=bypassPermissions" },
+            },
+          },
+        },
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(policy));
+    }),
 );

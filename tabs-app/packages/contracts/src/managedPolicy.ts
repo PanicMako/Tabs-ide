@@ -1,13 +1,41 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ProviderDriverKind } from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+
+export const ManagedProviderInstance = Schema.Struct({
+  locked: Schema.Boolean,
+  binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
+  launchArgs: Schema.optionalKey(TrimmedNonEmptyString),
+  environment: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ name: ProviderInstanceEnvironmentVariableName, value: Schema.String }),
+    ),
+  ),
+});
+export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
+
+const allowedDrivers = Schema.optionalKey(Schema.NonEmptyArray(ProviderDriverKind));
+export const ManagedProviderLimits = Schema.Struct({
+  allowedDrivers,
+  instances: Schema.optionalKey(Schema.Record(ProviderDriverKind, ManagedProviderInstance)),
+});
+export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 const ManagedPolicyLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
+  providers: Schema.optionalKey(ManagedProviderLimits),
+});
+
+const ManagedPolicySummaryLimits = Schema.Struct({
+  maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   providers: Schema.optionalKey(
     Schema.Struct({
-      allowedDrivers: Schema.optionalKey(Schema.NonEmptyArray(ProviderDriverKind)),
+      allowedDrivers,
+      // Dot paths into the instance envelope. Bare environment covers every variable.
+      lockedInstanceFields: Schema.optionalKey(
+        Schema.Record(ProviderDriverKind, Schema.Array(Schema.String)),
+      ),
     }),
   ),
 });
@@ -33,6 +61,6 @@ export const ManagedPolicySummary = Schema.Struct({
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(Schema.String),
   lockedSettings: Schema.Array(Schema.String),
-  limits: Schema.optionalKey(ManagedPolicyLimits),
+  limits: Schema.optionalKey(ManagedPolicySummaryLimits),
 });
 export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;

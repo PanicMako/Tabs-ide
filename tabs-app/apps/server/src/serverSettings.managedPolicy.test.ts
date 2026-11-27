@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CodexSettings,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
@@ -13,6 +14,13 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as MachinePolicy from "./policy/ManagedPolicy.ts";
+import { codexHostEnvironment } from "./policy/managedProviders.ts";
+import { ProviderDriverError } from "./provider/Errors.ts";
+import { type ProviderDriver } from "./provider/ProviderDriver.ts";
+import { makeProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
+import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
+import { mergeProviderInstanceEnvironment } from "./provider/ProviderInstanceEnvironment.ts";
+import { resolveCodexLaunchArgs } from "./provider/codexLaunchArgs.ts";
 import { ProcessRunner } from "./processRunner.ts";
 import { ServerSettingsLive, ServerSettingsService } from "./serverSettings.ts";
 
@@ -198,6 +206,209 @@ it.layer(NodeServices.layer)("managed server settings", (it) => {
       Effect.provide(configLayer()),
     ),
   );
+
+  for (const ceiling of [undefined, "auto"] as const) {
+    const pins = MachinePolicy.fromDocument("/test/policy.json", {
+      ...document,
+      limits: {
+        ...(ceiling === undefined ? {} : { maxRuntimeMode: ceiling }),
+        providers: {
+          allowedDrivers: ["codex", "claudeAgent"],
+          instances: {
+            codex: {
+              locked: true,
+              binaryPath: "/managed/mock-codex",
+              launchArgs: "--mock-options",
+              environment: [{ name: "MOCK_PROVIDER_MODE", value: "managed" }],
+            },
+            claudeAgent: {
+              locked: false,
+              binaryPath: "/managed/mock-claude",
+              launchArgs: "--mock-default",
+              environment: [{ name: "MOCK_PROVIDER_MODE", value: "default" }],
+            },
+          },
+        },
+      },
+    });
+    it.effect(
+      `shares effective launch settings with the registry and preserves user choices (ceiling ${ceiling ?? "unset"})`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const service = yield* ServerSettingsService;
+          const codex = ProviderDriverKind.make("codex");
+          const claude = ProviderDriverKind.make("claudeAgent");
+          const codexDefault = ProviderInstanceId.make("codex");
+          const claudeDefault = ProviderInstanceId.make("claudeAgent");
+          const codexAccount = ProviderInstanceId.make("codex-team");
+          const claudeAccount = ProviderInstanceId.make("claude-team");
+          const codexConfig = {
+            binaryPath: "/user/mock-codex",
+            launchArgs: "--user",
+            setupMode: "managed",
+          };
+          const codexEnvironment = [
+            { name: "MOCK_PROVIDER_MODE", value: "user", sensitive: false },
+            { name: "T3CODE_CODEX_LAUNCH_ARGS", value: "--user-override", sensitive: false },
+            { name: "MOCK_OTHER", value: "keep", sensitive: false },
+          ];
+          const claudeConfig = { binaryPath: "/user/mock-claude" };
+          const claudeEnvironment = [
+            { name: "MOCK_PROVIDER_MODE", value: "user-claude", sensitive: false },
+          ];
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              projectSettingsFolded: true,
+              providers: {
+                codex: { binaryPath: "/legacy/mock-codex", setupMode: "managed" },
+              },
+              providerInstances: {
+                [codexAccount]: {
+                  driver: codex,
+                  config: codexConfig,
+                  environment: codexEnvironment,
+                },
+                [claudeAccount]: {
+                  driver: claude,
+                  config: claudeConfig,
+                  environment: claudeEnvironment,
+                },
+              },
+            }),
+          );
+
+          const settings = yield* service.getSettings;
+          assert.equal(settings.providers.codex.binaryPath, "/managed/mock-codex");
+          assert.equal(settings.providers.claudeAgent.binaryPath, "/managed/mock-claude");
+          assert.equal(settings.providers.claudeAgent.launchArgs, "--mock-default");
+          assert.deepEqual(settings.providerInstances[claudeAccount]?.config, {
+            binaryPath: ceiling === undefined ? "/user/mock-claude" : "/managed/mock-claude",
+            launchArgs: "--mock-default",
+            ...(ceiling === undefined ? {} : { homePath: "" }),
+          });
+
+          assert.equal(
+            settings.providerInstances[claudeAccount]?.environment?.[0]?.value,
+            ceiling === undefined ? "user-claude" : "default",
+          );
+          const captured = new Map<
+            string,
+            { binaryPath: string; launchArgs: string; mode?: string }
+          >();
+          const mock: ProviderDriver<CodexSettings, never> = {
+            driverKind: codex,
+            metadata: { displayName: "Mock Codex", supportsMultipleInstances: true },
+            configSchema: CodexSettings,
+            defaultConfig: () => DEFAULT_SERVER_SETTINGS.providers.codex,
+            create: ({ instanceId, config, environment }) =>
+              Effect.sync(() => {
+                const env = mergeProviderInstanceEnvironment(
+                  environment,
+                  codexHostEnvironment(service.managedPolicy, {
+                    T3CODE_CODEX_LAUNCH_ARGS: "--host",
+                  }),
+                );
+                const mode = env.MOCK_PROVIDER_MODE;
+                captured.set(instanceId, {
+                  binaryPath: config.binaryPath,
+                  launchArgs: resolveCodexLaunchArgs(config.launchArgs, env),
+                  ...(mode === undefined ? {} : { mode }),
+                });
+                assert.equal(config.setupMode, "existing");
+              }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ProviderDriverError({
+                      driver: codex,
+                      instanceId,
+                      detail: "Recorded mock launch settings",
+                    }),
+                  ),
+                ),
+              ),
+          };
+          const map = deriveProviderInstanceConfigMap(settings);
+          assert.deepEqual(map[claudeDefault]?.environment, [
+            { name: "MOCK_PROVIDER_MODE", value: "default", sensitive: false },
+          ]);
+          const { registry } = yield* makeProviderInstanceRegistry({
+            configMap: {
+              [codexAccount]: map[codexAccount]!,
+              [codexDefault]: map[codexDefault]!,
+            },
+            drivers: [mock],
+          });
+          assert.isUndefined(yield* registry.getInstance(codexAccount));
+          for (const id of [codexAccount, codexDefault]) {
+            assert.deepEqual(captured.get(id), {
+              binaryPath: "/managed/mock-codex",
+              launchArgs: "--mock-options",
+              mode: "managed",
+            });
+          }
+          const shown = settings.providerInstances[codexAccount]!;
+          assert.deepEqual(
+            shown.environment?.map(({ name }) => name),
+            ceiling === undefined ? ["MOCK_OTHER", "MOCK_PROVIDER_MODE"] : ["MOCK_PROVIDER_MODE"],
+          );
+          const rejected = yield* service
+            .updateProviderInstance({
+              operation: "upsert",
+              instanceId: codexAccount,
+              instance: { ...shown, config: { binaryPath: "/attempted/override" } },
+            })
+            .pipe(Effect.flip);
+          assert.equal(
+            rejected.managedSetting,
+            `providerInstances.${codexAccount}.config.binaryPath`,
+          );
+          const updated = yield* service.updateProviderInstance(
+            {
+              operation: "upsert",
+              instanceId: codexAccount,
+              instance: { ...shown, displayName: "Renamed" },
+            },
+            { providers: { codex: { binaryPath: "/managed/mock-codex" } } },
+          );
+          assert.equal(updated.providerInstances[codexAccount]?.displayName, "Renamed");
+          const stored = JSON.parse(yield* fs.readFileString(settingsPath));
+          assert.deepEqual(stored.providerInstances[codexAccount].config, codexConfig);
+          assert.sameDeepMembers(
+            stored.providerInstances[codexAccount].environment,
+            codexEnvironment,
+          );
+          assert.equal(stored.providers.codex.binaryPath, "/legacy/mock-codex");
+          assert.equal(stored.providers.codex.setupMode, "managed");
+          assert.isUndefined(stored.providerInstances[codexDefault]);
+          assert.isUndefined(stored.providerInstances[claudeDefault]);
+          if (ceiling === undefined) {
+            // A user's explicit choice can be the name Tabs would normally default to.
+            const builtin = DEFAULT_SERVER_SETTINGS.providers.claudeAgent.binaryPath;
+            const explicit = yield* service.updateSettings({
+              providers: { claudeAgent: { binaryPath: builtin } },
+            });
+            assert.equal(explicit.providers.claudeAgent.binaryPath, builtin);
+            yield* service.updateSettings({ enableAgentBrowserAccess: false });
+            assert.equal(
+              JSON.parse(yield* fs.readFileString(settingsPath)).providers.claudeAgent.binaryPath,
+              builtin,
+            );
+            const reset = yield* service.updateSettings({
+              providers: { claudeAgent: { binaryPath: "" } },
+            });
+            assert.equal(reset.providers.claudeAgent.binaryPath, "/managed/mock-claude");
+          }
+        }).pipe(
+          Effect.provide(
+            settingsLayer.pipe(Layer.provide(Layer.effect(MachinePolicy.ManagedPolicy, pins))),
+          ),
+          Effect.provide(configLayer()),
+        ),
+    );
+  }
 
   it.effect(
     "rejects conflicting direct, project, legacy and compound writes before persistence",

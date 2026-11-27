@@ -138,7 +138,10 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
         binaryPath: effectiveConfig.binaryPath,
         env: processEnv,
       });
-      const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig);
+      const continuationGroupKey = yield* makeClaudeContinuationGroupKey(
+        effectiveConfig,
+        processEnv,
+      );
       const stampIdentity = withInstanceIdentity({
         instanceId,
         displayName,
@@ -166,7 +169,11 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
             Effect.provideService(Path.Path, path),
           ),
       });
-      const capabilitiesCacheKey = yield* makeClaudeCapabilitiesCacheKey(effectiveConfig);
+      const capabilitiesCacheKey = yield* makeClaudeCapabilitiesCacheKey(
+        effectiveConfig,
+        undefined,
+        processEnv,
+      );
 
       const checkProviderHealth = checkClaudeProviderStatus(
         effectiveConfig,

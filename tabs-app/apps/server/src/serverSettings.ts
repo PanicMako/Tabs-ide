@@ -758,15 +758,21 @@ interface StoredSettings {
 }
 
 const make = Effect.gen(function* () {
-  const { settings: managed, summary: managedPolicy } = yield* ManagedPolicy;
-  const effectiveSettings = (stored: StoredSettings, materialized = stored.settings) =>
-    resolveTextGenerationProvider(
-      applyManagedProviderLaunchSettings(
-        managed.effective(materialized, stored.choices),
-        managedPolicy,
-      ),
+  const {
+    settings: managed,
+    providers: managedProviders,
+    summary: managedPolicy,
+  } = yield* ManagedPolicy;
+  const effectiveSettings = (stored: StoredSettings, materialized = stored.settings) => {
+    const settings = applyManagedProviderLaunchSettings(
+      managed.effective(materialized, stored.choices),
       managedPolicy,
     );
+    return resolveTextGenerationProvider(
+      managedProviders?.apply(settings, stored.choices) ?? settings,
+      managedPolicy,
+    );
+  };
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
@@ -808,8 +814,11 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings, choices: ReadonlySet<string>) {
       const sparse = stripDefaultServerSettings(settings, PERSISTED_SERVER_SETTINGS_DEFAULTS) ?? {};
+      const choicesKept = managed.keepExplicitChoices(sparse, settings, choices);
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        managed.keepExplicitChoices(sparse, settings, choices),
+        managedProviders === undefined
+          ? choicesKept
+          : managedProviders.keepExplicitChoices(choicesKept, settings, choices),
       );
 
       return yield* writeFileStringAtomically({
@@ -901,7 +910,11 @@ const make = Effect.gen(function* () {
       } else {
         settings = decoded.value;
         if (managedPolicy !== undefined) {
-          choices = managed.storedChoices(Option.getOrUndefined(decodeStoredChoices(raw)));
+          const rawSettings = Option.getOrUndefined(decodeStoredChoices(raw));
+          choices = managed.storedChoices(rawSettings);
+          if (managedProviders !== undefined) {
+            choices = managedProviders.storedChoices(rawSettings, choices);
+          }
         }
       }
     }
@@ -1469,6 +1482,21 @@ const make = Effect.gen(function* () {
           }
           updated = vetted.settings;
         }
+        let choices = managed.recordChoices(stored.choices, patch);
+        if (managedProviders !== undefined) {
+          const shown = effectiveSettings(stored);
+          const vetted = managedProviders.vetWrite(current, updated, shown);
+          if ("locked" in vetted) {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vetted.locked,
+              ...(managedPolicy === undefined ? {} : { managedBy: managedPolicy.organization }),
+            });
+          }
+          updated = vetted.settings;
+          choices = managedProviders.recordChoices(patch, shown, choices);
+        }
         if (managedPolicy?.limits?.providers?.allowedDrivers !== undefined) {
           for (const [id, instance] of Object.entries(updated.providerInstances)) {
             if (disallowedDriverReason(managedPolicy, instance.driver) === undefined) continue;
@@ -1502,7 +1530,6 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        const choices = managed.recordChoices(stored.choices, patch);
         const persisted = yield* persistProviderEnvironmentSecrets(current, updated);
         const next = yield* normalizeServerSettings(persisted.settings);
         if (cloudSpeechKey !== undefined) {

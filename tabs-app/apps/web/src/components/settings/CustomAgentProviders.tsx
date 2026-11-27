@@ -33,6 +33,7 @@ import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { AntigravityAccount } from "./AntigravityAccount";
 import { CodexSavedSignIns } from "./CodexSavedSignIns";
 import { getDriverOption } from "./providerDriverMeta";
+import { managedProviderFields, managedProviderFieldLabels } from "./providerSettings.shared";
 import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
@@ -179,6 +180,7 @@ export function CustomAgentProviders(props: {
             const allowed = props.managedPolicy?.limits?.providers?.allowedDrivers;
             const denied = allowed !== undefined && !allowed.includes(instance.driver);
             const enabled = !denied && instance.enabled !== false;
+            const fields = managedProviderFields(props.managedPolicy, instance.driver);
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
             const loginCommand =
               instance.driver !== "antigravity" &&
@@ -280,6 +282,12 @@ export function CustomAgentProviders(props: {
                   </div>
                 }
               >
+                {fields.length > 0 ? (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Managed by {props.managedPolicy?.organization}.{" "}
+                    {managedProviderFieldLabels(fields)}.
+                  </p>
+                ) : null}
                 {instance.driver === "codex" && live?.setup?.canAuthenticate ? (
                   <div className="-mx-4 mt-3 sm:-mx-5">
                     <CodexSavedSignIns instanceId={live.instanceId} />
@@ -303,6 +311,7 @@ export function CustomAgentProviders(props: {
         <ProviderEnvironmentDialog
           instanceId={editingEnvironment}
           instance={props.instances[editingEnvironment]}
+          managedPolicy={props.managedPolicy}
           onClose={() => setEditingEnvironment(null)}
         />
       ) : null}

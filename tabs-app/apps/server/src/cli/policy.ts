@@ -39,6 +39,10 @@ function describe(policy: Effect.Success<typeof load>) {
       : [
           `limits.providers.allowedDrivers = ${JSON.stringify(document.limits.providers.allowedDrivers)}`,
         ]),
+    ...Object.entries(document.limits?.providers?.instances ?? {}).map(([driver, pin]) => {
+      const { locked, ...fields } = pin;
+      return `limits.providers.instances.${driver} (${locked ? "locked" : "default"}): ${Object.keys(fields).join(", ")}`;
+    }),
   ].join("\n");
 }
 

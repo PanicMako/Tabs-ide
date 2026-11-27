@@ -1,5 +1,7 @@
+import { managedProviderFields } from "./providerSettings.shared";
 import {
   ProviderInstanceId,
+  type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type SecretProviderId,
 } from "@tabs/contracts";
@@ -40,6 +42,7 @@ const ONE_PASSWORD_KIND = "one_password";
 export function ProviderEnvironmentDialog(props: {
   readonly instanceId: string;
   readonly instance: ProviderInstanceConfig;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly onClose: () => void;
 }) {
   const secretProviders = useSettings((settings) => settings.secretProviders) ?? {};
@@ -47,19 +50,30 @@ export function ProviderEnvironmentDialog(props: {
   const firstProvider = providerIds[0];
   const definition = builtInSecretProviderDefinitions.find(ONE_PASSWORD_KIND);
   const isReference = (value: string) => definition?.isReference(value) === true;
+  const fields = managedProviderFields(props.managedPolicy, props.instance.driver);
+  const allManaged = fields.includes("environment");
+  const isManaged = (name: string) => allManaged || fields.includes(`environment.${name}`);
   const previous = props.instance.environment ?? [];
-  const [rows, setRows] = useState<ReadonlyArray<EnvironmentRow>>(() =>
-    rowsFromEnvironment(previous),
+  const [initialRows] = useState(() => rowsFromEnvironment(previous));
+  const [rows, setRows] = useState<ReadonlyArray<EnvironmentRow>>(initialRows);
+  const managedRowIds = new Set(
+    initialRows.filter(({ name }) => isManaged(name)).map(({ id }) => id),
   );
   const [saving, setSaving] = useState(false);
 
   const update = (id: string, patch: Partial<EnvironmentRow>) =>
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
-  const errors = rows.map((row) => rowError(rows, row, isReference, firstProvider !== undefined));
+  const errors = rows.map((row) =>
+    managedRowIds.has(row.id)
+      ? null
+      : isManaged(row.name.trim())
+        ? `Managed by ${props.managedPolicy?.organization}.`
+        : rowError(rows, row, isReference, firstProvider !== undefined),
+  );
   const invalid = errors.some((error) => error !== null);
 
   const save = async () => {
-    if (invalid || saving) return;
+    if (allManaged || invalid || saving) return;
     setSaving(true);
     try {
       await ensureNativeApi().server.mutateProviderInstance({
@@ -89,9 +103,15 @@ export function ProviderEnvironmentDialog(props: {
         <DialogHeader>
           <DialogTitle>Environment variables</DialogTitle>
           <DialogDescription>
-            Set for this agent when it starts. Paste an{" "}
-            <code className="text-xs">op://vault/item/field</code> reference to read a value from
-            your secret provider instead of storing it.
+            {allManaged ? (
+              `Managed by ${props.managedPolicy?.organization}.`
+            ) : (
+              <>
+                Set for this agent when it starts. Paste an{" "}
+                <code className="text-xs">op://vault/item/field</code> reference to read a value
+                from your secret provider instead of storing it.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -99,76 +119,93 @@ export function ProviderEnvironmentDialog(props: {
             {rows.length === 0 ? (
               <p className="text-sm text-muted-foreground">No variables yet.</p>
             ) : null}
-            {rows.map((row, index) => (
-              <div key={row.id} className="grid gap-1">
-                <div className="flex items-center gap-2">
-                  <Input
-                    aria-label="Variable name"
-                    className="w-44 font-mono text-xs"
-                    placeholder="NAME"
-                    autoComplete="off"
-                    value={row.name}
-                    onChange={(event) => update(row.id, { name: event.target.value })}
-                  />
-                  {row.secret !== "" || row.value === "" ? (
-                    <Input
-                      aria-label="Secret reference"
-                      className="min-w-0 flex-1 font-mono text-xs"
-                      placeholder={definition?.referencePlaceholder ?? "op://vault/item/field"}
-                      autoComplete="off"
-                      value={row.secret}
-                      onChange={(event) => update(row.id, { secret: event.target.value })}
-                    />
+            {rows.map((row, index) =>
+              managedRowIds.has(row.id) ? (
+                <p key={row.id} className="break-all text-xs">
+                  <code>
+                    {row.name}={row.value}
+                  </code>
+                  {!allManaged ? (
+                    <span className="ml-2 text-muted-foreground">
+                      Managed by {props.managedPolicy?.organization}
+                    </span>
                   ) : null}
-                  {row.secret === "" ? (
+                </p>
+              ) : (
+                <div key={row.id} className="grid gap-1">
+                  <div className="flex items-center gap-2">
                     <Input
-                      aria-label="Variable value"
-                      className="min-w-0 flex-1 font-mono text-xs"
-                      type={row.sensitive ? "password" : "text"}
-                      placeholder="Value"
+                      aria-label="Variable name"
+                      className="w-44 font-mono text-xs"
+                      placeholder="NAME"
                       autoComplete="off"
-                      value={row.value}
-                      onChange={(event) => update(row.id, { value: event.target.value })}
+                      value={row.name}
+                      onChange={(event) => update(row.id, { name: event.target.value })}
                     />
+                    {row.secret !== "" || row.value === "" ? (
+                      <Input
+                        aria-label="Secret reference"
+                        className="min-w-0 flex-1 font-mono text-xs"
+                        placeholder={definition?.referencePlaceholder ?? "op://vault/item/field"}
+                        autoComplete="off"
+                        value={row.secret}
+                        onChange={(event) => update(row.id, { secret: event.target.value })}
+                      />
+                    ) : null}
+                    {row.secret === "" ? (
+                      <Input
+                        aria-label="Variable value"
+                        className="min-w-0 flex-1 font-mono text-xs"
+                        type={row.sensitive ? "password" : "text"}
+                        placeholder="Value"
+                        autoComplete="off"
+                        value={row.value}
+                        onChange={(event) => update(row.id, { value: event.target.value })}
+                      />
+                    ) : null}
+                    <Switch
+                      aria-label="Hide value"
+                      checked={row.sensitive}
+                      onCheckedChange={(checked) => update(row.id, { sensitive: checked })}
+                    />
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Remove variable"
+                      onClick={() => setRows((current) => current.filter((r) => r.id !== row.id))}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
+                  {errors[index] ? (
+                    <p className="text-xs text-destructive-foreground">{errors[index]}</p>
                   ) : null}
-                  <Switch
-                    aria-label="Hide value"
-                    checked={row.sensitive}
-                    onCheckedChange={(checked) => update(row.id, { sensitive: checked })}
-                  />
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="Remove variable"
-                    onClick={() => setRows((current) => current.filter((r) => r.id !== row.id))}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
                 </div>
-                {errors[index] ? (
-                  <p className="text-xs text-destructive-foreground">{errors[index]}</p>
-                ) : null}
+              ),
+            )}
+            {!allManaged ? (
+              <div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setRows((current) => [...current, newEnvironmentRow()])}
+                >
+                  <PlusIcon className="mr-1.5 size-3.5" />
+                  Add variable
+                </Button>
               </div>
-            ))}
-            <div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setRows((current) => [...current, newEnvironmentRow()])}
-              >
-                <PlusIcon className="mr-1.5 size-3.5" />
-                Add variable
-              </Button>
-            </div>
+            ) : null}
           </div>
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="outline" onClick={props.onClose}>
-            Cancel
+            {allManaged ? "Close" : "Cancel"}
           </Button>
-          <Button onClick={() => void save()} disabled={invalid || saving}>
-            Save
-          </Button>
+          {allManaged ? null : (
+            <Button onClick={() => void save()} disabled={invalid || saving}>
+              Save
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

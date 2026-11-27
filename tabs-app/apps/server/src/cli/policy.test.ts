@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { Console, Effect, FileSystem, Path, PlatformError, Result } from "effect";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -114,7 +115,10 @@ it.effect("writes machine policy templates and embeds a validated draft in the m
         ...document,
         organization: "Example & <Partners>",
         supportUrl: "https://example.com/help?a=1&b=2",
-        limits: { maxRuntimeMode: "approval-required" },
+        limits: {
+          maxRuntimeMode: "approval-required",
+          providers: { instances: { codex: { locked: true, binaryPath: "/managed/mock-codex" } } },
+        },
       }),
     );
 
@@ -131,9 +135,27 @@ it.effect("writes machine policy templates and embeds a validated draft in the m
     assert.include(definition, String.raw`key="SOFTWARE\Policies\Tabs"`);
     assert.deepEqual(
       [...definition.matchAll(/valueName="([^"]+)"/g)].map((match) => match[1]),
-      ["Organization", "SupportUrl", "Settings", "MaxRuntimeMode", "Policy"],
+      [
+        "Organization",
+        "SupportUrl",
+        "Settings",
+        "MaxRuntimeMode",
+        "AllowedDrivers",
+        ...Object.keys(DEFAULT_SERVER_SETTINGS.providers),
+        "acpRegistry",
+        "ProviderInstances",
+        "Policy",
+      ],
     );
+    assert.include(
+      definition,
+      String.raw`key="SOFTWARE\Policies\Tabs\AllowedDrivers" valueName="codex"`,
+    );
+    assert.include(definition, '<disabledValue><decimal value="0" /></disabledValue>');
+    assert.match(profile, /<key>binaryPath<\/key>\s*<string>\/managed\/mock-codex<\/string>/);
     const resources = yield* fs.readFileString(adml);
+    assert.include(resources, 'refId="AllowedDrivers_codex" defaultChecked="true"');
+    assert.include(resources, 'refId="ProviderInstances"');
     for (const [, id] of definition.matchAll(/\$\(string\.([^)]+)\)/g)) {
       assert.include(resources, `<string id="${id}">`);
     }

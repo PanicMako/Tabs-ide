@@ -3,6 +3,7 @@ import type {
   ManagedPolicySummary,
   ProviderInstanceConfig,
 } from "@tabs/contracts";
+import { managedProviderFields } from "./providerSettings.shared";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -202,6 +203,11 @@ export function AddProviderDialog(props: {
 
   const driver = choice?.kind === "builtIn" ? choice.choice.driver : "acpRegistry";
   const instanceId = availableInstanceId(driver, name, props.takenIds);
+  const fields = managedProviderFields(props.managedPolicy, driver);
+  const binaryManaged = fields.includes("config.binaryPath");
+  const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
+  const folderManaged =
+    folderField !== undefined && fields.includes(`config.${folderField.configKey}`);
   const nameError = name.trim().length === 0 ? "Give this account a name." : null;
   const idError = nameError ?? validateInstanceId(instanceId, new Set());
   const localInvalid = choice?.kind === "local" && command.trim().length === 0;
@@ -210,7 +216,12 @@ export function AddProviderDialog(props: {
     if (!choice || idError || localInvalid) return;
     const instance =
       choice.kind === "builtIn"
-        ? buildBuiltInInstance({ driver, label: name, accountFolder, binaryPath })
+        ? buildBuiltInInstance({
+            driver,
+            label: name,
+            accountFolder: folderManaged ? "" : accountFolder,
+            binaryPath: binaryManaged ? "" : binaryPath,
+          })
         : choice.kind === "registry"
           ? buildRegistryInstance({
               agentId: choice.agent.id,
@@ -227,7 +238,6 @@ export function AddProviderDialog(props: {
       .finally(() => setSaving(false));
   };
 
-  const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
   const hasAccount = choice?.kind === "builtIn" && props.hasSignedInAccount(driver);
 
   return (
@@ -414,10 +424,18 @@ export function AddProviderDialog(props: {
                   <Label htmlFor="provider-folder">{folderField.label}</Label>
                   <Input
                     id="provider-folder"
-                    value={accountFolder}
+                    value={folderManaged ? "" : accountFolder}
+                    placeholder={
+                      folderManaged ? `Managed by ${props.managedPolicy?.organization}` : undefined
+                    }
+                    disabled={folderManaged}
                     onChange={(event) => setAccountFolder(event.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">{folderField.hint}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {folderManaged
+                      ? `Managed by ${props.managedPolicy?.organization}.`
+                      : folderField.hint}
+                  </p>
                 </div>
               ) : null}
               {choice.kind === "builtIn" && driver === "antigravity" ? (
@@ -440,9 +458,15 @@ export function AddProviderDialog(props: {
                     <Input
                       id="provider-binary"
                       placeholder="Detected automatically"
-                      value={binaryPath}
+                      value={binaryManaged ? "" : binaryPath}
+                      disabled={binaryManaged}
                       onChange={(event) => setBinaryPath(event.target.value)}
                     />
+                    {binaryManaged ? (
+                      <p className="text-xs text-muted-foreground">
+                        Managed by {props.managedPolicy?.organization}.
+                      </p>
+                    ) : null}
                   </div>
                 </Details>
               ) : null}
