@@ -22,8 +22,8 @@ describe("thread Find rendered text", () => {
       "Inspect @my-shell:7-9.",
       "",
       "<terminal_context>",
-      "My Shell lines 7-9",
-      "7 | private raw terminal output",
+      "- My Shell lines 7-9:",
+      "  7 | private raw terminal output",
       "</terminal_context>",
     ].join("\n");
     expect(matchThreadFindText(terminal, "My Shell lines 7-9", user, false)?.occurrenceCount).toBe(
