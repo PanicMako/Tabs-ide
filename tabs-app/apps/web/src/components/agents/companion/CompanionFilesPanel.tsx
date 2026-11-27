@@ -1,6 +1,5 @@
 import type { ThreadId, ProjectEntry } from "@tabs/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { File as SourceFile } from "@pierre/diffs/react";
 import {
   ChevronRight,
   ChevronDown,
@@ -42,6 +41,7 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import { useTheme } from "~/hooks/useTheme";
 import { StartTruncatedPath } from "~/components/StartTruncatedPath";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionSourceFile } from "./CompanionSourceFile";
 import { FontPreview } from "./FontPreview";
 import { MermaidPreview } from "./MermaidPreview";
 import { OfficePreview } from "./OfficePreview";
@@ -509,7 +509,7 @@ function FilePreview({
           </button>
         </div>
       )}
-      {loading ? (
+      {loading && (binary ? !asset.data : !file.data) ? (
         <p role="status" className="p-4 text-xs text-muted-foreground">
           Loading file...
         </p>
@@ -627,20 +627,14 @@ function FilePreview({
                     )}
                   </div>
                 ) : (
-                  <div className="min-h-0 flex-1 overflow-auto" aria-label={`Contents of ${path}`}>
-                    <pre className="sr-only">{file.data.contents}</pre>
-                    <div aria-hidden="true">
-                      <SourceFile
-                        file={{ name: path, contents: file.data.contents }}
-                        options={{
-                          theme: resolvedTheme === "dark" ? "github-dark" : "github-light",
-                          disableFileHeader: true,
-                          overflow: "scroll",
-                        }}
-                        disableWorkerPool
-                      />
-                    </div>
-                  </div>
+                  <CompanionSourceFile
+                    path={path}
+                    contents={file.data.contents}
+                    truncated={file.data.truncated}
+                    dark={resolvedTheme === "dark"}
+                    threadId={target.threadId}
+                    environmentId={target.environmentId}
+                  />
                 )}
               </>
             )}
@@ -804,7 +798,7 @@ export const CompanionFilesPanel = memo(function CompanionFilesPanel({
         )}
         {selected && (
           <FilePreview
-            key={selected}
+            key={JSON.stringify([target.environmentId, target.cwd, target.threadId, selected])}
             target={target}
             path={selected}
             surface={surface}

@@ -33,16 +33,7 @@ import {
   resolveFileDiffPath,
   type RenderablePatch,
 } from "../lib/diffRendering";
-import {
-  composerDraftsAtom,
-  createScopedComposerDraftActions,
-  scopedComposerThreadId,
-} from "../state/composerDrafts";
-import {
-  ADD_REVIEW_COMMENT_TO_ANSWER_EVENT,
-  type AddReviewCommentToAnswerDetail,
-  type ReviewCommentContext,
-} from "../reviewCommentContext";
+import { useComposerReviewComments } from "../hooks/useComposerReviewComments";
 import { ConversationFileDiff } from "./diffs/ConversationFileDiff";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
@@ -57,7 +48,6 @@ import { HideTestFilesToggle } from "./HideTestFilesToggle";
 
 type DiffRenderMode = "stacked" | "split";
 type DiffThemeType = "light" | "dark";
-const emptyReviewComments: readonly ReviewCommentContext[] = [];
 
 function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return fileDiff.cacheKey ?? `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
@@ -92,19 +82,11 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const diffSearch = useSearch({ strict: false, select: (search) => parseDiffRouteSearch(search) });
   const diffOpen = diffSearch.diff === "1";
   const activeThreadId = routeThreadId;
-  const reviewComments = useAtomValue(composerDraftsAtom, (state) => {
-    if (!activeThreadId || !routeEnvironmentId) return emptyReviewComments;
-    const draftId = scopedComposerThreadId(routeEnvironmentId, activeThreadId);
-    return (
-      state.draftsByThreadId[draftId]?.reviewComments ??
-      state.draftsByThreadId[activeThreadId]?.reviewComments ??
-      emptyReviewComments
-    );
-  });
-  const reviewDraftActions = useMemo(
-    () => (routeEnvironmentId ? createScopedComposerDraftActions(routeEnvironmentId) : null),
-    [routeEnvironmentId],
-  );
+  const {
+    comments: reviewComments,
+    addComment,
+    removeComment,
+  } = useComposerReviewComments(activeThreadId, routeEnvironmentId);
   const activeThread = useAtomValue(readModelStateAtom, (state) =>
     activeThreadId
       ? state.threads.find(
@@ -593,27 +575,8 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                         sectionId={reviewSectionId}
                         sectionTitle={reviewSectionTitle}
                         comments={reviewComments}
-                        onAddComment={(comment) => {
-                          if (!activeThreadId || !routeEnvironmentId) return;
-                          const event = new CustomEvent<AddReviewCommentToAnswerDetail>(
-                            ADD_REVIEW_COMMENT_TO_ANSWER_EVENT,
-                            {
-                              cancelable: true,
-                              detail: {
-                                environmentId: routeEnvironmentId,
-                                threadId: activeThreadId,
-                                comment,
-                              },
-                            },
-                          );
-                          if (window.dispatchEvent(event)) {
-                            reviewDraftActions?.addReviewComment(activeThreadId, comment);
-                          }
-                        }}
-                        onRemoveComment={(commentId) => {
-                          if (activeThreadId)
-                            reviewDraftActions?.removeReviewComment(activeThreadId, commentId);
-                        }}
+                        onAddComment={addComment}
+                        onRemoveComment={removeComment}
                         options={{
                           diffStyle: diffRenderMode === "split" ? "split" : "unified",
                           lineDiffType: "none",
