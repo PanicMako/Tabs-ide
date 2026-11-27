@@ -63,7 +63,8 @@ function issueEventText(event: IssueEvent): string {
 const pullRequestStateLabels = { open: "Open", closed: "Closed", merged: "Merged" } as const;
 
 function safeLinkedPullRequestUrl(issue: IssueRef, url: string): string | null {
-  if (issue.tracker !== "linear") return safeIssueUrl({ host: issue.host, url });
+  if (issue.tracker !== "linear")
+    return safeIssueUrl({ tracker: issue.tracker, host: issue.host, url });
   return safeIssueUrl({ host: "github.com", url }) ?? safeIssueUrl({ host: "gitlab.com", url });
 }
 
@@ -497,7 +498,11 @@ export function IssueDetailView({
                   }
                   const event = entry.item;
                   const eventUrl = event.referenceUrl
-                    ? safeIssueUrl({ host: issue.host, url: event.referenceUrl })
+                    ? safeIssueUrl({
+                        tracker: issue.tracker,
+                        host: issue.host,
+                        url: event.referenceUrl,
+                      })
                     : null;
                   return (
                     <li key={`event:${event.id}`} className="grid gap-1 break-words text-sm">

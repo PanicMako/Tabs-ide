@@ -23,6 +23,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { SecretStoreRemoveError, ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ForgejoCli } from "../sourceControl/ForgejoCli.ts";
 import { GitHubCli } from "../sourceControl/GitHubCli.ts";
 import { GitLabCli } from "../sourceControl/GitLabCli.ts";
 import type { SourceControlProvider } from "../sourceControl/SourceControlProvider.ts";
@@ -82,6 +83,7 @@ function fixture() {
         }),
         Layer.mock(GitHubCli)({}),
         Layer.mock(GitLabCli)({}),
+        Layer.mock(ForgejoCli)({}),
         Layer.mock(ServerSecretStore)({
           get: (name) => Effect.sync(() => Option.fromUndefinedOr(secrets.get(name))),
           set: (name, bytes) =>
@@ -631,6 +633,161 @@ it("verifies, persists, lists, and resolves issues across additional Linear team
 
       yield* bindProject({ projectId, binding: null });
       expect((yield* service.projectScope(projectId)).scope).toBe(legacyKey);
+    }).pipe(Effect.provide(env)),
+  );
+});
+
+it("routes Forgejo remotes, resolves subpath/ported Forgejo URLs, and rejects Forgejo managed accounts", async () => {
+  const forgejoProjectId = ProjectId.make("forgejo-project");
+  const forgejoApi = vi.fn((input: { path: string; host?: string; repository?: string }) => {
+    expect(input.host).toBe("git.acme.test:8443");
+    expect(input.repository).toBe("acme/web");
+    if (input.path.startsWith("repos/acme/web/issues?")) {
+      return Effect.succeed({
+        exitCode: 0 as never,
+        stdout: JSON.stringify([
+          {
+            number: 12,
+            title: "Subpath issue",
+            html_url: "https://git.acme.test:8443/forgejo/acme/web/issues/12",
+            user: { login: "alice" },
+            state: "open",
+            created_at: "2026-11-28T01:00:00Z",
+            updated_at: "2026-11-28T01:00:00Z",
+          },
+        ]),
+        stderr: "link: \n",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      });
+    }
+    if (input.path === "repos/acme/web/issues/12") {
+      return Effect.succeed({
+        exitCode: 0 as never,
+        stdout: JSON.stringify({
+          number: 12,
+          title: "Subpath issue",
+          body: "Body",
+          html_url: "https://git.acme.test:8443/forgejo/acme/web/issues/12",
+          user: { login: "alice" },
+          state: "open",
+          created_at: "2026-11-28T01:00:00Z",
+          updated_at: "2026-11-28T01:00:00Z",
+        }),
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      });
+    }
+    if (input.path === "user") {
+      return Effect.succeed({
+        exitCode: 0 as never,
+        stdout: JSON.stringify({ login: "alice" }),
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      });
+    }
+    return Effect.succeed({
+      exitCode: 0 as never,
+      stdout: "[]",
+      stderr: "link: \n",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+  });
+
+  const env = layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.mock(ProjectService)({
+          getById: (id) =>
+            Effect.succeed(
+              id === forgejoProjectId
+                ? Option.some({
+                    id,
+                    title: "Forgejo",
+                    workspaceRoot: "/forgejo-project",
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-11-25T10:00:00Z",
+                    updatedAt: "2026-11-25T10:00:00Z",
+                    deletedAt: null,
+                  })
+                : Option.none(),
+            ),
+        }),
+        Layer.mock(SourceControlProviderRegistry)({
+          resolveLink: () => undefined,
+          resolveHandle: () =>
+            Effect.succeed({
+              provider: { kind: "forgejo" } as SourceControlProvider["Service"],
+              context: {
+                provider: {
+                  kind: "forgejo",
+                  name: "Forgejo",
+                  baseUrl: "https://git.acme.test:8443/forgejo",
+                },
+                remoteName: "origin",
+                remoteUrl: "https://git.acme.test:8443/forgejo/acme/web.git",
+              },
+            }),
+        }),
+        Layer.mock(GitHubCli)({}),
+        Layer.mock(GitLabCli)({}),
+        Layer.mock(ForgejoCli)({ api: forgejoApi }),
+        Layer.mock(ServerSecretStore)({
+          get: () => Effect.succeed(Option.none()),
+          set: () => Effect.void,
+          remove: () => Effect.void,
+        }),
+        layerMemory,
+      ),
+    ),
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* IssueService;
+      expect(yield* service.trackers(forgejoProjectId)).toEqual([
+        {
+          projectId: forgejoProjectId,
+          tracker: "forgejo",
+          host: "git.acme.test:8443",
+          scope: "acme/web",
+        },
+      ]);
+      const listed = yield* service.list({ projectId: forgejoProjectId, state: "open" });
+      expect(listed.entries.map((entry) => entry.key)).toEqual(["12"]);
+
+      const resolved = yield* service.resolveUrl(
+        "https://git.acme.test:8443/forgejo/acme/web/issues/12",
+        forgejoProjectId,
+      );
+      expect(resolved).toEqual({
+        projectId: forgejoProjectId,
+        tracker: "forgejo",
+        host: "git.acme.test:8443",
+        scope: "acme/web",
+        key: "12",
+      });
+
+      const wrongHost = yield* Effect.flip(
+        service.resolveUrl("https://evil.example/forgejo/acme/web/issues/12", forgejoProjectId),
+      );
+      expect(wrongHost.detail).toContain("different host");
+
+      const managedConnect = yield* Effect.flip(
+        service.connections.connect({ tracker: "forgejo", token: Redacted.make("tok") }),
+      );
+      expect(managedConnect.reason).toBe("unknown-tracker");
+      const managedBind = yield* Effect.flip(
+        service.connections.bindProject({
+          projectId: forgejoProjectId,
+          binding: { tracker: "forgejo", scope: "acme/web" },
+        }),
+      );
+      expect(managedBind.reason).toBe("unknown-tracker");
     }).pipe(Effect.provide(env)),
   );
 });

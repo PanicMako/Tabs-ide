@@ -689,7 +689,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </p>
             ) : !scope && !trackers.error ? (
               <p className="p-4 text-sm text-muted-foreground">
-                Add a GitHub or GitLab remote, or connect a Linear team.
+                Add a GitHub, GitLab, or Forgejo remote, or connect a Linear team.
               </p>
             ) : !list.error && entries.length === 0 ? (
               <p role="status" className="p-4 text-sm text-muted-foreground">

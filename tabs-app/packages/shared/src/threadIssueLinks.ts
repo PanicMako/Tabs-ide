@@ -12,6 +12,42 @@ export function isGitLabProjectPath(value: string): boolean {
   return /^[a-z0-9_][a-z0-9_.-]*(?:\/[a-z0-9_][a-z0-9_.-]*)+$/i.test(value);
 }
 
+export function isForgejoHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "codeberg.org" ||
+    host.split(".").includes("forgejo") ||
+    host.split(".").includes("gitea")
+  );
+}
+
+export function isForgejoRepositorySlug(value: string): boolean {
+  const segments = value.split("/");
+  return (
+    segments.length === 2 &&
+    segments.every(
+      (segment) => segment.length > 0 && segment !== "." && segment !== ".." && !/\s/.test(segment),
+    )
+  );
+}
+
+export function parseForgejoIssuePath(
+  pathname: string,
+  basePath = "",
+): { scope: string; key: string } | null {
+  const normalizedBase = basePath.replace(/^\/+|\/+$/g, "");
+  let relative = pathname;
+  if (normalizedBase.length > 0) {
+    const prefix = `/${normalizedBase}/`;
+    if (!relative.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+    relative = relative.slice(prefix.length - 1);
+  }
+  const match = /^\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9]\d{0,11})\/?$/.exec(relative);
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+  const scope = `${match[1]}/${match[2]}`;
+  return isForgejoRepositorySlug(scope) ? { scope, key: match[3] } : null;
+}
+
 export interface ThreadIssueLinks {
   readonly linkedIssue?: IssueRef | null;
   readonly issueLinks?: readonly IssueLink[];

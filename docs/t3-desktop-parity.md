@@ -171,14 +171,18 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Working shelf continuation window (`7c8b0c4f5`).** Forty-five unit tests and two Chromium tests passed. A thread stays in Working for up to two seconds after it stops, so a quick continuation can take over. Pending input and manual placement are immediate.
 - **Bounded agent feedback preview (`aba509b28`).** Fifty-eight server tests, six web unit tests, and two Chromium tests passed. Coverage includes the memory and SQLite record limits. Feedback needs explicit Send and conversation text needs a separate opt-in.
 
+- **GitLab issue activity (`7c18542ff`).** System notes and resource-label events appear in the issue timeline. The server bounds history reads to four pages and three seconds. Twelve focused server tests and eight Chromium tests passed.
+- **Automatic agent feedback (`de6fc11db`).** Labs can opt in to automatic delivery of the category and registered Tabs tool name, up to three distinct tools per run. The SQLite claim survives a server restart. User-requested reports still require Send, and sharing conversation text requires a separate selection. Thirty-one focused tests passed with mocked delivery.
+- **Forgejo project issues.** The desktop Issues dialog supports listing, activity, comments, reactions, editing, labels, assignees, and Markdown templates on the project's configured Forgejo host. Comment reactions validate issue ownership, and Write actions use the environment's existing Forgejo authentication. Twenty-five scoped unit and server tests and nine Chromium tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
 - Machine policy still needs native deployment verification. The agent permission ceiling relies on trusted provider binaries and their ambient configuration. Linked environments enforce their own policies, and operator-authored workflow code has its own execution boundary. T3 prefetches a version-matched source checkout during triage preparation. The Tabs playbook guides source lookup from the new draft.
 - **Remaining desktop/web/server gaps:**
   - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Verify saved-connection reuse, one-time pairing, and manual fallback across two running desktops.
-  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, automatic agent feedback, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
-  - *Issues, PRs, and workflows.* Additional issue hosts, GitLab activity history, an all-teams Linear view, host and token editors, and line-count breakdown for T3’s TanStack Source provider. The inspected T3 issue contracts have no general attachment upload.
+  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
+  - *Issues, PRs, and workflows.* Additional issue hosts, Forgejo YAML issue templates, an all-teams Linear view, host and token editors, and line-count breakdown for T3’s TanStack Source provider. The inspected T3 issue contracts have no general attachment upload.
   - *Projects, server, storage, and preview.* Standalone server release tracks, and the reference WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* opening a remote loopback port in Browser, default restart continuation, and literal shortcut rule differences.
 
@@ -212,6 +216,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Publish a disposable repository from both desktop Git entry points. Verify the new remote and upstream, and recover with Push when an initial push fails after remote creation.
 - Exercise GitHub repository sign-in, starring, multi-issue linking, issue-link navigation from chat, and per-repository PR ownership in a multi-repo task folder against live GitHub/Linear accounts.
 - Open a nested-namespace GitLab project on a connected environment. Search issues, create one, post a comment, and close and reopen it. Save a filtered view and apply it after reopening Issues.
+- Open Issues for a Forgejo project on a connected environment. Test comment reactions, labels, activity, Markdown templates, and links to issues on a custom host or mounted path.
 - Switch or sign out a GitHub CLI account on an intended environment. On a managed host, load provider launch pins and verify the configured command, environment, Settings lock indicators, and restoration after removing policy.
 - Verify Windows `netstat` custom-port preview discovery, macOS/Linux terminal-owned preview Stop, usage-limit fallback model selection on a limited account, and native OS registration/signing/accessibility behavior.
 - Choose Use template in a Codex response and in older Find context. Check that existing draft text is preserved and a second click keeps the same draft.

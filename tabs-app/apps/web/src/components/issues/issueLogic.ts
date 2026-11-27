@@ -5,6 +5,7 @@ import type {
   IssueListEntry,
   IssueRef,
   IssueScopeRef,
+  IssueTrackerKind,
   ProjectId,
 } from "@tabs/contracts";
 
@@ -24,7 +25,7 @@ export function issueLinkLabel(ref: IssueRef): string {
 }
 
 export function trackerName(tracker: IssueScopeRef["tracker"]): string {
-  return { github: "GitHub", gitlab: "GitLab", linear: "Linear" }[tracker];
+  return { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", linear: "Linear" }[tracker];
 }
 
 export function splitIssueNames(value: string): string[] {
@@ -39,7 +40,9 @@ export function splitIssueNames(value: string): string[] {
 }
 
 export function issueAgentPrompt(
-  issue: Pick<IssueDetail, "displayKey" | "title" | "host" | "url" | "body">,
+  issue: Pick<IssueDetail, "displayKey" | "title" | "host" | "url" | "body"> & {
+    readonly tracker?: IssueTrackerKind;
+  },
 ): string {
   const url = safeIssueUrl(issue);
   const source = url ? ` (${url})` : "";
@@ -63,9 +66,11 @@ export function sameNames(left: readonly string[], right: readonly string[]): bo
   return left.length === right.length && left.every((name, index) => name === right[index]);
 }
 
-export function safeIssueUrl(issue: Pick<IssueListEntry, "host" | "url">): string | null {
+export function safeIssueUrl(
+  issue: Pick<IssueListEntry, "host" | "url"> & { readonly tracker?: IssueTrackerKind },
+): string | null {
   const url = URL.parse(issue.url);
-  return url?.protocol === "https:" && url.host === issue.host && !url.username && !url.password
-    ? url.href
-    : null;
+  if (!url || url.host !== issue.host || url.username || url.password) return null;
+  if (url.protocol === "https:") return url.href;
+  return issue.tracker === "forgejo" && url.protocol === "http:" ? url.href : null;
 }

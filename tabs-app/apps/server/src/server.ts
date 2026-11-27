@@ -643,7 +643,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerServerSettings),
   // The asset route uses the registry's GitHub credential for private PR media.
   Layer.provideMerge(
-    Layer.mergeAll(layerSourceControlProviderRegistry, GitHubCli.layer, GitLabCli.layer),
+    Layer.mergeAll(
+      layerSourceControlProviderRegistry,
+      GitHubCli.layer,
+      GitLabCli.layer,
+      ForgejoCli.layer,
+    ),
   ),
   Layer.provideMerge(GitHubRepositorySignIn.layer.pipe(Layer.provide(ProcessRunner.layer))),
   Layer.provideMerge(layerGit),

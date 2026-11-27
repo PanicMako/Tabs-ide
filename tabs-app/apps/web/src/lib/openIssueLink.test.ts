@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId, type IssueRef } from "@tabs/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Project } from "../types";
-import { parseIssueLink, resolveIssueLink } from "./openIssueLink";
+import { parseIssueLink, matchesIssueTracker, resolveIssueLink } from "./openIssueLink";
 
 const environment = EnvironmentId.make("active");
 const makeProject = (
@@ -39,6 +39,32 @@ describe("issue link navigation", () => {
       host: "gitlab.example:8443",
       scope: "Org/Team/Repo",
     });
+    expect(parseIssueLink("https://codeberg.org/acme/Repo/issues/42")).toMatchObject({
+      tracker: "forgejo",
+      host: "codeberg.org",
+      scope: "acme/Repo",
+    });
+    expect(parseIssueLink("https://forgejo.example:3000/acme/Repo/issues/42")).toMatchObject({
+      tracker: "forgejo",
+      host: "forgejo.example:3000",
+      scope: "acme/Repo",
+    });
+    expect(parseIssueLink("http://git.acme.test:8443/forgejo/acme/Repo/issues/42")).toMatchObject({
+      tracker: "forgejo",
+      host: "git.acme.test:8443",
+      scope: "acme/Repo",
+    });
+    expect(
+      matchesIssueTracker(
+        {
+          projectId: ProjectId.make("fj"),
+          tracker: "forgejo",
+          host: "git.acme.test",
+          scope: "acme/Repo",
+        },
+        parseIssueLink("https://git.acme.test/acme/Repo/issues/42")!,
+      ),
+    ).toBe(true);
     for (const url of [
       "https://gitlab.example/Org/Team/Repo/-/merge_requests/42",
       "https://gitlab.example/Org/Team/Repo/-/issues/42/edit",

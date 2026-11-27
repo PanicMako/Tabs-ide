@@ -21,7 +21,13 @@ import {
   type ProjectId,
 } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
-import { isGitLabProjectPath, parseGitLabIssuePath } from "@tabs/shared/threadIssueLinks";
+import {
+  isForgejoHost,
+  isForgejoRepositorySlug,
+  isGitLabProjectPath,
+  parseForgejoIssuePath,
+  parseGitLabIssuePath,
+} from "@tabs/shared/threadIssueLinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,9 +36,11 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ForgejoCli from "../sourceControl/ForgejoCli.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import { forgejoIssues } from "./ForgejoIssues.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
 import { gitlabIssues } from "./GitLabIssues.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
@@ -84,6 +92,7 @@ const make = Effect.gen(function* () {
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const gh = yield* GitHubCli.GitHubCli;
   const glab = yield* GitLabCli.GitLabCli;
+  const forgejo = yield* ForgejoCli.ForgejoCli;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
 
   const projectRoot = Effect.fn("IssueService.projectRoot")(function* (projectId: ProjectId) {
@@ -125,19 +134,46 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const repositoryScope = Effect.fn("IssueService.repositoryScope")(function* (
+  const repositoryTarget = Effect.fn("IssueService.repositoryTarget")(function* (
     projectId: ProjectId,
     cwd: string,
   ) {
     const handle = yield* sourceControl.resolveHandle({ cwd }).pipe(Effect.option);
     const context = Option.getOrUndefined(handle)?.context;
-    if (context?.provider.kind !== "github" && context?.provider.kind !== "gitlab") return null;
+    if (
+      context?.provider.kind !== "github" &&
+      context?.provider.kind !== "gitlab" &&
+      context?.provider.kind !== "forgejo"
+    )
+      return null;
     const identity = normalizeGitRemoteUrl(context.remoteUrl);
     if (context.provider.kind === "gitlab") {
       const projectPath = identity.slice(identity.indexOf("/") + 1);
       const host = URL.parse(context.provider.baseUrl)?.host;
       if (!host || !isGitLabProjectPath(projectPath)) return null;
-      return { projectId, tracker: "gitlab", host, scope: projectPath } satisfies IssueScopeRef;
+      return {
+        scope: { projectId, tracker: "gitlab", host, scope: projectPath } satisfies IssueScopeRef,
+        baseUrl: context.provider.baseUrl,
+        basePath: "",
+      };
+    }
+    if (context.provider.kind === "forgejo") {
+      const base = URL.parse(context.provider.baseUrl);
+      const host = base?.host;
+      const basePath = base?.pathname.replace(/^\/+|\/+$/g, "") ?? "";
+      const rawPath = identity.slice(identity.indexOf("/") + 1);
+      const projectPath =
+        basePath &&
+        rawPath.split("/").length > 2 &&
+        rawPath.toLowerCase().startsWith(`${basePath.toLowerCase()}/`)
+          ? rawPath.slice(basePath.length + 1)
+          : rawPath;
+      if (!host || !isForgejoRepositorySlug(projectPath)) return null;
+      return {
+        scope: { projectId, tracker: "forgejo", host, scope: projectPath } satisfies IssueScopeRef,
+        baseUrl: context.provider.baseUrl,
+        basePath,
+      };
     }
     const [host, owner, name] = identity.split("/");
     if (
@@ -153,12 +189,19 @@ const make = Effect.gen(function* () {
     )
       return null;
     return {
-      projectId,
-      tracker: "github",
-      host,
-      scope: `${owner}/${name}`,
-    } satisfies IssueScopeRef;
+      scope: {
+        projectId,
+        tracker: "github",
+        host,
+        scope: `${owner}/${name}`,
+      } satisfies IssueScopeRef,
+      baseUrl: context.provider.baseUrl,
+      basePath: "",
+    };
   });
+
+  const repositoryScope = (projectId: ProjectId, cwd: string) =>
+    repositoryTarget(projectId, cwd).pipe(Effect.map((target) => target?.scope ?? null));
 
   const openLinearDrivers = Effect.fn("IssueService.openLinearDrivers")(function* (
     projectId: ProjectId,
@@ -223,15 +266,21 @@ const make = Effect.gen(function* () {
       const message =
         tracker === "gitlab"
           ? "Add a GitLab remote to browse this project's GitLab issues."
-          : tracker === "github"
-            ? "Add a GitHub remote to browse this project's GitHub issues."
-            : "Add a GitHub or GitLab remote or connect Linear to browse this project's issues.";
+          : tracker === "forgejo"
+            ? "Add a Forgejo remote to browse this project's Forgejo issues."
+            : tracker === "github"
+              ? "Add a GitHub remote to browse this project's GitHub issues."
+              : "Add a GitHub, GitLab, or Forgejo remote or connect Linear to browse this project's issues.";
       return yield* issueError(message);
     }
     return {
       scope,
       api:
-        scope.tracker === "gitlab" ? gitlabIssues(glab, cwd, scope) : githubIssues(gh, cwd, scope),
+        scope.tracker === "gitlab"
+          ? gitlabIssues(glab, cwd, scope)
+          : scope.tracker === "forgejo"
+            ? forgejoIssues(forgejo, cwd, scope)
+            : githubIssues(gh, cwd, scope),
     };
   });
 
@@ -278,13 +327,26 @@ const make = Effect.gen(function* () {
         try: () => new URL(value),
         catch: () => issueError("Enter a valid issue URL."),
       });
-      if (url.protocol !== "https:" || url.username || url.password)
+      if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password)
         return yield* issueError("Enter a valid issue URL.");
       const [owner, name, resource, number] = url.pathname.split("/").slice(1);
       const gitlab = parseGitLabIssuePath(url.pathname);
-      const tracker = gitlab ? "gitlab" : url.hostname === linearHost ? "linear" : "github";
-      if (tracker !== "gitlab" && url.port) return yield* issueError("Enter a valid issue URL.");
-      if (tracker === "linear") {
+      if (gitlab) {
+        if (url.protocol !== "https:") return yield* issueError("Enter a valid issue URL.");
+        const { scope, api } = yield* openDriver(projectId, "gitlab");
+        if (url.host !== scope.host)
+          return yield* issueError("This issue belongs to a different host.");
+        const key =
+          gitlab.scope.toLowerCase() === scope.scope.toLowerCase() ? gitlab.key : undefined;
+        if (!key)
+          return yield* issueError("This URL does not identify an issue in the project's tracker.");
+        if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");
+        const issue = yield* api.detail(key);
+        return { ...scope, key: issue.key };
+      }
+      if (url.hostname === linearHost) {
+        if (url.protocol !== "https:" || url.port)
+          return yield* issueError("Enter a valid issue URL.");
         yield* projectRoot(projectId);
         const drivers = yield* openLinearDrivers(projectId);
         if (drivers === null || drivers.length === 0)
@@ -308,17 +370,37 @@ const make = Effect.gen(function* () {
         }
         return { ...matched.scope, key: issue.key };
       }
-      const { scope, api } = yield* openDriver(projectId, tracker);
+      const cwd = yield* projectRoot(projectId);
+      const repoTarget = yield* repositoryTarget(projectId, cwd);
+      if (repoTarget?.scope.tracker === "forgejo") {
+        const { scope } = repoTarget;
+        if (url.origin !== URL.parse(repoTarget.baseUrl)?.origin) {
+          return yield* issueError("This issue belongs to a different host.");
+        }
+        const api = forgejoIssues(forgejo, cwd, scope);
+        const parsed = parseForgejoIssuePath(url.pathname, repoTarget.basePath);
+        const key =
+          parsed && parsed.scope.toLowerCase() === scope.scope.toLowerCase()
+            ? parsed.key
+            : undefined;
+        if (!key)
+          return yield* issueError("This URL does not identify an issue in the project's tracker.");
+        if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");
+        const issue = yield* api.detail(key);
+        return { ...scope, key: issue.key };
+      }
+      if (repoTarget === null && isForgejoHost(url.hostname)) {
+        return yield* issueError("Add a Forgejo remote to browse this project's Forgejo issues.");
+      }
+      if (url.protocol !== "https:" || url.port)
+        return yield* issueError("Enter a valid issue URL.");
+      const { scope, api } = yield* openDriver(projectId, "github");
       if (url.host !== scope.host)
         return yield* issueError("This issue belongs to a different host.");
       const key =
-        gitlab !== null
-          ? gitlab.scope.toLowerCase() === scope.scope.toLowerCase()
-            ? gitlab.key
-            : undefined
-          : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
-            ? number
-            : undefined;
+        resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
+          ? number
+          : undefined;
       if (!key)
         return yield* issueError("This URL does not identify an issue in the project's tracker.");
       if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");
@@ -336,7 +418,8 @@ const make = Effect.gen(function* () {
       Effect.flatMap(forIssue(ref), (api): IssueEffect<IssueDetail> => api.detail(ref.key)),
     comments: (input) =>
       Effect.flatMap(forIssue(input), (api) => api.comments(input.key, input.cursor)),
-    templates: (input) => Effect.flatMap(forScope(input), (api) => api.templates()),
+    templates: (input) =>
+      Effect.flatMap(forScope(input), (api): IssueEffect<IssueTemplateList> => api.templates()),
     candidates: (input) => Effect.flatMap(forScope(input), (api) => api.candidates()),
     create: (input) => Effect.flatMap(forScope(input), (api) => api.create(input)),
     update: (input) => {

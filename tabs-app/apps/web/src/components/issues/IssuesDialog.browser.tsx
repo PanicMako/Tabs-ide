@@ -277,7 +277,7 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
     const trigger = page.getByRole("button", { name: "Project issues" });
     await trigger.click();
     await expect
-      .element(page.getByText("Add a GitHub or GitLab remote, or connect a Linear team."))
+      .element(page.getByText("Add a GitHub, GitLab, or Forgejo remote, or connect a Linear team."))
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
@@ -781,6 +781,118 @@ it("binds additional verified Linear teams and switches between bound teams in t
     expect(webScope.scope).toBe("WEB");
   } finally {
     environments.project = undefined;
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("browses, creates, edits, comments on, and closes Forgejo issues in the dialog", async () => {
+  const forgejo = {
+    projectId,
+    tracker: "forgejo",
+    host: "codeberg.org",
+    scope: "acme/web",
+  } as const;
+  const forgejoRef = { ...forgejo, key: "17" };
+  const listedIssue: IssueDetail = {
+    ...issue,
+    ...forgejoRef,
+    displayKey: "#17",
+    title: "Restore Forgejo focus",
+    url: "https://codeberg.org/acme/web/issues/17",
+    states: [
+      { name: "Open", category: "open" },
+      { name: "Closed", category: "closed" },
+    ],
+    nextCommentCursor: null,
+  };
+  const createdIssue: IssueDetail = {
+    ...listedIssue,
+    key: "18",
+    displayKey: "#18",
+    title: "Created Forgejo issue",
+    url: "https://codeberg.org/acme/web/issues/18",
+    body: "Template body",
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.issues.trackers.mockResolvedValue([forgejo]);
+  api.issues.list.mockResolvedValue({ entries: [listedIssue], errors: [], nextCursor: null });
+  api.issues.detail.mockResolvedValue(createdIssue);
+  api.issues.templates.mockResolvedValue({
+    blankIssuesEnabled: true,
+    templates: [
+      {
+        key: "bug.md",
+        name: "Bug report",
+        about: "Report a bug",
+        title: "",
+        body: "Template body",
+        labels: [],
+        assignees: [],
+      },
+    ],
+  });
+  api.issues.create.mockResolvedValue({ key: "18", displayKey: "#18", url: createdIssue.url });
+  api.issues.update.mockResolvedValue(undefined);
+  api.issues.setState.mockResolvedValue(undefined);
+  api.issues.comment.mockResolvedValue(undefined);
+
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="Forgejo project"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await expect.element(page.getByText("Forgejo", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /Restore Forgejo focus/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "New issue" }).click();
+    await page.getByRole("button", { name: /Bug report/ }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Created Forgejo issue");
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect
+      .element(page.getByRole("heading", { name: "Created Forgejo issue" }))
+      .toBeVisible();
+    expect(api.issues.create).toHaveBeenCalledWith({
+      ...forgejo,
+      title: "Created Forgejo issue",
+      body: "Template body",
+      labels: [],
+      assignees: [],
+    });
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Edited Forgejo issue");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect(api.issues.update).toHaveBeenCalledWith({
+      ...forgejo,
+      key: "18",
+      title: "Edited Forgejo issue",
+    });
+
+    await page.getByRole("combobox", { name: "Issue status" }).click();
+    await page.getByRole("option", { name: "Closed" }).click();
+    expect(api.issues.setState).toHaveBeenCalledWith({ ...forgejo, key: "18", state: "Closed" });
+
+    await page.getByRole("textbox", { name: "Write a comment" }).fill("Confirmed on Forgejo.");
+    await page.getByRole("button", { name: "Post comment" }).click();
+    expect(api.issues.comment).toHaveBeenCalledWith({
+      ...forgejo,
+      key: "18",
+      body: "Confirmed on Forgejo.",
+    });
+  } finally {
     await view.unmount();
     client.clear();
   }

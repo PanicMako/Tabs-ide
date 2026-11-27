@@ -1,6 +1,10 @@
 import type { EnvironmentId, IssueRef, IssueScopeRef, ProjectId } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
-import { parseGitLabIssuePath } from "@tabs/shared/threadIssueLinks";
+import {
+  isForgejoHost,
+  parseForgejoIssuePath,
+  parseGitLabIssuePath,
+} from "@tabs/shared/threadIssueLinks";
 import type { Project } from "../types";
 
 type IssueLinkProject = Project & { environmentId: EnvironmentId };
@@ -20,10 +24,31 @@ export interface IssueLinkTarget {
 export function parseIssueLink(value: string): IssueLinkTarget | null {
   if (value.length > 4096) return null;
   const url = URL.parse(value);
-  if (url?.protocol !== "https:" || url.username || url.password) return null;
+  if (
+    !url ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password
+  )
+    return null;
   const gitlab = parseGitLabIssuePath(url.pathname);
-  if (gitlab) return { tracker: "gitlab", host: url.host, scope: gitlab.scope, url: url.href };
-  if (url.port) return null;
+  if (gitlab) {
+    return url.protocol === "https:"
+      ? { tracker: "gitlab", host: url.host, scope: gitlab.scope, url: url.href }
+      : null;
+  }
+  const parts = url.pathname.replace(/\/$/, "").split("/");
+  const mountPath = parts.slice(1, -4).join("/");
+  const forgejo =
+    isForgejoHost(url.hostname) ||
+    ((mountPath.length > 0 || url.port || url.protocol === "http:") &&
+      url.hostname !== "github.com" &&
+      url.hostname !== "linear.app");
+  if (forgejo) {
+    const issue = parseForgejoIssuePath(url.pathname, mountPath);
+    return issue ? { tracker: "forgejo", host: url.host, scope: issue.scope, url: url.href } : null;
+  }
+  if (url.protocol !== "https:" || url.port) return null;
   if (url.hostname === "linear.app") {
     const match = /^\/[a-z0-9_-]+\/issue\/([a-z0-9_-]+)-[1-9]\d*(?:\/[^/]+)?\/?$/i.exec(
       url.pathname,
@@ -58,7 +83,12 @@ export async function resolveIssueLink(
     if (target.tracker === "linear") return true;
     if (!project.repositoryIdentity) return false;
     const identity = project.repositoryIdentity;
-    const targetRepository = new URL(target.url).hostname + "/" + target.scope.toLowerCase();
+    const url = new URL(target.url);
+    const targetRepository = `${url.hostname}/${target.scope.toLowerCase()}`;
+    const mountedRepository =
+      target.tracker === "forgejo"
+        ? `${url.hostname}${url.pathname.replace(/\/issues\/[1-9]\d*\/?$/, "")}`.toLowerCase()
+        : null;
     return [
       identity.canonicalKey,
       identity.origin?.canonicalKey,
@@ -66,7 +96,9 @@ export async function resolveIssueLink(
     ].some(
       (value) =>
         value?.toLowerCase() === expectedRepository ||
-        (target.tracker === "gitlab" && value?.toLowerCase() === targetRepository),
+        (mountedRepository !== null && value?.toLowerCase() === mountedRepository) ||
+        ((target.tracker === "gitlab" || target.tracker === "forgejo") &&
+          value?.toLowerCase() === targetRepository),
     );
   });
   const priority = (project: IssueLinkProject) => {
@@ -82,9 +114,12 @@ export async function resolveIssueLink(
 }
 
 export function matchesIssueTracker(tracker: IssueScopeRef, target: IssueLinkTarget): boolean {
+  const compatibleTracker =
+    tracker.tracker === target.tracker ||
+    (tracker.tracker === "forgejo" && target.tracker === "github");
   return (
-    tracker.tracker === target.tracker &&
-    tracker.host.toLowerCase() === target.host &&
+    compatibleTracker &&
+    tracker.host.toLowerCase() === target.host.toLowerCase() &&
     tracker.scope.toLowerCase() === target.scope.toLowerCase()
   );
 }
