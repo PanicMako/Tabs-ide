@@ -978,7 +978,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ],
             env: commitEnv,
           });
-        yield* stageFiles([]).pipe(
+        const managedExclusions = (input.excludedPaths ?? []).map(
+          (entry) => `:(exclude,literal)${entry}`,
+        );
+        yield* stageFiles(managedExclusions).pipe(
           Effect.catchTags({
             VcsProcessExitError: (error) =>
               Effect.gen(function* () {
@@ -1020,7 +1023,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }
                 }
                 if (exclusions.length === 0) return yield* error;
-                return yield* stageFiles(exclusions);
+                return yield* stageFiles([...managedExclusions, ...exclusions]);
               }).pipe(
                 // One budget covers discovery, queued Git admission, probes, and the staging retry.
                 Effect.timeoutOrElse({
@@ -1198,7 +1201,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
-          ...PATCH_RENDER_PREFIX_ARGS,
+          ...(input.pathPrefix
+            ? [`--src-prefix=a/${input.pathPrefix}/`, `--dst-prefix=b/${input.pathPrefix}/`]
+            : PATCH_RENDER_PREFIX_ARGS),
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
           `${fromRevision}^{commit}`,
           `${input.toCheckpointRef}^{commit}`,

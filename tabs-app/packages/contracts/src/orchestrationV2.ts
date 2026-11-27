@@ -1251,6 +1251,17 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   ref: CheckpointRef,
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+  repositories: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        checkoutPath: Schema.String,
+        repositoryPath: Schema.String,
+        pathPrefix: Schema.String,
+        ref: CheckpointRef,
+        previousRef: Schema.NullOr(CheckpointRef),
+      }),
+    ),
+  ),
   capturedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;

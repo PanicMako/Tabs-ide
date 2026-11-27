@@ -218,12 +218,14 @@ const ProjectionCheckpointContext = Schema.Struct({
   ),
   checkpoints: Schema.Array(
     OrchestrationV2CheckpointJsonSchema.mapFields(
-      ({ scopeId, runId, appRunOrdinal, status, ref }) => ({
+      ({ scopeId, runId, appRunOrdinal, ordinalWithinScope, status, ref, repositories }) => ({
         scopeId,
         runId,
         appRunOrdinal,
+        ordinalWithinScope: Schema.optional(ordinalWithinScope),
         status,
         ref,
+        repositories,
       }),
     ),
   ),
@@ -4567,7 +4569,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             }
             // Checkpoint diffs need no transcript or fork ancestry. Select just the
             // metadata columns so large run/checkpoint JSON payloads stay in SQLite.
-            const [runs, checkpointScopes, checkpoints] = yield* Effect.all([
+            const [runs, checkpointScopes, checkpointRows] = yield* Effect.all([
               sql`
               SELECT run_id AS id, ordinal, status
               FROM orchestration_v2_projection_runs
@@ -4581,15 +4583,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE thread_id = ${threadId}
               ORDER BY ordinal_within_parent ASC, scope_id ASC
             `,
-              sql`
+              sql<{
+                scopeId: string;
+                runId: string | null;
+                appRunOrdinal: number | null;
+                ordinalWithinScope: number;
+                status: string;
+                ref: string;
+                repositoryJson: string | null;
+              }>`
               SELECT scope_id AS "scopeId", run_id AS "runId",
-                app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
+                app_run_ordinal AS "appRunOrdinal", ordinal_within_scope AS "ordinalWithinScope", status,
+                json_extract(payload_json, '$.ref') AS ref,
+                json_extract(payload_json, '$.repositories') AS "repositoryJson"
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
             `,
             ]);
+            const checkpoints = yield* Effect.try(() =>
+              checkpointRows.map(({ repositoryJson, ...checkpoint }) => ({
+                ...checkpoint,
+                ...(repositoryJson === null ? {} : { repositories: JSON.parse(repositoryJson) }),
+              })),
+            );
             return yield* decodeCheckpointContext({ runs, checkpointScopes, checkpoints });
           }),
         )
@@ -6561,12 +6578,22 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               cwd,
             })),
             checkpoints: projection.checkpoints.map(
-              ({ scopeId, runId, appRunOrdinal, status, ref }) => ({
+              ({
                 scopeId,
                 runId,
                 appRunOrdinal,
+                ordinalWithinScope,
                 status,
                 ref,
+                repositories,
+              }) => ({
+                scopeId,
+                runId,
+                appRunOrdinal,
+                ordinalWithinScope,
+                status,
+                ref,
+                ...(repositories !== undefined ? { repositories } : {}),
               }),
             ),
           };

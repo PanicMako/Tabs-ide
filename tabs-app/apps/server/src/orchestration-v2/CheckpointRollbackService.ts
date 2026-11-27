@@ -39,6 +39,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "task-folder-restore-unavailable",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -56,6 +57,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "task-folder-restore-unavailable":
+        return "Restoring files across a task folder is currently unavailable. Conversation-only rewind is available.";
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -138,6 +141,14 @@ export const layer: Layer.Layer<
       ) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
+      if (input.restoreFiles !== false && checkpoint.repositories?.length) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: "task-folder-restore-unavailable",
           threadId: input.threadId,
           providerThreadId: input.providerThreadId,
           checkpointId: input.checkpointId,

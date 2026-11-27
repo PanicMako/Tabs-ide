@@ -8,8 +8,10 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  type TaskFolder,
 } from "@tabs/contracts";
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 import { parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 
 const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
@@ -174,6 +177,29 @@ export function checkpointRefForScopeOrdinal(input: {
   );
 }
 
+type RepositoryCheckpoint = NonNullable<OrchestrationV2Checkpoint["repositories"]>[number];
+
+function taskCheckouts(folder: TaskFolder) {
+  return [
+    ...(folder.projectIsWorktree
+      ? [{ repositoryPath: folder.projectRoot, worktreePath: folder.projectPath }]
+      : []),
+    ...folder.repositories,
+  ].map(({ repositoryPath, worktreePath }) => ({
+    repositoryPath,
+    checkoutPath: worktreePath,
+    pathPrefix: NodePath.relative(folder.projectPath, worktreePath).split(NodePath.sep).join("/"),
+  }));
+}
+
+function taskCheckpointRef(scopeId: CheckpointScopeId, repositoryPath: string, ordinal: number) {
+  const key = NodeCrypto.createHash("sha256").update(repositoryPath).digest("hex").slice(0, 32);
+  const base = checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: ordinal });
+  return CheckpointRef.make(
+    `${base.replace(/\/ordinal\/\d+$/, "")}/repositories/${key}/ordinal/${ordinal}`,
+  );
+}
+
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2Shape,
   input: {
@@ -228,6 +254,7 @@ function makeCheckpoint(input: {
   readonly ref: CheckpointRef;
   readonly status: OrchestrationV2Checkpoint["status"];
   readonly files: OrchestrationV2Checkpoint["files"];
+  readonly repositories?: OrchestrationV2Checkpoint["repositories"];
   readonly capturedAt: DateTime.Utc;
 }): OrchestrationV2Checkpoint {
   return {
@@ -242,6 +269,7 @@ function makeCheckpoint(input: {
     ref: input.ref,
     status: input.status,
     files: input.files,
+    ...(input.repositories !== undefined ? { repositories: input.repositories } : {}),
     capturedAt: input.capturedAt,
   };
 }
@@ -254,6 +282,7 @@ export const layer: Layer.Layer<
   CheckpointServiceV2,
   Effect.gen(function* () {
     const checkpointStore = yield* CheckpointStore.CheckpointStore;
+    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -264,10 +293,75 @@ export const layer: Layer.Layer<
 
     const ensureScope: CheckpointServiceV2Shape["ensureScope"] = (scope) => Effect.succeed(scope);
 
+    const findTask = (cwd: string) =>
+      taskFolders._tag === "Some"
+        ? taskFolders.value.findByWorkspacePath(cwd)
+        : Effect.succeed(null);
+
+    const captureTask = (
+      task: TaskFolder,
+      scopeId: CheckpointScopeId,
+      ordinal: number,
+      mode: "baseline" | "capture" | "lookup",
+    ) => {
+      const checkouts = taskCheckouts(task);
+      return Effect.forEach(
+        checkouts,
+        (checkout) =>
+          Effect.gen(function* () {
+            const ref = taskCheckpointRef(scopeId, checkout.repositoryPath, ordinal);
+            const cwd = checkout.checkoutPath;
+            if (!(yield* isGitCheckpointable(cwd))) return null;
+            const exists = yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: ref });
+            if (mode === "lookup" && !exists) return null;
+            if (mode === "capture" || (mode === "baseline" && !exists)) {
+              const excludedPaths = checkouts.flatMap((other) => {
+                const relative = NodePath.relative(cwd, other.checkoutPath);
+                return relative &&
+                  relative !== ".." &&
+                  !relative.startsWith(`..${NodePath.sep}`) &&
+                  !NodePath.isAbsolute(relative)
+                  ? [relative.split(NodePath.sep).join("/")]
+                  : [];
+              });
+              yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: ref, excludedPaths });
+            }
+            const previous = taskCheckpointRef(
+              scopeId,
+              checkout.repositoryPath,
+              Math.max(0, ordinal - 1),
+            );
+            const previousRef =
+              ordinal > 0 &&
+              (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: previous }))
+                ? previous
+                : null;
+            return { ...checkout, ref, previousRef } satisfies RepositoryCheckpoint;
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("task checkpoint repository unavailable", {
+                cwd: checkout.checkoutPath,
+                scopeId,
+                ordinal,
+                cause: String(cause),
+              }).pipe(Effect.as(null)),
+            ),
+          ),
+        { concurrency: 4 },
+      ).pipe(Effect.map((results) => results.filter((entry) => entry !== null)));
+    };
+
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
+          const task = yield* findTask(input.scope.cwd);
+          if (task) {
+            yield* captureTask(task, input.scope.id, input.ordinalWithinScope, "baseline").pipe(
+              Effect.timeout(BASELINE_CAPTURE_BUDGET),
+            );
+            return;
+          }
           if (!(yield* isGitCheckpointable(input.scope.cwd))) {
             return;
           }
@@ -315,24 +409,31 @@ export const layer: Layer.Layer<
               scopeId: input.scope.id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
+            const task = input.forceMissing ? null : yield* findTask(input.scope.cwd);
+            const repositories = task
+              ? yield* captureTask(task, input.scope.id, input.ordinalWithinScope, "lookup")
+              : undefined;
             const checkpointable =
               input.forceMissing === true ? false : yield* isGitCheckpointable(input.scope.cwd);
-            const available = checkpointable
-              ? yield* checkpointStore
-                  .hasCheckpointRef({
-                    cwd: input.scope.cwd,
-                    checkpointRef,
-                  })
-                  .pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 baseline ref lookup failed", {
-                        scopeId: input.scope.id,
+            const available =
+              repositories !== undefined
+                ? repositories.length > 0
+                : checkpointable
+                  ? yield* checkpointStore
+                      .hasCheckpointRef({
+                        cwd: input.scope.cwd,
                         checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(false)),
-                    ),
-                  )
-              : false;
+                      })
+                      .pipe(
+                        Effect.catch((cause) =>
+                          Effect.logWarning("orchestration V2 baseline ref lookup failed", {
+                            scopeId: input.scope.id,
+                            checkpointRef,
+                            cause: String(cause),
+                          }).pipe(Effect.as(false)),
+                        ),
+                      )
+                  : false;
             return makeCheckpoint({
               id: checkpointId,
               scope: input.scope,
@@ -341,9 +442,12 @@ export const layer: Layer.Layer<
               parentCheckpointId: null,
               ordinalWithinScope: input.ordinalWithinScope,
               appRunOrdinal: null,
-              ref: checkpointRef,
+              ref:
+                repositories?.find((repository) => repository.pathPrefix === "")?.ref ??
+                checkpointRef,
               status: available ? "ready" : "missing",
               files: [],
+              repositories,
               capturedAt: input.scope.createdAt,
             });
           }),
@@ -380,6 +484,63 @@ export const layer: Layer.Layer<
             scopeId: input.scope.id,
             ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
           });
+
+          const task = input.forceMissing ? null : yield* findTask(input.scope.cwd);
+          if (task) {
+            const repositories = yield* captureTask(
+              task,
+              input.scope.id,
+              input.ordinalWithinScope,
+              "capture",
+            );
+            const files = yield* Effect.forEach(
+              repositories,
+              (repository) =>
+                repository.previousRef === null
+                  ? Effect.succeed([])
+                  : checkpointStore
+                      .diffCheckpoints({
+                        cwd: repository.repositoryPath,
+                        fromCheckpointRef: repository.previousRef,
+                        toCheckpointRef: repository.ref,
+                        fallbackFromToHead: false,
+                        ignoreWhitespace: false,
+                        format: "numstat",
+                      })
+                      .pipe(
+                        Effect.map((diff) =>
+                          parseTurnDiffFilesFromNumstat(diff).map((file) => ({
+                            ...file,
+                            kind: "modified" as const,
+                            path: repository.pathPrefix
+                              ? `${repository.pathPrefix}/${file.path}`
+                              : file.path,
+                          })),
+                        ),
+                        Effect.orElseSucceed(() => []),
+                      ),
+              { concurrency: 4 },
+            );
+            return makeCheckpoint({
+              id: checkpointId,
+              scope: input.scope,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              parentCheckpointId,
+              ordinalWithinScope: input.ordinalWithinScope,
+              appRunOrdinal: input.appRunOrdinal,
+              ref:
+                repositories.find((repository) => repository.pathPrefix === "")?.ref ??
+                checkpointRef,
+              status:
+                repositories.length > 0 && repositories.length === taskCheckouts(task).length
+                  ? "ready"
+                  : "error",
+              files: files.flat(),
+              repositories,
+              capturedAt: input.capturedAt,
+            });
+          }
 
           if (input.forceMissing === true || !(yield* isGitCheckpointable(input.scope.cwd))) {
             return makeCheckpoint({
@@ -536,9 +697,21 @@ export const layer: Layer.Layer<
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+        Effect.gen(function* () {
+          const byRepository = new Map<string, CheckpointRef[]>();
+          for (const checkpoint of input.checkpoints) {
+            const references = checkpoint.repositories ?? [
+              { repositoryPath: input.scope.cwd, ref: checkpoint.ref },
+            ];
+            for (const { repositoryPath, ref } of references) {
+              const list = byRepository.get(repositoryPath) ?? [];
+              list.push(ref);
+              byRepository.set(repositoryPath, list);
+            }
+          }
+          for (const [cwd, checkpointRefs] of byRepository) {
+            yield* checkpointStore.deleteCheckpointRefs({ cwd, checkpointRefs });
+          }
         }),
       ).pipe(
         Effect.mapError(

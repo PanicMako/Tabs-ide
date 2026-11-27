@@ -56,6 +56,9 @@ export class TaskFolderStore extends Context.Service<
       projectId: ProjectId,
       projectPath: string,
     ) => Effect.Effect<StoredTaskFolder | null, TaskFolderError>;
+    readonly getByWorkspacePath: (
+      projectPath: string,
+    ) => Effect.Effect<StoredTaskFolder | null, TaskFolderError>;
     readonly reserve: (record: TaskFolderRecord) => Effect.Effect<boolean, TaskFolderError>;
     readonly saveAddition: (
       record: TaskFolderRecord,
@@ -104,6 +107,14 @@ const make = Effect.gen(function* () {
 
   return TaskFolderStore.of({
     get,
+    getByWorkspacePath: (projectPath) =>
+      sql`
+        SELECT state, record_json FROM task_folders
+        WHERE project_path = ${projectPath} LIMIT 2
+      `.pipe(
+        Effect.flatMap((rows) => readRow(rows.length === 1 ? rows[0] : undefined)),
+        storageError("read", "Could not read the task folder for this workspace."),
+      ),
     getByPath: (projectId, projectPath) =>
       sql`
         SELECT state, record_json FROM task_folders

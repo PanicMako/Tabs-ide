@@ -81,6 +81,9 @@ export class TaskFolders extends Context.Service<
       projectId: ProjectId,
       projectPath: string,
     ) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    readonly findByWorkspacePath: (
+      projectPath: string,
+    ) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly restore: (key: TaskFolderKey) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly remove: (
       input: TaskFolderKey & {
@@ -951,6 +954,7 @@ const make = Effect.gen(function* () {
     remove,
     find: (key) => readFolder(store.get(key)),
     findByPath: (projectId, projectPath) => readFolder(store.getByPath(projectId, projectPath)),
+    findByWorkspacePath: (projectPath) => readFolder(store.getByWorkspacePath(projectPath)),
   });
 });
 
