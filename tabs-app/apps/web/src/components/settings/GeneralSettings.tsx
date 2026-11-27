@@ -523,6 +523,44 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          title="Open subagents and side chats in"
+          description="Hold Command or Control, or middle-click a conversation, to use the other location."
+          resetAction={
+            settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget ? (
+              <SettingResetButton
+                label="where subagents and side chats open"
+                onClick={() =>
+                  updateSettings({
+                    sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.sideThreadOpenTarget}
+              onValueChange={(value) => {
+                if (value === "panel" || value === "main")
+                  updateSettings({ sideThreadOpenTarget: value });
+              }}
+            >
+              <SelectTrigger
+                className="w-full sm:w-44"
+                aria-label="Open subagents and side chats in"
+              >
+                <SelectValue>
+                  {settings.sideThreadOpenTarget === "panel" ? "Side panel" : "Main view"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="panel">Side panel</SelectItem>
+                <SelectItem value="main">Main view</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
           title="Project logo in titlebar tabs"
           description="Display each project's logo or icon next to its name in the top window tabs by default. Can be overridden per project in Workspace settings."
           control={

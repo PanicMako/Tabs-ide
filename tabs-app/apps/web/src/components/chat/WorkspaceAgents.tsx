@@ -16,6 +16,7 @@ import {
 import { buildOvermindStartMessage } from "@tabs/shared/overmind";
 import { resolveSubagentModel } from "@tabs/shared/subagents";
 import { OvermindSection } from "./OvermindSection";
+import { openPreferredSideThread, sideThreadAlternate } from "./useSideChat";
 import { WorkspaceSideChats } from "./WorkspaceSideChats";
 import { SubagentTeamCard } from "./OvermindWorkerPicker";
 import { useSubagentModels } from "../../state/overmindSettings";
@@ -95,6 +96,15 @@ function ScopedWorkspaceAgents({
   const openThread = (id: ThreadId) => {
     if (mounted.current) onOpenThread(id);
   };
+  const openChild = (threadId: ThreadId, title: string, alternate = false) =>
+    openPreferredSideThread({
+      environmentId,
+      parentThreadId: context.thread.id,
+      threadId,
+      title,
+      navigate: openThread,
+      alternate,
+    });
   const nativeChild = isProviderNativeSubagentThread(context.thread);
   const showAutomations = useDetailShown("automations");
   const taskInputId = useId();
@@ -477,7 +487,33 @@ function ScopedWorkspaceAgents({
                           <button
                             type="button"
                             disabled={isMissing}
-                            onClick={() => !isMissing && openThread(lineageRow.threadId)}
+                            onClick={(event) => {
+                              if (isMissing) return;
+                              if (
+                                !isParent &&
+                                (agent || node?.thread?.lineage.relationshipToParent === "subagent")
+                              ) {
+                                openChild(
+                                  lineageRow.threadId,
+                                  threadTitle,
+                                  sideThreadAlternate(event),
+                                );
+                              } else {
+                                openThread(lineageRow.threadId);
+                              }
+                            }}
+                            onAuxClick={(event) => {
+                              if (
+                                isMissing ||
+                                isParent ||
+                                event.button !== 1 ||
+                                (!agent &&
+                                  node?.thread?.lineage.relationshipToParent !== "subagent")
+                              )
+                                return;
+                              event.preventDefault();
+                              openChild(lineageRow.threadId, threadTitle, true);
+                            }}
                             className="w-full text-left text-xs disabled:cursor-default"
                             title={threadTitle}
                             aria-label={isParent ? "Open parent conversation" : undefined}
@@ -882,7 +918,10 @@ function ScopedWorkspaceAgents({
           rowClassName={row}
           disabled={nativeChild || busy !== null}
           disabledReason={nativeChild ? "Start Overmind from the parent conversation" : null}
-          onOpenThread={(threadId) => openThread(ThreadId.make(threadId))}
+          onOpenThread={(threadId) => {
+            const agent = context.subagents.find((entry) => entry.childThreadId === threadId);
+            openChild(ThreadId.make(threadId), agent?.title ?? "Subagent");
+          }}
           onStop={(subagentId, childThreadId) => {
             const agent = context.subagents.find((candidate) => candidate.id === subagentId);
             if (agent) {
@@ -911,7 +950,11 @@ function ScopedWorkspaceAgents({
         />
       </section>
       {!nativeChild && (
-        <WorkspaceSideChats threadId={context.thread.id} environmentId={environmentId} />
+        <WorkspaceSideChats
+          threadId={context.thread.id}
+          environmentId={environmentId}
+          onNavigate={openThread}
+        />
       )}
       {!nativeChild && showAutomations && (
         <WorkspaceAutomations context={context} environmentId={environmentId} />

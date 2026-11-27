@@ -9,7 +9,8 @@ import {
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { appAtomRegistry } from "~/state/atomRegistry";
 import { readModelStateAtom } from "~/state/readModel";
-import { newCommandId, newMessageId, newThreadId } from "~/lib/utils";
+import { clientSettingsAtom } from "~/state/settings";
+import { isMacPlatform, newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import { truncateTitle } from "~/truncateTitle";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
@@ -98,6 +99,7 @@ export async function startSideChat(input: {
   readonly parentThreadId: ThreadId | null;
   readonly settings: SideChatSettings | undefined;
   readonly prompt?: string | undefined;
+  readonly navigate?: ((threadId: ThreadId) => void) | undefined;
   readonly onError: (message: string) => void;
 }): Promise<boolean> {
   const { environmentId, parentThreadId, onError } = input;
@@ -180,11 +182,12 @@ export async function startSideChat(input: {
         creationSource: "web",
       });
     }
-    useCompanionSurfaceStore.getState().open(scope, "sidechat", {
-      sideChatThreadId: targetThreadId,
-      title: "Side chat",
+    openPreferredSideThread({
+      environmentId,
+      parentThreadId,
+      threadId: targetThreadId,
+      navigate: input.navigate,
     });
-    useRightPanelStore.getState().openPanel("sidechat");
     return true;
   } catch (cause) {
     onError(cause instanceof Error ? cause.message : "Could not start a side chat.");
@@ -200,6 +203,7 @@ export function openSideChatTab(
   environmentId: string | undefined,
   parentThreadId: ThreadId,
   sideChatThreadId: ThreadId,
+  title = "Side chat",
 ): void {
   const scope = sideChatScope(environmentId, parentThreadId);
   const companion = useCompanionSurfaceStore.getState();
@@ -207,8 +211,37 @@ export function openSideChatTab(
     (tab) => tab.kind === "sidechat" && tab.sideChatThreadId === sideChatThreadId,
   );
   if (existing) companion.activate(scope, existing.id);
-  else companion.open(scope, "sidechat", { sideChatThreadId, title: "Side chat" });
+  else companion.open(scope, "sidechat", { sideChatThreadId, title });
   useRightPanelStore.getState().openPanel("sidechat");
+}
+
+export function sideThreadAlternate(event: { metaKey: boolean; ctrlKey: boolean; button: number }) {
+  if (event.button === 1) return true;
+  const mac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+  return mac ? event.metaKey : event.ctrlKey;
+}
+
+export function openPreferredSideThread({
+  environmentId,
+  parentThreadId,
+  threadId,
+  title,
+  navigate,
+  alternate = false,
+}: {
+  environmentId?: string | undefined;
+  parentThreadId: ThreadId;
+  threadId: ThreadId;
+  title?: string | undefined;
+  navigate?: ((threadId: ThreadId) => void) | undefined;
+  alternate?: boolean;
+}) {
+  const preferMain = appAtomRegistry.get(clientSettingsAtom).sideThreadOpenTarget === "main";
+  if (navigate && preferMain !== alternate) {
+    navigate(threadId);
+    return;
+  }
+  if (parentThreadId !== threadId) openSideChatTab(environmentId, parentThreadId, threadId, title);
 }
 
 /** Why Bring back is unavailable, or null when the side chat can be handed to its parent. */

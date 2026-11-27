@@ -537,6 +537,7 @@ interface ChatViewProps {
    * full Agents tab. The conversation + composer stay.
    */
   compact?: boolean;
+  hostedSideThread?: boolean;
   /**
    * Compact-mode thread router. When the embed needs to switch the rendered
    * thread (e.g. a draft was promoted to a new thread id), it calls this instead
@@ -562,6 +563,7 @@ export default function ChatView({
   environmentId,
   threadId,
   compact = false,
+  hostedSideThread = false,
   onRequestThread,
   isActivePane = true,
   onActivatePane,
@@ -1477,8 +1479,9 @@ export default function ChatView({
   );
   const projectionKey = JSON.stringify([environmentId, activeThreadId]);
   const [loadedProjectionKey, setLoadedProjectionKey] = useState<string | null>(null);
-  const [runtimeRequests, setRuntimeRequests] =
-    useState<OrchestrationV2ThreadProjection["runtimeRequests"]>([]);
+  const [runtimeRequests, setRuntimeRequests] = useState<
+    OrchestrationV2ThreadProjection["runtimeRequests"]
+  >([]);
   const [projectionContextWindow, setProjectionContextWindow] =
     useState<ContextWindowSnapshot | null>(null);
   useEffect(() => {
@@ -3978,7 +3981,7 @@ export default function ChatView({
     const handler = (event: globalThis.KeyboardEvent) => {
       if (!activeThreadId || event.defaultPrevented || !isActivePane) return;
       // The main chat and an embedded side chat both listen on the window.
-      if (!ownsFocusedShortcut(activeThread, document.activeElement)) return;
+      if (!ownsFocusedShortcut({ isSideChat: hostedSideThread }, document.activeElement)) return;
 
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -4365,6 +4368,7 @@ export default function ChatView({
     toggleTerminalVisibility,
     isServerThread,
     isActivePane,
+    hostedSideThread,
     threadApi,
     threadSurface,
     setThreadSurface,
@@ -4825,6 +4829,13 @@ export default function ChatView({
         parentThreadId: activeThread.id,
         settings: { runtimeMode, modelSelection: selectedModelSelection },
         prompt: sideChatCommand.prompt,
+        navigate: (childId) => {
+          if (environmentId)
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId, threadId: childId },
+            });
+        },
         onError: (description) =>
           toastManager.add({ type: "error", title: "Could not start a side chat", description }),
       });
@@ -7533,7 +7544,7 @@ export default function ChatView({
                 <WorkspaceAgents
                   key={`${resolvedEnvironmentId}:${activeThread.id}`}
                   context={workspaceAgentContext}
-                  environmentId={environmentId}
+                  environmentId={environmentId ?? resolvedEnvironmentId}
                   onOpenThread={(childId) => {
                     void navigate({
                       to: "/$environmentId/$threadId",
