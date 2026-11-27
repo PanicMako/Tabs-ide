@@ -1142,3 +1142,33 @@ describe("ServerSettings.removeAgentCreditsOnMerge", () => {
     ).toBe(true);
   });
 });
+
+describe("ServerSettings default appearance", () => {
+  it("defaults defaultAppearance and defaultAppearanceSetAt to empty strings", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      defaultTheme: "",
+      defaultThemeSetAt: "",
+      defaultAppearance: "",
+      defaultAppearanceSetAt: "",
+    });
+  });
+
+  it("round-trips defaultAppearance and defaultAppearanceSetAt", () => {
+    const decoded = decodeServerSettings({
+      defaultTheme: "dracula",
+      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
+    });
+    expect(encodeServerSettings(decoded)).toMatchObject({
+      defaultTheme: "dracula",
+      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
+    });
+  });
+
+  it("rejects unknown defaultAppearance values", () => {
+    expect(() => decodeServerSettings({ defaultAppearance: "midnight" })).toThrow();
+  });
+});

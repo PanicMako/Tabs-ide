@@ -3,12 +3,17 @@ import { isLightDesktopTheme } from "./desktopTheme";
 import { resolveCodeOssWorkbenchTheme } from "./codeHostManager";
 
 describe("desktop theme appearance", () => {
-  it.each(["tabs-monotone-light", "tabs-light", "solarized-light", "light"])(
-    "recognizes the %s light theme",
-    (theme: string) => {
-      expect(isLightDesktopTheme(theme)).toBe(true);
-    },
-  );
+  it.each([
+    "tabs-monotone-light",
+    "tabs-light",
+    "solarized-light",
+    "paper",
+    "fog",
+    "linen",
+    "light",
+  ])("recognizes the %s light theme", (theme: string) => {
+    expect(isLightDesktopTheme(theme)).toBe(true);
+  });
   it("keeps published light themes light for both native controls and the embedded editor", () => {
     const config = { baseVariant: "light" };
     expect(isLightDesktopTheme("environment:published-theme", config)).toBe(true);

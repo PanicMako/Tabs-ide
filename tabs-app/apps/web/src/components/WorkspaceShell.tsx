@@ -430,7 +430,7 @@ import {
   WorkspaceBrowserIcon,
   WorkspaceTerminalIcon,
 } from "./WorkspaceToolMarks";
-import { nextAppearancePreference } from "~/lib/appearanceCycle";
+import { nextAppearanceMode } from "~/lib/appearanceCycle";
 import { focusWorkspaceArea, installWorkspaceFocusTracking } from "~/lib/workspaceFocus";
 import { takeClosedProject } from "~/lib/closedProjects";
 import { requestPreviewFind } from "~/lib/previewFind";
@@ -12751,7 +12751,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     ],
   );
 
-  const { theme: themePreference, setTheme: setThemePreference } = useTheme();
+  const { appearanceMode, setAppearanceMode } = useTheme();
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -12887,7 +12887,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       if (command === "appearance.cycle") {
         event.preventDefault();
         event.stopPropagation();
-        setThemePreference(nextAppearancePreference(themePreference));
+        setAppearanceMode(nextAppearanceMode(appearanceMode));
         return;
       }
 
@@ -12979,8 +12979,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     settings.defaultThreadEnvMode,
     availableTools,
     handleSelectTool,
-    themePreference,
-    setThemePreference,
+    appearanceMode,
+    setAppearanceMode,
     projects,
   ]);
 

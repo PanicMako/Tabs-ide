@@ -371,9 +371,14 @@ function resolveRootDir(): string {
 type PersistedDesktopTheme = {
   themeId: string;
   preference?: string;
+  appearanceMode?: "system" | "light" | "dark";
   customConfig?: unknown;
   fontPreferences?: unknown;
 };
+
+function getSafeAppearanceMode(raw: unknown): "system" | "light" | "dark" | null {
+  return raw === "system" || raw === "light" || raw === "dark" ? raw : null;
+}
 
 function loadPersistedDesktopTheme(): PersistedDesktopTheme | null {
   try {
@@ -383,10 +388,12 @@ function loadPersistedDesktopTheme(): PersistedDesktopTheme | null {
     >;
     const themeId = getSafeTheme(parsed.themeId);
     const preference = getSafeTheme(parsed.preference);
+    const appearanceMode = getSafeAppearanceMode(parsed.appearanceMode);
     return themeId
       ? {
           themeId,
           ...(preference ? { preference } : null),
+          ...(appearanceMode ? { appearanceMode } : null),
           customConfig: parsed.customConfig,
           fontPreferences: parsed.fontPreferences,
         }
@@ -658,8 +665,9 @@ const agentsWindowManager = new AgentsWindowManager(
 );
 const persistedDesktopTheme = loadPersistedDesktopTheme();
 if (persistedDesktopTheme) {
+  const persistedMode = persistedDesktopTheme.appearanceMode ?? persistedDesktopTheme.preference;
   nativeTheme.themeSource =
-    !persistedDesktopTheme.preference || persistedDesktopTheme.preference === "system"
+    !persistedMode || persistedMode === "system"
       ? "system"
       : isLightDesktopTheme(persistedDesktopTheme.themeId, persistedDesktopTheme.customConfig)
         ? "light"
@@ -3634,12 +3642,14 @@ function registerIpcHandlers(): void {
   handleTabsIpc(SET_THEME_CHANNEL, async (_event, payload: unknown) => {
     let themeId: string | null = null;
     let preference: string | null = null;
+    let appearanceMode: "system" | "light" | "dark" | null = null;
     let customConfig: any = null;
     let fontPreferences: any = null;
 
     if (typeof payload === "object" && payload !== null && "themeId" in payload) {
       themeId = getSafeTheme((payload as any).themeId);
       preference = getSafeTheme((payload as any).preference);
+      appearanceMode = getSafeAppearanceMode((payload as any).appearanceMode);
       customConfig = (payload as any).customConfig ?? null;
       fontPreferences = (payload as any).fontPreferences ?? null;
     } else {
@@ -3650,7 +3660,7 @@ function registerIpcHandlers(): void {
       return;
     }
 
-    const isSystem = preference === "system";
+    const isSystem = (appearanceMode ?? preference) === "system";
     nativeTheme.themeSource = isSystem
       ? "system"
       : isLightDesktopTheme(themeId, customConfig)
@@ -3659,6 +3669,7 @@ function registerIpcHandlers(): void {
     savePersistedDesktopTheme({
       themeId,
       preference: preference ?? themeId,
+      ...(appearanceMode ? { appearanceMode } : null),
       customConfig,
       fontPreferences,
     });

@@ -98,7 +98,12 @@ import {
   buildThemeSubmenuItem,
 } from "./CommandPalette.logic";
 import { useTheme } from "../hooks/useTheme";
-import { PICKABLE_THEME_DEFINITIONS, type ThemePreference } from "../lib/themes";
+import {
+  PICKABLE_THEME_DEFINITIONS,
+  THEME_DEFINITIONS,
+  type ThemeId,
+  type ThemePreference,
+} from "../lib/themes";
 import { CommandPaletteResults } from "./CommandPaletteResults";
 import { validateCloneSource } from "./cloneRepositoryValidation";
 import "./project-source-picker.css";
@@ -276,7 +281,13 @@ function OpenCommandPaletteDialog(props: {
 
   const workspaceSourceActions = useRef<WorkspaceProjectSourceActions | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const { theme: themePreference, setTheme: setThemePreference } = useTheme();
+  const {
+    setTheme: setThemePreference,
+    setAppearanceMode,
+    setThemeHalf,
+    activeThemeId,
+    resolvedTheme,
+  } = useTheme();
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
 
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
@@ -905,8 +916,23 @@ function OpenCommandPaletteDialog(props: {
         name: definition.name,
         description: definition.description,
       })),
-      activeThemeId: themePreference,
-      onSelect: (themeId) => setThemePreference(themeId as ThemePreference),
+      activeThemeId,
+      onSelect: (themeId) => {
+        if (themeId === "system") {
+          setThemePreference("system");
+          return;
+        }
+        const selected = themeId as ThemeId;
+        const half = THEME_DEFINITIONS[selected]?.baseVariant;
+        if (half) {
+          setThemeHalf(half, selected);
+          if (resolvedTheme !== half) {
+            setAppearanceMode(half);
+          }
+          return;
+        }
+        setThemePreference(selected as ThemePreference);
+      },
       icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
       itemIcon: <PaletteIcon className={ITEM_ICON_CLASS} />,

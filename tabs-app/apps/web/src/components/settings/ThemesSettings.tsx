@@ -50,8 +50,12 @@ import {
   useTheme,
   buildFontPreferencesFromThemeConfig,
   commitCustomTheme,
+  getThemePreferenceAppearance,
   resolveActiveThemeId,
+  type ThemePreferenceMode,
+  type ThemeHalves,
 } from "../../hooks/useTheme";
+import { SegmentedControl } from "../ui/segmented-control";
 import {
   useDebouncedSettingsUpdate,
   useSettings,
@@ -359,6 +363,10 @@ const THEME_COLLECTION_ORDER = [
 
 export function ThemePickerGrid({
   activeTheme,
+  activeResolvedThemeId,
+  appearanceMode,
+  onChangeAppearanceMode,
+  themeHalves,
   customConfig,
   savedPresets,
   onSelectTheme,
@@ -374,6 +382,10 @@ export function ThemePickerGrid({
   /** Palettes contributed by installed extensions. */
   extensionThemes?: readonly ExtensionThemePreset[];
   activeTheme: ThemePreference;
+  activeResolvedThemeId?: ThemePreference;
+  appearanceMode?: ThemePreferenceMode;
+  onChangeAppearanceMode?: (mode: ThemePreferenceMode) => void;
+  themeHalves?: ThemeHalves;
   customConfig: CustomThemeConfig;
   savedPresets: SavedCustomPreset[];
   onSelectTheme: (theme: ThemePreference, customOverride?: CustomThemeConfig) => void;
@@ -389,19 +401,20 @@ export function ThemePickerGrid({
   const [editingNameInput, setEditingNameInput] = useState("");
   const [appearanceFilter, setAppearanceFilter] = useState("All");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const displayThemeId = activeResolvedThemeId ?? activeTheme;
   const selectedDefinition =
-    activeTheme === "custom"
+    displayThemeId === "custom"
       ? undefined
-      : THEME_DEFINITIONS[resolveActiveThemeId(activeTheme) as keyof typeof THEME_DEFINITIONS];
-  const publishedTheme = activeTheme.startsWith("environment:")
-    ? environmentThemes?.find((theme) => `environment:${theme.id}` === activeTheme)
+      : THEME_DEFINITIONS[resolveActiveThemeId(displayThemeId) as keyof typeof THEME_DEFINITIONS];
+  const publishedTheme = displayThemeId.startsWith("environment:")
+    ? environmentThemes?.find((theme) => `environment:${theme.id}` === displayThemeId)
     : undefined;
   const fallbackDefinition =
     THEME_DEFINITIONS[
       publishedTheme?.appearance === "light" ? "tabs-light" : DEFAULT_DARK_THEME_ID
     ];
   const selectedConfig: CustomThemeConfig =
-    activeTheme === "custom"
+    displayThemeId === "custom"
       ? customConfig
       : {
           baseVariant:
@@ -436,7 +449,7 @@ export function ThemePickerGrid({
           fonts: customConfig.fonts,
         };
   const activeSavedPalette =
-    activeTheme === "custom"
+    displayThemeId === "custom"
       ? savedPresets.find(
           ({ config }) =>
             config.baseVariant === customConfig.baseVariant &&
@@ -448,17 +461,33 @@ export function ThemePickerGrid({
         )
       : undefined;
   const activeExtensionTheme =
-    activeTheme === "custom"
+    displayThemeId === "custom"
       ? extensionThemes.find((preset) => isActiveExtensionTheme(preset, customConfig))
       : undefined;
   const selectedName =
-    activeTheme === "system"
+    activeTheme === "system" && !themeHalves?.light && !themeHalves?.dark
       ? "System Auto"
       : (selectedDefinition?.name ??
         publishedTheme?.name ??
         activeSavedPalette?.name ??
         activeExtensionTheme?.name ??
         "Custom palette");
+
+  const resolvePaletteLabel = (id: ThemePreference): string => {
+    if (id === "custom") return activeSavedPalette?.name ?? "Custom";
+    if (id.startsWith("environment:")) {
+      return (
+        environmentThemes?.find((theme) => `environment:${theme.id}` === id)?.name ??
+        id.slice("environment:".length)
+      );
+    }
+    return THEME_DEFINITIONS[id as keyof typeof THEME_DEFINITIONS]?.name ?? id;
+  };
+  const baseHalf =
+    activeTheme === "system" ? null : getThemePreferenceAppearance(activeTheme, customConfig);
+  const lightHalfId =
+    themeHalves?.light ?? (baseHalf === "light" ? activeTheme : "tabs-monotone-light");
+  const darkHalfId = themeHalves?.dark ?? (baseHalf === "dark" ? activeTheme : "tabs-monotone");
 
   const curatedThemes: Array<{
     id: ThemePreference;
@@ -544,6 +573,28 @@ export function ThemePickerGrid({
 
   return (
     <div className="theme-collection">
+      {appearanceMode && onChangeAppearanceMode ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/50 px-3.5 py-2.5">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-foreground">Device appearance</div>
+            <div className="text-xs text-muted-foreground truncate">
+              {`Light: ${resolvePaletteLabel(lightHalfId)} · Dark: ${resolvePaletteLabel(darkHalfId)}`}
+            </div>
+          </div>
+          <SegmentedControl
+            size="sm"
+            orbitKind="theme"
+            aria-label="Device appearance mode"
+            value={appearanceMode}
+            onValueChange={(next) => onChangeAppearanceMode(next)}
+            options={[
+              { value: "system", label: "System" },
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+            ]}
+          />
+        </div>
+      ) : null}
       <div className="theme-collection-layout">
         <div className="theme-collection-filter">
           <div role="group" aria-label="Filter themes by appearance">
@@ -578,6 +629,15 @@ export function ThemePickerGrid({
                   t.baseVariant === appearanceFilter.toLowerCase(),
               )
               .map((t) => {
+                const isPressed = t.apply
+                  ? Boolean(t.active)
+                  : t.id === "system"
+                    ? activeTheme === "system" && !themeHalves?.light && !themeHalves?.dark
+                    : displayThemeId === t.id;
+                const isSavedOppositeHalf =
+                  !isPressed &&
+                  t.id !== "system" &&
+                  (t.id === themeHalves?.light || t.id === themeHalves?.dark);
                 return (
                   <button
                     key={t.id}
@@ -585,7 +645,7 @@ export function ThemePickerGrid({
                     data-theme-id={t.id}
                     data-theme-choice
                     aria-label={`Theme: ${t.name}`}
-                    aria-pressed={t.apply ? Boolean(t.active) : activeTheme === t.id}
+                    aria-pressed={isPressed}
                     title={t.apply ? t.description : undefined}
                     onClick={() =>
                       t.apply ? onSelectTheme("custom", t.apply) : onSelectTheme(t.id)
@@ -605,6 +665,7 @@ export function ThemePickerGrid({
                           : t.baseVariant === "dark"
                             ? "Dark"
                             : "Light"}
+                        {isSavedOppositeHalf ? " · Saved" : ""}
                         {t.apply ? ` · ${t.description}` : ""}
                       </small>
                     </span>
@@ -761,6 +822,12 @@ export function ThemesSettings() {
   const {
     theme,
     setTheme,
+    appearanceMode,
+    setAppearanceMode,
+    themeHalves,
+    setThemeHalf,
+    activeThemeId,
+    resolvedTheme,
     customThemeConfig,
     setCustomThemeConfig,
     fontPreferences,
@@ -903,6 +970,10 @@ export function ThemesSettings() {
       <SettingsSection title="Theme collection" className="theme-collection-section">
         <ThemePickerGrid
           activeTheme={theme}
+          activeResolvedThemeId={activeThemeId}
+          appearanceMode={appearanceMode}
+          onChangeAppearanceMode={setAppearanceMode}
+          themeHalves={themeHalves}
           customConfig={customThemeConfig}
           savedPresets={savedPresets}
           environmentThemes={serverConfig?.environmentThemes}
@@ -911,9 +982,27 @@ export function ThemesSettings() {
             if (overrideConfig) {
               setCustomThemeConfig(overrideConfig);
               setTheme("custom");
-            } else {
-              setTheme(t);
+              return;
             }
+            if (t === "system") {
+              setTheme("system");
+              return;
+            }
+            const selectedHalf = getThemePreferenceAppearance(t, customThemeConfig);
+            if (selectedHalf) {
+              const oppositeHalf = selectedHalf === "light" ? "dark" : "light";
+              const baseHalf =
+                theme === "system" ? null : getThemePreferenceAppearance(theme, customThemeConfig);
+              if (!themeHalves[oppositeHalf] && baseHalf === oppositeHalf) {
+                setThemeHalf(oppositeHalf, theme);
+              }
+              setThemeHalf(selectedHalf, t);
+              if (resolvedTheme !== selectedHalf) {
+                setAppearanceMode(selectedHalf);
+              }
+              return;
+            }
+            setTheme(t);
           }}
           onOpenStudio={(config) => {
             setEditingStudioPresetName("");

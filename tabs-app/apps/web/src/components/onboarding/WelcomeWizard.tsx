@@ -1,4 +1,8 @@
-import { refreshTheme } from "../../hooks/useTheme";
+import {
+  readAppearanceModePreference,
+  refreshTheme,
+  setAppearanceModePreference,
+} from "../../hooks/useTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_MODEL, type DesktopCodeHostState } from "@tabs/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -614,23 +618,10 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   });
   const [selectedAppearance, setSelectedAppearance] = useState<"system" | "dark" | "light">(() => {
     try {
-      const storedTheme = localStorage.getItem("tabs:theme");
-      if (
-        storedTheme === "tabs-monotone-light" ||
-        storedTheme === "tabs-light" ||
-        storedTheme === "light"
-      )
-        return "light";
-      if (
-        storedTheme === "tabs-monotone" ||
-        storedTheme === "tabs-dark" ||
-        storedTheme === "true-black" ||
-        storedTheme === "dark"
-      )
-        return "dark";
-      if (storedTheme === "system") return "system";
-    } catch {}
-    return "system";
+      return readAppearanceModePreference();
+    } catch {
+      return "system";
+    }
   });
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== "undefined" && window.matchMedia
@@ -893,17 +884,8 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const handleAppearanceSelect = useCallback(
     (mode: "system" | "dark" | "light") => {
       setSelectedAppearance(mode);
-      const themePref =
-        mode === "light" ? "tabs-monotone-light" : mode === "dark" ? "tabs-monotone" : "system";
       try {
-        localStorage.setItem("tabs:theme", themePref);
-        refreshTheme();
-        if (typeof document !== "undefined") {
-          const isDark = mode === "dark" || (mode === "system" && systemPrefersDark);
-          document.documentElement.classList.toggle("dark", isDark);
-          document.documentElement.dataset.theme =
-            mode === "system" ? (isDark ? "tabs-monotone" : "tabs-monotone-light") : themePref;
-        }
+        setAppearanceModePreference(mode);
       } catch {}
 
       // If app icon is set to "system", dynamically sync dock icon to match newly chosen theme
@@ -1162,14 +1144,8 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       }
     }
 
-    const themePref =
-      selectedAppearance === "light"
-        ? "tabs-monotone-light"
-        : selectedAppearance === "dark"
-          ? "tabs-monotone"
-          : "system";
     try {
-      localStorage.setItem("tabs:theme", themePref);
+      setAppearanceModePreference(selectedAppearance);
       refreshTheme();
     } catch {}
 

@@ -20,15 +20,30 @@ import {
 } from "../lib/themes";
 import type { EnvironmentTheme } from "@tabs/contracts";
 
+export type ThemeAppearance = "light" | "dark";
+export type ThemePreferenceMode = ThemeAppearance | "system";
+export type ThemeHalves = {
+  readonly light?: ThemePreference;
+  readonly dark?: ThemePreference;
+};
+
+export const THEME_STORAGE_KEY = "tabs:theme";
+export const THEME_APPEARANCE_MODE_STORAGE_KEY = "tabs:theme-appearance-mode";
+export const THEME_HALVES_STORAGE_KEY = "tabs:theme-halves:v1";
+export const ENVIRONMENT_THEMES_STORAGE_KEY = "tabs:environment-themes:v1";
+
 type ThemeSnapshot = {
   theme: ThemePreference;
+  appearanceMode: ThemePreferenceMode;
+  themeHalves: ThemeHalves;
+  activeThemeId: ThemePreference;
   systemDark: boolean;
   revision: number;
   customConfig: CustomThemeConfig;
   fontPreferences: FontPreferences;
 };
 
-const STORAGE_KEY = "tabs:theme";
+const STORAGE_KEY = THEME_STORAGE_KEY;
 const CUSTOM_STORAGE_KEY = "tabs:custom-theme";
 const FONT_PREFERENCES_STORAGE_KEY = "tabs:font-preferences";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
@@ -36,21 +51,64 @@ const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 let listeners: Array<() => void> = [];
 let lastSnapshot: ThemeSnapshot | null = null;
 let themeRevision = 0;
-let lastDesktopTheme: string | null = null;
+let lastDesktopThemeSignature: string | null = null;
 let previewThemeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let queuedPreviewThemeSync: {
   readonly themeId: string;
   readonly preference: ThemePreference;
+  readonly appearanceMode: ThemePreferenceMode;
   readonly customConfig?: CustomThemeConfig;
   readonly fontPreferences: FontPreferences;
 } | null = null;
 let transitionCleanupFrame: number | null = null;
-let environmentThemes: ReadonlyArray<EnvironmentTheme> = [];
+let environmentThemes: ReadonlyArray<EnvironmentTheme> = readCachedEnvironmentThemes();
+
+function readCachedEnvironmentThemes(): ReadonlyArray<EnvironmentTheme> {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(ENVIRONMENT_THEMES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is EnvironmentTheme =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as { id?: unknown }).id === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function getEnvironmentThemes(): ReadonlyArray<EnvironmentTheme> {
+  return environmentThemes.length > 0 ? environmentThemes : readCachedEnvironmentThemes();
+}
 
 export function setEnvironmentThemes(next: ReadonlyArray<EnvironmentTheme>) {
-  if (JSON.stringify(environmentThemes) === JSON.stringify(next)) return;
+  const prev = getEnvironmentThemes();
+  if (JSON.stringify(prev) === JSON.stringify(next)) return;
   environmentThemes = next;
-  if (getStoredPreference().startsWith("environment:")) applyTheme(getStoredPreference(), true);
+  if (typeof localStorage !== "undefined") {
+    try {
+      if (next.length === 0) {
+        localStorage.removeItem(ENVIRONMENT_THEMES_STORAGE_KEY);
+      } else {
+        localStorage.setItem(ENVIRONMENT_THEMES_STORAGE_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Cache persistence is best-effort.
+    }
+  }
+  const stored = getStoredPreference();
+  const halves = readThemeHalvesRaw();
+  if (
+    stored.startsWith("environment:") ||
+    halves.light?.startsWith("environment:") ||
+    halves.dark?.startsWith("environment:")
+  ) {
+    applyTheme(stored, true);
+  }
   emitChange();
 }
 
@@ -223,28 +281,220 @@ export function getStoredCustomThemeConfig(): CustomThemeConfig {
   return DEFAULT_CUSTOM_THEME;
 }
 
-function getStoredPreference(): ThemePreference {
-  if (typeof localStorage === "undefined") return "system";
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return "system";
+function normalizeThemePreferenceValue(
+  raw: string | null | undefined,
+  persistRetirement = false,
+): ThemePreference | null {
+  if (!raw) return null;
   if (raw === "system") return "system";
   if (raw === "light") return "tabs-light";
   if (raw === "dark") return DEFAULT_DARK_THEME_ID;
   const replacement = RETIRED_THEME_REPLACEMENTS[raw];
   if (replacement) {
-    localStorage.setItem(STORAGE_KEY, replacement);
+    if (persistRetirement && typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem(STORAGE_KEY, replacement);
+      } catch {
+        // Best-effort migration of retired IDs.
+      }
+    }
     return replacement;
   }
   if (raw === "custom" || raw in THEME_DEFINITIONS) return raw as ThemeId;
   if (raw.startsWith("environment:") && raw.length > "environment:".length) {
     return raw as ThemePreference;
   }
-  return "system";
+  return null;
 }
 
-export function resolveActiveThemeId(preference: ThemePreference): ThemePreference {
+export function readThemePreference(): ThemePreference | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    return normalizeThemePreferenceValue(localStorage.getItem(STORAGE_KEY), true);
+  } catch {
+    return null;
+  }
+}
+
+function getStoredPreference(): ThemePreference {
+  return readThemePreference() ?? "system";
+}
+
+export function getThemePreferenceAppearance(
+  preference: ThemePreference,
+  customConfig?: CustomThemeConfig,
+): ThemeAppearance | null {
+  if (preference === "system") return null;
+  if (preference === "custom") {
+    return (customConfig ?? getStoredCustomThemeConfig()).baseVariant === "light"
+      ? "light"
+      : "dark";
+  }
+  if (preference.startsWith("environment:")) {
+    const published = getEnvironmentThemes().find(
+      (item) => `environment:${item.id}` === preference,
+    );
+    return published?.appearance ?? null;
+  }
+  const def = THEME_DEFINITIONS[preference as ThemeId];
+  return def?.baseVariant ?? null;
+}
+
+export function readAppearanceModePreference(): ThemePreferenceMode {
+  if (typeof localStorage === "undefined") return "system";
+  try {
+    const raw = localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+    if (raw === "system" || raw === "light" || raw === "dark") {
+      return raw;
+    }
+  } catch {
+    return "system";
+  }
+  // Older device records only persisted `tabs:theme`. Preserve their intent by
+  // inferring System for `"system"` (or unknown/missing) and Light/Dark for a palette.
+  const stored = readThemePreference();
+  if (!stored || stored === "system") return "system";
+  return getThemePreferenceAppearance(stored) ?? "system";
+}
+
+export function resolveThemeAppearance(
+  mode: ThemePreferenceMode,
+  systemDark: boolean,
+): ThemeAppearance {
+  if (mode === "light" || mode === "dark") return mode;
+  return systemDark ? "dark" : "light";
+}
+
+function parseThemeHalves(raw: string | null): ThemeHalves {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const record = parsed as Record<string, unknown>;
+    const normalizeHalf = (value: unknown): ThemePreference | undefined => {
+      if (typeof value !== "string") return undefined;
+      const normalized = normalizeThemePreferenceValue(value, false);
+      if (!normalized || normalized === "system") return undefined;
+      return normalized;
+    };
+    const light = normalizeHalf(record.light);
+    const dark = normalizeHalf(record.dark);
+    return {
+      ...(light ? { light } : {}),
+      ...(dark ? { dark } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function readThemeHalvesRaw(): ThemeHalves {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    return parseThemeHalves(localStorage.getItem(THEME_HALVES_STORAGE_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function resolveHalfPreference(
+  candidate: ThemePreference | undefined,
+  half: ThemeAppearance,
+): ThemePreference | undefined {
+  if (!candidate || candidate === "system") return undefined;
+  if (candidate.startsWith("environment:")) {
+    const published = getEnvironmentThemes().find((item) => `environment:${item.id}` === candidate);
+    return published && published.appearance === half ? candidate : undefined;
+  }
+  if (candidate === "custom") return candidate;
+  const def = THEME_DEFINITIONS[candidate as ThemeId];
+  return def && def.baseVariant === half ? candidate : undefined;
+}
+
+export function readThemeHalves(): ThemeHalves {
+  const raw = readThemeHalvesRaw();
+  const light = resolveHalfPreference(raw.light, "light");
+  const dark = resolveHalfPreference(raw.dark, "dark");
+  return {
+    ...(light ? { light } : {}),
+    ...(dark ? { dark } : {}),
+  };
+}
+
+export function hasLocalAppearancePreference(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    if (localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY) !== null) return true;
+    if (Object.keys(readThemeHalvesRaw()).length > 0) return true;
+    return readThemePreference() !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveEffectiveThemeId(input: {
+  readonly preference: ThemePreference;
+  readonly appearanceMode: ThemePreferenceMode;
+  readonly halves?: ThemeHalves;
+  readonly systemDark?: boolean;
+  readonly customConfig?: CustomThemeConfig;
+}): ThemePreference {
+  const effectiveAppearance = resolveThemeAppearance(
+    input.appearanceMode,
+    input.systemDark ?? getSystemDark(),
+  );
+  const stockFallback: ThemePreference =
+    effectiveAppearance === "dark" ? "tabs-monotone" : "tabs-monotone-light";
+  const halves = input.halves ?? readThemeHalves();
+  const halfTheme = halves[effectiveAppearance];
+  if (halfTheme) {
+    return halfTheme;
+  }
+
+  if (input.preference === "system") {
+    return stockFallback;
+  }
+
+  const prefAppearance = getThemePreferenceAppearance(input.preference, input.customConfig);
+  if (prefAppearance === null || prefAppearance === effectiveAppearance) {
+    if (input.preference.startsWith("environment:")) {
+      const published = getEnvironmentThemes().find(
+        (item) => `environment:${item.id}` === input.preference,
+      );
+      if (published) return input.preference;
+      // Preserve an unresolved `environment:` preference for `applyTheme` fallback
+      // unless another half explicitly matches.
+      return input.preference;
+    }
+    if (input.preference === "custom" || input.preference in THEME_DEFINITIONS) {
+      return input.preference;
+    }
+    return stockFallback;
+  }
+
+  return stockFallback;
+}
+
+export function resolveActiveThemeId(
+  preference: ThemePreference,
+  options?: {
+    readonly appearanceMode?: ThemePreferenceMode;
+    readonly halves?: ThemeHalves;
+    readonly systemDark?: boolean;
+    readonly customConfig?: CustomThemeConfig;
+  },
+): ThemePreference {
+  if (options?.appearanceMode !== undefined) {
+    return resolveEffectiveThemeId({
+      preference,
+      appearanceMode: options.appearanceMode,
+      ...(options.halves ? { halves: options.halves } : {}),
+      ...(options.systemDark !== undefined ? { systemDark: options.systemDark } : {}),
+      ...(options.customConfig ? { customConfig: options.customConfig } : {}),
+    });
+  }
   if (preference === "system") {
-    return getSystemDark() ? "tabs-monotone" : "tabs-monotone-light";
+    return (options?.systemDark ?? getSystemDark()) ? "tabs-monotone" : "tabs-monotone-light";
   }
   if (preference === "custom" || preference in THEME_DEFINITIONS) {
     return preference;
@@ -285,11 +535,15 @@ export function previewTheme(
   applyTheme(preference, true, customConfig, fontPreferences, {
     deferDesktopSync: true,
     dispatchResize: false,
+    ignoreAppearanceOverride: true,
   });
 }
 
 export function restoreThemeSnapshot(snapshot: ThemeSnapshotState): void {
-  applyTheme(snapshot.theme, true, snapshot.customConfig, snapshot.fontPreferences);
+  const ignoreAppearanceOverride = snapshot.theme !== getStoredPreference();
+  applyTheme(snapshot.theme, true, snapshot.customConfig, snapshot.fontPreferences, {
+    ignoreAppearanceOverride,
+  });
 }
 
 export function commitCustomTheme(
@@ -299,6 +553,9 @@ export function commitCustomTheme(
   const previousCustomTheme = localStorage.getItem(CUSTOM_STORAGE_KEY);
   const previousFontPreferences = localStorage.getItem(FONT_PREFERENCES_STORAGE_KEY);
   const previousTheme = localStorage.getItem(STORAGE_KEY);
+  const previousAppearanceMode = localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+  const previousHalves = localStorage.getItem(THEME_HALVES_STORAGE_KEY);
+  const nextMode: ThemePreferenceMode = config.baseVariant === "light" ? "light" : "dark";
 
   try {
     localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(config));
@@ -306,6 +563,8 @@ export function commitCustomTheme(
       localStorage.setItem(FONT_PREFERENCES_STORAGE_KEY, JSON.stringify(fontPreferences));
     }
     localStorage.setItem(STORAGE_KEY, "custom");
+    localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, nextMode);
+    localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
   } catch (error) {
     const restoreItem = (key: string, previousValue: string | null) => {
       if (previousValue === null) {
@@ -317,6 +576,8 @@ export function commitCustomTheme(
     restoreItem(CUSTOM_STORAGE_KEY, previousCustomTheme);
     restoreItem(FONT_PREFERENCES_STORAGE_KEY, previousFontPreferences);
     restoreItem(STORAGE_KEY, previousTheme);
+    restoreItem(THEME_APPEARANCE_MODE_STORAGE_KEY, previousAppearanceMode);
+    restoreItem(THEME_HALVES_STORAGE_KEY, previousHalves);
     throw error;
   }
 
@@ -324,21 +585,153 @@ export function commitCustomTheme(
   emitChange();
 }
 
+function writeStorageRollback(
+  writes: ReadonlyArray<{ readonly key: string; readonly value: string | null }>,
+): boolean {
+  if (typeof localStorage === "undefined") return false;
+  const previous = new Map<string, string | null>();
+  try {
+    for (const entry of writes) {
+      previous.set(entry.key, localStorage.getItem(entry.key));
+    }
+    for (const entry of writes) {
+      if (entry.value === null) {
+        localStorage.removeItem(entry.key);
+      } else {
+        localStorage.setItem(entry.key, entry.value);
+      }
+    }
+    return true;
+  } catch {
+    for (const [key, prevValue] of previous.entries()) {
+      try {
+        if (prevValue === null) {
+          localStorage.removeItem(key);
+        } else {
+          localStorage.setItem(key, prevValue);
+        }
+      } catch {
+        // Ignore rollback failure.
+      }
+    }
+    return false;
+  }
+}
+
+export function setThemePreference(
+  next: ThemePreference | "light" | "dark",
+  options: { readonly updateAppearanceMode?: boolean } = {},
+): boolean {
+  const normalized: ThemePreference =
+    next === "light"
+      ? "tabs-light"
+      : next === "dark"
+        ? DEFAULT_DARK_THEME_ID
+        : (RETIRED_THEME_REPLACEMENTS[next] ?? next);
+
+  const writes: Array<{ readonly key: string; readonly value: string | null }> = [
+    { key: STORAGE_KEY, value: normalized },
+    { key: THEME_HALVES_STORAGE_KEY, value: null },
+  ];
+
+  if (options.updateAppearanceMode !== false) {
+    if (normalized === "system") {
+      writes.push({ key: THEME_APPEARANCE_MODE_STORAGE_KEY, value: "system" });
+    } else {
+      const half = getThemePreferenceAppearance(normalized);
+      if (half !== null) {
+        writes.push({ key: THEME_APPEARANCE_MODE_STORAGE_KEY, value: half });
+      }
+    }
+  }
+
+  if (!writeStorageRollback(writes)) return false;
+  applyTheme(normalized, true);
+  emitChange();
+  return true;
+}
+
+export function setAppearanceModePreference(nextMode: ThemePreferenceMode): boolean {
+  if (!writeStorageRollback([{ key: THEME_APPEARANCE_MODE_STORAGE_KEY, value: nextMode }])) {
+    return false;
+  }
+  applyTheme(getStoredPreference(), true);
+  emitChange();
+  return true;
+}
+
+export function setThemeHalfPreference(
+  half: ThemeAppearance,
+  nextTheme: ThemePreference | "light" | "dark",
+): boolean {
+  const normalized: ThemePreference =
+    nextTheme === "light"
+      ? "tabs-light"
+      : nextTheme === "dark"
+        ? DEFAULT_DARK_THEME_ID
+        : (RETIRED_THEME_REPLACEMENTS[nextTheme] ?? nextTheme);
+
+  const currentHalves = readThemeHalvesRaw();
+  const nextHalves: ThemeHalves =
+    normalized === "system"
+      ? {
+          ...(half === "light" ? {} : currentHalves.light ? { light: currentHalves.light } : {}),
+          ...(half === "dark" ? {} : currentHalves.dark ? { dark: currentHalves.dark } : {}),
+        }
+      : {
+          ...currentHalves,
+          [half]: normalized,
+        };
+
+  const nextRaw = Object.keys(nextHalves).length > 0 ? JSON.stringify(nextHalves) : null;
+  if (!writeStorageRollback([{ key: THEME_HALVES_STORAGE_KEY, value: nextRaw }])) {
+    return false;
+  }
+  applyTheme(getStoredPreference(), true);
+  emitChange();
+  return true;
+}
+
+export function clearThemeHalvesPreference(): boolean {
+  if (!writeStorageRollback([{ key: THEME_HALVES_STORAGE_KEY, value: null }])) {
+    return false;
+  }
+  applyTheme(getStoredPreference(), true);
+  emitChange();
+  return true;
+}
+
 function applyTheme(
   preference: ThemePreference,
   suppressTransitions = false,
   customConfigOverride?: CustomThemeConfig,
   fontPreferencesOverride?: FontPreferences,
-  options: { readonly deferDesktopSync?: boolean; readonly dispatchResize?: boolean } = {},
+  options: {
+    readonly deferDesktopSync?: boolean;
+    readonly dispatchResize?: boolean;
+    readonly ignoreAppearanceOverride?: boolean;
+  } = {},
 ) {
+  if (typeof document === "undefined") return;
+
   if (suppressTransitions) {
-    document.documentElement.classList.add("no-transitions");
+    document.documentElement?.classList?.add("no-transitions");
   }
 
   const fonts = fontPreferencesOverride ?? getStoredFontPreferences();
   applyFontPreferencesToDom(fonts);
 
-  const activeThemeId = resolveActiveThemeId(preference);
+  const appearanceMode = readAppearanceModePreference();
+  const activeThemeId = options.ignoreAppearanceOverride
+    ? resolveActiveThemeId(
+        preference,
+        customConfigOverride ? { customConfig: customConfigOverride } : undefined,
+      )
+    : resolveEffectiveThemeId({
+        preference,
+        appearanceMode,
+        ...(customConfigOverride ? { customConfig: customConfigOverride } : {}),
+      });
 
   const themeDef =
     !activeThemeId.startsWith("environment:") && activeThemeId !== "custom"
@@ -347,7 +740,9 @@ function applyTheme(
 
   let config: CustomThemeConfig;
   if (activeThemeId.startsWith("environment:")) {
-    const published = environmentThemes.find((item) => `environment:${item.id}` === activeThemeId);
+    const published = getEnvironmentThemes().find(
+      (item) => `environment:${item.id}` === activeThemeId,
+    );
     const fallback =
       published?.appearance === "light"
         ? THEME_DEFINITIONS["tabs-light"]
@@ -494,11 +889,20 @@ function applyTheme(
   // Send the resolved palette for built-ins too. The embedded workbench must
   // share the shell's surface colors rather than a separate fallback palette.
   const desktopConfig = originalConfig;
+  const desktopAppearanceMode: ThemePreferenceMode = options.ignoreAppearanceOverride
+    ? config.baseVariant
+    : appearanceMode;
   if (options.deferDesktopSync) {
-    schedulePreviewDesktopThemeSync(activeThemeId, preference, desktopConfig, fonts);
+    schedulePreviewDesktopThemeSync(
+      activeThemeId,
+      preference,
+      desktopAppearanceMode,
+      desktopConfig,
+      fonts,
+    );
   } else {
     cancelPreviewDesktopThemeSync();
-    syncDesktopTheme(activeThemeId, preference, desktopConfig, fonts);
+    syncDesktopTheme(activeThemeId, preference, desktopAppearanceMode, desktopConfig, fonts);
   }
 
   if (
@@ -566,12 +970,14 @@ function scheduleTransitionCleanup(): void {
 function schedulePreviewDesktopThemeSync(
   themeId: string,
   preference: ThemePreference,
+  appearanceMode: ThemePreferenceMode,
   customConfig: CustomThemeConfig | undefined,
   fontPreferences: FontPreferences,
 ): void {
   queuedPreviewThemeSync = {
     themeId,
     preference,
+    appearanceMode,
     ...(customConfig ? { customConfig } : {}),
     fontPreferences,
   };
@@ -591,7 +997,13 @@ function flushPreviewDesktopThemeSync(): void {
   const queued = queuedPreviewThemeSync;
   queuedPreviewThemeSync = null;
   if (!queued) return;
-  syncDesktopTheme(queued.themeId, queued.preference, queued.customConfig, queued.fontPreferences);
+  syncDesktopTheme(
+    queued.themeId,
+    queued.preference,
+    queued.appearanceMode,
+    queued.customConfig,
+    queued.fontPreferences,
+  );
 }
 
 function cancelPreviewDesktopThemeSync(): void {
@@ -605,6 +1017,7 @@ function cancelPreviewDesktopThemeSync(): void {
 function syncDesktopTheme(
   themeId: string,
   preference: ThemePreference,
+  appearanceMode: ThemePreferenceMode,
   customConfig?: CustomThemeConfig,
   fontPreferences?: FontPreferences,
 ) {
@@ -619,14 +1032,16 @@ function syncDesktopTheme(
   const payload = {
     themeId,
     preference,
+    appearanceMode,
     diffColorScheme,
     fontPreferences: fonts,
     ...(enhancedConfig ? { customConfig: enhancedConfig } : {}),
   };
-  lastDesktopTheme = themeId;
+  const signature = JSON.stringify(payload);
+  lastDesktopThemeSignature = signature;
   void bridge.setTheme(payload as any).catch(() => {
-    if (lastDesktopTheme === themeId) {
-      lastDesktopTheme = null;
+    if (lastDesktopThemeSignature === signature) {
+      lastDesktopThemeSignature = null;
     }
   });
 }
@@ -665,13 +1080,27 @@ export function buildFontPreferencesFromThemeConfig(config: CustomThemeConfig): 
   };
 }
 
-function getSnapshot(): ThemeSnapshot {
+export function getThemeSnapshot(): ThemeSnapshot {
   const theme = getStoredPreference();
-  const systemDark = theme === "system" ? getSystemDark() : false;
+  const appearanceMode = readAppearanceModePreference();
+  const themeHalves = readThemeHalves();
+  const customConfig = getStoredCustomThemeConfig();
+  const systemDark = getSystemDark();
+  const activeThemeId = resolveEffectiveThemeId({
+    preference: theme,
+    appearanceMode,
+    halves: themeHalves,
+    systemDark,
+    customConfig,
+  });
 
   if (
     lastSnapshot &&
     lastSnapshot.theme === theme &&
+    lastSnapshot.appearanceMode === appearanceMode &&
+    lastSnapshot.activeThemeId === activeThemeId &&
+    lastSnapshot.themeHalves.light === themeHalves.light &&
+    lastSnapshot.themeHalves.dark === themeHalves.dark &&
     lastSnapshot.systemDark === systemDark &&
     lastSnapshot.revision === themeRevision
   ) {
@@ -680,9 +1109,12 @@ function getSnapshot(): ThemeSnapshot {
 
   lastSnapshot = {
     theme,
+    appearanceMode,
+    themeHalves,
+    activeThemeId,
     systemDark,
     revision: themeRevision,
-    customConfig: getStoredCustomThemeConfig(),
+    customConfig,
     fontPreferences: getStoredFontPreferences(),
   };
   return lastSnapshot;
@@ -700,7 +1132,9 @@ function subscribe(listener: () => void): () => void {
   // Listen for system preference changes
   const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
   const handleChange = () => {
-    if (getStoredPreference() === "system") applyTheme("system", true);
+    if (readAppearanceModePreference() === "system") {
+      applyTheme(getStoredPreference(), true);
+    }
     emitChange();
   };
   mq?.addEventListener?.("change", handleChange);
@@ -709,9 +1143,15 @@ function subscribe(listener: () => void): () => void {
   const handleStorage = (e: StorageEvent) => {
     if (
       e.key === STORAGE_KEY ||
+      e.key === THEME_APPEARANCE_MODE_STORAGE_KEY ||
+      e.key === THEME_HALVES_STORAGE_KEY ||
+      e.key === ENVIRONMENT_THEMES_STORAGE_KEY ||
       e.key === CUSTOM_STORAGE_KEY ||
       e.key === FONT_PREFERENCES_STORAGE_KEY
     ) {
+      if (e.key === ENVIRONMENT_THEMES_STORAGE_KEY) {
+        environmentThemes = readCachedEnvironmentThemes();
+      }
       applyTheme(getStoredPreference(), true);
       emitChange();
     }
@@ -726,36 +1166,54 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useTheme() {
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const theme = snapshot.theme;
+  const snapshot = useSyncExternalStore(subscribe, getThemeSnapshot, getThemeSnapshot);
+  const { theme, appearanceMode, themeHalves, activeThemeId } = snapshot;
 
-  const activeThemeId = resolveActiveThemeId(theme);
   const customConfig = snapshot.customConfig;
-  const themeDef = activeThemeId.startsWith("environment:")
-    ? undefined
-    : THEME_DEFINITIONS[activeThemeId as ThemeId];
+  const liveEnvironmentThemes = getEnvironmentThemes();
+  const themeDef =
+    activeThemeId.startsWith("environment:") || activeThemeId === "custom"
+      ? undefined
+      : THEME_DEFINITIONS[activeThemeId as ThemeId];
   const study = useSettingsLabsStore.getState();
-  const resolvedTheme: "light" | "dark" =
+  const resolvedTheme: ThemeAppearance =
     study.editorialSettings && !study.editorialSettingsOnly
       ? study.editorialAppearance
       : activeThemeId.startsWith("environment:")
-        ? (environmentThemes.find((item) => `environment:${item.id}` === activeThemeId)
-            ?.appearance ?? "dark")
+        ? (liveEnvironmentThemes.find((item) => `environment:${item.id}` === activeThemeId)
+            ?.appearance ?? resolveThemeAppearance(appearanceMode, snapshot.systemDark))
         : activeThemeId === "custom"
           ? customConfig.baseVariant
-          : (themeDef?.baseVariant ?? (getSystemDark() ? "dark" : "light"));
+          : (themeDef?.baseVariant ?? resolveThemeAppearance(appearanceMode, snapshot.systemDark));
 
-  const setTheme = useCallback((next: ThemePreference | "light" | "dark") => {
-    const normalized: ThemePreference =
-      next === "light" ? "tabs-light" : next === "dark" ? DEFAULT_DARK_THEME_ID : next;
-    localStorage.setItem(STORAGE_KEY, normalized);
-    applyTheme(normalized, true);
-    emitChange();
+  const setTheme = useCallback(
+    (
+      next: ThemePreference | "light" | "dark",
+      options?: { readonly updateAppearanceMode?: boolean },
+    ) => {
+      return setThemePreference(next, options);
+    },
+    [],
+  );
+
+  const setAppearanceMode = useCallback((nextMode: ThemePreferenceMode) => {
+    return setAppearanceModePreference(nextMode);
+  }, []);
+
+  const setThemeHalf = useCallback(
+    (half: ThemeAppearance, nextTheme: ThemePreference | "light" | "dark") => {
+      return setThemeHalfPreference(half, nextTheme);
+    },
+    [],
+  );
+
+  const clearThemeHalves = useCallback(() => {
+    return clearThemeHalvesPreference();
   }, []);
 
   const setCustomThemeConfig = useCallback((config: CustomThemeConfig) => {
     localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(config));
-    applyTheme("custom", true, config);
+    applyTheme(getStoredPreference(), true, config);
     emitChange();
   }, []);
 
@@ -773,11 +1231,16 @@ export function useTheme() {
   // Keep DOM in sync on mount/change
   useEffect(() => {
     applyTheme(theme);
-  }, [theme]);
+  }, [theme, appearanceMode, activeThemeId]);
 
   return {
     theme,
     setTheme,
+    appearanceMode,
+    setAppearanceMode,
+    themeHalves,
+    setThemeHalf,
+    clearThemeHalves,
     activeThemeId,
     themeDef,
     resolvedTheme,

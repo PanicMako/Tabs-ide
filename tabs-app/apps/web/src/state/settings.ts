@@ -17,6 +17,7 @@ import { useEffect } from "react";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { setEnvironmentThemes, refreshTheme } from "../hooks/useTheme";
+import { adoptDefaultThemeFromServerConfig } from "../hooks/useDefaultTheme";
 import { applyUserTheme } from "../userTheme";
 import { ensureNativeApi } from "../nativeApi";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
@@ -68,22 +69,27 @@ export function setServerConfig(config: ServerConfig) {
   appAtomRegistry.set(serverConfigAtom, config);
   setEnvironmentThemes(config.environmentThemes ?? []);
   applyUserTheme(config.settings?.userTheme);
+  adoptDefaultThemeFromServerConfig(config);
 }
 
 export function applyServerConfigUpdate(payload: ServerConfigUpdatedPayload) {
   if (payload.environmentThemes) setEnvironmentThemes(payload.environmentThemes);
   if (payload.settings) applyUserTheme(payload.settings.userTheme);
-  appAtomRegistry.update(serverConfigAtom, (config) =>
-    config === null
-      ? config
-      : {
-          ...config,
-          providers: payload.providers,
-          ...(payload.settings ? { settings: payload.settings } : {}),
-          ...(payload.environmentThemes ? { environmentThemes: payload.environmentThemes } : {}),
-          ...(payload.usageLimitSources ? { usageLimitSources: payload.usageLimitSources } : {}),
-        },
-  );
+  let nextConfig: ServerConfig | null = null;
+  appAtomRegistry.update(serverConfigAtom, (config) => {
+    if (config === null) return config;
+    nextConfig = {
+      ...config,
+      providers: payload.providers,
+      ...(payload.settings ? { settings: payload.settings } : {}),
+      ...(payload.environmentThemes ? { environmentThemes: payload.environmentThemes } : {}),
+      ...(payload.usageLimitSources ? { usageLimitSources: payload.usageLimitSources } : {}),
+    };
+    return nextConfig;
+  });
+  if (nextConfig) {
+    adoptDefaultThemeFromServerConfig(nextConfig);
+  }
 }
 
 export function patchServerSettings(

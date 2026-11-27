@@ -242,10 +242,7 @@ const SETTING_TOGGLES = [
 function TogglesGlance() {
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
-  const { theme, resolvedTheme, setTheme } = useTheme();
-  // Palettes are named ("tabs-light", "dracula"…); the toggle shows their mode.
-  const appearance: "system" | "light" | "dark" =
-    theme === "system" ? "system" : resolvedTheme === "light" ? "light" : "dark";
+  const { appearanceMode, setAppearanceMode } = useTheme();
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3 rounded-lg px-1 py-1.5">
@@ -254,8 +251,8 @@ function TogglesGlance() {
           size="sm"
           orbitKind="theme"
           aria-label="Appearance"
-          value={appearance}
-          onValueChange={(next) => setTheme(next)}
+          value={appearanceMode}
+          onValueChange={(next) => setAppearanceMode(next)}
           options={[
             { value: "system", label: "Auto" },
             { value: "light", label: "Light" },
