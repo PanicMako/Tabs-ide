@@ -1,3 +1,8 @@
+import type {
+  SourceControlSignInFlowInput,
+  SourceControlSignInInput,
+  SourceControlStarredInput,
+} from "@tabs/contracts";
 import { VcsBranchStatus, type VcsStatusInput } from "@tabs/contracts";
 import { mergeProviderWorkspaceSnapshots } from "@tabs/shared/providerWorkspaceSnapshots";
 import {
@@ -1508,8 +1513,18 @@ export function createWsNativeApi(options?: {
       setReaction: (input) => transport.request(WS_METHODS.issuesReact, input),
     },
     sourceControl: {
-      starred: (input) => transport.request(WS_METHODS.sourceControlStarred, input),
-      star: (input) => transport.request(WS_METHODS.sourceControlStar, input),
+      starred: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlStarred, input),
+      star: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlStar, input),
+      signInStart: (input: SourceControlSignInInput) =>
+        transport.request(WS_METHODS.sourceControlSignInStart, input),
+      signInWait: (input: SourceControlSignInFlowInput) =>
+        transport.request(WS_METHODS.sourceControlSignInWait, input, { timeoutMs: null }),
+      signInCancel: (input: SourceControlSignInFlowInput) =>
+        transport.request(WS_METHODS.sourceControlSignInCancel, input),
+      appAccess: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlAppAccess, input),
       lookupRepository: async () => {
         throw new Error("Unsupported in web");
       },

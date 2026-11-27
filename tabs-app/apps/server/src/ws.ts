@@ -36,6 +36,7 @@ import {
   IssuesRpcGroup,
   TestingWsRpcGroup,
   WorkspaceCompatibilityRpcGroup,
+  SourceControlAccountRpcGroup,
   WorkspaceFoldersRpcGroup,
   ProviderMcpSignInRpcGroup,
   ProviderAuthMethodRpcGroup,
@@ -313,6 +314,7 @@ import * as AzureDevOpsCli from "./sourceControl/AzureDevOpsCli.ts";
 import * as BitbucketApi from "./sourceControl/BitbucketApi.ts";
 import * as GitHubCli from "./sourceControl/GitHubCli.ts";
 import { githubRepositoryStar } from "./sourceControl/GitHubRepositoryStar.ts";
+import * as GitHubRepositorySignIn from "./sourceControl/GitHubRepositorySignIn.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -1423,6 +1425,25 @@ const layerWsRpc = (
 ) =>
   Layer.mergeAll(
     WorkspaceCompatibilityRpcGroup.toLayer(makeWorkspaceCompatibilityHandlers),
+    SourceControlAccountRpcGroup.toLayer(
+      Effect.gen(function* () {
+        const githubCli = yield* GitHubCli.GitHubCli;
+        const signIn = yield* GitHubRepositorySignIn.GitHubRepositorySignIn;
+        const { cwd } = yield* ServerConfig.ServerConfig;
+        const owner = currentSession.sessionId;
+        return SourceControlAccountRpcGroup.of({
+          [WS_METHODS.sourceControlStarred]: (input) =>
+            githubRepositoryStar(githubCli, cwd, input, "GET"),
+          [WS_METHODS.sourceControlStar]: (input) =>
+            githubRepositoryStar(githubCli, cwd, input, "PUT"),
+          [WS_METHODS.sourceControlSignInStart]: () => signIn.start(owner),
+          [WS_METHODS.sourceControlSignInWait]: ({ flowId }) => signIn.wait(owner, flowId),
+          [WS_METHODS.sourceControlSignInCancel]: ({ flowId }) => signIn.cancel(owner, flowId),
+          [WS_METHODS.sourceControlAppAccess]: (input) =>
+            GitHubRepositorySignIn.repositoryAccess(githubCli, cwd, input),
+        });
+      }),
+    ),
     WorkspaceFoldersRpcGroup.toLayer(
       Effect.gen(function* () {
         const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -1939,7 +1960,6 @@ const layerWsRpc = (
         );
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
-        const githubCli = yield* GitHubCli.GitHubCli;
         const withPullRequestViewer = pullRequests.withRoutingCredential;
         const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const sessions = yield* SessionStore.SessionStore;
@@ -3897,18 +3917,6 @@ const layerWsRpc = (
               {
                 "rpc.aggregate": "pull-requests",
               },
-            ),
-          [WS_METHODS.sourceControlStarred]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.sourceControlStarred,
-              githubRepositoryStar(githubCli, config.cwd, input, "GET"),
-              { "rpc.aggregate": "source-control" },
-            ),
-          [WS_METHODS.sourceControlStar]: (input) =>
-            observeRpcEffect(
-              WS_METHODS.sourceControlStar,
-              githubRepositoryStar(githubCli, config.cwd, input, "PUT"),
-              { "rpc.aggregate": "source-control" },
             ),
           [WS_METHODS.sourceControlLookupRepository]: (input) =>
             observeRpcEffect(

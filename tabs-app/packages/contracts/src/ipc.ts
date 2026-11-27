@@ -486,6 +486,10 @@ import type {
   SourceControlRepositoryInfo,
   SourceControlRepositoryLookupInput,
   SourceControlStarredInput,
+  SourceControlSignInInput,
+  SourceControlSignInFlowInput,
+  SourceControlSignInPrompt,
+  SourceControlAppAccess,
 } from "./sourceControl.ts";
 import type {
   IssueCommentInput,
@@ -2174,6 +2178,10 @@ export interface EnvironmentApi {
   sourceControl: {
     starred: (input: SourceControlStarredInput) => Promise<boolean>;
     star: (input: SourceControlStarredInput) => Promise<boolean>;
+    signInStart: (input: SourceControlSignInInput) => Promise<SourceControlSignInPrompt>;
+    signInWait: (input: SourceControlSignInFlowInput) => Promise<void>;
+    signInCancel: (input: SourceControlSignInFlowInput) => Promise<void>;
+    appAccess: (input: SourceControlStarredInput) => Promise<SourceControlAppAccess>;
     lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Promise<SourceControlRepositoryInfo>;

@@ -71,6 +71,31 @@ export const SourceControlRepositoryInfo = Schema.Struct({
 });
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
+export const SourceControlSignInInput = Schema.Struct({
+  provider: Schema.Literal("github"),
+  host: Schema.Literal("github.com"),
+});
+export type SourceControlSignInInput = typeof SourceControlSignInInput.Type;
+
+export const SourceControlSignInFlowInput = Schema.Struct({
+  ...SourceControlSignInInput.fields,
+  flowId: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+});
+export type SourceControlSignInFlowInput = typeof SourceControlSignInFlowInput.Type;
+
+export const SourceControlSignInPrompt = Schema.Struct({
+  flowId: TrimmedNonEmptyString,
+  userCode: TrimmedNonEmptyString,
+  verificationUri: TrimmedNonEmptyString,
+  expiresAt: Schema.Number,
+});
+export type SourceControlSignInPrompt = typeof SourceControlSignInPrompt.Type;
+
+export const SourceControlAppAccess = Schema.Struct({
+  status: Schema.Literals(["signed-out", "needs-access", "available"]),
+});
+export type SourceControlAppAccess = typeof SourceControlAppAccess.Type;
+
 export const SourceControlStarredInput = Schema.Struct({
   provider: Schema.Literal("github"),
   host: Schema.Literal("github.com"),

@@ -21,6 +21,8 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
+import { GitHubRepositorySignInDialog } from "./GitHubRepositorySignInDialog";
+import { toastManager } from "~/components/ui/toast";
 
 const SOURCE_CONTROL_COMMANDS: Record<string, { name: string; install?: string; login?: string }> =
   {
@@ -88,6 +90,16 @@ export function SourceControlSettingsPanel({
 }: SourceControlSettingsPanelProps) {
   const { data, isLoading, error, refetch, isFetching } = useSourceControlDiscovery();
   const [isJjExpanded, setIsJjExpanded] = useState(false);
+  const [githubSignInOpen, setGithubSignInOpen] = useState(false);
+  const useGitHubTerminal = () => {
+    setGithubSignInOpen(false);
+    startProviderAction({
+      provider: "github",
+      providerName: "GitHub CLI",
+      command: "gh auth login",
+      kind: "login",
+    });
+  };
 
   const handleScan = () => {
     refetch();
@@ -388,14 +400,18 @@ export function SourceControlSettingsPanel({
                           variant="outline"
                           className="h-7 gap-1.5 px-2.5 text-xs"
                           disabled={providerActionBusy}
-                          onClick={() =>
-                            startProviderAction({
-                              provider: item.provider,
-                              providerName: SOURCE_CONTROL_COMMANDS[item.provider]!.name,
-                              command: SOURCE_CONTROL_COMMANDS[item.provider]!.login!,
-                              kind: "login",
-                            })
-                          }
+                          onClick={() => {
+                            if (item.provider === "github") {
+                              setGithubSignInOpen(true);
+                            } else {
+                              startProviderAction({
+                                provider: item.provider,
+                                providerName: SOURCE_CONTROL_COMMANDS[item.provider]!.name,
+                                command: SOURCE_CONTROL_COMMANDS[item.provider]!.login!,
+                                kind: "login",
+                              });
+                            }
+                          }}
                         >
                           <LogInIcon className="size-3.5" />
                           Sign in
@@ -410,6 +426,17 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
+      {githubSignInOpen && (
+        <GitHubRepositorySignInDialog
+          onClose={() => setGithubSignInOpen(false)}
+          onComplete={() => {
+            setGithubSignInOpen(false);
+            void refetch();
+            toastManager.add({ type: "success", title: "Signed in to GitHub" });
+          }}
+          onUseTerminal={useGitHubTerminal}
+        />
+      )}
       <BitbucketTokenSettings />
       <GitCafeTokenSettings />
 

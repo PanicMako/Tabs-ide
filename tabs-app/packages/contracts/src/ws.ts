@@ -138,6 +138,8 @@ import {
   SourceControlCloneRepositoryInput,
   SourceControlRepositoryLookupInput,
   SourceControlStarredInput,
+  SourceControlSignInInput,
+  SourceControlSignInFlowInput,
 } from "./sourceControl.ts";
 import { ReviewProgressEvent } from "./review.ts";
 import {
@@ -421,6 +423,10 @@ export const WS_METHODS = {
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
+  sourceControlSignInStart: "sourceControl.signInStart",
+  sourceControlSignInWait: "sourceControl.signInWait",
+  sourceControlSignInCancel: "sourceControl.signInCancel",
+  sourceControlAppAccess: "sourceControl.appAccess",
   sourceControlPublishRepository: "sourceControl.publishRepository",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   usageReadSummary: "usage.readSummary",
@@ -680,6 +686,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverLookupRepository, SourceControlRepositoryLookupInput),
   tagRequestBody(WS_METHODS.sourceControlStarred, SourceControlStarredInput),
   tagRequestBody(WS_METHODS.sourceControlStar, SourceControlStarredInput),
+  tagRequestBody(WS_METHODS.sourceControlSignInStart, SourceControlSignInInput),
+  tagRequestBody(WS_METHODS.sourceControlSignInWait, SourceControlSignInFlowInput),
+  tagRequestBody(WS_METHODS.sourceControlSignInCancel, SourceControlSignInFlowInput),
+  tagRequestBody(WS_METHODS.sourceControlAppAccess, SourceControlStarredInput),
   tagRequestBody(WS_METHODS.serverGetTraceDiagnostics, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverGetProcessDiagnostics, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverGetProcessResourceHistory, ServerProcessResourceHistoryInput),

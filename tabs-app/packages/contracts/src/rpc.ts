@@ -473,6 +473,10 @@ import {
   SourceControlRepositoryInfo,
   SourceControlRepositoryLookupInput,
   SourceControlStarredInput,
+  SourceControlSignInInput,
+  SourceControlSignInFlowInput,
+  SourceControlSignInPrompt,
+  SourceControlAppAccess,
 } from "./sourceControl.ts";
 import {
   IssueCommentInput,
@@ -807,6 +811,10 @@ export const WS_METHODS = {
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
+  sourceControlSignInStart: "sourceControl.signInStart",
+  sourceControlSignInWait: "sourceControl.signInWait",
+  sourceControlSignInCancel: "sourceControl.signInCancel",
+  sourceControlAppAccess: "sourceControl.appAccess",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
   sourceControlPublishRepository: "sourceControl.publishRepository",
   projectCloneStart: "projectClone.start",
@@ -1581,6 +1589,30 @@ const WsSourceControlStarredRpc = Rpc.make(WS_METHODS.sourceControlStarred, {
 const WsSourceControlStarRpc = Rpc.make(WS_METHODS.sourceControlStar, {
   payload: SourceControlStarredInput,
   success: Schema.Boolean,
+  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
+});
+
+const WsSourceControlSignInStartRpc = Rpc.make(WS_METHODS.sourceControlSignInStart, {
+  payload: SourceControlSignInInput,
+  success: SourceControlSignInPrompt,
+  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
+});
+
+const WsSourceControlSignInWaitRpc = Rpc.make(WS_METHODS.sourceControlSignInWait, {
+  payload: SourceControlSignInFlowInput,
+  success: Schema.Void,
+  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
+});
+
+const WsSourceControlSignInCancelRpc = Rpc.make(WS_METHODS.sourceControlSignInCancel, {
+  payload: SourceControlSignInFlowInput,
+  success: Schema.Void,
+  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
+});
+
+const WsSourceControlAppAccessRpc = Rpc.make(WS_METHODS.sourceControlAppAccess, {
+  payload: SourceControlStarredInput,
+  success: SourceControlAppAccess,
   error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
 });
 
@@ -2827,8 +2859,6 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsPullRequestsReferenceCandidatesRpc,
   WsPullRequestsSetLabelsRpc,
   WsSourceControlLookupRepositoryRpc,
-  WsSourceControlStarredRpc,
-  WsSourceControlStarRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,
   WsProjectCloneStartRpc,
@@ -3004,6 +3034,15 @@ export const WorkflowsRpcGroup = RpcGroup.make(
   WsWorkflowsStoreSetRpc,
   WsWorkflowsStoreDeleteRpc,
 ).middleware(RpcScopeAuthorization);
+export const SourceControlAccountRpcGroup = RpcGroup.make(
+  WsSourceControlStarredRpc,
+  WsSourceControlStarRpc,
+  WsSourceControlSignInStartRpc,
+  WsSourceControlSignInWaitRpc,
+  WsSourceControlSignInCancelRpc,
+  WsSourceControlAppAccessRpc,
+).middleware(RpcScopeAuthorization);
+
 export const ProviderAuthMethodRpcGroup = RpcGroup.make(WsProviderAuthRemoveMethodRpc).middleware(
   RpcScopeAuthorization,
 );
@@ -3062,6 +3101,7 @@ export const VcsBranchRpcGroup = RpcGroup.make(
 
 export const WsRpcGroup = CoreWsRpcGroup.merge(
   VcsBranchRpcGroup,
+  SourceControlAccountRpcGroup,
   TerminalObservationRpcGroup,
   PreviewControlsRpcGroup,
   PullRequestReviewRpcGroup,
