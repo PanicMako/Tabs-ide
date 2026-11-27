@@ -1,0 +1,39 @@
+[data-composer-editable] span[style*="--tabs-composer-md-bullet"]::before,
+[data-composer-editable] span[style*="--tabs-composer-md-task-"]::before {
+  display: inline-block;
+  width: 1.35em;
+  font-size: 0.875rem;
+  color: var(--foreground);
+  text-align: center;
+}
+
+[data-composer-editable] span[style*="--tabs-composer-md-bullet"]::before {
+  content: "•";
+}
+
+[data-composer-editable] span[style*="--tabs-composer-md-task-open"]::before {
+  content: "☐";
+}
+
+[data-composer-editable] span[style*="--tabs-composer-md-task-check"]::before {
+  content: "☑";
+}
+
+[data-composer-editable] span[style*="--tabs-composer-md-quote"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.75rem;
+  height: 1em;
+  border-inline-start: 2px solid var(--border);
+  font-size: 0.875rem;
+  vertical-align: -0.15em;
+}
+
+[data-composer-editable] span[style*="--tabs-composer-md-rule"]::before {
+  content: "";
+  display: inline-block;
+  width: calc(100% - 1ch);
+  border-block-start: 1px solid var(--border);
+  font-size: 0.875rem;
+  vertical-align: middle;
+}

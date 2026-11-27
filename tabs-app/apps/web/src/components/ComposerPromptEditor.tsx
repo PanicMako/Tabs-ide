@@ -1,5 +1,6 @@
 import { LexicalComposer, type InitialConfigType } from "@lexical/react/LexicalComposer";
 import { useSettings } from "~/hooks/useSettings";
+import "./composerMarkdownPresentation.css";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
 import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
 import {
@@ -1661,6 +1662,7 @@ function ComposerPromptEditorInner({
                   className,
                 )}
                 data-testid="composer-editor"
+                data-composer-editable=""
                 aria-placeholder={placeholder}
                 aria-autocomplete="list"
                 aria-controls={suggestions?.listId}

@@ -9,8 +9,12 @@ type MarkdownNode = {
   position?: { start: { offset?: number | undefined }; end: { offset?: number | undefined } };
   children?: readonly MarkdownNode[];
   depth?: number | undefined;
+  checked?: boolean | null | undefined;
 };
-type Mark = { range: Range; content: Range; style: string; codeBlock?: true };
+type TextMark = { range: Range; content: Range; style: string; codeBlock?: true };
+type BlockMarkerKind = "bullet" | "task-open" | "task-check" | "quote" | "rule" | "number";
+type BlockMarker = { range: Range; marker: Range; kind: BlockMarkerKind };
+type Mark = TextMark | BlockMarker;
 export type ComposerMarkdownStyleRun = Range & { style: string };
 export const MANAGED_MARKDOWN_STYLE = "--tabs-composer-markdown:1;";
 
@@ -18,6 +22,8 @@ const markdown = unified().use(remarkParse).use(remarkGfm).freeze();
 const codeStyle =
   "font-family:var(--font-mono);background-color:var(--muted);color:var(--foreground);";
 const hiddenMarkerStyle = "font-size:0;letter-spacing:0;color:transparent;";
+const blockMarkerPrefix = "--tabs-composer-md-";
+const listMarker = /^(([-+*]|\d+[.)])[ \t]+)(?:\[[ xX]\](?:[ \t]+|$))?/;
 const inlineStyles: Readonly<Record<string, string>> = {
   strong: "font-weight:700;",
   emphasis: "font-style:italic;",
@@ -31,7 +37,7 @@ function sourceRange(node: MarkdownNode): Range | null {
 }
 
 export function composerMarkdownMarks(source: string): readonly Mark[] {
-  if (!/[*_`~#=]/.test(source)) return [];
+  if (!/[*_`~#=>]|(?:^|\n)[ \t]*(?:-{3,}|[-+][ \t]|\d+[.)][ \t])/.test(source)) return [];
   // Keep the editor's atomic chips opaque to Markdown without changing source offsets.
   const chunks: string[] = [];
   let offset = 0;
@@ -49,6 +55,7 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
   }
 
   const marks: Mark[] = [];
+  const seenQuoteMarkers = new Set<number>();
   const pending = [...(root.children ?? [])].reverse();
   while (pending.length > 0) {
     const node = pending.pop()!;
@@ -75,6 +82,49 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
             style: codeStyle,
           });
         }
+      } else if (node.type === "listItem") {
+        const endOfLine = text.indexOf("\n", range.start);
+        const end = endOfLine === -1 ? range.end : Math.min(range.end, endOfLine);
+        const marker = listMarker.exec(text.slice(range.start, end));
+        if (marker?.[1]) {
+          const isTask = typeof node.checked === "boolean";
+          const kind = isTask
+            ? node.checked
+              ? "task-check"
+              : "task-open"
+            : /^\d/.test(marker[2] ?? "")
+              ? "number"
+              : "bullet";
+          marks.push({
+            range: { start: range.start, end },
+            marker: {
+              start: range.start,
+              end: range.start + (isTask ? marker[0].length : marker[1].length),
+            },
+            kind,
+          });
+        }
+      } else if (node.type === "blockquote") {
+        for (let start = range.start; start < range.end; ) {
+          const nextLine = text.indexOf("\n", start);
+          const end = nextLine === -1 ? range.end : Math.min(range.end, nextLine);
+          const prefix = /^[ \t]*(?:>[ \t]*)+/.exec(text.slice(start, end))?.[0];
+          if (prefix) {
+            for (const match of prefix.matchAll(/>[ \t]?/g)) {
+              const markerStart = start + match.index;
+              if (seenQuoteMarkers.has(markerStart)) continue;
+              seenQuoteMarkers.add(markerStart);
+              marks.push({
+                range: { start, end },
+                marker: { start: markerStart, end: markerStart + match[0].length },
+                kind: "quote",
+              });
+            }
+          }
+          start = end + 1;
+        }
+      } else if (node.type === "thematicBreak") {
+        marks.push({ range, marker: range, kind: "rule" });
       } else if (node.type === "code") {
         const opening = /^[ \t]*(?:`{3,}|~{3,})[^\n]*\n/.exec(text.slice(range.start, range.end));
         if (opening) {
@@ -108,8 +158,28 @@ export function composerMarkdownStyleRuns(
   selection: Range | null,
 ): ComposerMarkdownStyleRun[] {
   const spans: ComposerMarkdownStyleRun[] = [];
-  for (const { range, content, style, codeBlock } of marks) {
+  for (const mark of marks) {
+    const { range } = mark;
     const intersects = selection && selection.start <= range.end && selection.end >= range.start;
+    if ("marker" in mark) {
+      if (intersects) continue;
+      const { marker, kind } = mark;
+      if (kind === "number") {
+        spans.push({ ...marker, style: "font-variant-numeric:tabular-nums;font-weight:600;" });
+      } else {
+        const glyphEnd = marker.start + 1;
+        spans.push({
+          start: marker.start,
+          end: glyphEnd,
+          style: `${blockMarkerPrefix}${kind}:1;${hiddenMarkerStyle}`,
+        });
+        if (glyphEnd < marker.end) {
+          spans.push({ start: glyphEnd, end: marker.end, style: hiddenMarkerStyle });
+        }
+      }
+      continue;
+    }
+    const { content, style, codeBlock } = mark;
     if (intersects && !codeBlock) continue;
     if (range.start < content.start && !(intersects && selection!.start < content.start)) {
       spans.push({ start: range.start, end: content.start, style: hiddenMarkerStyle });
@@ -131,9 +201,11 @@ export function composerMarkdownStyleRuns(
   for (const { offset, span, opening } of edges) {
     if (offset > from && active.size > 0) {
       const styles = [...active].map((entry) => entry.style);
+      const blockMarker = styles.find((style) => style.startsWith(blockMarkerPrefix));
       const style =
         MANAGED_MARKDOWN_STYLE +
-        (styles.includes(hiddenMarkerStyle) ? hiddenMarkerStyle : [...new Set(styles)].join(""));
+        (blockMarker ??
+          (styles.includes(hiddenMarkerStyle) ? hiddenMarkerStyle : [...new Set(styles)].join("")));
       const previous = runs.at(-1);
       if (previous?.end === from && previous.style === style) previous.end = offset;
       else runs.push({ start: from, end: offset, style });
