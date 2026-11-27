@@ -1,6 +1,8 @@
+import type { ThreadId } from "@tabs/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@tabs/contracts/settings";
 import type { Thread } from "../types";
 import { cn } from "../lib/utils";
+import { isSettled, isSnoozed } from "../state/threadLifecycle";
 import {
   derivePendingApprovals,
   derivePendingUserInputs,
@@ -64,15 +66,57 @@ export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">):
   return false;
 }
 
-export function sidebarThreadIsWorking(thread: Thread): boolean {
-  if (thread.sidebarWork) {
-    return thread.sidebarWork.running && !thread.sidebarWork.needsAttention;
-  }
+function sidebarThreadNeedsAttention(thread: Thread): boolean {
   return (
-    isThreadWorking(thread) &&
-    !derivePendingApprovals(thread.activities).length &&
-    !derivePendingUserInputs(thread.activities).length
+    thread.sidebarWork?.needsAttention ??
+    (Boolean(thread.error) ||
+      derivePendingApprovals(thread.activities).length > 0 ||
+      derivePendingUserInputs(thread.activities).length > 0)
   );
+}
+
+export function sidebarThreadIsWorking(thread: Thread): boolean {
+  return (
+    (thread.sidebarWork?.running ?? isThreadWorking(thread)) && !sidebarThreadNeedsAttention(thread)
+  );
+}
+
+export const EMPTY_SIDEBAR_WORKING_THREADS: ReadonlyMap<ThreadId, number> = new Map();
+const WORKING_EXIT_GRACE_MS = 2_000;
+const STALE_WORK_MS = 60_000;
+
+/** A run can settle just before its continuation starts. Hold placement briefly. */
+export function updateSidebarWorkingThreads(
+  previous: ReadonlyMap<ThreadId, number>,
+  threads: readonly Thread[],
+  now: number,
+): ReadonlyMap<ThreadId, number> {
+  const working = new Map<ThreadId, number>();
+  for (const thread of threads) {
+    if (
+      thread.archivedAt !== null ||
+      thread.pinnedAt ||
+      isSnoozed(thread, now) ||
+      isSettled(thread, thread.updatedAt ?? thread.createdAt) ||
+      sidebarThreadNeedsAttention(thread)
+    )
+      continue;
+
+    if (thread.sidebarWork?.running ?? isThreadWorking(thread)) {
+      working.set(thread.id, Infinity);
+      continue;
+    }
+    const prior = previous.get(thread.id);
+    if (prior === undefined) continue;
+    const completedAt = Date.parse(thread.sidebarWork?.lastCompletedAt ?? "");
+    if (completedAt + STALE_WORK_MS <= now) continue;
+    const deadline = prior === Infinity ? now + WORKING_EXIT_GRACE_MS : prior;
+    if (deadline > now) working.set(thread.id, deadline);
+  }
+  return working.size === previous.size &&
+    [...working].every(([id, deadline]) => previous.get(id) === deadline)
+    ? previous
+    : working;
 }
 
 export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {

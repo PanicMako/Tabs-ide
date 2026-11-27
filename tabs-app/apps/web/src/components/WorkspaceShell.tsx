@@ -460,6 +460,7 @@ import { BrowserPlanetIcon } from "./BrowserPlanetIcon";
 import { AssistantBubbleIcon } from "./AssistantBubbleIcon";
 import { SidebarSquircleIcon } from "./SidebarSquircleIcon";
 import { useAgentsSidebarMotion } from "./useAgentsSidebarMotion";
+import { useSidebarWorkingThreads } from "./useSidebarWorkingThreads";
 import { NewThreadComposeIcon } from "./NewThreadComposeIcon";
 import { CodeHeaderBar } from "./code/CodeHeaderBar";
 import { useCodeAssistantPanels } from "./code/useCodeAssistantPanels";
@@ -2354,7 +2355,15 @@ function AgentsThreadList(props: {
   const activeTaskView =
     view === "current" && (projectFolderLayout || (!showSettledView && !showSnoozedView));
   const showWorkingShelf =
-    activeTaskView && workingShelfEnabled && !projectFolderLayout && !collapsed && !normalizedThreadSearch;
+    activeTaskView &&
+    workingShelfEnabled &&
+    !projectFolderLayout &&
+    !collapsed &&
+    !normalizedThreadSearch;
+  const sidebarWorkingThreads = useSidebarWorkingThreads(
+    workingShelfEnabled && !boringSidebarEnabled,
+    props.threads,
+  );
   const matchesThreadSearch = (thread: Thread): boolean => {
     if (!normalizedThreadSearch) return true;
     return [
@@ -2389,7 +2398,10 @@ function AgentsThreadList(props: {
         settled.push(thread);
       } else if (entry.pinnedAt) {
         pinned.push(thread);
-      } else if (showWorkingShelf && sidebarThreadIsWorking(thread)) {
+      } else if (
+        showWorkingShelf &&
+        (sidebarWorkingThreads.has(thread.id) || sidebarThreadIsWorking(thread))
+      ) {
         working.push(thread);
       } else {
         active.push(thread);
@@ -2461,6 +2473,7 @@ function AgentsThreadList(props: {
     showSettledView,
     showSnoozedView,
     showWorkingShelf,
+    sidebarWorkingThreads,
     view,
   ]);
   // Plain sub-agents are helpers of the thread that started them, reached from
