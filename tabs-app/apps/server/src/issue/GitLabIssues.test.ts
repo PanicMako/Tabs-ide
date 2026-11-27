@@ -106,7 +106,45 @@ describe("GitLab issues", () => {
     await expect(Effect.runPromise(driver.comments("42", "https://example.org"))).rejects.toThrow(
       "Invalid GitLab page cursor",
     );
-    expect(execute.mock.calls.filter(([{ args }]) => args[3]?.includes("/notes?"))).toHaveLength(2);
+    expect(execute.mock.calls.filter(([{ args }]) => args[3]?.includes("/notes?"))).toHaveLength(3);
+  });
+
+  it("projects GitLab system notes and labels as issue history while paging comments", async () => {
+    const { driver } = fixture((endpoint) => {
+      if (endpoint.includes("/notes?")) {
+        return endpoint.includes("page=1")
+          ? page([{ ...note, body: "reopened", system: true }], "2")
+          : page([{ ...note, id: 2, body: "mentioned in merge request !7", system: true }], "");
+      }
+      if (endpoint.includes("resource_label_events?")) {
+        return page(
+          [
+            {
+              id: 10,
+              action: "add",
+              created_at: timestamp,
+              user: { id: 5, username: "alice" },
+              label: { name: "a11y" },
+            },
+          ],
+          "",
+        );
+      }
+      return issue;
+    });
+    await expect(Effect.runPromise(driver.detail("42"))).resolves.toMatchObject({
+      comments: [],
+      nextCommentCursor: "2",
+      events: [
+        { id: "note-1", kind: "reopened" },
+        {
+          id: "note-2",
+          kind: "referenced",
+          referenceUrl: "https://gitlab.example.com/org/team/repo/-/merge_requests/7",
+        },
+        { id: "label-10", kind: "labeled", detail: "a11y" },
+      ],
+    });
   });
 
   it("shows issue and comment reactions and uses the viewer's own award ID when removing one", async () => {

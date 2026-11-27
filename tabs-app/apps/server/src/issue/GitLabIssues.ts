@@ -5,6 +5,7 @@ import {
   type IssueCommentsPage,
   type IssueCreateInput,
   type IssueDetail,
+  type IssueEvent,
   type IssueListEntry,
   type IssueListInput,
   type IssueReactionInput,
@@ -62,6 +63,49 @@ const Note = Schema.Struct({
   system: Schema.Boolean,
 });
 
+const LabelEvent = Schema.Struct({
+  id: PositiveInt,
+  action: Schema.Literals(["add", "remove"]),
+  created_at: Schema.String,
+  user: Schema.NullOr(User),
+  label: Schema.NullOr(Label),
+});
+
+function noteEvent(note: typeof Note.Type, issueUrl: string): IssueEvent | null {
+  if (!note.system || !Number.isFinite(Date.parse(note.created_at))) return null;
+  const body = note.body.trim();
+  const base = {
+    id: `note-${note.id}`,
+    actor: note.author?.username ?? null,
+    createdAt: note.created_at,
+  };
+  if (body === "closed" || body === "reopened") return { ...base, kind: body, detail: null };
+  const assignee = /^(assigned to|unassigned) @?(.+)$/.exec(body);
+  if (assignee) {
+    return {
+      ...base,
+      kind: assignee[1] === "assigned to" ? "assigned" : "unassigned",
+      detail: assignee[2]?.trim() || null,
+    };
+  }
+  if (body.startsWith("changed title")) {
+    return { ...base, kind: "renamed", detail: /\{\+(.+)\+\}/.exec(body)?.[1]?.trim() ?? null };
+  }
+  const mention = /^mentioned in (merge request !|issue #)([1-9]\d*)$/.exec(body);
+  if (mention) {
+    const resource = mention[1] === "merge request !" ? "merge_requests" : "issues";
+    const project = issueUrl.split("/-/")[0];
+    const referenceUrl = project ? `${project}/-/${resource}/${mention[2]}` : undefined;
+    return {
+      ...base,
+      kind: "referenced",
+      detail: body.slice("mentioned in ".length),
+      ...(referenceUrl ? { referenceUrl } : {}),
+    };
+  }
+  return null;
+}
+
 const Award = Schema.Struct({
   id: PositiveInt,
   name: TrimmedNonEmptyString,
@@ -90,6 +134,7 @@ const candidateLimit = 100;
 const commentLimit = 30;
 const templateLimit = 20;
 const awardPageLimit = 10;
+const historyPageLimit = 4;
 
 function pageNumber(
   cursor: string | undefined,
@@ -232,25 +277,69 @@ export function gitlabIssues(
     assignees: row.assignees.map((user) => user.username),
   });
 
-  const notes = (
+  const notePage = (key: string, page: number) =>
+    readPage(`${issues}/${key}/notes`, Note, page, commentLimit, {
+      order_by: "created_at",
+      sort: "asc",
+    });
+
+  const issueHistory = Effect.fn("GitLabIssues.issueHistory")(function* (
     key: string,
-    page: number,
-    awardCursor: string | null | undefined,
-  ): Effect.Effect<IssueCommentsPage, ReturnType<typeof issueError>> =>
+    url: string,
+    initial: { rows: ReadonlyArray<typeof Note.Type>; nextCursor: string | null },
+  ) {
+    const events: IssueEvent[] = [];
+    let page = initial;
+    for (let read = 1; read <= historyPageLimit; read++) {
+      for (const note of page.rows) {
+        const event = noteEvent(note, url);
+        if (event !== null) events.push(event);
+      }
+      if (page.nextCursor === null || read === historyPageLimit) break;
+      page = yield* notePage(key, Number(page.nextCursor)).pipe(
+        Effect.orElseSucceed(() => ({ rows: [], nextCursor: null })),
+      );
+    }
+
+    let nextLabelPage: string | null = "1";
+    for (let read = 0; read < historyPageLimit && nextLabelPage !== null; read++) {
+      const pageNumber: number = Number(nextLabelPage);
+      const labels = yield* readPage(
+        `${issues}/${key}/resource_label_events`,
+        LabelEvent,
+        pageNumber,
+        candidateLimit,
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (labels === null) break;
+      for (const event of labels.rows) {
+        if (!Number.isFinite(Date.parse(event.created_at))) continue;
+        events.push({
+          id: `label-${event.id}`,
+          actor: event.user?.username ?? null,
+          createdAt: event.created_at,
+          kind: event.action === "add" ? "labeled" : "unlabeled",
+          detail: event.label?.name ?? null,
+        });
+      }
+      nextLabelPage = labels.nextCursor;
+    }
+
+    return events;
+  });
+
+  const notes = (key: string, page: number, awardCursor: string | null | undefined) =>
     Effect.all(
       [
-        readPage(`${issues}/${key}/notes`, Note, page, commentLimit, {
-          order_by: "created_at",
-          sort: "asc",
-        }),
+        notePage(key, page),
         awardCursor === undefined
           ? Effect.succeed(null)
           : noteAwards(key, awardCursor).pipe(Effect.orElseSucceed(() => null)),
       ],
       { concurrency: 2 },
     ).pipe(
-      Effect.map(([{ rows, nextCursor }, awards]) => ({
-        comments: rows
+      Effect.map(([page, awards]) => ({
+        page,
+        comments: page.rows
           .filter((note) => !note.system)
           .map((note) => {
             const id = String(note.id);
@@ -263,9 +352,9 @@ export function gitlabIssues(
             };
           }),
         nextCursor:
-          nextCursor !== null && awards?.nextCursor
-            ? `${nextCursor}:${encodeURIComponent(awards.nextCursor)}`
-            : nextCursor,
+          page.nextCursor !== null && awards?.nextCursor
+            ? `${page.nextCursor}:${encodeURIComponent(awards.nextCursor)}`
+            : page.nextCursor,
       })),
     );
 
@@ -304,8 +393,8 @@ export function gitlabIssues(
       });
       return { entries: rows.map(summary), nextCursor };
     }),
-    detail: (key: string) =>
-      Effect.all(
+    detail: Effect.fn("GitLabIssues.detail")(function* (key: string) {
+      const [row, notesResult, reactions] = yield* Effect.all(
         [
           read(`${issues}/${key}`, Issue),
           notes(key, 1, null),
@@ -317,30 +406,35 @@ export function gitlabIssues(
           ),
         ],
         { concurrency: 3 },
-      ).pipe(
-        Effect.map(
-          ([row, page, reactions]): IssueDetail => ({
-            ...summary(row),
-            body: row.description ?? "",
-            ...(reactions === undefined ? {} : { reactions }),
-            states: [states.opened, states.closed],
-            comments: page.comments,
-            nextCommentCursor: page.nextCursor,
-          }),
+      );
+      const events = yield* issueHistory(key, row.web_url, notesResult.page).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() =>
+          notesResult.page.rows.flatMap((note) => noteEvent(note, row.web_url) ?? []),
         ),
-      ),
+      );
+      return {
+        ...summary(row),
+        body: row.description ?? "",
+        ...(reactions === undefined ? {} : { reactions }),
+        states: [states.opened, states.closed],
+        comments: notesResult.comments,
+        nextCommentCursor: notesResult.nextCursor,
+        events,
+      } satisfies IssueDetail;
+    }),
     comments: Effect.fn("GitLabIssues.comments")(function* (key: string, cursor: string) {
       const separator = cursor.indexOf(":");
-      if (separator === -1)
-        return yield* pageNumber(cursor).pipe(
-          Effect.flatMap((page) => notes(key, page, undefined)),
-        );
-      const page = yield* pageNumber(cursor.slice(0, separator));
-      const awardCursor = yield* Effect.try({
-        try: () => decodeURIComponent(cursor.slice(separator + 1)),
-        catch: () => issueError("Invalid GitLab comment cursor."),
-      });
-      return yield* notes(key, page, awardCursor);
+      const page = yield* pageNumber(separator === -1 ? cursor : cursor.slice(0, separator));
+      const awardCursor =
+        separator === -1
+          ? undefined
+          : yield* Effect.try({
+              try: () => decodeURIComponent(cursor.slice(separator + 1)),
+              catch: () => issueError("Invalid GitLab comment cursor."),
+            });
+      const { comments, nextCursor } = yield* notes(key, page, awardCursor);
+      return { comments, nextCursor } satisfies IssueCommentsPage;
     }),
     candidates: () =>
       Effect.all(

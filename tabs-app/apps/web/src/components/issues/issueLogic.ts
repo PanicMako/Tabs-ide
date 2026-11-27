@@ -27,11 +27,6 @@ export function trackerName(tracker: IssueScopeRef["tracker"]): string {
   return { github: "GitHub", gitlab: "GitLab", linear: "Linear" }[tracker];
 }
 
-export function issueTrackerCapabilities(tracker: IssueScopeRef["tracker"]) {
-  const gitlab = tracker === "gitlab";
-  return { history: !gitlab };
-}
-
 export function splitIssueNames(value: string): string[] {
   return [
     ...new Set(
