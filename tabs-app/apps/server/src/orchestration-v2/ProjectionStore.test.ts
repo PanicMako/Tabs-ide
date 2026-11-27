@@ -412,6 +412,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         0,
         [
           "old [É] 😀 needle",
+          "Inline $\\alpha^2$ formula.",
+          "~~~math\n\\alpha^2\n~~~",
           "Solar **logger** and [solar logger](https://example.com/hidden-target).",
           "Open `app/a/page.tsx:4` and ![source](app/b/page.tsx). Then `app/a/page.tsx:8`.",
         ].join("\n\n"),
@@ -489,6 +491,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         matches: [],
         truncated: false,
       });
+      const mathFindInput = { threadId, query: "\\alpha^2" };
+      const mathSearch = yield* store.searchThread(mathFindInput);
+      assert.deepEqual(
+        mathSearch.matches.map(({ sourceItemId, occurrenceCount, snippet }) => ({
+          sourceItemId,
+          occurrenceCount,
+          snippet,
+        })),
+        [
+          {
+            sourceItemId: oldItemId,
+            occurrenceCount: 2,
+            snippet: "Inline $\\alpha^2$ formula.",
+          },
+        ],
+      );
+      assert.deepEqual(yield* Stream.runCollect(store.searchThreadStream(mathFindInput)), [
+        { _tag: "Matches", matches: mathSearch.matches },
+        { _tag: "Complete", totalMatches: 2 },
+      ]);
+      assert.deepEqual(yield* store.searchThread({ threadId, query: "\u03b1" }), {
+        matches: [],
+        truncated: false,
+      });
+
       const skillFindInput = {
         threadId,
         query: "Review Code",

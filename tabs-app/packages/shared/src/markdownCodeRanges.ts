@@ -9,11 +9,13 @@ export interface MarkdownCodeRange {
 
 type MarkdownNode = {
   readonly type: string;
-  readonly position?: {
-    readonly start: { offset?: number | undefined };
-    readonly end: { offset?: number | undefined };
-  };
-  readonly children?: readonly MarkdownNode[];
+  readonly position?:
+    | {
+        readonly start: { offset?: number | undefined };
+        readonly end: { offset?: number | undefined };
+      }
+    | undefined;
+  readonly children?: readonly MarkdownNode[] | undefined;
 };
 
 const parser = unified().use(remarkParse).freeze();

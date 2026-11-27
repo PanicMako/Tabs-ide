@@ -1,6 +1,7 @@
 import "../index.css";
 import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
+import { clearFindHighlights, findTextRanges, paintFindHighlights } from "../lib/chatFind";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
 import ChatMarkdown from "./ChatMarkdown";
@@ -109,6 +110,40 @@ it("leaves formulas in Markdown when math rendering is disabled", async () => {
     appAtomRegistry.set(clientSettingsAtom, previous);
   }
 });
+
+it.each([true, false])(
+  "finds only visible math source with typesetting set to %s",
+  async (enabled) => {
+    const previous = appAtomRegistry.get(clientSettingsAtom);
+    appAtomRegistry.set(clientSettingsAtom, { ...previous, mathRenderingEnabled: enabled });
+    const text = ["Inline $\\alpha^2$ formula.", "", "~~~math", "\\alpha^2", "~~~"].join("\n");
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <div data-chat-find-text>
+          <ChatMarkdown text={text} cwd={undefined} />
+        </div>
+      </AppAtomRegistryProvider>,
+    );
+    try {
+      expect(view.container.querySelectorAll(".katex")).toHaveLength(enabled ? 2 : 0);
+      if (enabled) expect(view.container.textContent).toContain("\u03b1");
+      expect(findTextRanges(view.container, "\u03b1")).toHaveLength(0);
+      expect(findTextRanges(view.container, "formula")[0]?.toString()).toBe("formula");
+
+      const sourceRanges = findTextRanges(view.container, "\\alpha^2");
+      expect(sourceRanges.map((range) => range.toString())).toEqual(
+        enabled ? [] : ["\\alpha^2", "\\alpha^2"],
+      );
+      paintFindHighlights(sourceRanges, sourceRanges[1], false);
+      expect(CSS.highlights.get("chat-find")?.size).toBe(enabled ? 0 : 2);
+      expect(CSS.highlights.get("chat-find-current")?.size).toBe(enabled ? 0 : 1);
+    } finally {
+      clearFindHighlights();
+      await view.unmount();
+      appAtomRegistry.set(clientSettingsAtom, previous);
+    }
+  },
+);
 
 it("draws a finished mermaid block as a diagram, and keeps a streaming one as code", async () => {
   const text = "```mermaid\ngraph TD\n  A[Plan] --> B[Ship]\n```";
