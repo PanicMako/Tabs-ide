@@ -79,6 +79,7 @@ export type ChatAttachment = ChatImageAttachment | ChatFileAttachment;
 export interface ChatMessage {
   id: MessageId;
   role: "user" | "assistant" | "system";
+  runId?: RunId;
   text: string;
   attachments?: ChatAttachment[];
   createdAt: string;

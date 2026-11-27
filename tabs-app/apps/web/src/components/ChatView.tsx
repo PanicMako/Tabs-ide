@@ -2496,6 +2496,8 @@ export default function ChatView({
   const heldPaintContext = paintOnlyDisplayedTimeline
     ? peekHeldThreadTimeline<typeof timelineEntries>()
     : null;
+  const zenResponseRunning = phase === "running" || phase === "connecting";
+  const zenActiveRunId = activeThread?.activeRunId ?? null;
   const visibleTimeline = useMemo(
     () =>
       visibleChatTimeline(
@@ -2504,9 +2506,12 @@ export default function ChatView({
         findOpen || citationRequest || paintOnlyDisplayedTimeline
           ? "showAll"
           : settings.toolCallVisibility,
+        zenResponseRunning ? { runId: zenActiveRunId } : null,
       ),
     [
       displayedTimeline.entries,
+      zenResponseRunning,
+      zenActiveRunId,
       threadActivities,
       findOpen,
       citationRequest,

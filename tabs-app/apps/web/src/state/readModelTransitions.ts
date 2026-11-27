@@ -1272,6 +1272,7 @@ export function applyThreadProjection(
       const attachments = mapChatAttachments(message.attachments);
       return {
         id: message.id,
+        ...(message.runId === null ? {} : { runId: message.runId }),
         role: message.role,
         text: message.text,
         ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),

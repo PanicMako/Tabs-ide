@@ -1,4 +1,4 @@
-import type { MessageId, OrchestrationThreadActivity } from "@tabs/contracts";
+import { RunId, type MessageId, type OrchestrationThreadActivity } from "@tabs/contracts";
 import { describe, expect, it } from "vitest";
 import type { TimelineEntry } from "../../session-logic";
 import { visibleChatTimeline } from "./visibleChatTimeline";
@@ -9,12 +9,19 @@ function work(id: string, tone: "tool" | "error" | "info"): TimelineEntry {
   return { kind: "work", id, createdAt, entry: { id, createdAt, tone, label: id } };
 }
 
-function message(id: string, role: "user" | "assistant"): TimelineEntry {
+function message(id: string, role: "user" | "assistant", runId?: RunId): TimelineEntry {
   return {
     kind: "message",
     id,
     createdAt,
-    message: { id: id as MessageId, role, text: id, createdAt, streaming: false },
+    message: {
+      id: id as MessageId,
+      role,
+      text: id,
+      createdAt,
+      streaming: false,
+      ...(runId === undefined ? {} : { runId }),
+    },
   };
 }
 
@@ -68,6 +75,42 @@ describe("visibleChatTimeline", () => {
       "next-response",
     ]);
     expect(visibleChatTimeline(entries, activities, "showAll")).toBe(entries);
+  });
+
+  it("keeps the last reply for a settled run and hides partial replies while a run is live", () => {
+    const finished = RunId.make("finished");
+    const active = RunId.make("live");
+    const turns = [
+      message("prompt", "user"),
+      message("work in progress", "assistant", finished),
+      message("steer", "user"),
+      message("final", "assistant", finished),
+      message("next", "user"),
+      message("partial", "assistant", active),
+      work("failure", "error"),
+    ];
+    expect(visibleChatTimeline(turns, [], "zen", { runId: active }).map(({ id }) => id)).toEqual([
+      "prompt",
+      "steer",
+      "final",
+      "next",
+      "failure",
+    ]);
+    expect(visibleChatTimeline(turns, [], "zen", { runId: null }).map(({ id }) => id)).toEqual([
+      "prompt",
+      "steer",
+      "final",
+      "next",
+      "failure",
+    ]);
+    expect(visibleChatTimeline(turns, [], "zen").map(({ id }) => id)).toEqual([
+      "prompt",
+      "steer",
+      "final",
+      "next",
+      "partial",
+      "failure",
+    ]);
   });
 
   it.each(["hideSuccessful", "hideAll", "zen"] as const)(
