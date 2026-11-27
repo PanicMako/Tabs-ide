@@ -7,6 +7,7 @@ import {
   BearerConnectionProfile,
   BearerConnectionRegistration,
   BearerConnectionTarget,
+  type PreparedConnection,
   RelayConnectionRegistration,
   RelayConnectionTarget,
   SshConnectionProfile,
@@ -336,6 +337,26 @@ export async function resolveManualConnectionHttpAccess(
     throw new Error("Open a direct or SSH connection to this environment first.");
   }
   return prepareManualHttpAccess(catalog, target);
+}
+
+/** Prepares authenticated HTTP access without opening a socket or issuing a ticket. */
+export async function resolveManualPreparedHttpConnection(
+  environmentId: EnvironmentId,
+): Promise<PreparedConnection | null> {
+  const catalog = await readCatalog();
+  const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
+  if (!target) throw new Error("The saved environment no longer exists.");
+  if (target instanceof RelayConnectionTarget) return null;
+
+  const access = await prepareManualHttpAccess(catalog, target);
+  return {
+    environmentId,
+    label: target.label,
+    httpBaseUrl: access.httpBaseUrl,
+    socketUrl: access.wsBaseUrl,
+    httpAuthorization: { _tag: "Bearer", token: access.bearerToken },
+    target,
+  };
 }
 
 export async function resolveManualConnectionSocketUrl(environmentId: string): Promise<string> {

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { CloudSpeechError, SPEECH_STREAM_PATH } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient } from "effect/unstable/http";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -51,13 +52,14 @@ const request = <A, E>(input: {
   readonly prepared: PreparedConnection;
   readonly path: string;
   readonly timeoutMs?: number;
+  readonly credentialRequest?: boolean;
   readonly canSend?: () => boolean;
   readonly run: (input: {
     readonly client: EnvironmentApiClient;
     readonly headers: AuthorizationHeaders;
   }) => Effect.Effect<A, E>;
-}) =>
-  Effect.gen(function* () {
+}) => {
+  const run = Effect.gen(function* () {
     const headers = yield* authorizationHeaders(input.prepared);
     const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
     return yield* executeEnvironmentHttpRequest(
@@ -68,6 +70,17 @@ const request = <A, E>(input: {
       ),
     );
   }).pipe(Effect.provide(remoteHttpClientLayer(globalThis.fetch.bind(globalThis))));
+
+  return input.credentialRequest
+    ? run.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          cache: "no-store",
+          redirect: "error",
+          credentials: input.prepared.httpAuthorization === null ? "same-origin" : "omit",
+        }),
+      )
+    : run;
+};
 
 export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
   request({
@@ -181,10 +194,19 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.voice.removeModel({ headers, payload: { modelId } }),
   });
 
+export const getCloudSpeechCredentialSession = (prepared: PreparedConnection) =>
+  request({
+    prepared,
+    path: "/api/auth/session",
+    credentialRequest: true,
+    run: ({ client, headers }) => client.auth.session({ headers }),
+  });
+
 export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
   request({
     prepared,
     path: "/api/voice/cloud/keys",
+    credentialRequest: true,
     run: ({ client, headers }) => client.voice.cloudKeys({ headers }),
   });
 
@@ -204,6 +226,7 @@ export const setCloudSpeechKey = (
   request({
     prepared,
     path: `/api/voice/cloud/${provider}/key`,
+    credentialRequest: true,
     run: ({ client, headers }) =>
       client.voice.setCloudKey({
         headers,

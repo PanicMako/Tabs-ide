@@ -13,6 +13,7 @@ export {
 export {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
+  getCloudSpeechCredentialSession,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   getEnvironmentSpeechModels,

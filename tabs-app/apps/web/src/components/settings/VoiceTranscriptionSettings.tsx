@@ -1,4 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "@tabs/client-runtime/rpc";
 import {
+  getCloudSpeechCredentialSession,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   setCloudSpeechKey,
@@ -6,8 +9,13 @@ import {
 import { builtInSecretProviderDefinitions } from "@tabs/shared/secretProviders/registry";
 import { cloudSpeechDisclosure } from "@tabs/shared/speech";
 import {
+  AuthAccessWriteScope,
   CloudSpeechApiKey,
   CLOUD_SPEECH_LABELS,
+  EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentResourceNotFoundError,
+  EnvironmentScopeRequiredError,
   isSecretReference,
   type SecretProviderId,
   SecretReference,
@@ -15,10 +23,21 @@ import {
   type CloudSpeechModel,
   type CloudSpeechModelId,
   type CloudSpeechProvider,
+  type EnvironmentId,
+  type ServerConfig,
+  type ServerSettings,
 } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  connectedEnvironmentApi,
+  remoteEnvironmentConfigsAtom,
+} from "../../connection/environmentApiRegistry";
+import {
+  invalidateManualConnectionHttpAccess,
+  resolveManualPreparedHttpConnection,
+} from "../../connection/manualConnections";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { runSpeech } from "../../speech/browserVoiceInput";
@@ -36,7 +55,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
 type Destination = "local" | CloudSpeechProvider;
@@ -45,18 +64,132 @@ const PROVIDERS: ReadonlyArray<CloudSpeechProvider> = ["openai", "xai", "openrou
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isReference = Schema.is(SecretReference);
 
+type CredentialMetadata = Pick<ServerSettings, "cloudSpeechCredentials" | "secretProviders">;
+type SaveCredential = (
+  provider: CloudSpeechProvider,
+  key: string | SecretReference | null,
+  signal: AbortSignal,
+) => Promise<void>;
+type CredentialFailure =
+  | "disconnected"
+  | "relay"
+  | "authentication"
+  | "permission"
+  | "unsupported"
+  | "request";
+type CredentialAccess = { keys: CloudSpeechKeys; canManage: boolean };
+
+class CredentialAccessError extends Error {
+  readonly reason: CredentialFailure;
+
+  constructor(reason: CredentialFailure) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+function credentialFailure(error: unknown): CredentialFailure {
+  if (error instanceof CredentialAccessError) return error.reason;
+  if (error instanceof EnvironmentAuthInvalidError) return "authentication";
+  if (
+    error instanceof EnvironmentScopeRequiredError ||
+    error instanceof EnvironmentOperationForbiddenError
+  ) {
+    return "permission";
+  }
+  if (error instanceof EnvironmentResourceNotFoundError) return "unsupported";
+  if (error instanceof RemoteEnvironmentAuthUndeclaredStatusError) {
+    if (error.status === 401) return "authentication";
+    if (error.status === 403) return "permission";
+    if (error.status === 404 || error.status === 405) return "unsupported";
+  }
+  return "request";
+}
+
+const accessHelp: Record<CredentialFailure, string> = {
+  disconnected: "Reconnect to this environment to manage its credentials.",
+  relay: "Connect directly or over SSH to manage credentials for this environment.",
+  authentication: "Reconnect to this environment to renew your access.",
+  permission: "This connection needs dictation access to check cloud credentials.",
+  unsupported: "Update this environment to manage cloud transcription credentials.",
+  request: "Check the connection and try again.",
+};
+
+async function readPrimaryCredentials(signal: AbortSignal): Promise<CredentialAccess> {
+  const connection = await primaryVoiceConnection();
+  signal.throwIfAborted();
+  return { keys: await runSpeech(getCloudSpeechKeys(connection), { signal }), canManage: true };
+}
+
+const savePrimaryCredential: SaveCredential = async (provider, key, signal) => {
+  const connection = await primaryVoiceConnection();
+  signal.throwIfAborted();
+  await runSpeech(setCloudSpeechKey(connection, provider, key), { signal });
+};
+
+function useCredentialAccess(read: (signal: AbortSignal) => Promise<CredentialAccess>) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    read: typeof read;
+    attempt: number;
+    access?: CredentialAccess;
+    failure?: CredentialFailure;
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read credential presence from the owning environment
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void read(signal).then(
+      (access) => {
+        if (!signal.aborted) setResult({ read, attempt, access });
+      },
+      (error) => {
+        if (!signal.aborted) setResult({ read, attempt, failure: credentialFailure(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [read, attempt]);
+
+  const current = result?.read === read && result.attempt === attempt ? result : null;
+  return {
+    access: current?.access,
+    failure: current?.failure,
+    retry: () => setAttempt((value) => value + 1),
+    onSaved: (provider: CloudSpeechProvider, configured: boolean) => {
+      setResult((previous) =>
+        previous?.read === read && previous.attempt === attempt && previous.access
+          ? {
+              ...previous,
+              access: {
+                ...previous.access,
+                keys: { ...previous.access.keys, [provider]: configured },
+              },
+            }
+          : previous,
+      );
+    },
+  };
+}
+
 function CloudSpeechCredentialDialog({
   provider,
   configured,
+  ownerLabel,
+  metadata,
+  saveCredential,
   onSaved,
   onClose,
 }: {
   provider: CloudSpeechProvider;
   configured: boolean;
-  onSaved: (configured: boolean) => void;
+  ownerLabel: string;
+  metadata: CredentialMetadata;
+  saveCredential: SaveCredential;
+  onSaved: (provider: CloudSpeechProvider, configured: boolean) => void;
   onClose: () => void;
 }) {
-  const { cloudSpeechCredentials, secretProviders } = useServerSettings();
+  const { cloudSpeechCredentials, secretProviders } = metadata;
   const existing = cloudSpeechCredentials?.[provider];
   const savedReference = isSecretReference(existing) ? existing : null;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(
@@ -65,7 +198,9 @@ function CloudSpeechCredentialDialog({
   const [draft, setDraft] = useState(savedReference?.reference ?? "");
   const [removing, setRemoving] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<CredentialFailure | null>(null);
+  const saveRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => saveRequest.current?.abort(), []);
   const fieldId = useId();
   const formId = useId();
   const label = CLOUD_SPEECH_LABELS[provider];
@@ -87,18 +222,24 @@ function CloudSpeechCredentialDialog({
         : undefined;
 
   const save = async (next: string | SecretReference | null) => {
-    if (saving) return;
-    setFailed(false);
+    if (saveRequest.current) return;
+    const controller = new AbortController();
+    saveRequest.current = controller;
+    const { signal } = controller;
+    setFailure(null);
     setSaving(true);
     try {
-      const prepared = await primaryVoiceConnection();
-      await runSpeech(setCloudSpeechKey(prepared, provider, next));
-      setDraft("");
-      onSaved(next !== null);
+      await saveCredential(provider, next, signal);
+      if (signal.aborted) return;
+      onSaved(provider, next !== null);
       onClose();
-    } catch {
-      setFailed(true);
-      setSaving(false);
+    } catch (error) {
+      if (!signal.aborted) {
+        setFailure(credentialFailure(error));
+        setSaving(false);
+      }
+    } finally {
+      saveRequest.current = null;
     }
   };
 
@@ -114,8 +255,8 @@ function CloudSpeechCredentialDialog({
           <DialogTitle>{removing ? `Remove the ${label} key?` : `${label} API key`}</DialogTitle>
           <DialogDescription>
             {removing
-              ? `Anyone using ${label} for transcription through this environment will lose access.`
-              : "This credential belongs to the connected environment. Anyone with dictation access to it can use the credential."}
+              ? `Anyone using ${label} for transcription through ${ownerLabel} will lose access.`
+              : `Anyone with dictation access to ${ownerLabel} can use this credential.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -136,7 +277,7 @@ function CloudSpeechCredentialDialog({
                     if (next === null) return;
                     setSourceId(next ? (next as SecretProviderId) : null);
                     setDraft("");
-                    setFailed(false);
+                    setFailure(null);
                   }}
                 >
                   <SelectTrigger aria-label="Credential source">
@@ -182,9 +323,11 @@ function CloudSpeechCredentialDialog({
               </p>
             </form>
           )}
-          {failed && (
+          {failure && (
             <p role="alert" className="text-sm text-destructive">
-              Could not save this change. Check your connection and environment access.
+              {failure === "permission"
+                ? "You need permission to manage access on this environment to change credentials."
+                : `Could not save this change. ${accessHelp[failure]}`}
             </p>
           )}
         </DialogPanel>
@@ -196,7 +339,7 @@ function CloudSpeechCredentialDialog({
               className="sm:mr-auto"
               disabled={saving}
               onClick={() => {
-                setFailed(false);
+                setFailure(null);
                 setRemoving(true);
               }}
             >
@@ -226,31 +369,172 @@ function CloudSpeechCredentialDialog({
   );
 }
 
+function CredentialRows({
+  label,
+  metadata,
+  credentials,
+  saveCredential,
+}: {
+  label: string;
+  metadata: CredentialMetadata;
+  credentials: ReturnType<typeof useCredentialAccess>;
+  saveCredential: SaveCredential;
+}) {
+  const [editing, setEditing] = useState<CloudSpeechProvider | null>(null);
+  const { access, failure, retry, onSaved } = credentials;
+  if (failure) {
+    return (
+      <SettingsRow
+        title="Could not load cloud credentials"
+        description=""
+        status={<span role="alert">{accessHelp[failure]}</span>}
+        control={
+          failure !== "relay" && (
+            <Button size="sm" variant="outline" onClick={retry}>
+              Retry
+            </Button>
+          )
+        }
+      />
+    );
+  }
+  if (!access) {
+    return (
+      <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
+        Checking {label} for credentials…
+      </p>
+    );
+  }
+  const { keys, canManage } = access;
+  return (
+    <>
+      {!canManage && (
+        <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
+          You need permission to manage access on {label} to change credentials.
+        </p>
+      )}
+      {PROVIDERS.map((provider) => {
+        const configured = keys[provider];
+        return (
+          <SettingsRow
+            key={provider}
+            title={CLOUD_SPEECH_LABELS[provider]}
+            description={
+              configured === undefined
+                ? "Update the connected environment to use this provider."
+                : configured
+                  ? "API key configured"
+                  : "API key required"
+            }
+            control={
+              canManage &&
+              configured !== undefined && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`${configured ? "Manage" : "Add"} ${CLOUD_SPEECH_LABELS[provider]} API key`}
+                  onClick={() => setEditing(provider)}
+                >
+                  {configured ? "Manage key" : "Add key"}
+                </Button>
+              )
+            }
+          />
+        );
+      })}
+      {editing && canManage && keys[editing] !== undefined && (
+        <CloudSpeechCredentialDialog
+          key={editing}
+          provider={editing}
+          configured={keys[editing]}
+          ownerLabel={label}
+          metadata={metadata}
+          saveCredential={saveCredential}
+          onSaved={onSaved}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function RemoteCredentialRows({ config }: { config: ServerConfig }) {
+  const { environmentId, label } = config.environment;
+  const api = connectedEnvironmentApi(environmentId);
+  const prepare = useCallback(
+    async (signal: AbortSignal) => {
+      const checkOwner = () => {
+        signal.throwIfAborted();
+        if (!api || connectedEnvironmentApi(environmentId) !== api) {
+          throw new CredentialAccessError("disconnected");
+        }
+      };
+      checkOwner();
+      const connection = await resolveManualPreparedHttpConnection(environmentId);
+      checkOwner();
+      if (!connection) throw new CredentialAccessError("relay");
+      return connection;
+    },
+    [api, environmentId],
+  );
+
+  const request = useCallback(
+    async <A,>(signal: AbortSignal, run: () => Promise<A>) => {
+      try {
+        return await run();
+      } catch (error) {
+        if (!signal.aborted && credentialFailure(error) === "authentication") {
+          invalidateManualConnectionHttpAccess(environmentId);
+        }
+        throw error;
+      }
+    },
+    [environmentId],
+  );
+
+  const read = useCallback(
+    (signal: AbortSignal) =>
+      request(signal, async () => {
+        const connection = await prepare(signal);
+        const session = await runSpeech(getCloudSpeechCredentialSession(connection), { signal });
+        if (!session.authenticated) throw new CredentialAccessError("authentication");
+        const keys = await runSpeech(getCloudSpeechKeys(connection), { signal });
+        // Older sessions omit scopes. The write endpoint still checks permission.
+        return { keys, canManage: session.scopes?.includes(AuthAccessWriteScope) ?? true };
+      }),
+    [prepare, request],
+  );
+  const credentials = useCredentialAccess(read);
+
+  const save: SaveCredential = (provider, key, signal) =>
+    request(signal, async () => {
+      const connection = await prepare(signal);
+      await runSpeech(setCloudSpeechKey(connection, provider, key), { signal });
+    });
+
+  return (
+    <CredentialRows
+      label={label}
+      credentials={credentials}
+      metadata={config.settings}
+      saveCredential={save}
+    />
+  );
+}
+
 /** Where dictated audio is transcribed: the on-device model or an explicitly chosen provider. */
 export function VoiceTranscriptionSettings() {
   const destination = useSettings((settings) => settings.voiceTranscriptionProvider);
   const cloudModel = useSettings((settings) => settings.voiceCloudModel);
   const { updateSettings } = useUpdateSettings();
   const { confirm, confirmDialog } = useConfirm();
-  const [keys, setKeys] = useState<CloudSpeechKeys | null>(null);
-  const [keysFailed, setKeysFailed] = useState(false);
-  const [editing, setEditing] = useState<CloudSpeechProvider | null>(null);
+  const primarySettings = useServerSettings();
+  const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
+  const [owner, setOwner] = useState<{ environmentId: EnvironmentId; label: string } | null>(null);
+  const remote = owner ? remotes.get(owner.environmentId) : undefined;
+  const primaryCredentials = useCredentialAccess(readPrimaryCredentials);
+  const keys = primaryCredentials.access?.keys;
   const [models, setModels] = useState<ReadonlyArray<CloudSpeechModel> | null>(null);
-
-  const refreshKeys = useCallback(async () => {
-    setKeysFailed(false);
-    try {
-      const prepared = await primaryVoiceConnection();
-      setKeys(await runSpeech(getCloudSpeechKeys(prepared)));
-    } catch {
-      setKeysFailed(true);
-    }
-  }, []);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read credential presence from the connected environment
-  useEffect(() => {
-    void refreshKeys();
-  }, [refreshKeys]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads OpenRouter's public model catalog once OpenRouter is chosen
   useEffect(() => {
@@ -307,7 +591,7 @@ export function VoiceTranscriptionSettings() {
                   <SelectItem
                     key={provider}
                     value={provider}
-                    disabled={keys !== null && keys[provider] === undefined}
+                    disabled={keys !== undefined && keys[provider] === undefined}
                   >
                     {CLOUD_SPEECH_LABELS[provider]}
                   </SelectItem>
@@ -350,62 +634,67 @@ export function VoiceTranscriptionSettings() {
         )}
       </SettingsSection>
       <SettingsSection title="Cloud transcription credentials">
-        {keysFailed ? (
+        {(remotes.size > 0 || owner) && (
           <SettingsRow
-            title="Could not load cloud credentials"
-            description="Check the connection or update the environment if it does not support cloud transcription."
+            title="Owning environment"
+            description="Choose where credentials are stored. The transcription destination above applies to this window."
             control={
-              <Button size="sm" variant="outline" onClick={() => void refreshKeys()}>
-                Retry
-              </Button>
+              <Select
+                value={owner?.environmentId ?? ""}
+                onValueChange={(value) => {
+                  if (value === "") setOwner(null);
+                  else if (value) {
+                    const config = remotes.get(value);
+                    if (config) {
+                      const { environmentId, label } = config.environment;
+                      setOwner({ environmentId, label });
+                    }
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Cloud credential environment"
+                  className="min-w-44 max-w-72"
+                >
+                  <SelectValue>
+                    {remote?.environment.label ?? owner?.label ?? "This window’s environment"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end">
+                  <SelectItem value="">This window’s environment</SelectItem>
+                  {[...remotes.values()].map(({ environment }) => (
+                    <SelectItem key={environment.environmentId} value={environment.environmentId}>
+                      {environment.label}
+                    </SelectItem>
+                  ))}
+                  {owner && !remote && (
+                    <SelectItem value={owner.environmentId} disabled>
+                      {owner.label} (disconnected)
+                    </SelectItem>
+                  )}
+                </SelectPopup>
+              </Select>
             }
           />
-        ) : keys === null ? (
-          <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
-            Checking the connected environment for credentials…
-          </p>
+        )}
+        {owner ? (
+          remote ? (
+            <RemoteCredentialRows key={owner.environmentId} config={remote} />
+          ) : (
+            <p role="alert" className="px-3 py-2 text-sm text-muted-foreground">
+              {owner.label} disconnected. {accessHelp.disconnected}
+            </p>
+          )
         ) : (
-          PROVIDERS.map((provider) => {
-            const configured = keys[provider];
-            return (
-              <SettingsRow
-                key={provider}
-                title={CLOUD_SPEECH_LABELS[provider]}
-                description={
-                  configured === undefined
-                    ? "Update the connected environment to use this provider."
-                    : configured
-                      ? "API key configured"
-                      : "API key required"
-                }
-                control={
-                  configured !== undefined && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`${configured ? "Manage" : "Add"} ${CLOUD_SPEECH_LABELS[provider]} API key`}
-                      onClick={() => setEditing(provider)}
-                    >
-                      {configured ? "Manage key" : "Add key"}
-                    </Button>
-                  )
-                }
-              />
-            );
-          })
+          <CredentialRows
+            label="this window’s environment"
+            metadata={primarySettings}
+            credentials={primaryCredentials}
+            saveCredential={savePrimaryCredential}
+          />
         )}
       </SettingsSection>
-      {editing && (
-        <CloudSpeechCredentialDialog
-          key={editing}
-          provider={editing}
-          configured={keys?.[editing] === true}
-          onSaved={(configured) =>
-            setKeys((previous) => previous && { ...previous, [editing]: configured })
-          }
-          onClose={() => setEditing(null)}
-        />
-      )}
       {confirmDialog}
     </>
   );
