@@ -3,6 +3,7 @@ import * as NodeNet from "node:net";
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
+  ThreadId,
   type DiscoveredLocalServer,
 } from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -57,6 +58,26 @@ describe("PortScanner parsing", () => {
     expect(servers.map((s) => s.port)).toEqual([3000, 5173, 8080]);
     expect(servers[0]?.processName).toBe("node");
     expect(servers[1]?.processName).toBe("vite");
+  });
+
+  it("discovers Windows IPv4 and IPv6 listeners independently of the localized state", () => {
+    const raw = [
+      "TCP  127.0.0.1:5173  0.0.0.0:0  ECOUTE  1234",
+      "TCP  [::]:4300  [::]:0  LISTENING  2345",
+      "TCP  [::1]:5173  [::]:0  LISTENING  1234",
+      "TCP  0.0.0.0:7000  0.0.0.0:0  LISTENING  3456",
+      "TCP  [::]:7000  [::]:0  LISTENING  4567",
+      "TCP  127.0.0.1:6873  127.0.0.1:5173  ESTABLISHED  8888",
+      "TCP  192.168.1.10:8000  0.0.0.0:0  LISTENING  9000",
+      "UDP  127.0.0.1:9988  *:*  7777",
+    ].join("\r\n");
+    const owner = { threadId: ThreadId.makeUnsafe("thread"), terminalId: "terminal" };
+    const parsed = PortScanner.parseWindowsNetstatListeners(raw, new Map([[1234, owner]]));
+    expect(parsed.map(({ port, pid, terminal }) => ({ port, pid, terminal }))).toEqual([
+      { port: 4300, pid: 2345, terminal: null },
+      { port: 5173, pid: 1234, terminal: owner },
+      { port: 7000, pid: null, terminal: null },
+    ]);
   });
 
   it("filters non-local or invalid lsof ports", () => {
@@ -121,5 +142,70 @@ describe("PortDiscovery Service", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.port).toBe(5173);
     expect(result[0]?.url).toBe("http://localhost:5173");
+  });
+
+  it("uses native Windows discovery for arbitrary dev ports and retains terminal ownership", async () => {
+    const mockNet = Layer.succeed(Net.NetService, {
+      canListenOnHost: () => Effect.succeed(true),
+      isPortAvailableOnLoopback: () => Effect.succeed(true),
+      hasListenerOnHost: () => Effect.succeed(false),
+      reserveLoopbackPort: () => Effect.succeed(40_000),
+      findAvailablePort: (preferred) => Effect.succeed(preferred),
+    });
+    const commandNames: string[] = [];
+    const mockProcessRunner = Layer.succeed(PortScanner.PortDiscoveryProcessRunner, {
+      run: ({ command, args }) =>
+        Effect.sync(() => {
+          commandNames.push(command);
+          return {
+            stdout: command.endsWith("tasklist.exe")
+              ? '"node.exe","1234","Console","1","10 K"'
+              : args.includes("tcp")
+                ? "TCP  127.0.0.1:4729  0.0.0.0:0  LISTENING  1234"
+                : "TCP  [::1]:4729  [::]:0  LISTENING  1234",
+            stderr: "",
+            code: 0,
+          };
+        }),
+    });
+    const mockFetch = (async () =>
+      new Response("<html></html>", { headers: { "content-type": "text/html" } })) as typeof fetch;
+    const testLayer = Layer.effect(PortScanner.PortDiscovery, PortScanner.make).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          mockProcessRunner,
+          mockNet,
+          Layer.succeed(HostProcessPlatform, "win32"),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, mockFetch)),
+          ),
+        ),
+      ),
+    );
+    const found = await Effect.runPromise(
+      Effect.gen(function* () {
+        const discovery = yield* PortScanner.PortDiscovery;
+        yield* discovery.registerTerminalProcesses({
+          threadId: "thread",
+          terminalId: "terminal",
+          terminalPid: 1000,
+          processIds: [1234],
+        });
+        return yield* discovery.scan();
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+    expect(found).toMatchObject([
+      {
+        port: 4729,
+        pid: 1234,
+        processName: "node",
+        terminal: { threadId: "thread", terminalId: "terminal" },
+      },
+    ]);
+    expect(commandNames.map((command) => command.split("\\").at(-1))).toEqual([
+      "netstat.exe",
+      "netstat.exe",
+      "tasklist.exe",
+    ]);
   });
 });

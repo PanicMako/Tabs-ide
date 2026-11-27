@@ -4,8 +4,8 @@
  * macOS/Linux: parses `lsof -iTCP -sTCP:LISTEN -P -n -F pcn` (-F output is a
  * stable line-prefixed field format).
  *
- * Windows / lsof missing: checks a curated list of common dev ports through
- * the shared Net service, or queries PowerShell Get-NetTCPConnection.
+ * Windows: discovers IPv4 and IPv6 listeners through netstat, with
+ * PowerShell and common development port fallbacks.
  *
  * Listening ports are published only after a bounded HTTP(S) probe finds a
  * successful HTML document or a redirect to one.
@@ -23,7 +23,7 @@ import {
   ThreadId,
   type DiscoveredLocalServer,
 } from "@tabs/contracts";
-import { HostProcessPlatform } from "@tabs/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as Net from "@tabs/shared/Net";
 import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@tabs/shared/preview";
 import * as Cause from "effect/Cause";
@@ -48,7 +48,16 @@ export interface ProcessRunnerShape {
     readonly timeout?: Duration.Input | undefined;
     readonly maxOutputBytes?: number | undefined;
     readonly outputMode?: "error" | "truncate" | undefined;
-  }) => Effect.Effect<{ readonly stdout: string; readonly stderr: string }>;
+  }) => Effect.Effect<
+    {
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly code?: number | null;
+      readonly timedOut?: boolean;
+      readonly stdoutTruncated?: boolean;
+    },
+    unknown
+  >;
 }
 
 export class PortDiscoveryProcessRunner extends Context.Service<
@@ -58,18 +67,19 @@ export class PortDiscoveryProcessRunner extends Context.Service<
 
 export const defaultProcessRunnerLive = Layer.succeed(PortDiscoveryProcessRunner, {
   run: (input) =>
-    Effect.promise(async () => {
+    Effect.tryPromise(async (signal) => {
       const timeoutMs =
         input.timeout !== undefined
           ? Duration.toMillis(Duration.fromInputUnsafe(input.timeout))
           : undefined;
       const result = await runProcess(input.command, input.args, {
+        signal,
         timeoutMs,
         maxBufferBytes: input.maxOutputBytes,
         outputMode: input.outputMode,
         allowNonZeroExit: true,
       });
-      return { stdout: result.stdout, stderr: result.stderr };
+      return result;
     }),
 });
 
@@ -110,6 +120,8 @@ export const COMMON_DEV_PORTS: ReadonlyArray<number> = Object.freeze([
 const POLL_INTERVAL = Duration.seconds(3);
 const LSOF_TIMEOUT_MS = 5_000;
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
+const WINDOWS_NETSTAT_MAX_OUTPUT = 16 * 1024 * 1024;
+const WINDOWS_PROCESS_NAME_MAX_OUTPUT = 2 * 1024 * 1024;
 const WEB_PROBE_TIMEOUT = Duration.seconds(1);
 const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
 const WEB_PROBE_CONCURRENCY = 16;
@@ -303,6 +315,67 @@ export const parseWindowsListenerOutput = (
   return [...seen.values()].toSorted((left, right) => left.port - right.port);
 };
 
+/** The foreign port of a listening TCP socket is zero in every Windows locale. */
+export function parseWindowsNetstatListeners(
+  raw: string,
+  terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner> = new Map(),
+): ReadonlyArray<DiscoveredLocalServer> {
+  const listeners = raw.split(/\r?\n/).flatMap((line) => {
+    const fields = line.trim().split(/\s+/);
+    const [protocol, local, foreign] = fields;
+    if (protocol?.toUpperCase() !== "TCP" || !local || !foreign?.endsWith(":0")) return [];
+    const colon = local.lastIndexOf(":");
+    if (colon <= 0) return [];
+    const host = local.slice(0, colon);
+    const port = Number(local.slice(colon + 1));
+    if (
+      (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") ||
+      !Number.isInteger(port) ||
+      port <= 0 ||
+      port >= 65536
+    )
+      return [];
+    const pid = Number(fields.at(-1));
+    return [{ port, pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null }];
+  });
+  const byPort = new Map<number, DiscoveredLocalServer>();
+  for (const { port, pid } of listeners) {
+    const existing = byPort.get(port);
+    if (existing) {
+      // A different process on the same IPv4/IPv6 port makes ownership ambiguous.
+      if (existing.pid !== pid) byPort.set(port, { ...existing, pid: null, terminal: null });
+      continue;
+    }
+    byPort.set(port, {
+      host: "localhost",
+      port,
+      url: `http://localhost:${port}`,
+      processName: null,
+      pid,
+      terminal: pid === null ? null : (terminalByProcessId.get(pid) ?? null),
+    });
+  }
+  return [...byPort.values()].toSorted((left, right) => left.port - right.port);
+}
+
+function windowsSystem32Path(environment: NodeJS.ProcessEnv, name: string) {
+  const root =
+    environment.SystemRoot ||
+    environment.SYSTEMROOT ||
+    environment.windir ||
+    String.raw`C:\Windows`;
+  return `${root}\\System32\\${name}`;
+}
+
+function windowsProcessNames(raw: string) {
+  const names = new Map<number, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const result = /^"([^"]+)","(\d+)"/.exec(line.trim());
+    if (result?.[1] && result[2]) names.set(Number(result[2]), result[1].replace(/\.exe$/i, ""));
+  }
+  return names;
+}
+
 const serversEqual = (
   left: ReadonlyArray<DiscoveredLocalServer>,
   right: ReadonlyArray<DiscoveredLocalServer>,
@@ -332,6 +405,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const net = yield* Net.NetService;
   const processRunner = yield* PortDiscoveryProcessRunner;
   const hostPlatform = yield* HostProcessPlatform;
+  const hostEnvironment = yield* HostProcessEnvironment;
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const stateRef = yield* Ref.make<ScannerState>({
     listeners: new Map(),
@@ -508,6 +582,63 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return { discovered, configured } satisfies WebProbeSnapshot;
   });
 
+  const completeWindowsResult = (result: {
+    readonly code?: number | null;
+    readonly timedOut?: boolean;
+    readonly stdoutTruncated?: boolean;
+  }) =>
+    (result.code === undefined || result.code === 0) && !result.timedOut && !result.stdoutTruncated;
+
+  const scanWindowsListeners = Effect.fn("PortDiscovery.scanWindowsListeners")(function* (
+    terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner>,
+  ) {
+    const scan = (protocol: "tcp" | "tcpv6") =>
+      processRunner.run({
+        command: windowsSystem32Path(hostEnvironment, "netstat.exe"),
+        args: ["-ano", "-p", protocol],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: WINDOWS_NETSTAT_MAX_OUTPUT,
+      });
+    const listeners = yield* Effect.all([scan("tcp"), scan("tcpv6")], { concurrency: 2 }).pipe(
+      Effect.option,
+    );
+    if (
+      Option.isNone(listeners) ||
+      listeners.value.some((result) => !completeWindowsResult(result))
+    ) {
+      return null;
+    }
+    return parseWindowsNetstatListeners(
+      listeners.value.map((result) => result.stdout).join("\n"),
+      terminalByProcessId,
+    );
+  });
+
+  const addWindowsProcessNames = Effect.fn("PortDiscovery.addWindowsProcessNames")(function* (
+    snapshot: WebProbeSnapshot,
+  ) {
+    const rows = [...snapshot.discovered, ...snapshot.configured.values()];
+    if (!rows.some((row) => row.pid !== null && row.processName === null)) return snapshot;
+    const result = yield* processRunner
+      .run({
+        command: windowsSystem32Path(hostEnvironment, "tasklist.exe"),
+        args: ["/FO", "CSV", "/NH"],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: WINDOWS_PROCESS_NAME_MAX_OUTPUT,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(result) || !completeWindowsResult(result.value)) return snapshot;
+    const names = windowsProcessNames(result.value.stdout);
+    const enrich = (row: DiscoveredLocalServer) =>
+      row.pid === null || row.processName !== null
+        ? row
+        : { ...row, processName: names.get(row.pid) ?? null };
+    return {
+      discovered: snapshot.discovered.map(enrich),
+      configured: new Map([...snapshot.configured].map(([key, row]) => [key, enrich(row)])),
+    } satisfies WebProbeSnapshot;
+  });
+
   const scanUnlocked = Effect.fn("PortDiscovery.scanUnlocked")(function* (
     configuredUrls: ReadonlyArray<string>,
   ) {
@@ -523,18 +654,32 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       }
     }
     if (hostPlatform === "win32") {
+      const native = yield* scanWindowsListeners(terminalByProcessId);
+      if (native !== null) {
+        return yield* probeWebServers(native, configuredUrls).pipe(
+          Effect.flatMap(addWindowsProcessNames),
+        );
+      }
+
       const command =
         'Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object { $processName = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName; Write-Output "$($_.LocalAddress)|$($_.LocalPort)|$($_.OwningProcess)|$processName" }';
       const listeners = yield* processRunner
         .run({
-          command: "powershell.exe",
+          command: windowsSystem32Path(
+            hostEnvironment,
+            String.raw`WindowsPowerShell\v1.0\powershell.exe`,
+          ),
           args: ["-NoProfile", "-NonInteractive", "-Command", command],
           timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
           maxOutputBytes: 1024 * 1024,
           outputMode: "truncate",
         })
         .pipe(
-          Effect.map((result) => parseWindowsListenerOutput(result.stdout, terminalByProcessId)),
+          Effect.map((result) =>
+            completeWindowsResult(result)
+              ? parseWindowsListenerOutput(result.stdout, terminalByProcessId)
+              : null,
+          ),
           Effect.orElseSucceed(() => null),
         );
       if (listeners !== null) return yield* probeWebServers(listeners, configuredUrls);
