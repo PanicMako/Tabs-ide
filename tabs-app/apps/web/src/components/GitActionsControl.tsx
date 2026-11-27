@@ -9,6 +9,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, CloudUploadIcon, GitCommitIcon, InfoIcon } from "lucide-react";
 import { GitHubIcon } from "./Icons";
+import { PublishRepositoryDialog, usePublishRepositoryTarget } from "./PublishRepositoryDialog";
+import type { PublishTarget } from "./PublishRepositoryDialog.logic";
 import {
   buildGitActionProgressStages,
   buildMenuItems,
@@ -203,6 +205,8 @@ function GitActionItemIcon({ icon }: { icon: GitActionIconName }) {
 
 function GitQuickActionIcon({ quickAction }: { quickAction: GitQuickAction }) {
   const iconClassName = "size-3.5";
+  if (quickAction.kind === "open_publish")
+    return <CloudUploadIcon aria-hidden="true" className={iconClassName} />;
   if (quickAction.kind === "open_pr") return <GitHubIcon className={iconClassName} />;
   if (quickAction.kind === "run_pull") return <InfoIcon className={iconClassName} />;
   if (quickAction.kind === "run_action") {
@@ -225,6 +229,8 @@ export default function GitActionsControl({
   );
   const queryClient = useQueryClient();
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  const [publishDialogTarget, setPublishDialogTarget] = useState<PublishTarget | null>(null);
+  const gitOptionsButton = useRef<HTMLButtonElement>(null);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [isEditingFiles, setIsEditingFiles] = useState(false);
@@ -287,7 +293,21 @@ export default function GitActionsControl({
   const isRunStackedActionRunning =
     useIsMutating({ mutationKey: runStackedActionOptions.mutationKey }) > 0;
   const isPullRunning = useIsMutating({ mutationKey: pullOptions.mutationKey }) > 0;
+  const {
+    target: publishTarget,
+    environmentId: publishEnvironmentId,
+    offered: offeredPublishProviders,
+    pending: isPublishRunning,
+  } = usePublishRepositoryTarget(environmentId, gitCwd, gitStatusForActions, branchList);
+  useEffect(() => {
+    setPublishDialogTarget((previous) =>
+      previous && previous.cwd === gitCwd && previous.environmentId === publishEnvironmentId
+        ? previous
+        : null,
+    );
+  }, [gitCwd, publishEnvironmentId]);
   const isGitActionRunning = isRunStackedActionRunning || isPullRunning;
+  const isBusy = isGitActionRunning || isPublishRunning;
   const isDefaultBranch = useMemo(() => {
     const branchName = gitStatusForActions?.branch;
     if (!branchName) return false;
@@ -296,13 +316,19 @@ export default function GitActionsControl({
   }, [branchList?.branches, gitStatusForActions?.branch]);
 
   const gitActionMenuItems = useMemo(
-    () => buildMenuItems(gitStatusForActions, isGitActionRunning, hasOriginRemote),
-    [gitStatusForActions, hasOriginRemote, isGitActionRunning],
+    () => buildMenuItems(gitStatusForActions, isBusy, hasOriginRemote),
+    [gitStatusForActions, hasOriginRemote, isBusy],
   );
   const quickAction = useMemo(
     () =>
-      resolveQuickAction(gitStatusForActions, isGitActionRunning, isDefaultBranch, hasOriginRemote),
-    [gitStatusForActions, hasOriginRemote, isDefaultBranch, isGitActionRunning],
+      resolveQuickAction(
+        gitStatusForActions,
+        isBusy,
+        isDefaultBranch,
+        hasOriginRemote,
+        !!publishTarget,
+      ),
+    [gitStatusForActions, hasOriginRemote, isDefaultBranch, isBusy, publishTarget],
   );
   const quickActionDisabledReason = quickAction.disabled
     ? (quickAction.hint ?? "This action is currently unavailable.")
@@ -651,6 +677,10 @@ export default function GitActionsControl({
   }, [allSelected, isCommitDialogOpen, dialogCommitMessage, selectedFiles]);
 
   const runQuickAction = useCallback(() => {
+    if (quickAction.kind === "open_publish") {
+      if (publishTarget && !isBusy) setPublishDialogTarget(publishTarget);
+      return;
+    }
     if (quickAction.kind === "open_pr") {
       void openExistingPr();
       return;
@@ -688,7 +718,7 @@ export default function GitActionsControl({
     if (quickAction.action) {
       void runGitActionWithToast({ action: quickAction.action });
     }
-  }, [openExistingPr, pullMutation, quickAction, threadToastData]);
+  }, [isBusy, openExistingPr, publishTarget, pullMutation, quickAction, threadToastData]);
 
   const openDialogForMenuItem = useCallback(
     (item: GitActionMenuItem) => {
@@ -761,6 +791,16 @@ export default function GitActionsControl({
 
   return (
     <>
+      {publishDialogTarget &&
+        publishDialogTarget.cwd === gitCwd &&
+        publishDialogTarget.environmentId === publishEnvironmentId && (
+          <PublishRepositoryDialog
+            target={publishDialogTarget}
+            offered={offeredPublishProviders}
+            finalFocus={gitOptionsButton}
+            onClose={() => setPublishDialogTarget(null)}
+          />
+        )}
       {!isRepo ? (
         <button
           type="button"
@@ -827,6 +867,7 @@ export default function GitActionsControl({
               render={
                 <button
                   type="button"
+                  ref={gitOptionsButton}
                   aria-label="Git action options"
                   disabled={isGitActionRunning}
                   className="flex h-full w-5 items-center justify-center rounded-r-lg text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/40 data-[popup-open]:text-foreground disabled:opacity-40 disabled:pointer-events-none"
@@ -839,11 +880,17 @@ export default function GitActionsControl({
               />
             </MenuTrigger>
             <MenuPopup align="end" className="w-56">
+              {publishTarget && (
+                <MenuItem disabled={isBusy} onClick={() => setPublishDialogTarget(publishTarget)}>
+                  <CloudUploadIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
+                  Publish repository…
+                </MenuItem>
+              )}
               {gitActionMenuItems.map((item) => {
                 const disabledReason = getMenuActionDisabledReason({
                   item,
                   gitStatus: gitStatusForActions,
-                  isBusy: isGitActionRunning,
+                  isBusy,
                   hasOriginRemote,
                 });
                 if (item.disabled && disabledReason) {

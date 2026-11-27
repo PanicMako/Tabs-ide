@@ -93,6 +93,42 @@ afterEach(() => {
 });
 
 describe("WsTransport", () => {
+  it("preserves publish recovery details from an encoded repository error", async () => {
+    const transport = new WsTransport("ws://localhost:4050/ws");
+    try {
+      const socket = getSocket();
+      socket.open();
+      const result = transport.request("sourceControl.publishRepository", {});
+      const request = JSON.parse(socket.sent[0]!);
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: {
+            _tag: "Failure",
+            cause: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "SourceControlRepositoryError",
+                  provider: "github",
+                  operation: "publishRepository.push",
+                  detail: "Repository created. Use Push to retry.",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await expect(result).rejects.toMatchObject({
+        message: "Repository created. Use Push to retry.",
+        operation: "publishRepository.push",
+      });
+    } finally {
+      transport.dispose();
+    }
+  });
+
   it("keeps a request pinned to the verified socket after a reconnect", async () => {
     vi.useFakeTimers();
     const transport = new WsTransport("ws://localhost:4050/ws");

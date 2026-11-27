@@ -128,6 +128,37 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("sends publish through the selected transport with time for the initial push", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = {
+      cwd: "/remote/workspace",
+      expectedBranch: "main",
+      provider: "github",
+      repository: "octocat/project",
+      visibility: "private",
+    } as const;
+    const result = {
+      status: "remote_added",
+      branch: "main",
+      remoteName: "origin",
+      remoteUrl: "https://example.invalid/octocat/project",
+      repository: {
+        provider: "github",
+        nameWithOwner: "octocat/project",
+        url: "https://example.invalid/octocat/project",
+        sshUrl: "git@example.invalid:octocat/project.git",
+      },
+    };
+    requestMock.mockResolvedValueOnce(result);
+    await expect(api.sourceControl.publishRepository(input)).resolves.toEqual(result);
+    expect(requestMock).toHaveBeenCalledExactlyOnceWith(
+      WS_METHODS.sourceControlPublishRepository,
+      input,
+      { timeoutMs: 180_000 },
+    );
+  });
+
   it("requests branch commits and diff previews from the connected environment", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

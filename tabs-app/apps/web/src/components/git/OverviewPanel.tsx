@@ -85,6 +85,8 @@ export function OverviewPanel({
   onGoToDivergence,
   onOpenSignIn,
   onOpenAddRemote,
+  addRemoteButton,
+  publishAction,
   onOpenCreateBranch,
   onOpenCreatePullRequest,
   onRunInTerminal,
@@ -103,6 +105,8 @@ export function OverviewPanel({
   onGoToDivergence: () => void;
   onOpenSignIn: () => void;
   onOpenAddRemote: () => void;
+  addRemoteButton?: React.RefObject<HTMLButtonElement | null>;
+  publishAction?: { pending: boolean; onOpen: () => void } | undefined;
   onOpenCreateBranch: () => void;
   onOpenCreatePullRequest: () => void;
   onRunInTerminal: (cmd: string) => void;
@@ -461,6 +465,17 @@ export function OverviewPanel({
     );
   }
 
+  const publishButton = publishAction ? (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={publishAction.pending || isCommitting || isCommittingAndPushing}
+      onClick={publishAction.onOpen}
+    >
+      {publishAction.pending ? "Publishing..." : "Publish repository"}
+    </Button>
+  ) : null;
+
   return (
     <div>
       {/* Dynamic Repo State Banner */}
@@ -479,40 +494,48 @@ export function OverviewPanel({
           }
           actions={
             repoState.primaryAction ? (
-              <Button
-                size="sm"
-                disabled={forking}
-                onClick={() => {
-                  switch (repoState.primaryAction?.actionType) {
-                    case "create_fork":
-                      void handleCreateFork();
-                      break;
-                    case "pull_merge":
-                      void api?.git.pull({ cwd });
-                      break;
-                    case "push":
-                      void api?.git.push({ cwd });
-                      break;
-                    case "init_repo":
-                      onInitRepo();
-                      break;
-                    case "add_remote":
-                      onOpenAddRemote();
-                      break;
-                    case "sign_in_gh":
-                      onOpenSignIn();
-                      break;
-                    case "create_branch":
-                      onOpenCreateBranch();
-                      break;
-                    case "resolve_conflicts":
-                      onGoToChanges();
-                      break;
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  ref={
+                    repoState.primaryAction.actionType === "add_remote"
+                      ? addRemoteButton
+                      : undefined
                   }
-                }}
-              >
-                {repoState.primaryAction.label}
-              </Button>
+                  size="sm"
+                  disabled={forking}
+                  onClick={() => {
+                    switch (repoState.primaryAction?.actionType) {
+                      case "create_fork":
+                        void handleCreateFork();
+                        break;
+                      case "pull_merge":
+                        void api?.git.pull({ cwd });
+                        break;
+                      case "push":
+                        void api?.git.push({ cwd });
+                        break;
+                      case "init_repo":
+                        onInitRepo();
+                        break;
+                      case "add_remote":
+                        onOpenAddRemote();
+                        break;
+                      case "sign_in_gh":
+                        onOpenSignIn();
+                        break;
+                      case "create_branch":
+                        onOpenCreateBranch();
+                        break;
+                      case "resolve_conflicts":
+                        onGoToChanges();
+                        break;
+                    }
+                  }}
+                >
+                  {repoState.primaryAction.label}
+                </Button>
+                {repoState.primaryAction.actionType === "add_remote" && publishButton}
+              </div>
             ) : undefined
           }
         />
@@ -526,9 +549,12 @@ export function OverviewPanel({
           title={notice.message}
           actions={
             notice.actionLabel && notice.actionType === "add_remote" ? (
-              <Button size="sm" onClick={onOpenAddRemote}>
-                {notice.actionLabel}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button ref={addRemoteButton} size="sm" onClick={onOpenAddRemote}>
+                  {notice.actionLabel}
+                </Button>
+                {publishButton}
+              </div>
             ) : notice.actionLabel && notice.actionType === "pull_merge" ? (
               <Button size="sm" onClick={() => void api?.git.pull({ cwd })}>
                 <Download /> {notice.actionLabel}

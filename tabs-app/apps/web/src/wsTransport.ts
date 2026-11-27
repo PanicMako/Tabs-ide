@@ -93,6 +93,16 @@ const rpcError = (value: unknown, fallback: string): Error => {
   if (
     typeof value === "object" &&
     value !== null &&
+    "_tag" in value &&
+    value._tag === "SourceControlRepositoryError" &&
+    "detail" in value &&
+    typeof value.detail === "string"
+  ) {
+    return Object.assign(new Error(value.detail), value);
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
     "message" in value &&
     typeof value.message === "string"
   ) {

@@ -19,7 +19,7 @@ export interface GitActionMenuItem {
 export interface GitQuickAction {
   label: string;
   disabled: boolean;
-  kind: "run_action" | "run_pull" | "open_pr" | "show_hint";
+  kind: "run_action" | "run_pull" | "open_pr" | "open_publish" | "show_hint";
   action?: GitStackedAction;
   hint?: string;
   modeAvailability?: "basic" | "advanced" | "both";
@@ -196,6 +196,7 @@ export function resolveQuickAction(
   isBusy: boolean,
   isDefaultBranch = false,
   hasOriginRemote = true,
+  canPublishRepository = false,
 ): GitQuickAction {
   if (isBusy) {
     return { label: "Commit", disabled: true, kind: "show_hint", hint: "Git action in progress." };
@@ -258,6 +259,9 @@ export function resolveQuickAction(
     if (!hasOriginRemote) {
       if (hasOpenPr && !isAhead) {
         return { label: "View PR", disabled: false, kind: "open_pr" };
+      }
+      if (canPublishRepository) {
+        return { label: "Publish repository", disabled: false, kind: "open_publish" };
       }
       return {
         label: "Push",

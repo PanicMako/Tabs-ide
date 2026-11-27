@@ -36,6 +36,8 @@ import { PanelErrorBoundary } from "./git/PanelErrorBoundary";
 
 import { HistoryPanel } from "./git/HistoryPanel";
 import { OverviewPanel } from "./git/OverviewPanel";
+import { PublishRepositoryDialog, usePublishRepositoryTarget } from "./PublishRepositoryDialog";
+import type { PublishTarget } from "./PublishRepositoryDialog.logic";
 import { PRsPanel } from "./git/PRsPanel";
 import { SettingsPanel } from "./git/SettingsPanel";
 import { SettingsSectionHeader } from "./settings/SettingsLayout";
@@ -267,6 +269,21 @@ export function GitToolV2({
   const statusData = gitStatusQuery.data ?? null;
   const environmentData = gitEnvironmentQuery.data ?? null;
   const branchList = branchesQuery.data ?? null;
+  const {
+    target: publishTarget,
+    environmentId: publishEnvironmentId,
+    offered: offeredPublishProviders,
+    pending: isPublishRunning,
+  } = usePublishRepositoryTarget(environmentId, cwd, statusData, branchList);
+  const [publishDialogTarget, setPublishDialogTarget] = useState<PublishTarget | null>(null);
+  const addRemoteButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setPublishDialogTarget((previous) =>
+      previous && previous.cwd === cwd && previous.environmentId === publishEnvironmentId
+        ? previous
+        : null,
+    );
+  }, [cwd, publishEnvironmentId]);
   const allBranches = branchList?.branches ?? [];
   const activeBranch = allBranches.find((b) => b.current) ?? null;
   const branchName = activeBranch?.name ?? statusData?.branch ?? "main";
@@ -593,6 +610,15 @@ export function GitToolV2({
             onGoToDivergence={() => setPanel("divergence")}
             onOpenSignIn={() => setModal("deviceAuth")}
             onOpenAddRemote={() => setModal("addRemote")}
+            addRemoteButton={addRemoteButton}
+            publishAction={
+              publishTarget
+                ? {
+                    pending: isPublishRunning,
+                    onOpen: () => setPublishDialogTarget(publishTarget),
+                  }
+                : undefined
+            }
             onOpenCreateBranch={() => setModal("newWorktree")}
             onOpenCreatePullRequest={() => setModal("createPR")}
             onRunInTerminal={onRunInTerminal}
@@ -852,6 +878,16 @@ export function GitToolV2({
             }
           />
         )}
+        {publishDialogTarget &&
+          publishDialogTarget.cwd === cwd &&
+          publishDialogTarget.environmentId === publishEnvironmentId && (
+            <PublishRepositoryDialog
+              target={publishDialogTarget}
+              offered={offeredPublishProviders}
+              finalFocus={addRemoteButton}
+              onClose={() => setPublishDialogTarget(null)}
+            />
+          )}
         {modal === "deviceAuth" && (
           <DeviceAuthModal
             cwd={cwd}

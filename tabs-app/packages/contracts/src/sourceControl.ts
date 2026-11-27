@@ -128,6 +128,8 @@ export type SourceControlCloneRepositoryResult = typeof SourceControlCloneReposi
 
 export const SourceControlPublishRepositoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
+  /** Reject a publish if the selected branch no longer matches the worktree. */
+  expectedBranch: Schema.optional(TrimmedNonEmptyString),
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,

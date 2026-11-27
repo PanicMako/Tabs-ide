@@ -1,4 +1,6 @@
 import type {
+  SourceControlPublishRepositoryInput,
+  SourceControlPublishRepositoryResult,
   SourceControlSignInFlowInput,
   SourceControlSignInInput,
   SourceControlStarredInput,
@@ -1640,9 +1642,12 @@ export function createWsNativeApi(options?: {
       cloneRepository: async () => {
         throw new Error("Unsupported in web");
       },
-      publishRepository: async () => {
-        throw new Error("Unsupported in web");
-      },
+      publishRepository: (input: SourceControlPublishRepositoryInput) =>
+        transport.request<SourceControlPublishRepositoryResult>(
+          WS_METHODS.sourceControlPublishRepository,
+          input,
+          { timeoutMs: 180_000 },
+        ),
     } as any,
     vcs: {
       listRefs: async () => ({ refs: [], activeRef: null }),
