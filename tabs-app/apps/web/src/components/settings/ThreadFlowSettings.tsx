@@ -15,6 +15,7 @@ export function ThreadFlowSettings() {
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
       | "continueThreadsAfterServerUpdate"
+      | "keepAwakeWhileAgentsWork"
       | "sidebarAutoSettleKeepPullRequests"
       | "sidebarAutoSettleOnMerge",
     label: string,
@@ -30,6 +31,7 @@ export function ThreadFlowSettings() {
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
       | "continueThreadsAfterServerUpdate"
+      | "keepAwakeWhileAgentsWork"
       | "sidebarAutoSettleKeepPullRequests"
       | "sidebarAutoSettleOnMerge"
       | "sidebarAutoSettleAfterDays"
@@ -69,6 +71,12 @@ export function ThreadFlowSettings() {
         description="After Tabs restarts to update, pick interrupted threads back up where they stopped."
         resetAction={reset("continueThreadsAfterServerUpdate", "carry on after updates")}
         control={toggle("continueThreadsAfterServerUpdate", "Continue threads after an update")}
+      />
+      <SettingsRow
+        title="Keep awake while agents work"
+        description="Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep."
+        resetAction={reset("keepAwakeWhileAgentsWork", "keep awake while agents work")}
+        control={toggle("keepAwakeWhileAgentsWork", "Keep awake while agents work")}
       />
       <SettingsRow
         title="Mark done when merged"
