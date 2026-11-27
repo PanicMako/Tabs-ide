@@ -785,6 +785,8 @@ export function GeneralSettings() {
                   provider={fallbackEntry.driverKind === "codex" ? "codex" : "claudeAgent"}
                   models={fallbackEntry.models}
                   model={fallbackSelection.model}
+                  prompt=""
+                  onPromptChange={() => {}}
                   modelOptions={fallbackSelection.options ?? []}
                   allowPromptInjectedEffort={false}
                   triggerVariant="outline"

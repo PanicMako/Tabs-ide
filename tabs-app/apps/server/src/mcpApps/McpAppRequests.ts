@@ -75,7 +75,7 @@ export const makeMcpAppRequests = Effect.gen(function* () {
     if (runtime?.instanceId !== providerThread.providerInstanceId || runtime.mcpApps === undefined)
       return yield* stopped;
     return {
-      location: { providerThread, app, nativeCallId: item.nativeItemRef?.nativeId },
+      location: { providerThread, app, nativeCallId: item.nativeItemRef?.nativeId ?? undefined },
       mcpApps: runtime.mcpApps,
     };
   });
