@@ -1,3 +1,10 @@
+import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ProviderDriverKind,
+  type ServerProvider,
+} from "@tabs/contracts";
 import { normalizeSearchQuery, scoreQueryMatch } from "@tabs/shared/searchRanking";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -6,9 +13,98 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\
 
 export interface SearchableComposerModelMention {
   readonly name: string;
+  readonly shortName?: string;
+  readonly subProvider?: string;
   readonly slug?: string;
+  readonly instanceId?: string;
   readonly provider: string;
   readonly providerLabel: string;
+}
+
+export interface MentionableComposerModelOption {
+  readonly instanceId: string;
+  readonly driverKind: ProviderDriverKind;
+  readonly providerLabel: string;
+  readonly accentColor?: string | undefined;
+  readonly showInstanceBadge: boolean;
+  readonly slug: string;
+  readonly name: string;
+  readonly shortName?: string | undefined;
+  readonly subProvider?: string | undefined;
+}
+
+/** Derives mentionable models across all enabled, available, text-capable configured instances. */
+export function deriveMentionableModelOptions(
+  providers: ReadonlyArray<ServerProvider>,
+  supportedDrivers: ReadonlySet<ProviderDriverKind>,
+): MentionableComposerModelOption[] {
+  const eligible = providers.filter(
+    (provider) =>
+      provider.enabled &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      supportedDrivers.has(provider.driver),
+  );
+  const driverCounts = new Map<ProviderDriverKind, number>();
+  for (const provider of eligible) {
+    driverCounts.set(provider.driver, (driverCounts.get(provider.driver) ?? 0) + 1);
+  }
+
+  const options: MentionableComposerModelOption[] = [];
+  for (const provider of eligible) {
+    const providerLabel = resolveProviderInstanceDisplayName(provider);
+    const showInstanceBadge =
+      Boolean(provider.accentColor?.trim()) || (driverCounts.get(provider.driver) ?? 0) > 1;
+    for (const model of provider.models) {
+      if (model.isLegacy) continue;
+      options.push({
+        instanceId: provider.instanceId,
+        driverKind: provider.driver,
+        providerLabel,
+        ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
+        showInstanceBadge,
+        slug: model.slug,
+        name: model.name,
+        ...(model.shortName ? { shortName: model.shortName } : {}),
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+      });
+    }
+  }
+  return options;
+}
+
+/** Builds chip labels keyed by `model:<instanceId>/<slug>`, disambiguating duplicate models by instance. */
+export function buildComposerModelChipLabels(
+  options: ReadonlyArray<
+    Pick<MentionableComposerModelOption, "instanceId" | "providerLabel" | "slug" | "name">
+  >,
+): ReadonlyMap<string, string> {
+  const slugCounts = new Map<string, number>();
+  const nameCounts = new Map<string, number>();
+  for (const option of options) {
+    slugCounts.set(option.slug, (slugCounts.get(option.slug) ?? 0) + 1);
+    nameCounts.set(option.name, (nameCounts.get(option.name) ?? 0) + 1);
+  }
+
+  const labels = new Map<string, string>();
+  for (const option of options) {
+    const isDuplicate =
+      (slugCounts.get(option.slug) ?? 0) > 1 || (nameCounts.get(option.name) ?? 0) > 1;
+    labels.set(
+      formatComposerModelMention(option.instanceId, option.slug),
+      isDuplicate ? `${option.name} · ${option.providerLabel}` : option.name,
+    );
+  }
+  return labels;
+}
+
+/** Resolves a model chip's display label, falling back to the raw model slug when unknown. */
+export function formatComposerModelChipLabel(
+  instanceId: string,
+  model: string,
+  labels?: ReadonlyMap<string, string>,
+): string {
+  return labels?.get(formatComposerModelMention(instanceId, model)) ?? model;
 }
 
 /** Mentions cannot contain spaces, so `:`, `/` and `-` split words, as in `@opus:opencode`. */
@@ -28,8 +124,13 @@ function scoreModelMentionCandidate(model: SearchableComposerModelMention, query
 
   const fields = [
     normalizeSearchQuery(model.name),
+    ...(model.shortName ? [normalizeSearchQuery(model.shortName)] : []),
+    ...(model.subProvider ? [normalizeSearchQuery(model.subProvider)] : []),
     normalizeSearchQuery(model.providerLabel),
     normalizeSearchQuery(model.provider),
+    ...(model.instanceId && model.instanceId !== model.provider
+      ? [normalizeSearchQuery(model.instanceId)]
+      : []),
     ...(model.slug ? [normalizeSearchQuery(model.slug)] : []),
   ];
 
@@ -71,7 +172,15 @@ export function rankComposerModelMentions<T>(
       .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(token)}`, "u"));
     const literal = candidates.filter((candidate) => {
       const model = toSearchable(candidate);
-      const haystack = [model.name, model.slug ?? "", model.providerLabel, model.provider]
+      const haystack = [
+        model.name,
+        model.shortName ?? "",
+        model.subProvider ?? "",
+        model.slug ?? "",
+        model.providerLabel,
+        model.provider,
+        model.instanceId ?? "",
+      ]
         .join(" ")
         .toLowerCase();
       return tokens.every((token) => token.test(haystack));
@@ -84,7 +193,7 @@ export function rankComposerModelMentions<T>(
         return {
           candidate,
           score: scoreModelMentionCandidate(searchable, words),
-          tieBreaker: `${searchable.name}\u0000${searchable.providerLabel}`,
+          tieBreaker: `${searchable.name}\u0000${searchable.providerLabel}\u0000${searchable.instanceId ?? searchable.provider}`,
         };
       })
       .filter((entry) => Number.isFinite(entry.score))
@@ -98,13 +207,13 @@ export function rankComposerModelMentions<T>(
   return [];
 }
 
-/** Prompt text naming a provider and model for the agent. No `@`, which the editor treats as a file chip. */
-export function formatComposerModelMention(provider: string, model: string): string {
-  return `model:${provider}/${model}`;
+/** Prompt text naming a provider instance and model for the agent. No `@`, which the editor treats as a file chip. */
+export function formatComposerModelMention(instanceId: string, model: string): string {
+  return `model:${instanceId}/${model}`;
 }
 
 export interface ComposerModelMentionOccurrence {
-  readonly provider: string;
+  readonly instanceId: string;
   readonly model: string;
   readonly source: string;
   readonly start: number;
@@ -138,19 +247,19 @@ function trimModelSlug(slug: string): string {
   return slug.slice(0, end);
 }
 
-/** Finds `model:<provider>/<model>` references written by {@link formatComposerModelMention}. */
+/** Finds `model:<instance>/<model>` references written by {@link formatComposerModelMention}. */
 export function collectComposerModelMentions(
   text: string,
 ): ReadonlyArray<ComposerModelMentionOccurrence> {
   if (!text.includes("model:")) return [];
   const occurrences: ComposerModelMentionOccurrence[] = [];
   for (const match of text.matchAll(MODEL_MENTION_PATTERN)) {
-    const provider = match[1]!;
+    const instanceId = match[1]!;
     const model = trimModelSlug(match[2]!);
     if (model.length === 0) continue;
     const start = match.index;
-    const end = start + "model:".length + provider.length + 1 + model.length;
-    occurrences.push({ provider, model, source: text.slice(start, end), start, end });
+    const end = start + "model:".length + instanceId.length + 1 + model.length;
+    occurrences.push({ instanceId, model, source: text.slice(start, end), start, end });
   }
   return occurrences;
 }

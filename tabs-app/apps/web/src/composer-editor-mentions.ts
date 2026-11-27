@@ -30,7 +30,7 @@ export type ComposerPromptSegment =
     }
   | {
       type: "model";
-      provider: string;
+      instanceId: string;
       model: string;
       source: string;
     }
@@ -157,14 +157,6 @@ export function collectComposerPromptInlineTokens(
   const literal = isLiteral ?? ((offset: number) => markdownCodeContains(code, offset));
   const tokens = collectComposerInlineTokens(text).filter((token) => !literal(token.start));
   const citations = collectAssistantCitations(text).filter((match) => !literal(match.start));
-  const models = collectComposerModelMentions(text)
-    .filter(
-      (mention) =>
-        /\s/.test(text[mention.end] ?? "") &&
-        !literal(mention.start) &&
-        !tokens.some((token) => mention.start < token.end && mention.end > token.start),
-    )
-    .map((mention) => ({ ...mention, type: "model" as const }));
   const contexts = [
     ...Array.from(composerThreadReferences(text), (reference) => ({
       ...reference,
@@ -181,6 +173,16 @@ export function collectComposerPromptInlineTokens(
         (citation) => reference.start < citation.end && reference.end > citation.start,
       ),
   );
+  const models = collectComposerModelMentions(text)
+    .filter(
+      (mention) =>
+        /\s/.test(text[mention.end] ?? "") &&
+        !literal(mention.start) &&
+        !tokens.some((token) => mention.start < token.end && mention.end > token.start) &&
+        !contexts.some((context) => mention.start < context.end && mention.end > context.start) &&
+        !citations.some((citation) => mention.start < citation.end && mention.end > citation.start),
+    )
+    .map((mention) => ({ ...mention, type: "model" as const }));
   if (citations.length === 0 && contexts.length === 0 && models.length === 0) return tokens;
 
   // A mention or skill can appear in the label of a citation or conversation.
@@ -226,7 +228,7 @@ function splitPromptTextIntoComposerSegments(
     } else if (match.type === "model") {
       segments.push({
         type: "model",
-        provider: match.provider,
+        instanceId: match.instanceId,
         model: match.model,
         source: match.source,
       });

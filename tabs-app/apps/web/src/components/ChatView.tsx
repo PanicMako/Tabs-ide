@@ -62,6 +62,7 @@ import {
   type ProjectScript,
   type ModelSlug,
   type ProviderKind,
+  type ProviderDriverKind,
   type ProjectEntry,
   type ProviderApprovalDecision,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -410,6 +411,8 @@ import { ModeAccessPicker } from "./chat/ModeAccessPicker";
 import { FusedModelPicker } from "./chat/FusedModelPicker";
 import { ComposerCommandItem, ComposerCommandMenu } from "./chat/ComposerCommandMenu";
 import {
+  buildComposerModelChipLabels,
+  deriveMentionableModelOptions,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./chat/composerModelMentions";
@@ -2667,17 +2670,20 @@ export default function ChatView({
       ? selectedModelForPicker
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   }, [modelOptionsByProvider, selectedModelForPicker, selectedProvider]);
-  const mentionableModelOptions = useMemo(
+  const supportedMentionProviderDrivers = useMemo(
     () =>
-      AVAILABLE_PROVIDER_OPTIONS.flatMap((option) =>
-        (modelOptionsByProvider[option.value] ?? []).map(({ slug, name }) => ({
-          provider: option.value,
-          providerLabel: option.label,
-          slug,
-          name,
-        })),
+      new Set<ProviderDriverKind>(
+        AVAILABLE_PROVIDER_OPTIONS.map((option) => option.value as ProviderDriverKind),
       ),
-    [modelOptionsByProvider],
+    [],
+  );
+  const mentionableModelOptions = useMemo(
+    () => deriveMentionableModelOptions(providerStatuses, supportedMentionProviderDrivers),
+    [providerStatuses, supportedMentionProviderDrivers],
+  );
+  const modelMentionChipLabels = useMemo(
+    () => buildComposerModelChipLabels(mentionableModelOptions),
+    [mentionableModelOptions],
   );
   const searchableModelOptions = useMemo(
     () =>
@@ -2899,18 +2905,36 @@ export default function ChatView({
         composerTrigger.query,
         (option) => ({
           name: option.name,
+          ...(option.shortName ? { shortName: option.shortName } : {}),
+          ...(option.subProvider ? { subProvider: option.subProvider } : {}),
           slug: option.slug,
-          provider: option.provider,
+          instanceId: option.instanceId,
+          provider: option.driverKind,
           providerLabel: option.providerLabel,
         }),
-      ).map(({ provider, providerLabel, slug, name }) => ({
-        id: `model:${provider}:${slug}`,
-        type: "model",
-        provider,
-        model: slug,
-        label: name,
-        description: `${providerLabel} · ${slug}`,
-      }));
+      ).map(
+        ({
+          instanceId,
+          driverKind,
+          providerLabel,
+          accentColor,
+          showInstanceBadge,
+          slug,
+          name,
+        }) => ({
+          id: `model:${instanceId}:${slug}`,
+          type: "model",
+          instanceId,
+          provider: driverKind as ProviderPickerKind,
+          driverKind,
+          providerDisplayName: providerLabel,
+          accentColor,
+          showInstanceBadge,
+          model: slug as ModelSlug,
+          label: name,
+          description: `${providerLabel} · ${slug}`,
+        }),
+      );
       if (!referenceEnvironmentId) {
         return [...files.slice(0, 5), ...modelMentions, ...files.slice(5)];
       }
@@ -6793,7 +6817,7 @@ export default function ChatView({
         return;
       }
       if (item.type === "model" && trigger.kind === "path") {
-        const replacement = `${formatComposerModelMention(item.provider, item.model)} `;
+        const replacement = `${formatComposerModelMention(item.instanceId ?? item.provider, item.model)} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,
@@ -7426,6 +7450,7 @@ export default function ChatView({
         terminalContexts={
           !isComposerApprovalState && pendingUserInputs.length === 0 ? composerTerminalContexts : []
         }
+        modelMentionLabels={modelMentionChipLabels}
         onRemoveTerminalContext={removeComposerTerminalContextFromDraft}
         historyMessages={activeThread?.messages ?? []}
         onChange={onPromptChange}

@@ -1,6 +1,7 @@
 import {
   type ProjectEntry,
   type ModelSlug,
+  type ProviderDriverKind,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@tabs/contracts";
@@ -26,6 +27,7 @@ import {
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Command, CommandItem, CommandList } from "../ui/command";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { VscodeEntryIcon } from "./VscodeEntryIcon";
 
 export type ComposerCommandItem =
@@ -62,7 +64,12 @@ export type ComposerCommandItem =
   | {
       id: string;
       type: "model";
+      instanceId?: string;
       provider: ProviderPickerKind;
+      driverKind?: ProviderDriverKind;
+      providerDisplayName?: string;
+      accentColor?: string | undefined;
+      showInstanceBadge?: boolean;
       model: ModelSlug;
       label: string;
       description: string;
@@ -146,7 +153,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? "Searching skills..."
                   : "Searching workspace files..."
                 : props.triggerKind === "path"
-                  ? "No matching files, folders, or conversations."
+                  ? "No matching files, folders, conversations, or models."
                   : props.triggerKind === "skill"
                     ? "No matching skills."
                     : "No matching command."}
@@ -239,9 +246,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <BlocksIcon className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "model" ? (
-        <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-          model
-        </Badge>
+        props.item.driverKind ? (
+          <ProviderInstanceIcon
+            driverKind={props.item.driverKind}
+            displayName={props.item.providerDisplayName ?? props.item.driverKind}
+            accentColor={props.item.accentColor}
+            showBadge={props.item.showInstanceBadge ?? false}
+            className="size-4 shrink-0"
+            iconClassName="size-4"
+          />
+        ) : (
+          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+            model
+          </Badge>
+        )
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="min-w-0 max-w-[45%] shrink-0 truncate text-left text-xs font-medium">

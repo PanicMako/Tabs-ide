@@ -88,6 +88,7 @@ import {
   splitPastedPromptIntoComposerSegments,
   splitPromptIntoComposerSegments,
 } from "~/composer-editor-mentions";
+import { formatComposerModelChipLabel } from "./chat/composerModelMentions";
 import {
   INLINE_TERMINAL_CONTEXT_PLACEHOLDER,
   type TerminalContextDraft,
@@ -323,7 +324,7 @@ class ComposerContextNode extends DecoratorNode<ReactElement> {
         data-composer-model-chip={isModel || undefined}
         data-composer-review-comment-chip={this.__kind === "review-comment" || undefined}
         aria-label={`${labelPrefix}: ${this.__title}`}
-        title={this.__source}
+        title={isModel ? this.__source : this.__title}
       >
         <Icon aria-hidden="true" className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} />
         <span className={COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME}>{this.__title}</span>
@@ -909,8 +910,14 @@ function ComposerMarkdownFormatPlugin() {
   return null;
 }
 
-function ComposerInlineTokenPastePlugin() {
+function ComposerInlineTokenPastePlugin({
+  modelMentionLabels,
+}: {
+  modelMentionLabels?: ReadonlyMap<string, string> | undefined;
+}) {
   const [editor] = useLexicalComposerContext();
+  const modelMentionLabelsRef = useRef(modelMentionLabels);
+  modelMentionLabelsRef.current = modelMentionLabels;
   useEffect(
     () =>
       editor.registerCommand(
@@ -945,7 +952,17 @@ function ComposerInlineTokenPastePlugin() {
             } else if (segment.type === "thread" || segment.type === "review-comment") {
               nodes.push($createComposerContextNode(segment.type, segment.title, segment.source));
             } else if (segment.type === "model") {
-              nodes.push($createComposerContextNode("model", segment.model, segment.source));
+              nodes.push(
+                $createComposerContextNode(
+                  "model",
+                  formatComposerModelChipLabel(
+                    segment.instanceId,
+                    segment.model,
+                    modelMentionLabelsRef.current,
+                  ),
+                  segment.source,
+                ),
+              );
             } else if (segment.type === "text") {
               appendTextNodes(nodes, segment.text);
             }
@@ -968,6 +985,7 @@ function ComposerInlineTokenPastePlugin() {
 function $setComposerEditorPrompt(
   prompt: string,
   terminalContexts: ReadonlyArray<TerminalContextDraft>,
+  modelMentionLabels?: ReadonlyMap<string, string>,
 ): void {
   const root = $getRoot();
   root.clear();
@@ -989,7 +1007,13 @@ function $setComposerEditorPrompt(
       continue;
     }
     if (segment.type === "model") {
-      paragraph.append($createComposerContextNode("model", segment.model, segment.source));
+      paragraph.append(
+        $createComposerContextNode(
+          "model",
+          formatComposerModelChipLabel(segment.instanceId, segment.model, modelMentionLabels),
+          segment.source,
+        ),
+      );
       continue;
     }
     if (segment.type === "terminal-context") {
@@ -1037,6 +1061,7 @@ interface ComposerPromptEditorProps {
   value: string;
   cursor: number;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
+  modelMentionLabels?: ReadonlyMap<string, string> | undefined;
   disabled: boolean;
   placeholder: string;
   placeholderSuffix?: ReactNode;
@@ -1424,6 +1449,7 @@ function ComposerPromptEditorInner({
   value,
   cursor,
   terminalContexts,
+  modelMentionLabels,
   disabled,
   placeholder,
   placeholderSuffix,
@@ -1448,6 +1474,7 @@ function ComposerPromptEditorInner({
   const initialCursor = clampCollapsedComposerCursor(value, cursor);
   const terminalContextsSignature = terminalContextSignature(terminalContexts);
   const terminalContextsSignatureRef = useRef(terminalContextsSignature);
+  const modelMentionLabelsRef = useRef(modelMentionLabels);
   const snapshotRef = useRef({
     value,
     cursor: initialCursor,
@@ -1503,10 +1530,14 @@ function ComposerPromptEditorInner({
     const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
     const contextsChanged = terminalContextsSignatureRef.current !== terminalContextsSignature;
+    const labelsChanged =
+      modelMentionLabelsRef.current !== modelMentionLabels && value.includes("model:");
+    modelMentionLabelsRef.current = modelMentionLabels;
     if (
       previousSnapshot.value === value &&
       previousSnapshot.cursor === normalizedCursor &&
-      !contextsChanged
+      !contextsChanged &&
+      !labelsChanged
     ) {
       return;
     }
@@ -1529,9 +1560,10 @@ function ComposerPromptEditorInner({
     let citationToOpen: ComposerCitationCommentTarget | null = null;
     editor.update(
       () => {
-        const shouldRewriteEditorState = previousSnapshot.value !== value || contextsChanged;
+        const shouldRewriteEditorState =
+          previousSnapshot.value !== value || contextsChanged || labelsChanged;
         if (shouldRewriteEditorState) {
-          $setComposerEditorPrompt(value, terminalContexts);
+          $setComposerEditorPrompt(value, terminalContexts, modelMentionLabels);
         }
         if (shouldRewriteEditorState || isFocused) {
           $setSelectionAtComposerOffset(normalizedCursor);
@@ -1821,7 +1853,7 @@ function ComposerPromptEditorInner({
           <ComposerInlineTokenArrowPlugin />
           <ComposerInlineTokenSelectionNormalizePlugin />
           <ComposerInlineTokenBackspacePlugin />
-          <ComposerInlineTokenPastePlugin />
+          <ComposerInlineTokenPastePlugin modelMentionLabels={modelMentionLabels} />
           <ComposerMarkdownFormatPlugin />
           <ComposerMarkdownPresentationPlugin />
           <HistoryPlugin />
@@ -1840,6 +1872,7 @@ export const ComposerPromptEditor = forwardRef<
     value,
     cursor,
     terminalContexts,
+    modelMentionLabels,
     disabled,
     placeholder,
     placeholderSuffix,
@@ -1855,6 +1888,7 @@ export const ComposerPromptEditor = forwardRef<
 ) {
   const initialValueRef = useRef(value);
   const initialTerminalContextsRef = useRef(terminalContexts);
+  const initialModelMentionLabelsRef = useRef(modelMentionLabels);
   const initialConfig = useMemo<InitialConfigType>(
     () => ({
       namespace: "tabs-composer-editor",
@@ -1866,7 +1900,11 @@ export const ComposerPromptEditor = forwardRef<
         ComposerContextNode,
       ],
       editorState: () => {
-        $setComposerEditorPrompt(initialValueRef.current, initialTerminalContextsRef.current);
+        $setComposerEditorPrompt(
+          initialValueRef.current,
+          initialTerminalContextsRef.current,
+          initialModelMentionLabelsRef.current,
+        );
       },
       onError: (error) => {
         throw error;
@@ -1882,6 +1920,7 @@ export const ComposerPromptEditor = forwardRef<
         value={value}
         cursor={cursor}
         terminalContexts={terminalContexts}
+        modelMentionLabels={modelMentionLabels}
         disabled={disabled}
         placeholder={placeholder}
         placeholderSuffix={placeholderSuffix}
