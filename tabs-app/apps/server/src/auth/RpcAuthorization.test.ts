@@ -224,9 +224,9 @@ describe("RPC scope middleware", () => {
   );
 });
 
-it.effect("gates thread search and historical context on read permission", () => {
-  const { searchThread, getThreadFindContext } = ORCHESTRATION_V2_WS_METHODS;
-  const tested = [searchThread, getThreadFindContext] as const;
+it.effect("gates thread search, historical context, and titles on read permission", () => {
+  const { searchThread, getThreadFindContext, getThreadTitles } = ORCHESTRATION_V2_WS_METHODS;
+  const tested = [searchThread, getThreadFindContext, getThreadTitles] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
       (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
@@ -250,6 +250,12 @@ it.effect("gates thread search and historical context on read permission", () =>
         return { items: [] };
       }),
     ),
+    group.toLayerHandler(getThreadTitles, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { [threadId]: "Conversation" };
+      }),
+    ),
   );
 
   return Effect.gen(function* () {
@@ -259,6 +265,7 @@ it.effect("gates thread search and historical context on read permission", () =>
     for (const result of [
       yield* denied[searchThread](query).pipe(Effect.flip),
       yield* denied[getThreadFindContext](anchor).pipe(Effect.flip),
+      yield* denied[getThreadTitles]({ threadIds: [threadId] }).pipe(Effect.flip),
     ]) {
       expect(result).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
@@ -274,7 +281,10 @@ it.effect("gates thread search and historical context on read permission", () =>
     );
     expect(yield* allowed[searchThread](query)).toEqual({ matches: [], truncated: false });
     expect(yield* allowed[getThreadFindContext](anchor)).toEqual({ items: [] });
-    expect(reads).toBe(2);
+    expect(yield* allowed[getThreadTitles]({ threadIds: [threadId] })).toEqual({
+      [threadId]: "Conversation",
+    });
+    expect(reads).toBe(3);
   }).pipe(Effect.scoped);
 });
 

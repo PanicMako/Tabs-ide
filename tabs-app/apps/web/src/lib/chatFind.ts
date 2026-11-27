@@ -24,7 +24,7 @@ export function findTextRanges(
   const ranges: Range[] = [];
   const doc = root.ownerDocument ?? document;
   let text = "";
-  let nodes: { node: Node; start: number; end: number }[] = [];
+  let nodes: { node: Node; start: number; end: number; wholeElement?: true }[] = [];
   const flush = () => {
     let startIndex = 0;
     let endIndex = 0;
@@ -42,8 +42,8 @@ export function findTextRanges(
       const end = nodes[endIndex];
       if (!start || !end) continue;
       const range = doc.createRange();
-      range.setStart(start.node, offset - start.start);
-      range.setEnd(end.node, endOffset - end.start);
+      range.setStart(start.node, start.wholeElement ? 0 : offset - start.start);
+      range.setEnd(end.node, end.wholeElement ? end.node.childNodes.length : endOffset - end.start);
       ranges.push(range);
     }
     text = "";
@@ -55,6 +55,14 @@ export function findTextRanges(
     const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : null;
     // Inline icons and controls contribute no text, but can be inside an otherwise searchable phrase.
     if (element?.matches(IGNORE)) return;
+    const savedLabel = element?.getAttribute("data-chat-find-saved-label");
+    if (savedLabel) {
+      // Thread history indexes the saved mention label. A renamed link highlights as a unit.
+      const start = text.length;
+      text += normalizeChatFindText(savedLabel);
+      nodes.push({ node, start, end: text.length, wholeElement: true });
+      return;
+    }
     const tag = element?.localName ?? "";
     const block = CHAT_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();

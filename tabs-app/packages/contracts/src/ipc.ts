@@ -472,6 +472,7 @@ import type {
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2GetThreadFamilyInput,
+  OrchestrationV2GetThreadTitlesInput,
   OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ReconcileIntakeInput,
@@ -482,6 +483,7 @@ import type {
   OrchestrationV2RecordCancellationIntentResult,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadTitles,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2PromptSuggestionUpdate,
@@ -2352,6 +2354,9 @@ export interface EnvironmentApi {
       input: OrchestrationGetFullThreadDiffInput,
     ) => Promise<OrchestrationGetFullThreadDiffResult>;
     getArchivedShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
+    getThreadTitles: (
+      input: OrchestrationV2GetThreadTitlesInput,
+    ) => Promise<OrchestrationV2ThreadTitles>;
     getThreadFamily: (
       input: OrchestrationV2GetThreadFamilyInput,
     ) => Promise<OrchestrationV2ThreadFamily>;

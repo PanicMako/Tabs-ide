@@ -1260,6 +1260,8 @@ export function createWsNativeApi(options?: {
         ),
       getArchivedShellSnapshot: () =>
         transport.request(ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot, {}),
+      getThreadTitles: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input),
       getThreadFamily: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, input),
       getNativeChildWork: (input) =>

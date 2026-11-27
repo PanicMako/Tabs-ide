@@ -1,9 +1,137 @@
 import "../../index.css";
 import { useState } from "react";
-import { expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { EnvironmentId, THREAD_TITLE_LOOKUP_LIMIT, ThreadId } from "@tabs/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { UserMessageLayout, UserPromptText } from "./UserMessageLayout";
+
+import { composerThreadReference } from "../../lib/composerThreadReference";
+import { findTextRanges } from "../../lib/chatFind";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../state/atomRegistry";
+import { readModelStateAtom } from "../../state/readModel";
+import type { Thread } from "../../types";
+
+const { getThreadTitles, environmentApi } = vi.hoisted(() => {
+  const getThreadTitles = vi.fn();
+  return {
+    getThreadTitles,
+    environmentApi: vi.fn(async () => ({ orchestration: { getThreadTitles } })),
+  };
+});
+vi.mock("../../connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connection/environmentApiRegistry")>()),
+  environmentApi,
+  environmentConfig: (environmentId: string) => (environmentId === "local" ? {} : null),
+}));
+
+const local = EnvironmentId.make("local");
+const remote = EnvironmentId.make("remote");
+const mention = (environmentId: EnvironmentId, threadId: string, title: string) =>
+  composerThreadReference(environmentId, ThreadId.make(threadId), title);
+
+async function renderLinkedPrompt(text: string) {
+  const root = createRootRoute({ component: Outlet });
+  const prompt = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <UserPromptText text={text} environmentId={local} />,
+  });
+  const target = createRoute({
+    getParentRoute: () => root,
+    path: "/$environmentId/$threadId",
+    component: function OpenedConversation() {
+      const { environmentId, threadId } = target.useParams();
+      return (
+        <div>
+          Opened {environmentId}/{threadId}
+        </div>
+      );
+    },
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([prompt, target]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+}
+
+it("renders current conversation titles and opens the scoped thread with Enter", async () => {
+  const previous = appAtomRegistry.get(readModelStateAtom);
+  appAtomRegistry.set(readModelStateAtom, {
+    ...previous,
+    threads: [
+      { id: ThreadId.make("same"), environmentId: remote, title: "Other environment" },
+      { id: ThreadId.make("same"), environmentId: local, title: "Live shell title" },
+    ] as Thread[],
+  });
+  environmentApi.mockClear();
+  getThreadTitles.mockReset().mockResolvedValue({ archived: "Current archived title" });
+  const view = await renderLinkedPrompt(
+    [
+      mention(local, "same", "Saved shell title"),
+      `Review ${mention(local, "archived", "Saved archived title")} next.`,
+      mention(local, "missing", "Saved missing title"),
+      "[Saved malformed title](</local/%20#conversation>)",
+      mention(remote, "same", "Saved remote title"),
+      mention(local, "archived", "Duplicate archived link"),
+    ].join("\n\n"),
+  );
+  try {
+    await expect.element(page.getByRole("link", { name: "Live shell title" })).toBeVisible();
+    const archived = page.getByRole("link", { name: "Current archived title" }).first();
+    await expect.element(archived).toHaveAttribute("href", "/local/archived");
+    await expect.element(page.getByRole("link", { name: "Saved missing title" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Saved remote title" })).toBeVisible();
+    expect(environmentApi).toHaveBeenCalledExactlyOnceWith(local);
+    expect(getThreadTitles).toHaveBeenCalledExactlyOnceWith({ threadIds: ["archived", "missing"] });
+    const prompt = archived.element().closest("[data-chat-find-text]")!;
+    expect(findTextRanges(prompt, "Saved archived")[0]?.toString()).toBe("Current archived title");
+    expect(findTextRanges(prompt, "Review Saved archived title next")[0]?.toString()).toBe(
+      "Review Current archived title next",
+    );
+    ((await archived.element()) as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Opened local/archived")).toBeVisible();
+  } finally {
+    await view.unmount();
+    appAtomRegistry.set(readModelStateAtom, previous);
+  }
+});
+
+it("bounds conversation title lookups and keeps saved labels on a lookup failure", async () => {
+  environmentApi.mockClear();
+  getThreadTitles.mockReset().mockRejectedValue(new Error("Unsupported method"));
+  const view = await renderLinkedPrompt(
+    Array.from({ length: THREAD_TITLE_LOOKUP_LIMIT + 1 }, (_, index) =>
+      mention(local, `target-${index}`, `Saved label ${index}`),
+    ).join("\n\n"),
+  );
+  try {
+    await expect.poll(() => getThreadTitles.mock.calls.length).toBe(1);
+    expect(getThreadTitles.mock.calls[0]?.[0].threadIds).toHaveLength(THREAD_TITLE_LOOKUP_LIMIT);
+    await expect
+      .element(page.getByRole("link", { name: "Saved label 32", exact: true }))
+      .toHaveAttribute("href", "/local/target-32");
+  } finally {
+    await view.unmount();
+  }
+});
 
 const source =
   "\r\n\r\nHi!\n\n\nPlease improve the readability of a long prompt while preserving the quiet line at the right. All lines should read naturally from left to right.\n\n    const keepIndentation = true;\n        keepThisLineIndented();\n\n";

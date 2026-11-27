@@ -1,8 +1,17 @@
-import type { ServerProviderSkill } from "@tabs/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { THREAD_TITLE_LOOKUP_LIMIT, ThreadId, type ServerProviderSkill } from "@tabs/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { userPromptParagraphs } from "@tabs/shared/userPromptText";
 import { Link } from "@tanstack/react-router";
-import { useRef, type ReactNode } from "react";
+import * as Schema from "effect/Schema";
+import { useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import {
+  environmentApi,
+  environmentConfig,
+  onEnvironmentApiRegistryEvent,
+} from "../../connection/environmentApiRegistry";
 import { composerThreadReferences } from "../../lib/composerThreadReference";
+import { threadsAtom } from "../../state/threads";
 import { renderInlineSkillText } from "./SkillInlineText";
 import { useScrollRail } from "./useScrollRail";
 import "./user-message.css";
@@ -52,24 +61,132 @@ export function UserPromptText({
   skills?: readonly ServerProviderSkill[] | undefined;
   environmentId?: string | undefined;
 }) {
+  const paragraphs = useMemo(() => parsePromptParagraphs(text), [text]);
+  if (
+    environmentId &&
+    paragraphs.some(({ references }) =>
+      references.some((ref) => ref.environmentId === environmentId),
+    )
+  ) {
+    return (
+      <UserPromptWithThreadTitles
+        paragraphs={paragraphs}
+        skills={skills}
+        environmentId={environmentId}
+      />
+    );
+  }
+  return (
+    <UserPromptParagraphs paragraphs={paragraphs} skills={skills} environmentId={environmentId} />
+  );
+}
+
+function parsePromptParagraphs(text: string) {
+  return userPromptParagraphs(text).map((text) => ({
+    text,
+    references: text.includes("#conversation>") ? [...composerThreadReferences(text)] : [],
+  }));
+}
+
+type PromptParagraph = ReturnType<typeof parsePromptParagraphs>[number];
+const isThreadId = Schema.is(ThreadId);
+
+type PromptParagraphProps = {
+  readonly paragraphs: ReadonlyArray<PromptParagraph>;
+  readonly skills: readonly ServerProviderSkill[] | undefined;
+  readonly environmentId: string | undefined;
+};
+
+function UserPromptWithThreadTitles({
+  paragraphs,
+  skills,
+  environmentId,
+}: PromptParagraphProps & { readonly environmentId: string }) {
+  const threads = useAtomValue(threadsAtom);
+  const requested = useMemo(() => {
+    const ids = new Set<ThreadId>();
+    for (const { references } of paragraphs) {
+      for (const ref of references) {
+        if (ref.environmentId === environmentId && isThreadId(ref.threadId)) ids.add(ref.threadId);
+      }
+    }
+    return ids;
+  }, [environmentId, paragraphs]);
+  const shellTitles = useMemo(
+    () =>
+      new Map<string, string>(
+        threads
+          .filter((thread) => thread.environmentId === environmentId && requested.has(thread.id))
+          .map((thread) => [thread.id, thread.title]),
+      ),
+    [environmentId, requested, threads],
+  );
+  const missing = [...requested]
+    .filter((id) => !shellTitles.has(id))
+    .slice(0, THREAD_TITLE_LOOKUP_LIMIT)
+    .sort();
+  const connected = useSyncExternalStore(
+    onEnvironmentApiRegistryEvent,
+    () => environmentConfig(environmentId) !== null,
+    () => false,
+  );
+  const lookup = useQuery({
+    queryKey: ["thread-titles", environmentId, missing],
+    enabled: connected && missing.length > 0,
+    retry: false,
+    staleTime: 30_000,
+    queryFn: async () => {
+      if (environmentConfig(environmentId) === null) return {};
+      const api = await environmentApi(environmentId);
+      return api.orchestration.getThreadTitles({ threadIds: missing });
+    },
+  });
+  return (
+    <UserPromptParagraphs
+      paragraphs={paragraphs}
+      skills={skills}
+      environmentId={environmentId}
+      threadTitle={(threadId) => {
+        const title = shellTitles.get(threadId);
+        if (title !== undefined) return title;
+        const titles = connected ? lookup.data : undefined;
+        return titles && Object.hasOwn(titles, threadId)
+          ? titles[ThreadId.makeUnsafe(threadId)]
+          : undefined;
+      }}
+    />
+  );
+}
+
+function UserPromptParagraphs({
+  paragraphs,
+  skills,
+  environmentId,
+  threadTitle,
+}: PromptParagraphProps & { readonly threadTitle?: (threadId: string) => string | undefined }) {
   return (
     <div data-chat-find-text className="user-prompt-prose">
-      {userPromptParagraphs(text).map((paragraph, index) => (
-        <p key={index}>{renderPromptParagraph(paragraph, skills, environmentId)}</p>
+      {paragraphs.map((paragraph, index) => (
+        <p key={index}>{renderPromptParagraph(paragraph, skills, environmentId, threadTitle)}</p>
       ))}
     </div>
   );
 }
 
 function renderPromptParagraph(
-  paragraph: string,
+  { text: paragraph, references }: PromptParagraph,
   skills: readonly ServerProviderSkill[] | undefined,
   environmentId: string | undefined,
+  threadTitle: ((threadId: string) => string | undefined) | undefined,
 ): ReactNode {
   const rendering = { skills, environmentId };
   const content: ReactNode[] = [];
   let from = 0;
-  for (const reference of composerThreadReferences(paragraph)) {
+  for (const reference of references) {
+    const title =
+      reference.environmentId === environmentId
+        ? threadTitle?.(reference.threadId)?.trim()
+        : undefined;
     content.push(
       renderInlineSkillText(paragraph.slice(from, reference.start), rendering, true),
       <Link
@@ -77,8 +194,11 @@ function renderPromptParagraph(
         to="/$environmentId/$threadId"
         params={{ environmentId: reference.environmentId, threadId: reference.threadId }}
         className="underline underline-offset-2"
+        data-chat-find-saved-label={
+          title && title !== reference.title ? reference.title : undefined
+        }
       >
-        {reference.title}
+        {title || reference.title}
       </Link>,
     );
     from = reference.end;

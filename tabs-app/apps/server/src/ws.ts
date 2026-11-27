@@ -6,6 +6,7 @@ import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
 import { makeMcpAppRequests } from "./mcpApps/McpAppRequests.ts";
 import { readThreadFamilyPage } from "./orchestration-v2/ThreadFamilyQuery.ts";
+import { readThreadTitles } from "./orchestration-v2/ThreadTitleQuery.ts";
 import type {
   OrchestrationV2ForceStopThreadInput,
   OrchestrationV2ThreadStreamItem,
@@ -3054,6 +3055,10 @@ const layerWsRpc = (
                 "orchestration_v2.thread_id": input.threadId,
               },
             ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input) =>
+            observeRpcEffect(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, readThreadTitles(input), {
+              "rpc.aggregate": "orchestration",
+            }),
           [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
             observeRpcEffect(
               ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,

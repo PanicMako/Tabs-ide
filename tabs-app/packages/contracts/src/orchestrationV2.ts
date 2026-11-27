@@ -3418,6 +3418,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadFindContext: "orchestration.getThreadFindContext",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getThreadTitles: "orchestration.getThreadTitles",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -4183,6 +4184,17 @@ export interface OrchestrationV2RpcSchemaDefinition<
   readonly output: Output;
 }
 
+export const THREAD_TITLE_LOOKUP_LIMIT = 32;
+
+export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
+  threadIds: Schema.Array(ThreadId).check(Schema.isMaxLength(THREAD_TITLE_LOOKUP_LIMIT)),
+});
+export type OrchestrationV2GetThreadTitlesInput = typeof OrchestrationV2GetThreadTitlesInput.Type;
+
+/** Current titles of requested threads, including archived threads. */
+export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
+export type OrchestrationV2ThreadTitles = typeof OrchestrationV2ThreadTitles.Type;
+
 export interface OrchestrationV2RpcSchemasShape {
   readonly dispatchCommand: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2Command,
@@ -4207,6 +4219,10 @@ export interface OrchestrationV2RpcSchemasShape {
   readonly getThreadFamily: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2GetThreadFamilyInput,
     typeof OrchestrationV2ThreadFamily
+  >;
+  readonly getThreadTitles: OrchestrationV2RpcSchemaDefinition<
+    typeof OrchestrationV2GetThreadTitlesInput,
+    typeof OrchestrationV2ThreadTitles
   >;
   readonly getOlderSettledThreads: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2GetOlderSettledThreadsInput,
@@ -4286,6 +4302,10 @@ export const OrchestrationV2RpcSchemas: OrchestrationV2RpcSchemasShape = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getThreadTitles: {
+    input: OrchestrationV2GetThreadTitlesInput,
+    output: OrchestrationV2ThreadTitles,
   },
   getOlderSettledThreads: {
     input: OrchestrationV2GetOlderSettledThreadsInput,
