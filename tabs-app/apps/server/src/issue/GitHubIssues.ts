@@ -5,6 +5,7 @@ import {
   type IssueCreateInput,
   type IssueDetail,
   type IssueEvent,
+  type IssueLinkedPullRequest,
   type IssueListEntry,
   type IssueListInput,
   type IssueReactionInput,
@@ -51,6 +52,15 @@ type GitHubComment = {
   created_at: string;
 };
 
+type GitHubIssueReference = {
+  number?: number;
+  url?: string;
+  repository?: { nameWithOwner: string };
+  title?: string;
+  state?: "OPEN" | "CLOSED" | "MERGED";
+  isDraft?: boolean;
+};
+
 type GitHubIssueEvent = {
   __typename: string;
   id?: string;
@@ -59,7 +69,12 @@ type GitHubIssueEvent = {
   label?: { name: string } | null;
   assignee?: { login?: string } | null;
   currentTitle?: string;
-  source?: { number?: number; url?: string; repository?: { nameWithOwner: string } } | null;
+  source?: GitHubIssueReference | null;
+};
+
+type GitHubClosingPullRequestsPage = {
+  nodes: ReadonlyArray<GitHubIssueReference | null> | null;
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
 };
 
 const issueEventKinds = new Map<string, IssueEvent["kind"]>([
@@ -75,6 +90,7 @@ const issueEventKinds = new Map<string, IssueEvent["kind"]>([
 const eventFields = "id createdAt actor { login }";
 const eventAssigneeFields = "assignee { ... on User { login } ... on Bot { login } }";
 const eventReferenceFields = "number url repository { nameWithOwner }";
+const linkedPullRequestFields = `${eventReferenceFields} title state isDraft`;
 const issueHistoryQuery = `
   query TabsIssueHistory($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) {
@@ -96,7 +112,7 @@ const issueHistoryQuery = `
               ${eventFields}
               source {
                 ... on Issue { ${eventReferenceFields} }
-                ... on PullRequest { ${eventReferenceFields} }
+                ... on PullRequest { ${linkedPullRequestFields} }
               }
             }
           }
@@ -105,6 +121,53 @@ const issueHistoryQuery = `
     }
   }
 `;
+const issueClosingPullRequestsQuery = `
+  query TabsIssueClosingPullRequests($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+    repository(owner: $owner, name: $name) {
+      issue(number: $number) {
+        closedByPullRequestsReferences(first: 20, after: $cursor, includeClosedPrs: true) {
+          nodes { ${linkedPullRequestFields} }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }
+`;
+
+function toLinkedPullRequest(
+  reference: GitHubIssueReference | null | undefined,
+  closesIssue: boolean,
+): IssueLinkedPullRequest | null {
+  if (!reference?.state) return null;
+  const { number } = reference;
+  const repository = reference.repository?.nameWithOwner.trim();
+  const url = reference.url?.trim();
+  const title = reference.title?.trim();
+  if (!repository || !url || !title || !number || !Number.isSafeInteger(number) || number < 1)
+    return null;
+  return {
+    repository,
+    number,
+    title,
+    url,
+    state:
+      reference.state === "MERGED" ? "merged" : reference.state === "CLOSED" ? "closed" : "open",
+    isDraft: reference.isDraft === true,
+    closesIssue,
+  };
+}
+
+function collectLinkedPullRequests(
+  closing: readonly IssueLinkedPullRequest[],
+  mentioned: readonly IssueLinkedPullRequest[],
+): IssueLinkedPullRequest[] {
+  const links = new Map<string, IssueLinkedPullRequest>();
+  for (const link of [...closing, ...mentioned]) {
+    const key = `${link.repository.toLowerCase()}#${link.number}`;
+    if (!links.has(key)) links.set(key, link);
+  }
+  return [...links.values()];
+}
 
 function toIssueEvents(rows: ReadonlyArray<GitHubIssueEvent | null>): IssueEvent[] {
   return rows.flatMap((row) => {
@@ -262,11 +325,51 @@ export function githubIssues(
     ).pipe(
       Effect.map(({ repository }) => {
         const timeline = repository?.issue?.timelineItems;
-        return timeline ? toIssueEvents(timeline.nodes ?? []) : null;
+        if (!timeline) return null;
+        const rows = timeline.nodes ?? [];
+        return {
+          events: toIssueEvents(rows),
+          linkedPullRequests: rows.flatMap((row) => {
+            const link = toLinkedPullRequest(row?.source, false);
+            return link ? [link] : [];
+          }),
+        };
       }),
       Effect.catch(() => Effect.succeed(null)),
     );
   };
+
+  const closingPullRequests = Effect.fn("githubIssues.closingPullRequests")(function* (
+    number: number,
+  ) {
+    const [owner, name] = scope.scope.split("/");
+    const links: IssueLinkedPullRequest[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    while (true) {
+      const page: GitHubClosingPullRequestsPage | null = yield* graphql<{
+        repository: {
+          issue: { closedByPullRequestsReferences: GitHubClosingPullRequestsPage | null } | null;
+        } | null;
+      }>(
+        issueClosingPullRequestsQuery,
+        { owner, name, number, cursor },
+        "GitHub could not load the pull requests that close this issue.",
+      ).pipe(
+        Effect.map(({ repository }) => repository?.issue?.closedByPullRequestsReferences ?? null),
+        Effect.catch(() => Effect.succeed(null)),
+      );
+      if (!page) return links;
+      for (const row of page.nodes ?? []) {
+        const link = toLinkedPullRequest(row, true);
+        if (link) links.push(link);
+      }
+      const next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      if (!next || seen.has(next)) return links;
+      seen.add(next);
+      cursor = next;
+    }
+  });
 
   const comments = Effect.fn("githubIssues.comments")(function* (
     key: string,
@@ -353,8 +456,12 @@ export function githubIssues(
     }),
     detail: Effect.fn("githubIssues.detail")(function* (key: string) {
       const issue = yield* read(key);
-      const [page, events] = yield* Effect.all(
-        [comments(key, undefined, issue.node_id), history(issue.number)],
+      const [page, activity, closing] = yield* Effect.all(
+        [
+          comments(key, undefined, issue.node_id),
+          history(issue.number),
+          closingPullRequests(issue.number),
+        ],
         { concurrency: "unbounded" },
       );
       return {
@@ -362,7 +469,8 @@ export function githubIssues(
         body: issue.body ?? "",
         ...(page.issueReactions ? { reactions: page.issueReactions } : {}),
         comments: page.comments,
-        events,
+        events: activity?.events ?? null,
+        linkedPullRequests: collectLinkedPullRequests(closing, activity?.linkedPullRequests ?? []),
         nextCommentCursor: page.nextCursor,
         states,
       } satisfies IssueDetail;

@@ -56,6 +56,13 @@ function issueEventText(event: IssueEvent): string {
   }
 }
 
+const pullRequestStateLabels = { open: "Open", closed: "Closed", merged: "Merged" } as const;
+
+function safeLinkedPullRequestUrl(issue: IssueRef, url: string): string | null {
+  if (issue.tracker === "github") return safeIssueUrl({ host: issue.host, url });
+  return safeIssueUrl({ host: "github.com", url }) ?? safeIssueUrl({ host: "gitlab.com", url });
+}
+
 export function IssueDetailView({
   selected,
   queryKey,
@@ -129,6 +136,12 @@ export function IssueDetailView({
   };
   const issue = detail.data?.pages[0]?.issue;
   const issueUrl = issue && safeIssueUrl(issue);
+  const linkedPullRequests = issue
+    ? (issue.linkedPullRequests ?? []).flatMap((link) => {
+        const url = safeLinkedPullRequestUrl(issue, link.url);
+        return url ? [{ ...link, url }] : [];
+      })
+    : [];
   const saveEdits = (current: IssueDetail, fields: IssueFields) => {
     const patch: IssueUpdateInput = {
       ...selected,
@@ -278,6 +291,45 @@ export function IssueDetailView({
               save={saveReaction()}
               onSaved={refreshReactions}
             />
+          )}
+          {linkedPullRequests.length > 0 && (
+            <section
+              aria-label="Linked pull requests"
+              className="grid gap-2 border-t border-border pt-4"
+            >
+              <h4 className="text-sm font-semibold">Linked pull requests</h4>
+              <ul role="list" className="divide-y divide-border">
+                {linkedPullRequests.map((link) => (
+                  <li key={link.url}>
+                    <a
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-start justify-between gap-3 py-2 text-sm hover:underline focus-visible:outline focus-visible:outline-ring"
+                    >
+                      <span className="grid min-w-0 gap-1">
+                        <span className="break-words font-medium">{link.title}</span>
+                        <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                          <span>
+                            {link.repository}#{link.number}
+                          </span>
+                          <span>
+                            {link.isDraft && link.state === "open"
+                              ? "Draft"
+                              : pullRequestStateLabels[link.state]}
+                          </span>
+                          {link.closesIssue && <span>Closes this issue</span>}
+                        </span>
+                      </span>
+                      <ExternalLinkIcon
+                        aria-hidden="true"
+                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
           <section className="grid gap-3 border-t border-border pt-4" aria-label="Agent work">
             <h4 className="text-sm font-semibold">Agent work</h4>

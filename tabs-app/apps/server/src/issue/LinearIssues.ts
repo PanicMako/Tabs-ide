@@ -6,6 +6,7 @@ import {
   type IssueDetail,
   type IssueEvent,
   type IssueExternalTemplate,
+  type IssueLinkedPullRequest,
   type IssueListEntry,
   type IssueListInput,
   type IssueScopeRef,
@@ -17,6 +18,7 @@ import {
   type IssueTemplateList,
   type IssueUpdateInput,
 } from "@tabs/contracts";
+import { changeRequestUrlFor, parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -52,6 +54,7 @@ const summaryFields = `
 `;
 const historyFields = `
   team { key }
+  attachments(first: 50) { nodes { title url metadata } }
   history(first: 100, orderBy: createdAt) {
     nodes {
       id createdAt fromTitle toTitle
@@ -115,6 +118,7 @@ type HistoryEntry = {
   fromTitle: string | null;
   toTitle: string | null;
 };
+type Attachment = { title?: string | null; url?: string | null; metadata: unknown };
 type Issue = {
   id: string;
   identifier: string;
@@ -255,6 +259,39 @@ function toIssueEvents(rows: readonly HistoryEntry[]): IssueEvent[] {
     if (entry.toTitle && entry.toTitle !== entry.fromTitle) add("renamed", entry.toTitle, "title");
   }
   return events;
+}
+
+const isAttachmentMetadata = Schema.is(Schema.Record(Schema.String, Schema.Json));
+
+function toLinkedPullRequests(attachments: readonly Attachment[]): IssueLinkedPullRequest[] {
+  const links = new Map<string, IssueLinkedPullRequest>();
+  for (const attachment of attachments) {
+    if (!attachment.url) continue;
+    const url = URL.parse(attachment.url);
+    if (url?.protocol !== "https:" || url.username || url.password || url.port) continue;
+    const provider =
+      url.hostname === "github.com" ? "github" : url.hostname === "gitlab.com" ? "gitlab" : null;
+    if (!provider) continue;
+    const parsed = parseChangeRequestUrl(url.href);
+    if (!parsed) continue;
+    const { host, repository, number } = parsed;
+    const canonical = changeRequestUrlFor(provider, host, repository, number);
+    if (!canonical || url.pathname.replace(/\/$/, "").toLowerCase() !== new URL(canonical).pathname)
+      continue;
+    if (links.has(canonical)) continue;
+    const metadata = isAttachmentMetadata(attachment.metadata) ? attachment.metadata : undefined;
+    const status = metadata?.["status"];
+    links.set(canonical, {
+      repository,
+      number,
+      title: attachment.title?.trim() || `${repository}#${number}`,
+      url: url.href,
+      state: status === "merged" ? "merged" : status === "closed" ? "closed" : "open",
+      isDraft: status === "draft" || metadata?.["draft"] === true,
+      closesIssue: false,
+    });
+  }
+  return [...links.values()];
 }
 
 export function linearIssues(token: string, scope: IssueScopeRef) {
@@ -418,13 +455,13 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         team { states(first: 100) { nodes { ${stateFields} } } }
         comments(first: 50, orderBy: createdAt) { nodes { ${commentFields} } ${pageFields} }`,
       );
-      const [viewerId, events] = yield* Effect.all(
+      const [viewerId, activity] = yield* Effect.all(
         [
           Effect.catch(viewer, () => Effect.succeed(null)),
-          read<{ team: Team; history?: Nodes<HistoryEntry> }>(key, historyFields).pipe(
-            Effect.map(({ history }) => (history ? toIssueEvents(history.nodes) : null)),
-            Effect.catch(() => Effect.succeed(null)),
-          ),
+          read<{ team: Team; history?: Nodes<HistoryEntry>; attachments?: Nodes<Attachment> }>(
+            key,
+            historyFields,
+          ).pipe(Effect.catch(() => Effect.succeed(null))),
         ],
         { concurrency: "unbounded" },
       );
@@ -434,7 +471,8 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         body: issue.description ?? "",
         ...(issue.reactions ? { reactions: toReactions(issue.reactions, viewerId) } : {}),
         comments: page.comments,
-        events,
+        events: activity?.history ? toIssueEvents(activity.history.nodes) : null,
+        linkedPullRequests: toLinkedPullRequests(activity?.attachments?.nodes ?? []),
         nextCommentCursor: page.nextCursor,
         states: issue.team.states.nodes
           .toSorted((left, right) => left.position - right.position)

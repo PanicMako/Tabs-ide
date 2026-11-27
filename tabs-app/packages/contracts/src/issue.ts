@@ -1,11 +1,18 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 import {
   PullRequestActor,
   PullRequestLabel,
   PullRequestReaction,
   PullRequestReactionContent,
+  PullRequestState,
 } from "./pullRequest.ts";
 
 export const IssueReaction = PullRequestReaction;
@@ -54,6 +61,17 @@ export const IssueEvent = Schema.Struct({
 });
 export type IssueEvent = typeof IssueEvent.Type;
 
+export const IssueLinkedPullRequest = Schema.Struct({
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  title: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  state: PullRequestState,
+  isDraft: Schema.Boolean,
+  closesIssue: Schema.Boolean,
+});
+export type IssueLinkedPullRequest = typeof IssueLinkedPullRequest.Type;
+
 export const IssueScopeRef = Schema.Struct({
   projectId: ProjectId,
   tracker: IssueTrackerKind,
@@ -99,6 +117,7 @@ export const IssueDetail = Schema.Struct({
   comments: Schema.Array(IssueComment),
   // A null value means the tracker could not provide history. Older servers omit the field.
   events: Schema.optionalKey(Schema.NullOr(Schema.Array(IssueEvent))),
+  linkedPullRequests: Schema.optionalKey(Schema.Array(IssueLinkedPullRequest)),
   states: Schema.Array(IssueState),
   nextCommentCursor: Schema.NullOr(Schema.String),
 });
