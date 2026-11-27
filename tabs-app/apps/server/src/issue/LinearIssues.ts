@@ -4,6 +4,7 @@ import {
   type IssueCommentsPage,
   type IssueCreateInput,
   type IssueDetail,
+  type IssueEvent,
   type IssueExternalTemplate,
   type IssueListEntry,
   type IssueListInput,
@@ -49,6 +50,22 @@ const summaryFields = `
   assignee { ${userFields} }
   labels { nodes { id name } }
 `;
+const historyFields = `
+  team { key }
+  history(first: 100, orderBy: createdAt) {
+    nodes {
+      id createdAt fromTitle toTitle
+      actor { ${userFields} }
+      botActor { name }
+      fromState { id name type }
+      toState { id name type }
+      fromAssignee { ${userFields} }
+      toAssignee { ${userFields} }
+      addedLabels { id name }
+      removedLabels { id name }
+    }
+  }
+`;
 
 type State = { id: string; name: string; type: string; position: number };
 type Team = { id: string; key: string };
@@ -84,6 +101,20 @@ type Comment = {
 };
 type Nodes<A> = { nodes: A[] };
 type Page<A> = Nodes<A> & { pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+type HistoryEntry = {
+  id: string;
+  createdAt: string;
+  actor: User | null;
+  botActor: { name: string } | null;
+  fromState: Omit<State, "position"> | null;
+  toState: Omit<State, "position"> | null;
+  fromAssignee: User | null;
+  toAssignee: User | null;
+  addedLabels: Label[] | null;
+  removedLabels: Label[] | null;
+  fromTitle: string | null;
+  toTitle: string | null;
+};
 type Issue = {
   id: string;
   identifier: string;
@@ -150,7 +181,7 @@ export const findLinearTeam = (token: string, team: string) =>
     ),
   );
 
-function stateOf(state: State): IssueState {
+function stateOf(state: Pick<State, "name" | "type">): IssueState {
   return { category: closedTypes.includes(state.type) ? "closed" : "open", name: state.name };
 }
 
@@ -193,6 +224,37 @@ function toComments(page: Page<Comment>, viewerId: string | null): IssueComments
     })),
     nextCursor: nextCursor(page),
   };
+}
+
+function toIssueEvents(rows: readonly HistoryEntry[]): IssueEvent[] {
+  const events: IssueEvent[] = [];
+  for (const entry of rows) {
+    const { id, createdAt, fromState, toState, fromAssignee, toAssignee } = entry;
+    const actor = entry.actor ? userName(entry.actor) : (entry.botActor?.name ?? null);
+    const add = (kind: IssueEvent["kind"], detail: string, suffix: string) => {
+      events.push({ id: `${id}:${suffix}`, actor, createdAt, kind, detail });
+    };
+    if (toState && toState.id !== fromState?.id) {
+      const previous = fromState ? stateOf(fromState).category : "open";
+      const current = stateOf(toState);
+      const kind =
+        previous === current.category
+          ? "state-changed"
+          : current.category === "closed"
+            ? "closed"
+            : "reopened";
+      add(kind, current.name, "state");
+    }
+    for (const label of entry.addedLabels ?? []) add("labeled", label.name, `label+${label.id}`);
+    for (const label of entry.removedLabels ?? [])
+      add("unlabeled", label.name, `label-${label.id}`);
+    if (fromAssignee && fromAssignee.id !== toAssignee?.id)
+      add("unassigned", userName(fromAssignee), "unassigned");
+    if (toAssignee && toAssignee.id !== fromAssignee?.id)
+      add("assigned", userName(toAssignee), "assigned");
+    if (entry.toTitle && entry.toTitle !== entry.fromTitle) add("renamed", entry.toTitle, "title");
+  }
+  return events;
 }
 
 export function linearIssues(token: string, scope: IssueScopeRef) {
@@ -356,13 +418,23 @@ export function linearIssues(token: string, scope: IssueScopeRef) {
         team { states(first: 100) { nodes { ${stateFields} } } }
         comments(first: 50, orderBy: createdAt) { nodes { ${commentFields} } ${pageFields} }`,
       );
-      const viewerId = yield* Effect.catch(viewer, () => Effect.succeed(null));
+      const [viewerId, events] = yield* Effect.all(
+        [
+          Effect.catch(viewer, () => Effect.succeed(null)),
+          read<{ team: Team; history?: Nodes<HistoryEntry> }>(key, historyFields).pipe(
+            Effect.map(({ history }) => (history ? toIssueEvents(history.nodes) : null)),
+            Effect.catch(() => Effect.succeed(null)),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
       const page = toComments(issue.comments, viewerId);
       return {
         ...summary(issue),
         body: issue.description ?? "",
         ...(issue.reactions ? { reactions: toReactions(issue.reactions, viewerId) } : {}),
         comments: page.comments,
+        events,
         nextCommentCursor: page.nextCursor,
         states: issue.team.states.nodes
           .toSorted((left, right) => left.position - right.position)

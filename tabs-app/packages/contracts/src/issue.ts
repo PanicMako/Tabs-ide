@@ -34,6 +34,25 @@ const IssueComment = Schema.Struct({
   createdAt: Schema.String,
   reactions: Schema.optionalKey(Schema.Array(IssueReaction)),
 });
+export const IssueEvent = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  actor: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  kind: Schema.Literals([
+    "closed",
+    "reopened",
+    "labeled",
+    "unlabeled",
+    "assigned",
+    "unassigned",
+    "renamed",
+    "referenced",
+    "state-changed",
+  ]),
+  detail: Schema.NullOr(Schema.String),
+  referenceUrl: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type IssueEvent = typeof IssueEvent.Type;
 
 export const IssueScopeRef = Schema.Struct({
   projectId: ProjectId,
@@ -78,6 +97,8 @@ export const IssueDetail = Schema.Struct({
   body: Schema.String,
   reactions: Schema.optionalKey(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
+  // A null value means the tracker could not provide history. Older servers omit the field.
+  events: Schema.optionalKey(Schema.NullOr(Schema.Array(IssueEvent))),
   states: Schema.Array(IssueState),
   nextCommentCursor: Schema.NullOr(Schema.String),
 });

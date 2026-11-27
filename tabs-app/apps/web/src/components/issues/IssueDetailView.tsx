@@ -1,5 +1,6 @@
 import type {
   IssueDetail,
+  IssueEvent,
   IssueReactionContent,
   IssueRef,
   IssueUpdateInput,
@@ -9,7 +10,7 @@ import type {
 } from "@tabs/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Thread } from "../../types";
 import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
 import { ReactionBar } from "../git/PullRequestReactionBar";
@@ -31,6 +32,30 @@ export interface IssueThreadActions {
   ) => Promise<void>;
 }
 
+function issueEventText(event: IssueEvent): string {
+  const { detail } = event;
+  switch (event.kind) {
+    case "closed":
+      return detail ? `closed this issue (${detail})` : "closed this issue";
+    case "reopened":
+      return detail ? `reopened this issue as ${detail}` : "reopened this issue";
+    case "labeled":
+      return detail ? `added the ${detail} label` : "added a label";
+    case "unlabeled":
+      return detail ? `removed the ${detail} label` : "removed a label";
+    case "assigned":
+      return detail ? `assigned ${detail}` : "assigned someone";
+    case "unassigned":
+      return detail ? `unassigned ${detail}` : "unassigned someone";
+    case "renamed":
+      return detail ? `renamed this issue to “${detail}”` : "renamed this issue";
+    case "referenced":
+      return detail ? `referenced this issue from ${detail}` : "referenced this issue";
+    case "state-changed":
+      return detail ? `moved this issue to ${detail}` : "changed the issue status";
+  }
+}
+
 export function IssueDetailView({
   selected,
   queryKey,
@@ -49,6 +74,7 @@ export function IssueDetailView({
   const [comment, setComment] = useState("");
   const [linkPicker, setLinkPicker] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
+  const activityHeadingId = useId();
   const backButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (backButton.current?.getClientRects().length) backButton.current.focus();
@@ -60,11 +86,11 @@ export function IssueDetailView({
     queryFn: async ({ pageParam }) => {
       if (pageParam === null) {
         const issue = await api.issues.detail(selected);
-        return { issue, comments: issue.comments, nextCommentCursor: issue.nextCommentCursor };
+        return { issue, comments: issue.comments, nextCursor: issue.nextCommentCursor };
       }
       return { issue: null, ...(await api.issues.comments({ ...selected, cursor: pageParam })) };
     },
-    getNextPageParam: (page) => page.nextCommentCursor ?? undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     retry: false,
   });
   const linkedKey = [...queryKey, "linked-conversations", selected] as const;
@@ -126,6 +152,10 @@ export function IssueDetailView({
       detail.data?.pages.flatMap((page) => page.comments).map((item) => [item.id, item]),
     ).values(),
   ];
+  const timeline = [
+    ...comments.map((item) => ({ kind: "comment" as const, item })),
+    ...(issue?.events ?? []).map((item) => ({ kind: "event" as const, item })),
+  ].toSorted((left, right) => Date.parse(left.item.createdAt) - Date.parse(right.item.createdAt));
   const threads = props.threads.filter((thread) => !thread.archivedAt);
   const included =
     linked.data?.threads ??
@@ -350,29 +380,90 @@ export function IssueDetailView({
               </div>
             )}
           </section>
-          <section className="grid gap-3 border-t border-border pt-4" aria-label="Comments">
-            <h4 className="text-sm font-semibold">Comments</h4>
-            {comments.length === 0 && (
-              <p className="text-sm text-muted-foreground">No comments yet.</p>
+          <section
+            className="grid gap-3 border-t border-border pt-4"
+            aria-labelledby={activityHeadingId}
+          >
+            <h4 id={activityHeadingId} className="text-sm font-semibold">
+              Activity
+            </h4>
+            {issue.events === null ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Issue history could not be loaded from {trackerName(issue.tracker)}.
+              </p>
+            ) : (
+              timeline.length === 0 &&
+              !detail.hasNextPage && (
+                <p className="text-sm text-muted-foreground">No activity yet.</p>
+              )
             )}
-            {comments.map((item) => (
-              <article key={item.id} className="grid gap-1 border-b border-border pb-3 text-sm">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <strong>{item.author || "Unknown author"}</strong>
-                  <time className="text-xs text-muted-foreground" dateTime={item.createdAt}>
-                    {new Date(item.createdAt).toLocaleDateString()}
-                  </time>
-                </div>
-                <p className="whitespace-pre-wrap break-words">{item.body}</p>
-                {item.reactions && (
-                  <ReactionBar
-                    reactions={item.reactions}
-                    save={saveReaction(item.id)}
-                    onSaved={refreshReactions}
-                  />
-                )}
-              </article>
-            ))}
+            {timeline.length > 0 && (
+              <ol role="list" className="grid gap-3">
+                {timeline.map((entry) => {
+                  const { item } = entry;
+                  const timestamp = (
+                    <time className="text-xs text-muted-foreground" dateTime={item.createdAt}>
+                      {new Date(item.createdAt).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </time>
+                  );
+                  if (entry.kind === "comment") {
+                    const { item } = entry;
+                    return (
+                      <li key={`comment:${item.id}`}>
+                        <article className="grid gap-1 border-b border-border pb-3 text-sm">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <strong>{item.author || "Unknown author"}</strong>
+                            {timestamp}
+                          </div>
+                          <p className="whitespace-pre-wrap break-words">{item.body}</p>
+                          {item.reactions && (
+                            <ReactionBar
+                              reactions={item.reactions}
+                              save={saveReaction(item.id)}
+                              onSaved={refreshReactions}
+                            />
+                          )}
+                        </article>
+                      </li>
+                    );
+                  }
+                  const event = entry.item;
+                  const eventUrl = event.referenceUrl
+                    ? safeIssueUrl({ host: issue.host, url: event.referenceUrl })
+                    : null;
+                  return (
+                    <li key={`event:${event.id}`} className="grid gap-1 break-words text-sm">
+                      <p className="text-muted-foreground">
+                        <strong className="text-foreground">
+                          {event.actor || "Unknown actor"}
+                        </strong>{" "}
+                        {eventUrl && event.detail ? (
+                          <>
+                            referenced this issue from{" "}
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="link"
+                              className="inline h-auto whitespace-normal px-0 align-baseline underline"
+                              disabled={action.isPending}
+                              onClick={() => action.mutate(() => api.shell.openExternal(eventUrl))}
+                            >
+                              {event.detail}
+                            </Button>
+                          </>
+                        ) : (
+                          issueEventText(event)
+                        )}
+                      </p>
+                      {timestamp}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
             {detail.hasNextPage && (
               <Button
                 type="button"
@@ -381,7 +472,7 @@ export function IssueDetailView({
                 disabled={detail.isFetching}
                 onClick={() => void detail.fetchNextPage()}
               >
-                More comments
+                {detail.isFetchingNextPage ? "Loading comments…" : "More comments"}
               </Button>
             )}
             <form

@@ -75,7 +75,7 @@ it("loads issues and comments, posts a comment, and links an existing conversati
         createdAt: issue.createdAt,
       },
     ],
-    nextCommentCursor: null,
+    nextCursor: null,
   });
   api.issues.comment.mockResolvedValue(undefined);
   const view = await render(

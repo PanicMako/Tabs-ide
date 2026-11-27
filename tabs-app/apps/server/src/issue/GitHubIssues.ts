@@ -4,6 +4,7 @@ import {
   type IssueCommentsPage,
   type IssueCreateInput,
   type IssueDetail,
+  type IssueEvent,
   type IssueListEntry,
   type IssueListInput,
   type IssueReactionInput,
@@ -49,6 +50,84 @@ type GitHubComment = {
   body: string;
   created_at: string;
 };
+
+type GitHubIssueEvent = {
+  __typename: string;
+  id?: string;
+  createdAt?: string;
+  actor?: { login: string } | null;
+  label?: { name: string } | null;
+  assignee?: { login?: string } | null;
+  currentTitle?: string;
+  source?: { number?: number; url?: string; repository?: { nameWithOwner: string } } | null;
+};
+
+const issueEventKinds = new Map<string, IssueEvent["kind"]>([
+  ["ClosedEvent", "closed"],
+  ["ReopenedEvent", "reopened"],
+  ["LabeledEvent", "labeled"],
+  ["UnlabeledEvent", "unlabeled"],
+  ["AssignedEvent", "assigned"],
+  ["UnassignedEvent", "unassigned"],
+  ["RenamedTitleEvent", "renamed"],
+  ["CrossReferencedEvent", "referenced"],
+]);
+const eventFields = "id createdAt actor { login }";
+const eventAssigneeFields = "assignee { ... on User { login } ... on Bot { login } }";
+const eventReferenceFields = "number url repository { nameWithOwner }";
+const issueHistoryQuery = `
+  query TabsIssueHistory($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) {
+      issue(number: $number) {
+        timelineItems(last: 100, itemTypes: [
+          CLOSED_EVENT, REOPENED_EVENT, LABELED_EVENT, UNLABELED_EVENT,
+          ASSIGNED_EVENT, UNASSIGNED_EVENT, RENAMED_TITLE_EVENT, CROSS_REFERENCED_EVENT
+        ]) {
+          nodes {
+            __typename
+            ... on ClosedEvent { ${eventFields} }
+            ... on ReopenedEvent { ${eventFields} }
+            ... on LabeledEvent { ${eventFields} label { name } }
+            ... on UnlabeledEvent { ${eventFields} label { name } }
+            ... on AssignedEvent { ${eventFields} ${eventAssigneeFields} }
+            ... on UnassignedEvent { ${eventFields} ${eventAssigneeFields} }
+            ... on RenamedTitleEvent { ${eventFields} currentTitle }
+            ... on CrossReferencedEvent {
+              ${eventFields}
+              source {
+                ... on Issue { ${eventReferenceFields} }
+                ... on PullRequest { ${eventReferenceFields} }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+function toIssueEvents(rows: ReadonlyArray<GitHubIssueEvent | null>): IssueEvent[] {
+  return rows.flatMap((row) => {
+    if (!row?.id || !row.createdAt) return [];
+    const kind = issueEventKinds.get(row.__typename);
+    if (!kind) return [];
+    const repository = row.source?.repository?.nameWithOwner;
+    const number = row.source?.number;
+    const reference = repository && number ? `${repository}#${number}` : null;
+    const detail = row.label?.name ?? row.assignee?.login ?? row.currentTitle ?? reference;
+    const referenceUrl = row.source?.url;
+    return [
+      {
+        id: row.id,
+        actor: row.actor?.login ?? null,
+        createdAt: row.createdAt,
+        kind,
+        detail,
+        ...(reference && referenceUrl ? { referenceUrl } : {}),
+      },
+    ];
+  });
+}
 
 export const issueError = (detail: string) => new IssueOperationError({ detail });
 const open: IssueState = { category: "open", name: "Open" };
@@ -170,6 +249,25 @@ export function githubIssues(
       ),
     );
 
+  const history = (number: number) => {
+    const [owner, name] = scope.scope.split("/");
+    return graphql<{
+      repository?: {
+        issue: { timelineItems: { nodes: ReadonlyArray<GitHubIssueEvent | null> | null } } | null;
+      } | null;
+    }>(
+      issueHistoryQuery,
+      { owner, name, number },
+      "GitHub could not load this issue's history.",
+    ).pipe(
+      Effect.map(({ repository }) => {
+        const timeline = repository?.issue?.timelineItems;
+        return timeline ? toIssueEvents(timeline.nodes ?? []) : null;
+      }),
+      Effect.catch(() => Effect.succeed(null)),
+    );
+  };
+
   const comments = Effect.fn("githubIssues.comments")(function* (
     key: string,
     cursor?: string,
@@ -255,12 +353,16 @@ export function githubIssues(
     }),
     detail: Effect.fn("githubIssues.detail")(function* (key: string) {
       const issue = yield* read(key);
-      const page = yield* comments(key, undefined, issue.node_id);
+      const [page, events] = yield* Effect.all(
+        [comments(key, undefined, issue.node_id), history(issue.number)],
+        { concurrency: "unbounded" },
+      );
       return {
         ...summary(issue),
         body: issue.body ?? "",
         ...(page.issueReactions ? { reactions: page.issueReactions } : {}),
         comments: page.comments,
+        events,
         nextCommentCursor: page.nextCursor,
         states,
       } satisfies IssueDetail;
