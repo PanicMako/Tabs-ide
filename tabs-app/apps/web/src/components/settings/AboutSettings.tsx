@@ -13,6 +13,7 @@ import { APP_VERSION } from "../../branding";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { useT } from "~/i18n/I18nProvider";
 import { useUpdateEverythingStore } from "../updateEverythingStore";
 import { Input } from "../ui/input";
 import {
@@ -75,48 +76,58 @@ function desktopUpdateButtonLabel(action: DesktopUpdateButtonAction): string {
   return "";
 }
 
+function ViewReleasesButton() {
+  const t = useT();
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={() => void window.desktopBridge?.openExternal(TABS_RELEASES_URL)}
+    >
+      {t("View releases")}
+    </Button>
+  );
+}
+
 function DesktopUpdateControl({
   state,
   runUpdateAction,
-  retryUpdateCheck,
+  checkForUpdates,
+  checking,
 }: {
   readonly state: DesktopUpdateState;
   readonly runUpdateAction: (action: DesktopUpdateButtonAction) => void;
-  readonly retryUpdateCheck?: () => void;
+  readonly checkForUpdates: (retry: boolean) => void;
+  readonly checking: boolean;
 }) {
+  const t = useT();
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "none") {
-    if (state.status === "disabled" || state.status === "error") {
-      return (
-        <div className="flex flex-wrap items-center gap-1">
-          {state.enabled && state.errorContext === "check" && state.canRetry && retryUpdateCheck ? (
-            <Button size="xs" variant="outline" onClick={retryUpdateCheck}>
-              Retry update check
-            </Button>
-          ) : null}
+    const retry = state.status === "error" && state.errorContext === "check" && state.canRetry;
+    const checkAvailable =
+      window.desktopBridge?.checkForUpdates &&
+      (state.status === "idle" || state.status === "up-to-date" || state.status === "checking");
+    const retryAvailable =
+      retry && (window.desktopBridge?.retryUpdateCheck || window.desktopBridge?.checkForUpdates);
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {state.enabled && (checkAvailable || retryAvailable) ? (
           <Button
             size="xs"
             variant="outline"
-            className="cursor-pointer"
-            onClick={() => void window.desktopBridge?.openExternal(TABS_RELEASES_URL)}
+            aria-disabled={checking || state.status === "checking"}
+            onClick={() => {
+              if (!checking && state.status !== "checking") checkForUpdates(retry);
+            }}
           >
-            View releases
+            {retry ? t("Retry update check") : t("Check for updates")}
           </Button>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center gap-1">
-        <DesktopUpdateReleaseNotes state={state} />
-        <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
-          {state.status === "checking"
-            ? "Checking…"
-            : state.status === "downloading"
-              ? "Downloading…"
-              : state.status === "installing"
-                ? "Preparing to restart…"
-                : "Up to date"}
-        </span>
+        ) : null}
+        {state.status === "disabled" || state.status === "error" ? (
+          <ViewReleasesButton />
+        ) : (
+          <DesktopUpdateReleaseNotes state={state} />
+        )}
       </div>
     );
   }
@@ -138,6 +149,7 @@ function DesktopUpdateControl({
 }
 
 export function AboutSettings() {
+  const t = useT();
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const [showBuildDetails, setShowBuildDetails] = useState(false);
@@ -174,6 +186,8 @@ export function AboutSettings() {
     };
   }, []);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const [updateStateUnavailable, setUpdateStateUnavailable] = useState(false);
+  const [checkingForUpdates, setCheckingForUpdates] = useState(false);
   const [updateActionError, setUpdateActionError] = useState<string | null>(null);
   const [resetDialogStep, setResetDialogStep] = useState<"review" | "confirm" | null>(null);
   const [resetPhrase, setResetPhrase] = useState("");
@@ -185,12 +199,19 @@ export function AboutSettings() {
     const bridge = window.desktopBridge;
     if (!bridge) return;
     let cancelled = false;
-    void bridge.getUpdateState().then((next) => {
-      if (!cancelled) setUpdateState(next);
-    });
+    let receivedUpdate = false;
     const unsubscribe = bridge.onUpdateState((next) => {
+      receivedUpdate = true;
       if (!cancelled) setUpdateState(next);
     });
+    void bridge.getUpdateState().then(
+      (next) => {
+        if (!cancelled && !receivedUpdate) setUpdateState(next);
+      },
+      () => {
+        if (!cancelled && !receivedUpdate) setUpdateStateUnavailable(true);
+      },
+    );
     return () => {
       cancelled = true;
       unsubscribe();
@@ -233,16 +254,26 @@ export function AboutSettings() {
       });
   }, []);
 
-  const retryUpdateCheck = useCallback(() => {
-    const bridge = window.desktopBridge;
-    if (!bridge?.retryUpdateCheck) return;
-    setUpdateActionError(null);
-    void bridge.retryUpdateCheck().then(setUpdateState, (error: unknown) => {
-      setUpdateActionError(
-        error instanceof Error ? error.message : "Could not retry the update check.",
-      );
-    });
-  }, []);
+  const checkForUpdates = useCallback(
+    async (retry: boolean) => {
+      const bridge = window.desktopBridge;
+      if (!bridge) return;
+      const check = retry
+        ? (bridge.retryUpdateCheck ?? bridge.checkForUpdates)
+        : bridge.checkForUpdates;
+      if (!check) return;
+      setUpdateActionError(null);
+      setCheckingForUpdates(true);
+      try {
+        setUpdateState(await check());
+      } catch {
+        setUpdateActionError(t("Could not check for updates."));
+      } finally {
+        setCheckingForUpdates(false);
+      }
+    },
+    [t],
+  );
 
   const beginDataReset = useCallback(async () => {
     const bridge = window.desktopBridge;
@@ -322,36 +353,53 @@ export function AboutSettings() {
           />
         ) : null}
 
-        {isElectron && updateState ? (
+        {isElectron && window.desktopBridge ? (
           <SettingsRow
-            title="Software update"
-            description={describeDesktopUpdate(updateState)}
+            title={t("Software update")}
+            description={t("Updates Tabs and its bundled server.")}
             status={
-              updateActionError ? (
-                <span className="text-destructive">{updateActionError}</span>
-              ) : updateState.status === "downloading" &&
-                typeof updateState.downloadPercent === "number" ? (
-                <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-border">
-                  <div
-                    role="progressbar"
-                    aria-label="Downloading Tabs update"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.floor(updateState.downloadPercent)}
-                    className="h-full rounded-full bg-primary transition-[width]"
-                    style={{
-                      width: `${Math.floor(updateState.downloadPercent)}%`,
-                    }}
-                  />
+              <>
+                <div role="status" className={updateActionError ? "text-destructive" : undefined}>
+                  {updateActionError ??
+                    (checkingForUpdates &&
+                    (updateState?.status === "idle" || updateState?.status === "up-to-date")
+                      ? t("Checking for updates…")
+                      : null) ??
+                    (updateState
+                      ? describeDesktopUpdate(updateState)
+                      : updateStateUnavailable
+                        ? t("Release status is unavailable.")
+                        : t("Loading release status…"))}
                 </div>
-              ) : null
+                {updateState?.status === "downloading" &&
+                typeof updateState.downloadPercent === "number" ? (
+                  <div className="mt-1 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-border">
+                    <div
+                      role="progressbar"
+                      aria-label={t("Downloading Tabs update")}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.floor(updateState.downloadPercent)}
+                      className="h-full rounded-full bg-primary transition-[width]"
+                      style={{
+                        width: `${Math.floor(updateState.downloadPercent)}%`,
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </>
             }
             control={
-              <DesktopUpdateControl
-                state={updateState}
-                runUpdateAction={runUpdateAction}
-                {...(window.desktopBridge?.retryUpdateCheck ? { retryUpdateCheck } : {})}
-              />
+              updateState ? (
+                <DesktopUpdateControl
+                  state={updateState}
+                  runUpdateAction={runUpdateAction}
+                  checkForUpdates={(retry) => void checkForUpdates(retry)}
+                  checking={checkingForUpdates}
+                />
+              ) : updateStateUnavailable ? (
+                <ViewReleasesButton />
+              ) : null
             }
           />
         ) : null}

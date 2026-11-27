@@ -211,6 +211,7 @@ const RESET_TABS_USER_DATA_ARG = "--tabs-reset-user-data";
 const UPDATE_STATE_CHANNEL = "desktop:update-state";
 const UPDATE_GET_STATE_CHANNEL = "desktop:update-get-state";
 const UPDATE_RETRY_CHECK_CHANNEL = "desktop:update-retry-check";
+const UPDATE_CHECK_CHANNEL = "desktop:update-check";
 const UPDATE_DOWNLOAD_CHANNEL = "desktop:update-download";
 const UPDATE_INSTALL_CHANNEL = "desktop:update-install";
 const GET_WS_URL_CHANNEL = "desktop:get-ws-url";
@@ -3900,6 +3901,12 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(UPDATE_GET_STATE_CHANNEL);
   handleTabsIpc(UPDATE_GET_STATE_CHANNEL, async () => updateState);
+
+  ipcMain.removeHandler(UPDATE_CHECK_CHANNEL);
+  handleTabsIpc(UPDATE_CHECK_CHANNEL, async () => {
+    await checkForUpdates("settings");
+    return updateState;
+  });
 
   ipcMain.removeHandler(UPDATE_RETRY_CHECK_CHANNEL);
   handleTabsIpc(UPDATE_RETRY_CHECK_CHANNEL, async () => {

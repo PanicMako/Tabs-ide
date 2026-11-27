@@ -9,6 +9,7 @@ import { RemoteAccessSection } from "./RemoteAccessSettings";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
+import { ServerVersionStatus } from "./ServerVersionStatus";
 import { toastManager } from "~/components/ui/toast";
 import { useConfirm } from "~/hooks/useConfirm";
 import {
@@ -317,6 +318,9 @@ export function ConnectionsSettings() {
       </div>
 
       <SettingsSection title="This Environment">
+        <div className="px-4 py-4 sm:px-5">
+          <ServerVersionStatus />
+        </div>
         {/* Tailscale Row */}
         <div className="border-t border-border/60 px-4 py-4 first:border-t-0 sm:px-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -487,6 +491,7 @@ export function ConnectionsSettings() {
                       <div className="truncate text-[11px] text-muted-foreground">
                         {connection.kind.toUpperCase()} · {connection.environmentId}
                       </div>
+                      <ServerVersionStatus environmentId={connection.environmentId} />
                     </div>
                     <Button
                       size="sm"
