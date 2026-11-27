@@ -35,6 +35,7 @@ import {
   WorkspaceCompatibilityRpcGroup,
   WorkspaceFoldersRpcGroup,
   ProviderMcpSignInRpcGroup,
+  ProviderAuthMethodRpcGroup,
 } from "@tabs/contracts";
 import { TestingRuntime } from "./testing/TestingRuntime.ts";
 import { testingRpcHandlers } from "./testing/TestingRpcHandlers.ts";
@@ -1577,6 +1578,18 @@ const layerWsRpc = (
             ),
         });
       }),
+    ),
+    ProviderAuthMethodRpcGroup.toLayer(
+      Effect.map(ProviderAuthService.ProviderAuthService, (providerAuth) =>
+        ProviderAuthMethodRpcGroup.of({
+          [WS_METHODS.providerAuthRemoveMethod]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.providerAuthRemoveMethod,
+              providerAuth.removeMethod(input),
+              { "rpc.aggregate": "provider" },
+            ),
+        }),
+      ),
     ),
     ProviderMcpSignInRpcGroup.toLayer(
       Effect.map(makeMcpSignIn, (signIn) => ({

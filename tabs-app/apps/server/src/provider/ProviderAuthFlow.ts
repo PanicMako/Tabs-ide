@@ -75,6 +75,9 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
   readonly logout: Effect.Effect<void | string, ProviderSetupError>;
   readonly timeoutMs?: number;
+  readonly removeMethod?: (
+    methodId: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderAuthMethod>, ProviderSetupError>;
 }) {
   const scope = yield* Scope.Scope;
   const crypto = yield* Crypto.Crypto;
@@ -92,7 +95,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   };
   const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: empty });
   let active: Flow | undefined;
-  let operation: "idle" | "auth" | "stopping" | "closed" = "idle";
+  let operation: "idle" | "auth" | "stopping" | "removing" | "closed" = "idle";
   const sessions = new Set<Scope.Closeable>();
   const stopOwnedSessions = Effect.suspend(() =>
     Effect.forEach(Array.from(sessions), (session) => Scope.close(session, Exit.void), {
@@ -143,7 +146,10 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       })),
     ),
   );
-  yield* refreshMethods.pipe(Effect.forkIn(scope));
+  const removeMethod = options.removeMethod;
+  yield* (removeMethod ? lock.withPermit(refreshMethods) : refreshMethods).pipe(
+    Effect.forkIn(scope),
+  );
 
   const controller: ProviderAuthService.ProviderAuthController = {
     credentialBinding: options.credentialBinding,
@@ -182,6 +188,38 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
         return state;
       }).pipe(Effect.uninterruptible),
     refreshMethods,
+    ...(removeMethod
+      ? {
+          removeMethod: Effect.fn("ProviderAuthFlow.removeMethod")(function* (methodId: string) {
+            yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (operation !== "idle")
+                  return yield* new ProviderSetupError({
+                    instanceId: options.instanceId,
+                    operation: "removeMethod",
+                    detail: "Finish or cancel the existing sign-in first.",
+                  });
+                operation = "removing";
+              }),
+            );
+            return yield* removeMethod(methodId).pipe(
+              Effect.flatMap((methods) =>
+                SubscriptionRef.updateAndGet(snapshot, (current) => ({
+                  ...current,
+                  state: { ...current.state, methods },
+                })).pipe(Effect.map((next) => next.state)),
+              ),
+              Effect.ensuring(
+                lock.withPermit(
+                  Effect.sync(() => {
+                    if (operation === "removing") operation = "idle";
+                  }),
+                ),
+              ),
+            );
+          }, Effect.uninterruptible),
+        }
+      : {}),
     invalidate: lock.withPermit(
       Effect.gen(function* () {
         if (operation !== "idle") return;

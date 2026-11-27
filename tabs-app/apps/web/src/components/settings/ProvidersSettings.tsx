@@ -3,6 +3,7 @@ import { isSecretReference, settingsSecretLiteral } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
 import { ProviderFocusBar, type ProviderView } from "./ProviderFocusBar";
+import { CodexSavedSignIns } from "./CodexSavedSignIns";
 import { AntigravityAccount } from "./AntigravityAccount";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
 import { ProviderDirectory } from "./ProviderDirectory";
@@ -1377,6 +1378,13 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             instanceId={providerCard.liveProvider.instanceId}
                             authenticated={providerCard.isAuthenticated}
                             onComplete={refreshProviders}
+                          />
+                        ) : null}
+
+                        {providerCard.provider === "codex" && providerCard.liveProvider ? (
+                          <CodexSavedSignIns
+                            key={providerCard.liveProvider.instanceId}
+                            instanceId={providerCard.liveProvider.instanceId}
                           />
                         ) : null}
 

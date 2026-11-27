@@ -6,6 +6,7 @@ import {
   ProviderSetupError,
   type ChatGptReconnectProfile,
   type ChatGptTransferredProfile,
+  type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@tabs/contracts";
 import { codexCallbackUrl } from "@tabs/shared/codexAuthHandoff";
@@ -266,6 +267,51 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           ),
     ),
   );
+  const canRemoveProfile = (profile: typeof Registration.Type, saved: typeof Sessions.Type) =>
+    profile.subject === undefined &&
+    !saved.sessions.some((session) => session.clientId === profile.clientId);
+  const methods = (
+    saved: typeof RegistrationProfiles.Type,
+    storedSessions: typeof Sessions.Type,
+  ): ReadonlyArray<ProviderAuthMethod> => {
+    const activeClientId = storedSessions.sessions.find(
+      (session) => session.clientId === storedSessions.activeClientId,
+    )?.clientId;
+    const current = saved.profiles.find(
+      (profile) => profile.clientId === (activeClientId ?? saved.lastClientId),
+    );
+    const profiles = current
+      ? [current, ...saved.profiles.filter((profile) => profile.clientId !== current.clientId)]
+      : saved.profiles;
+    return [
+      {
+        id: "chatgpt",
+        name: "Sign in with ChatGPT",
+        description: current?.email ? `Reconnect ${current.email}.` : null,
+        ...(current?.email ? { accountEmail: current.email } : {}),
+        type: "agent",
+      },
+      {
+        id: "chatgpt-change-account",
+        name: "Use a different ChatGPT account",
+        description: "Register a connection for another ChatGPT account.",
+        type: "agent",
+      },
+      // The wire contract allows 32 methods; advertise the 30 most recent profiles.
+      ...profiles.slice(0, 30).map((profile) => ({
+        id: profileMethodId(profile.clientId),
+        name: `${profile.email ?? "ChatGPT account"} · ${profile.connectionLabel}`,
+        ...(profile.email ? { accountEmail: profile.email } : {}),
+        canRemove: canRemoveProfile(profile, storedSessions),
+        description: "Reuse this account's original sign-in registration.",
+        type: "agent" as const,
+      })),
+    ];
+  };
+  const writeRegistrations = (saved: typeof RegistrationProfiles.Type) =>
+    encodeRegistration(saved).pipe(
+      Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+    );
   const accountCounts = Effect.gen(function* () {
     const instanceIds = new Set<string>([options.instanceId]);
     if (Option.isSome(settings)) {
@@ -323,11 +369,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         profile.connectionLabel ??
         `Connection ${saved.profiles.length + 1}`,
     };
-    yield* encodeRegistration({
+    yield* writeRegistrations({
       profiles: [profile, ...saved.profiles.filter((entry) => entry.clientId !== profile.clientId)],
       lastClientId: profile.clientId,
     }).pipe(
-      Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
       Effect.mapError(() =>
         failure("registration", "Could not save the ChatGPT sign-in registration. Try again."),
       ),
@@ -842,37 +887,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     credentialBinding: store.binding,
     refreshMethodsAfterAuth: true,
     methods: Effect.gen(function* () {
-      const saved = yield* readRegistrations;
-      const active = Option.getOrUndefined(yield* read);
-      const current = saved.profiles.find(
-        (profile) => profile.clientId === (active?.clientId ?? saved.lastClientId),
-      );
-      const profiles = current
-        ? [current, ...saved.profiles.filter((profile) => profile.clientId !== current.clientId)]
-        : saved.profiles;
-      return [
-        {
-          id: "chatgpt",
-          name: "Sign in with ChatGPT",
-          description: current?.email ? `Reconnect ${current.email}.` : null,
-          ...(current?.email ? { accountEmail: current.email } : {}),
-          type: "agent" as const,
-        },
-        {
-          id: "chatgpt-change-account",
-          name: "Use a different ChatGPT account",
-          description: "Register a connection for another ChatGPT account.",
-          type: "agent" as const,
-        },
-        // The wire contract allows 32 methods; advertise the 30 most recent profiles.
-        ...profiles.slice(0, 30).map((profile) => ({
-          id: profileMethodId(profile.clientId),
-          name: `${profile.email ?? "ChatGPT account"} · ${profile.connectionLabel}`,
-          ...(profile.email ? { accountEmail: profile.email } : {}),
-          description: "Reuse this account's original sign-in registration.",
-          type: "agent" as const,
-        })),
-      ];
+      return methods(yield* readRegistrations, yield* readSessions);
     }),
     authenticate: (method, context) =>
       lock.withPermit(
@@ -894,6 +909,40 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           },
           authenticate(method, context),
           context.expiresAt,
+        ),
+      ),
+    removeMethod: (methodId) =>
+      lock.withPermit(
+        withSessionLock(
+          Effect.gen(function* () {
+            const saved = yield* readRegistrations;
+            const sessions = yield* readSessions;
+            const profile = saved.profiles.find(
+              (entry) => profileMethodId(entry.clientId) === methodId,
+            );
+            if (!profile || !canRemoveProfile(profile, sessions))
+              return yield* failure(
+                "removeMethod",
+                "Only incomplete ChatGPT connections can be removed.",
+              );
+            const profiles = saved.profiles.filter((entry) => entry.clientId !== profile.clientId);
+            const next = {
+              profiles,
+              lastClientId:
+                saved.lastClientId === profile.clientId
+                  ? (profiles[0]?.clientId ?? null)
+                  : saved.lastClientId,
+            };
+            yield* writeRegistrations(next).pipe(
+              Effect.mapError(() =>
+                failure(
+                  "removeMethod",
+                  "Could not remove the saved ChatGPT connection. Try again.",
+                ),
+              ),
+            );
+            return methods(next, sessions);
+          }),
         ),
       ),
     logout: lock.withPermit(withSessionLock(logout)),

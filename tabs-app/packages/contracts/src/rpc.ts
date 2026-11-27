@@ -30,6 +30,7 @@ import {
   CodexAuthCallbackState,
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
+  ProviderAuthRemoveMethodInput,
   ProviderAuthState,
   ProviderAuthStartInput,
   ProviderAuthRespondInput,
@@ -563,6 +564,7 @@ export const WS_METHODS = {
   providerAuthRespond: "provider.auth.respond",
   providerAuthCancel: "provider.auth.cancel",
   providerAuthLogout: "provider.auth.logout",
+  providerAuthRemoveMethod: "provider.auth.removeMethod",
   providerAuthSubscribe: "provider.auth.subscribe",
   providerInstallStart: "provider.install.start",
   providerInstallCancel: "provider.install.cancel",
@@ -930,6 +932,12 @@ const WsProviderAuthCancelRpc = Rpc.make(WS_METHODS.providerAuthCancel, {
 
 const WsProviderAuthLogoutRpc = Rpc.make(WS_METHODS.providerAuthLogout, {
   payload: ProviderSetupInput,
+  success: ProviderAuthState,
+  error: ProviderSetupRpcError,
+});
+
+const WsProviderAuthRemoveMethodRpc = Rpc.make(WS_METHODS.providerAuthRemoveMethod, {
+  payload: ProviderAuthRemoveMethodInput,
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
 });
@@ -2924,6 +2932,10 @@ export const WorkflowsRpcGroup = RpcGroup.make(
   WsWorkflowsStoreSetRpc,
   WsWorkflowsStoreDeleteRpc,
 ).middleware(RpcScopeAuthorization);
+export const ProviderAuthMethodRpcGroup = RpcGroup.make(WsProviderAuthRemoveMethodRpc).middleware(
+  RpcScopeAuthorization,
+);
+
 export const ProviderMcpSignInRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.providerMcpSignInStart, {
     payload: ProviderMcpSignInStartInput,
@@ -2980,6 +2992,7 @@ export const WsRpcGroup = CoreWsRpcGroup.merge(
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ProviderMcpSignInRpcGroup,
+  ProviderAuthMethodRpcGroup,
   TestingWsRpcGroup,
   WorkspaceCompatibilityRpcGroup,
   WorkspaceFoldersRpcGroup,
