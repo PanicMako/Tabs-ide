@@ -756,8 +756,8 @@ describe("ClientSettings send shortcut", () => {
 });
 
 describe("ClientSettings follow-up behavior", () => {
-  it("defaults to queue and accepts either behavior", () => {
-    expect(decodeClientSettings({}).followUpBehavior).toBe("queue");
+  it("defaults to steer and accepts either behavior", () => {
+    expect(decodeClientSettings({}).followUpBehavior).toBe("steer");
     for (const followUpBehavior of ["queue", "steer"]) {
       expect(decodeClientSettings({ followUpBehavior }).followUpBehavior).toBe(followUpBehavior);
       expect(decodeClientSettingsPatch({ followUpBehavior }).followUpBehavior).toBe(
@@ -766,6 +766,13 @@ describe("ClientSettings follow-up behavior", () => {
     }
     expect(() => decodeClientSettingsPatch({ followUpBehavior: "invalid" })).toThrow();
   });
+});
+
+it("defaults math rendering off and keeps a saved opt-in", () => {
+  const enabled = { mathRenderingEnabled: true };
+  expect(decodeClientSettings({}).mathRenderingEnabled).toBe(false);
+  expect(decodeClientSettings(enabled)).toMatchObject(enabled);
+  expect(decodeClientSettingsPatch(enabled)).toMatchObject(enabled);
 });
 
 describe("ClientSettings composer collapse", () => {

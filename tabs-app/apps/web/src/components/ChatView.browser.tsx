@@ -1469,6 +1469,7 @@ describe("ChatView browser behavior (full app)", () => {
   ])(
     "routes a busy $provider goal ($version, explicit Queue $explicitQueue)",
     async ({ provider, version, explicitQueue, controlsGoal }) => {
+      updateClientSettings((settings) => ({ ...settings, followUpBehavior: "queue" }));
       await using mounted = await mountChatView({
         viewport: DEFAULT_VIEWPORT,
         snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),

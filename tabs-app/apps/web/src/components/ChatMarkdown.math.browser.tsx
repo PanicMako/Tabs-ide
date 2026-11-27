@@ -1,13 +1,24 @@
 import "../index.css";
-import { expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { beforeEach, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { clearFindHighlights, findTextRanges, paintFindHighlights } from "../lib/chatFind";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
 import ChatMarkdown from "./ChatMarkdown";
 
+function renderMarkdown(content: ReactNode) {
+  return render(<AppAtomRegistryProvider>{content}</AppAtomRegistryProvider>);
+}
+
+beforeEach(() => {
+  const settings = appAtomRegistry.get(clientSettingsAtom);
+  appAtomRegistry.set(clientSettingsAtom, { ...settings, mathRenderingEnabled: true });
+  return () => appAtomRegistry.set(clientSettingsAtom, settings);
+});
+
 it("draws $$ formulas, inline and as a block", async () => {
-  const view = await render(
+  const view = await renderMarkdown(
     <ChatMarkdown text={"Energy is $$E = mc^2$$ here.\n\n$$\n\\frac{a}{b}\n$$"} cwd={undefined} />,
   );
   try {
@@ -21,7 +32,7 @@ it("draws $$ formulas, inline and as a block", async () => {
 });
 
 it("leaves single dollar signs, such as prices and shell variables, as plain text", async () => {
-  const view = await render(
+  const view = await renderMarkdown(
     <ChatMarkdown text={"It costs $5 and $10, and $HOME is set."} cwd={undefined} />,
   );
   try {
@@ -44,7 +55,7 @@ it("renders single-dollar and TeX delimiters without consuming prices or code", 
     "c^2",
     "~~~",
   ].join("\n");
-  const view = await render(<ChatMarkdown text={text} cwd={undefined} />);
+  const view = await renderMarkdown(<ChatMarkdown text={text} cwd={undefined} />);
   try {
     expect(view.container.querySelectorAll(".katex")).toHaveLength(4);
     expect(view.container.querySelectorAll(".katex-display")).toHaveLength(2);
@@ -60,7 +71,7 @@ it.each(["|x|", "\\|x\\|"])(
   "typesets %s inside table cells without displacing their neighbor",
   async (formula) => {
     const text = `| Formula | Meaning |\n| --- | --- |\n| $${formula}$ | magnitude |`;
-    const view = await render(<ChatMarkdown text={text} cwd={undefined} />);
+    const view = await renderMarkdown(<ChatMarkdown text={text} cwd={undefined} />);
     try {
       const cells = view.container.querySelectorAll("td");
       expect(cells).toHaveLength(2);
@@ -73,7 +84,7 @@ it.each(["|x|", "\\|x\\|"])(
 );
 
 it("shows a broken formula as text instead of failing the message", async () => {
-  const view = await render(
+  const view = await renderMarkdown(
     <ChatMarkdown text={"Oops $$\\notacommand{x$$ done"} cwd={undefined} />,
   );
   try {
@@ -85,7 +96,7 @@ it("shows a broken formula as text instead of failing the message", async () => 
 
 it("typesets finished formulas while leaving incomplete math fences as source", async () => {
   const text = "$x^2$\n\n> ~~~math\n> y^2\n> ~~~\n\n````math\nz^2\n```";
-  const view = await render(<ChatMarkdown text={text} cwd={undefined} isStreaming />);
+  const view = await renderMarkdown(<ChatMarkdown text={text} cwd={undefined} isStreaming />);
   try {
     expect(view.container.querySelectorAll(".katex")).toHaveLength(2);
     expect(view.container.querySelector('[data-language="math"]')?.textContent).toContain("z^2");
@@ -97,10 +108,8 @@ it("typesets finished formulas while leaving incomplete math fences as source", 
 it("leaves formulas in Markdown when math rendering is disabled", async () => {
   const previous = appAtomRegistry.get(clientSettingsAtom);
   appAtomRegistry.set(clientSettingsAtom, { ...previous, mathRenderingEnabled: false });
-  const view = await render(
-    <AppAtomRegistryProvider>
-      <ChatMarkdown text={"The formula is $x^2$."} cwd={undefined} />
-    </AppAtomRegistryProvider>,
+  const view = await renderMarkdown(
+    <ChatMarkdown text={"The formula is $x^2$."} cwd={undefined} />,
   );
   try {
     expect(view.container.querySelector(".katex")).toBeNull();
@@ -117,12 +126,10 @@ it.each([true, false])(
     const previous = appAtomRegistry.get(clientSettingsAtom);
     appAtomRegistry.set(clientSettingsAtom, { ...previous, mathRenderingEnabled: enabled });
     const text = ["Inline $\\alpha^2$ formula.", "", "~~~math", "\\alpha^2", "~~~"].join("\n");
-    const view = await render(
-      <AppAtomRegistryProvider>
-        <div data-chat-find-text>
-          <ChatMarkdown text={text} cwd={undefined} />
-        </div>
-      </AppAtomRegistryProvider>,
+    const view = await renderMarkdown(
+      <div data-chat-find-text>
+        <ChatMarkdown text={text} cwd={undefined} />
+      </div>,
     );
     try {
       expect(view.container.querySelectorAll(".katex")).toHaveLength(enabled ? 2 : 0);
@@ -147,7 +154,7 @@ it.each([true, false])(
 
 it("draws a finished mermaid block as a diagram, and keeps a streaming one as code", async () => {
   const text = "```mermaid\ngraph TD\n  A[Plan] --> B[Ship]\n```";
-  const finished = await render(<ChatMarkdown text={text} cwd={undefined} />);
+  const finished = await renderMarkdown(<ChatMarkdown text={text} cwd={undefined} />);
   try {
     await expect
       .poll(() => finished.container.querySelector('[aria-label="Mermaid diagram"] svg'))
@@ -156,7 +163,7 @@ it("draws a finished mermaid block as a diagram, and keeps a streaming one as co
   } finally {
     await finished.unmount();
   }
-  const streaming = await render(<ChatMarkdown text={text} cwd={undefined} isStreaming />);
+  const streaming = await renderMarkdown(<ChatMarkdown text={text} cwd={undefined} isStreaming />);
   try {
     expect(streaming.container.querySelector('[aria-label="Mermaid diagram"]')).toBeNull();
   } finally {
@@ -165,7 +172,7 @@ it("draws a finished mermaid block as a diagram, and keeps a streaming one as co
 });
 
 it("falls back to the source when a mermaid block cannot be drawn", async () => {
-  const view = await render(
+  const view = await renderMarkdown(
     <ChatMarkdown text={"```mermaid\nthis is not a diagram\n```"} cwd={undefined} />,
   );
   try {
