@@ -1,6 +1,7 @@
 import { accountTitle, extraAccounts, providerAccounts } from "./providerAccounts";
 import {
   type ModelSlug,
+  ProviderInstanceId,
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -59,13 +60,16 @@ import { cn } from "~/lib/utils";
 import { getProviderModels, getProviderSnapshot } from "../../providerModels";
 import { PROVIDER_OPTIONS, type ProviderPickerKind } from "../../session-logic";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import {
+  useEnvironmentModelPreferences,
+  useUpdateEnvironmentModelPreferences,
+} from "../../hooks/useEnvironmentModelPreferences";
 import { curateModels, SHORTLIST_LIMIT } from "./fusedModelCuration";
 import {
   arrangeFavoritesFirst,
   getFavoriteModels,
   isFavoriteModel,
   isFavoritesFirst,
-  toggleFavoriteModel,
 } from "../../modelFavorites";
 import { getPinnedModels, isPinnedModel, togglePinnedModel } from "../../modelPinning";
 import {
@@ -126,6 +130,7 @@ const MODEL_COLUMN_WIDTH_PX = 210;
 const TRACK_PADDING_PX = 20;
 
 interface FusedModelPickerProps {
+  environmentId?: string | undefined;
   provider: ProviderPickerKind;
   model: ModelSlug;
   lockedProvider: ProviderPickerKind | null;
@@ -221,6 +226,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   }, []);
 
   const settings = useSettings();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
+  const updateModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
   const { updateSettings } = useUpdateSettings();
   const pinnedList = useMemo(() => getPinnedModels(settings), [settings]);
 
@@ -318,15 +325,17 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
 
   const handleToggleProviderFavorite = useCallback(
     (providerId: string, modelSlug: string) => {
-      updateSettings({
-        providerModelPreferences: toggleFavoriteModel(
-          settings.providerModelPreferences,
-          providerId,
-          modelSlug,
-        ) as any,
-      });
+      const model = modelSlug.trim();
+      if (!model) return;
+      void updateModelPreferences((preferences) => ({
+        provider: ProviderInstanceId.make(providerId),
+        setModelFavorite: {
+          model,
+          favorite: !getFavoriteModels(preferences, providerId).includes(model),
+        },
+      }));
     },
-    [settings.providerModelPreferences, updateSettings],
+    [updateModelPreferences],
   );
 
   // Aggregated models with provider attribution across all providers
@@ -356,7 +365,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       return groupNativeThinkingVariants(pinnedModels, props.model);
     }
     const raw = getProviderModels(props.providers, activeTab);
-    const prefs = settings.providerModelPreferences?.[activeTab as any];
+    const prefs = providerModelPreferences?.[activeTab as any];
     const hiddenSet = new Set(prefs?.hiddenModels ?? []);
     const visible = raw.filter(
       (m) => m.isCustom || !hiddenSet.has(m.slug) || m.slug === props.model,
@@ -366,7 +375,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       applyCustomModelOrdering(visible, customOrder, activeTab),
       props.model,
     );
-  }, [activeTab, pinnedModels, props.providers, props.model, settings.providerModelPreferences]);
+  }, [activeTab, pinnedModels, props.providers, props.model, providerModelPreferences]);
 
   const activeCatalogStatus =
     activeTab === "pinned"
@@ -627,17 +636,16 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   // user has curated this provider themselves or is searching.
   const [showAllModels, setShowAllModels] = useState(false);
   const providerPrefs =
-    activeTab === "pinned" ? undefined : settings.providerModelPreferences?.[activeTab as any];
+    activeTab === "pinned" ? undefined : providerModelPreferences?.[activeTab as any];
   const userCurated =
     (providerPrefs?.hiddenModels?.length ?? 0) > 0 || (providerPrefs?.modelOrder?.length ?? 0) > 0;
   // Opt-in per provider (Settings → Providers → Models). While it is off the
   // picker keeps its usual shortlist.
   const favoritesFirst =
-    activeTab !== "pinned" && isFavoritesFirst(settings.providerModelPreferences, activeTab);
+    activeTab !== "pinned" && isFavoritesFirst(providerModelPreferences, activeTab);
   const favoriteSlugs = useMemo(
-    () =>
-      activeTab === "pinned" ? [] : getFavoriteModels(settings.providerModelPreferences, activeTab),
-    [activeTab, settings.providerModelPreferences],
+    () => (activeTab === "pinned" ? [] : getFavoriteModels(providerModelPreferences, activeTab)),
+    [activeTab, providerModelPreferences],
   );
   const keepSelectedModel = useCallback(
     (m: (typeof models)[number]) =>
@@ -1750,6 +1758,7 @@ const ModelRow = memo(function ModelRow(props: {
             className="shrink-0 p-0.5 rounded-full hover:bg-muted transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:hover:bg-white/10"
           >
             <StarIcon
+              aria-hidden="true"
               className={cn(
                 "size-3.5 transition",
                 props.isProviderFavorite

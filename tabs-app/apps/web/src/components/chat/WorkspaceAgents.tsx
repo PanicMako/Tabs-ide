@@ -453,7 +453,11 @@ function ScopedWorkspaceAgents({
     <>
       <section aria-label="Team overview" className="mt-1 border-t border-border/50 px-2 pt-3">
         <p className="pb-1.5 text-[11px] font-medium text-muted-foreground">Team</p>
-        <SubagentTeamCard providers={availableProviders} lead={context.thread.modelSelection} />
+        <SubagentTeamCard
+          environmentId={environmentId}
+          providers={availableProviders}
+          lead={context.thread.modelSelection}
+        />
       </section>
       <section
         hidden={!lineage}
@@ -977,6 +981,7 @@ function ScopedWorkspaceAgents({
       </section>
       <section aria-label="Overmind plan" className="mt-2 border-t border-border/50 pt-2">
         <OvermindSection
+          environmentId={environmentId}
           subagents={context.subagents}
           rowClassName={row}
           disabled={nativeChild || busy !== null}

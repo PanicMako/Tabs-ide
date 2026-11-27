@@ -76,6 +76,27 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("keeps empty model preferences authoritative after settings reload", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const codex = ProviderInstanceId.make("codex");
+      const legacy = {
+        favorites: [{ provider: codex, model: "starred" }],
+        providerModelPreferences: {
+          [codex]: { hiddenModels: ["other"], modelOrder: [], favoritesFirst: true },
+        },
+      };
+      yield* settings.updateSettings({ migrateModelPreferences: legacy });
+      yield* settings.updateSettings({ favorites: [], providerModelPreferences: {} });
+      const reloaded = yield* Layer.build(ServerSettingsLive);
+      const saved = yield* ServerSettingsService.use((service) =>
+        service.updateSettings({ migrateModelPreferences: legacy }),
+      ).pipe(Effect.provideContext(reloaded));
+      assert.deepEqual(saved.favorites, []);
+      assert.deepEqual(saved.providerModelPreferences, {});
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("deep merges nested settings updates without dropping siblings", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsService;

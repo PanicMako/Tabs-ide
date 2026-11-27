@@ -101,6 +101,7 @@ function ModelLabel(props: {
 
 /** One model slot: the app's own model picker, including thinking level. */
 function ModelSlot(props: {
+  readonly environmentId?: string | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly value: ModelSelection | null;
   readonly ariaLabel: string;
@@ -135,6 +136,7 @@ function TeamRow(props: {
  * has its own. The server enforces the choice where the sub-agent starts.
  */
 function SubagentTeamEditor(props: {
+  readonly environmentId?: string | undefined;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly lead: TeamModel | null;
 }) {
@@ -200,6 +202,7 @@ function SubagentTeamEditor(props: {
           <div className="divide-y divide-border/50 rounded-[var(--radius-control)] border border-border/60 px-3">
             <TeamRow label="Default" hint="Any task without its own model">
               <ModelSlot
+                environmentId={props.environmentId}
                 providers={providers}
                 value={settings.workers}
                 ariaLabel="Default sub-agent model"
@@ -222,6 +225,7 @@ function SubagentTeamEditor(props: {
                     )}
                   >
                     <ModelSlot
+                      environmentId={props.environmentId}
                       providers={providers}
                       value={own ?? settings.workers}
                       ariaLabel={`${SUBAGENT_ROLE_LABELS[role]} sub-agent model`}
@@ -257,6 +261,7 @@ function SubagentTeamEditor(props: {
 }
 
 export function SubagentTeamDialog(props: {
+  readonly environmentId?: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
@@ -274,7 +279,11 @@ export function SubagentTeamDialog(props: {
             </DialogDescription>
           </DialogHeader>
           <div className="px-6 pt-2">
-            <SubagentTeamEditor providers={props.providers} lead={props.lead} />
+            <SubagentTeamEditor
+              environmentId={props.environmentId}
+              providers={props.providers}
+              lead={props.lead}
+            />
           </div>
           <DialogFooter className="mt-4">
             <Button onClick={() => props.onOpenChange(false)}>Done</Button>
@@ -290,6 +299,7 @@ export function SubagentTeamDialog(props: {
  * edit. Used in the Agents pane, the Overmind dialog and the composer chip.
  */
 export function SubagentTeamCard(props: {
+  readonly environmentId?: string | undefined;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly lead: TeamModel | null;
 }) {
@@ -330,6 +340,7 @@ export function SubagentTeamCard(props: {
         </div>
       </div>
       <SubagentTeamDialog
+        environmentId={props.environmentId}
         open={open}
         onOpenChange={setOpen}
         providers={props.providers}

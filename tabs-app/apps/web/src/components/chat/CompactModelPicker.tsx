@@ -1,5 +1,6 @@
 import type {
   ModelSlug,
+  ProviderInstanceId,
   ProviderKind,
   ProviderOptionDescriptor,
   ProviderOptionSelection,
@@ -19,6 +20,8 @@ import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useSettings } from "../../hooks/useSettings";
+import { useEnvironmentModelPreferences } from "../../hooks/useEnvironmentModelPreferences";
+import { applyCustomModelOrdering } from "../../modelOrdering";
 import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { getProviderSnapshot } from "../../providerModels";
 import type { ProviderPickerKind } from "../../session-logic";
@@ -55,6 +58,7 @@ function unavailableReason(provider: ServerProvider | undefined): string | null 
  * so the thinking level can be set in the same visit. Use the full picker when there is room.
  */
 export const CompactModelPicker = memo(function CompactModelPicker(props: {
+  environmentId?: string | undefined;
   provider: ProviderPickerKind;
   model: ModelSlug;
   lockedProvider: ProviderPickerKind | null;
@@ -78,6 +82,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   onOpenChange?: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
   const effortDisplay = useSettings((settings) => settings.effortDisplay);
   const [, updateSettingsViewState] = useSettingsViewState();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -108,12 +113,37 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   const rows = useMemo<ReadonlyArray<ModelRow>>(() => {
     const needle = query.trim().toLowerCase();
     const sources = needle ? tabs.map((option) => option.value) : [shownProvider];
-    return sources.flatMap((provider) =>
-      (props.modelOptionsByProvider[provider] ?? [])
+    return sources.flatMap((provider) => {
+      const options = props.modelOptionsByProvider[provider] ?? [];
+      const preferences = providerModelPreferences[provider as ProviderInstanceId];
+      const snapshot = getProviderSnapshot(props.providers, provider);
+      const hidden = new Set(preferences?.hiddenModels);
+      const custom = new Set(
+        snapshot?.models.filter((model) => model.isCustom).map((model) => model.slug),
+      );
+      const visible = options.filter(
+        ({ slug }) =>
+          !hidden.has(slug) ||
+          custom.has(slug) ||
+          (provider === activeProvider && slug === props.model),
+      );
+      const ordered = preferences?.modelOrder.length
+        ? applyCustomModelOrdering(visible, preferences.modelOrder)
+        : visible;
+      return ordered
         .filter((option) => !needle || option.name.toLowerCase().includes(needle))
-        .map((option) => ({ provider, slug: option.slug, name: option.name })),
-    );
-  }, [props.modelOptionsByProvider, query, shownProvider, tabs]);
+        .map((option) => ({ provider, slug: option.slug, name: option.name }));
+    });
+  }, [
+    activeProvider,
+    props.model,
+    props.modelOptionsByProvider,
+    props.providers,
+    providerModelPreferences,
+    query,
+    shownProvider,
+    tabs,
+  ]);
 
   const instance = getProviderSnapshot(props.providers, activeProvider);
   const traits = deriveDescriptorTraits(

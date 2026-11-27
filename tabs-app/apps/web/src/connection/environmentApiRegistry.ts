@@ -23,6 +23,38 @@ export type EnvironmentApiRegistryEvent =
     }
   | { readonly type: "disconnected"; readonly environmentId: EnvironmentId };
 
+export const remoteEnvironmentConfigsAtom = Atom.make<ReadonlyMap<string, ServerConfig>>(
+  new Map(),
+).pipe(Atom.keepAlive);
+
+function publishRemoteConfig(environmentId: string, config: ServerConfig | null) {
+  appAtomRegistry.update(remoteEnvironmentConfigsAtom, (current) => {
+    const next = new Map(current);
+    if (config) next.set(environmentId, config);
+    else next.delete(environmentId);
+    return next;
+  });
+  publishRemoteTags(environmentId, config?.settings);
+}
+
+export function applyRemoteModelPreferencesResult(
+  environmentId: string,
+  expected: ServerConfig["settings"],
+  saved: ServerConfig["settings"],
+) {
+  const entry = entries.get(environmentId);
+  if (!entry?.transport || entry.config.settings !== expected) return;
+  entry.config = {
+    ...entry.config,
+    settings: {
+      ...expected,
+      favorites: saved.favorites,
+      providerModelPreferences: saved.providerModelPreferences,
+    },
+  };
+  publishRemoteConfig(environmentId, entry.config);
+}
+
 const entries = new Map<string, EnvironmentApiEntry>();
 const listeners = new Set<(event: EnvironmentApiRegistryEvent) => void>();
 let primaryEnvironmentId: string | null = null;
@@ -106,7 +138,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       const current = entries.get(environmentId);
       if (current?.transport !== transport || !identityVerified) return;
       current.config = { ...current.config, settings };
-      publishRemoteTags(environmentId, settings);
+      publishRemoteConfig(environmentId, current.config);
     },
   });
   const config = await api.server.getConfig().catch((error: unknown) => {
@@ -126,7 +158,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
   };
   identityVerified = true;
   entries.set(environmentId, entry);
-  publishRemoteTags(environmentId, entry.config.settings);
+  publishRemoteConfig(environmentId, entry.config);
   let stillRegistering = true;
   let reconnectRevision = 0;
   transport.onOpen(() => {
@@ -152,7 +184,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
               : refreshed.settings;
           identityVerified = true;
           entry.config = { ...refreshed, settings };
-          publishRemoteTags(environmentId, settings);
+          publishRemoteConfig(environmentId, entry.config);
           emit({
             type: "connected",
             environmentId: refreshed.environment.environmentId,
@@ -211,6 +243,6 @@ export function disconnectEnvironmentApi(environmentId: string): void {
   const entry = entries.get(environmentId);
   entry?.transport?.dispose();
   entries.delete(environmentId);
-  publishRemoteTags(environmentId);
+  publishRemoteConfig(environmentId, null);
   emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
 }

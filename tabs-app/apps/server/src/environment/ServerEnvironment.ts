@@ -219,6 +219,7 @@ export const make = Effect.gen(function* () {
       repositoryIdentity: true,
       connectionProbe: true,
       peerLinks: true,
+      modelPreferences: true,
       projectTransfer: true,
       attachmentUploads: true,
       questionAttachments: true,

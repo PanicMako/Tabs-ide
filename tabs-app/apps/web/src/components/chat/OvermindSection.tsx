@@ -64,6 +64,7 @@ export interface OvermindSectionProps {
   readonly canStop?: (subagentId: string) => boolean;
   readonly stoppingId?: string | null;
   readonly stopDisabled?: boolean;
+  readonly environmentId?: string | undefined;
   /** Providers a sub-agent may run on; the picker is hidden when empty. */
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly onStart: (goal: string) => Promise<void>;
@@ -187,7 +188,11 @@ export function OvermindSection(props: OvermindSectionProps) {
                 onChange={(event) => setGoal(event.target.value)}
                 placeholder="What should Overmind get done?"
               />
-              <SubagentTeamCard providers={props.providers} lead={props.lead ?? null} />
+              <SubagentTeamCard
+                environmentId={props.environmentId}
+                providers={props.providers}
+                lead={props.lead ?? null}
+              />
               {error !== null && (
                 <p role="alert" className="text-xs text-destructive">
                   {error}

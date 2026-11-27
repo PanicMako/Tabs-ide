@@ -617,6 +617,43 @@ export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 export const ScreenReaderAnnouncements = Schema.Literals(["status", "messages", "everything"]);
 export type ScreenReaderAnnouncements = typeof ScreenReaderAnnouncements.Type;
 
+// The persisted "provider" field is a provider instance ID. Legacy driver IDs
+// still identify the default instance for each driver.
+const ModelFavorite = Schema.Struct({
+  provider: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+});
+export const ModelFavorites = Schema.Array(ModelFavorite);
+
+export const ProviderModelPreference = Schema.Struct({
+  hiddenModels: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Model picker lists favorites first and folds the rest. Off by default. */
+  favoritesFirst: Schema.optionalKey(Schema.Boolean),
+  favoriteModels: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export const ProviderModelPreferences = Schema.Record(ProviderInstanceId, ProviderModelPreference);
+
+export const ProviderModelPreferencePatch = Schema.Struct({
+  provider: ProviderInstanceId,
+  hiddenModels: Schema.optionalKey(Schema.Array(Schema.String)),
+  modelOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+  favoritesFirst: Schema.optionalKey(Schema.Boolean),
+  setModelHidden: Schema.optionalKey(
+    Schema.Struct({
+      model: TrimmedNonEmptyString,
+      hidden: Schema.Boolean,
+    }),
+  ),
+  setModelFavorite: Schema.optionalKey(
+    Schema.Struct({
+      model: TrimmedNonEmptyString,
+      favorite: Schema.Boolean,
+    }),
+  ),
+});
+export type ProviderModelPreferencePatch = typeof ProviderModelPreferencePatch.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   quickActions: QuickActionsPreferences.pipe(
     Schema.withDecodingDefault(
@@ -805,34 +842,10 @@ export const ClientSettingsSchema = Schema.Struct({
   persistComposerContextStrip: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  // Model favorites. Historically keyed by provider kind, now
-  // widened to `ProviderInstanceId` so users can favorite a specific model
-  // on a custom provider instance (e.g. "Codex Personal · gpt-5") without
-  // the UI collapsing it into the same bucket as the default Codex. The
-  // widening is backward-compatible by construction: prior provider-kind
-  // strings satisfy the `ProviderInstanceId` slug schema, so previously
-  // persisted favorites decode unchanged and continue to point at the
-  // default instance for their kind (because `defaultInstanceIdForDriver(kind)`
-  // uses the same slug). The field name is kept as `provider` for storage
-  // stability; new call sites should treat the value as an instance id.
-  favorites: Schema.Array(
-    Schema.Struct({
-      provider: ProviderInstanceId,
-      model: TrimmedNonEmptyString,
-    }),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  providerModelPreferences: Schema.Record(
-    ProviderInstanceId,
-    Schema.Struct({
-      hiddenModels: Schema.Array(Schema.String).pipe(
-        Schema.withDecodingDefault(Effect.succeed([])),
-      ),
-      modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-      /** Model picker lists favorites first and folds the rest. Off by default. */
-      favoritesFirst: Schema.optionalKey(Schema.Boolean),
-      favoriteModels: Schema.optionalKey(Schema.Array(Schema.String)),
-    }),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  favorites: ModelFavorites.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  providerModelPreferences: ProviderModelPreferences.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   pullRequestMergeMethodOverrides: Schema.Record(
     TrimmedNonEmptyString,
     PullRequestMergeMethod,
@@ -2150,6 +2163,11 @@ const UsageHistoryRetentionDays = Schema.Union([
 ]);
 
 export const ServerSettings = Schema.Struct({
+  // Null means the environment has never saved this setting. Empty values are explicit clears.
+  favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Client-side list filtering; malformed entries are discarded independently. */
   hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -2639,7 +2657,8 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
 
 // ── Unified type ─────────────────────────────────────────────────────
 
-export type UnifiedSettings = ServerSettings & ClientSettings;
+export type ModelPreferences = Pick<ClientSettings, "favorites" | "providerModelPreferences">;
+export type UnifiedSettings = Omit<ServerSettings, keyof ModelPreferences> & ClientSettings;
 export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
   ...DEFAULT_SERVER_SETTINGS,
   ...DEFAULT_CLIENT_SETTINGS,
@@ -2809,6 +2828,15 @@ const OpenRouterSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  favorites: Schema.optionalKey(ModelFavorites),
+  providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
+  updateProviderModelPreference: Schema.optionalKey(ProviderModelPreferencePatch),
+  migrateModelPreferences: Schema.optionalKey(
+    Schema.Struct({
+      favorites: Schema.optionalKey(ModelFavorites),
+      providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
+    }),
+  ),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   deepSeekPluginPatches: Schema.optionalKey(Schema.Record(ProviderInstanceId, Schema.String)),
@@ -3077,29 +3105,8 @@ export const ClientSettingsPatch = Schema.Struct({
   fontFamilyTerminal: Schema.optionalKey(FontFamilyPreference),
   fontSmoothing: Schema.optionalKey(Schema.Boolean),
   persistComposerContextStrip: Schema.optionalKey(Schema.Boolean),
-  favorites: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        provider: ProviderInstanceId,
-        model: TrimmedNonEmptyString,
-      }),
-    ),
-  ),
-  providerModelPreferences: Schema.optionalKey(
-    Schema.Record(
-      ProviderInstanceId,
-      Schema.Struct({
-        hiddenModels: Schema.Array(Schema.String).pipe(
-          Schema.withDecodingDefault(Effect.succeed([])),
-        ),
-        modelOrder: Schema.Array(Schema.String).pipe(
-          Schema.withDecodingDefault(Effect.succeed([])),
-        ),
-        favoritesFirst: Schema.optionalKey(Schema.Boolean),
-        favoriteModels: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-    ),
-  ),
+  favorites: Schema.optionalKey(ModelFavorites),
+  providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   pullRequestMergeMethodOverrides: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, PullRequestMergeMethod),
   ),

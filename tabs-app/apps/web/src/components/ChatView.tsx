@@ -7168,6 +7168,7 @@ export default function ChatView({
   // A narrow composer (side chat, split panes) takes the compact picker; otherwise the full one.
   const composerModelSlot = isComposerFooterCompact ? (
     <CompactModelPicker
+      environmentId={environmentId}
       open={isComposerModelPickerOpen}
       onOpenChange={setIsComposerModelPickerOpen}
       provider={selectedProvider}
@@ -7186,6 +7187,7 @@ export default function ChatView({
     />
   ) : (
     <FusedModelPicker
+      environmentId={environmentId}
       open={isComposerModelPickerOpen}
       onOpenChange={setIsComposerModelPickerOpen}
       provider={selectedProvider}

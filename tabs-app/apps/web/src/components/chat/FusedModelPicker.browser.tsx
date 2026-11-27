@@ -40,7 +40,19 @@ test("routes Copilot Auto to Copilot when the current selection belongs to Claud
   await screen.unmount();
 });
 
-const mockedSettings = vi.hoisted(() => ({ value: null as unknown }));
+const mockedSettings = vi.hoisted(() => ({
+  value: null as unknown,
+  environmentId: undefined as string | undefined,
+  savePreferences: vi.fn(),
+}));
+vi.mock("../../hooks/useEnvironmentModelPreferences", () => ({
+  useEnvironmentModelPreferences: (environmentId?: string) =>
+    environmentId === mockedSettings.environmentId
+      ? (mockedSettings.value ?? DEFAULT_UNIFIED_SETTINGS)
+      : DEFAULT_UNIFIED_SETTINGS,
+  useUpdateEnvironmentModelPreferences: (environmentId?: string) => (update: unknown) =>
+    mockedSettings.savePreferences(environmentId, update),
+}));
 vi.mock("../../hooks/useSettings", () => ({
   useSettings: () => mockedSettings.value ?? DEFAULT_UNIFIED_SETTINGS,
   useUpdateSettings: () => ({ updateSettings: vi.fn() }),
@@ -377,6 +389,8 @@ test("uses the available model-list height beside a long provider rail", async (
 });
 
 test("lists a provider's favorites first only when its Favorites first switch is on", async () => {
+  const environmentId = "remote-environment";
+  mockedSettings.environmentId = environmentId;
   const providers = [
     makeTestServerProvider({
       instanceId: "codex",
@@ -388,6 +402,7 @@ test("lists a provider's favorites first only when its Favorites first switch is
   const renderPicker = () =>
     render(
       <FusedModelPicker
+        environmentId={environmentId}
         provider="codex"
         lockedProvider="codex"
         model={"alpha" as ModelSlug}
@@ -436,6 +451,11 @@ test("lists a provider's favorites first only when its Favorites first switch is
     await expect
       .element(page.getByRole("button", { name: "Remove Charlie from favorites" }))
       .toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Remove Charlie from favorites" }).click();
+    expect(mockedSettings.savePreferences).toHaveBeenCalledWith(
+      environmentId,
+      expect.any(Function),
+    );
     await page.getByRole("button", { name: "Show 5 more models" }).click();
     await expect
       .poll(() => order(["Alpha", "Bravo", "Charlie", "Foxtrot"]))
@@ -445,6 +465,8 @@ test("lists a provider's favorites first only when its Favorites first switch is
   } finally {
     await screen.unmount();
     mockedSettings.value = null;
+    mockedSettings.environmentId = undefined;
+    mockedSettings.savePreferences.mockClear();
   }
 });
 

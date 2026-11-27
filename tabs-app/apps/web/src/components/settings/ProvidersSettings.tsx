@@ -1,5 +1,5 @@
 import { SettingsPageTitle } from "./SettingsLayout";
-import { isSecretReference, settingsSecretLiteral } from "@tabs/contracts";
+import { isSecretReference, ProviderInstanceId, settingsSecretLiteral } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
@@ -67,6 +67,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { toastManager } from "~/components/ui/toast";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import {
+  useEnvironmentModelPreferences,
+  useUpdateEnvironmentModelPreferences,
+} from "~/hooks/useEnvironmentModelPreferences";
 import { useServerConfig } from "~/state/settings";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -78,12 +82,8 @@ import {
   applyCustomModelOrdering,
   isAllBuiltInModelsHidden,
   nextHiddenModelsForBulkToggle,
-  resetModelOrder,
-  toggleHiddenModel,
-  updateHiddenModels,
-  updateModelOrder,
 } from "~/modelOrdering";
-import { getFavoriteModels, isFavoritesFirst, setFavoritesFirst } from "~/modelFavorites";
+import { getFavoriteModels, isFavoritesFirst } from "~/modelFavorites";
 import { getDefaultServerModel, getProviderModels } from "~/providerModels";
 import { MAX_CUSTOM_MODEL_LENGTH, resolveAppModelSelectionState } from "~/modelSelection";
 import { normalizeModelSlug } from "@tabs/shared/model";
@@ -384,6 +384,7 @@ function getProviderUpdatePrompt(
 }
 
 export interface ProvidersSettingsProps {
+  environmentId?: string | undefined;
   serverProviders?: ReadonlyArray<ServerProvider>;
   refreshProviders: () => void | Promise<unknown>;
   isRefreshingProviders: boolean;
@@ -407,6 +408,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   >({});
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
+  const updateModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
   const serverConfig = useServerConfig();
   const serverProviders =
     props.serverProviders ?? serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
@@ -487,21 +490,22 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const codexHomePath = settings.providers.codex.homePath;
 
   const handleSaveModelOrder = useCallback(
-    (provider: ProviderSettingsKey) => {
+    async (provider: ProviderSettingsKey) => {
       const pendingOrder = draftModelOrders[provider];
-      if (pendingOrder) {
-        const nextPrefs = updateModelOrder(settings.providerModelPreferences, provider, [
-          ...pendingOrder,
-        ]);
-        updateSettings({ providerModelPreferences: nextPrefs as any });
-        setDraftModelOrders((existing) => {
-          const next = { ...existing };
-          delete next[provider];
-          return next;
-        });
-      }
+      if (!pendingOrder) return;
+      const saved = await updateModelPreferences(() => ({
+        provider: ProviderInstanceId.make(provider),
+        modelOrder: [...new Set(pendingOrder.filter((model) => model.trim().length > 0))],
+      }));
+      if (!saved) return;
+      setDraftModelOrders((existing) => {
+        if (existing[provider] !== pendingOrder) return existing;
+        const next = { ...existing };
+        delete next[provider];
+        return next;
+      });
     },
-    [draftModelOrders, setDraftModelOrders, settings.providerModelPreferences, updateSettings],
+    [draftModelOrders, setDraftModelOrders, updateModelPreferences],
   );
 
   const addCustomModel = useCallback(
@@ -647,13 +651,13 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       }
       const customOrder =
         draftModelOrders[providerSettings.provider] ??
-        settings.providerModelPreferences?.[providerSettings.provider as any]?.modelOrder;
+        providerModelPreferences?.[providerSettings.provider as any]?.modelOrder;
       const models = applyCustomModelOrdering(mergedModels, customOrder, providerSettings.provider);
       const hasPendingOrderChanges = Boolean(
         draftModelOrders[providerSettings.provider] &&
         !Equal.equals(
           draftModelOrders[providerSettings.provider],
-          settings.providerModelPreferences?.[providerSettings.provider as any]?.modelOrder ?? [],
+          providerModelPreferences?.[providerSettings.provider as any]?.modelOrder ?? [],
         ),
       );
       const binaryPathValue = "binaryPath" in providerConfig ? providerConfig.binaryPath : "";
@@ -704,7 +708,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             ?.command ?? null,
       };
     });
-  }, [draftModelOrders, serverProviders, settings.providerModelPreferences, settings.providers]);
+  }, [draftModelOrders, serverProviders, providerModelPreferences, settings.providers]);
 
   // The user's arrangement of the directory; providers it does not list keep
   // their built-in place after the arranged ones.
@@ -1487,7 +1491,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         aria-label={`${providerDisplayName} model settings`}
                       >
                         {(() => {
-                          const prefs = settings.providerModelPreferences;
+                          const prefs = providerModelPreferences;
                           const favoritesOn = isFavoritesFirst(prefs, providerCard.provider);
                           const favoriteCount = getFavoriteModels(
                             prefs,
@@ -1513,13 +1517,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 aria-label={`Favorites first for ${providerDisplayName}`}
                                 checked={favoritesOn}
                                 onCheckedChange={(checked) =>
-                                  updateSettings({
-                                    providerModelPreferences: setFavoritesFirst(
-                                      prefs,
-                                      providerCard.provider,
-                                      checked,
-                                    ) as any,
-                                  })
+                                  void updateModelPreferences(() => ({
+                                    provider: ProviderInstanceId.make(providerCard.provider),
+                                    favoritesFirst: checked,
+                                  }))
                                 }
                               />
                             </div>
@@ -1541,7 +1542,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 : providerCard.models;
 
                               const hiddenModelsList =
-                                settings.providerModelPreferences?.[providerCard.provider as any]
+                                providerModelPreferences?.[providerCard.provider as any]
                                   ?.hiddenModels ?? [];
                               const hiddenSet = new Set(hiddenModelsList);
                               const hiddenCount = providerCard.models.filter(
@@ -1650,19 +1651,17 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                           variant="ghost"
                                           className="h-6 gap-1 text-[11px] text-muted-foreground hover:text-foreground font-medium cursor-pointer border border-border/40"
                                           onClick={() => {
-                                            const nextHidden = nextHiddenModelsForBulkToggle(
-                                              filteredModels,
-                                              hiddenModelsList,
-                                              { preserveSlugs },
-                                            );
-                                            const nextPrefs = updateHiddenModels(
-                                              settings.providerModelPreferences,
+                                            const provider = ProviderInstanceId.make(
                                               providerCard.provider,
-                                              nextHidden,
                                             );
-                                            updateSettings({
-                                              providerModelPreferences: nextPrefs as any,
-                                            });
+                                            void updateModelPreferences((preferences) => ({
+                                              provider,
+                                              hiddenModels: nextHiddenModelsForBulkToggle(
+                                                filteredModels,
+                                                preferences[provider]?.hiddenModels,
+                                                { preserveSlugs },
+                                              ),
+                                            }));
                                           }}
                                           title={
                                             allTargetHidden
@@ -1702,9 +1701,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                           Save Order
                                         </Button>
                                       ) : null}
-                                      {settings.providerModelPreferences?.[
-                                        providerCard.provider as any
-                                      ]?.modelOrder?.length ? (
+                                      {providerModelPreferences?.[providerCard.provider as any]
+                                        ?.modelOrder?.length ? (
                                         <Button
                                           size="xs"
                                           variant="ghost"
@@ -1717,13 +1715,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                               delete next[providerCard.provider];
                                               return next;
                                             });
-                                            const nextPrefs = resetModelOrder(
-                                              settings.providerModelPreferences,
-                                              providerCard.provider,
-                                            );
-                                            updateSettings({
-                                              providerModelPreferences: nextPrefs as any,
-                                            });
+                                            void updateModelPreferences(() => ({
+                                              provider: ProviderInstanceId.make(
+                                                providerCard.provider,
+                                              ),
+                                              modelOrder: [],
+                                            }));
                                           }}
                                           title="Restore default model order"
                                         >
@@ -1932,17 +1929,18 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                               <Switch
                                                                 checked={!isHidden}
                                                                 onCheckedChange={(checked) => {
-                                                                  const nextPrefs =
-                                                                    toggleHiddenModel(
-                                                                      settings.providerModelPreferences,
-                                                                      providerCard.provider,
-                                                                      model.slug,
-                                                                      !checked,
-                                                                    );
-                                                                  updateSettings({
-                                                                    providerModelPreferences:
-                                                                      nextPrefs as any,
-                                                                  });
+                                                                  void updateModelPreferences(
+                                                                    () => ({
+                                                                      provider:
+                                                                        ProviderInstanceId.make(
+                                                                          providerCard.provider,
+                                                                        ),
+                                                                      setModelHidden: {
+                                                                        model: model.slug,
+                                                                        hidden: !checked,
+                                                                      },
+                                                                    }),
+                                                                  );
                                                                 }}
                                                                 aria-label={`${!isHidden ? "Hide" : "Show"} ${model.name} in model picker`}
                                                                 className="scale-75 origin-right cursor-pointer"

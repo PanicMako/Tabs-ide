@@ -31,6 +31,7 @@ import {
   getWsTransport,
 } from "../wsNativeApi";
 import { migrateLocalSettingsToServer, useSettings } from "../hooks/useSettings";
+import { startModelPreferencesMigration } from "../hooks/useEnvironmentModelPreferences";
 import { SplashScreen } from "../components/SplashScreen";
 import { useStartupAnimation } from "../hooks/useStartupAnimation";
 import { markStartupStage } from "../lib/startupReadiness";
@@ -497,11 +498,14 @@ function EventRouter() {
       );
     });
 
+    let stopModelPreferencesMigration: (() => void) | undefined;
     const unsubWelcome = onServerWelcome((payload) => {
       // DS-001: Backend connection established
       markStartupStage("backend-connection-ready");
       // Migrate old localStorage settings to server on first connect
       migrateLocalSettingsToServer();
+      stopModelPreferencesMigration?.();
+      stopModelPreferencesMigration = startModelPreferencesMigration();
       void refreshServerConfig();
       void (async () => {
         markStartupStage("provider-inventory-available");
@@ -652,6 +656,7 @@ function EventRouter() {
       unsubShell();
       unsubTerminalEvent();
       unsubWelcome();
+      stopModelPreferencesMigration?.();
       unsubServerConfigUpdated();
       unsubProvidersUpdated();
     };

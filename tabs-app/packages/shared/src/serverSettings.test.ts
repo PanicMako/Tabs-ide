@@ -15,6 +15,8 @@ import { resolveProjectScripts, projectScriptsInheritDefaults } from "./projectS
 import {
   applyServerSettingsPatch,
   isModelSelectionProviderEnabled,
+  modelPreferencesMigrationPatch,
+  resolveModelPreferences,
   parsePersistedServerObservabilitySettings,
   resolveSourceControlWriterModelSelection,
   resolveProjectAgentBrowserAccess,
@@ -23,6 +25,71 @@ import {
 
 /** Settings after the server has folded legacy per-project fields into `projectSettingsOverrides`. */
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+
+describe("model preference settings", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const legacy = {
+    favorites: [{ provider: codex, model: "starred" }],
+    providerModelPreferences: {
+      [codex]: {
+        modelOrder: ["a", "b"],
+        hiddenModels: ["b"],
+        favoriteModels: ["a", "b"],
+        favoritesFirst: true,
+      },
+      [claude]: { modelOrder: ["c"], hiddenModels: [] },
+    },
+  };
+
+  it("fills each unset setting independently and honors explicit clears", () => {
+    expect(resolveModelPreferences(DEFAULT_SERVER_SETTINGS, legacy)).toEqual(legacy);
+    expect(
+      modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, {
+        favorites: [],
+        providerModelPreferences: {},
+      }),
+    ).toBeUndefined();
+    const migration = modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, legacy);
+    const cleared = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { favorites: [] });
+    const saved = applyServerSettingsPatch(cleared, { migrateModelPreferences: migration! });
+    expect(resolveModelPreferences(saved, legacy)).toEqual({ ...legacy, favorites: [] });
+    const fullyCleared = applyServerSettingsPatch(saved, { providerModelPreferences: {} });
+    expect(modelPreferencesMigrationPatch(fullyCleared, legacy)).toBeUndefined();
+    expect(
+      resolveModelPreferences(
+        applyServerSettingsPatch(fullyCleared, { migrateModelPreferences: legacy }),
+        legacy,
+      ),
+    ).toEqual({ favorites: [], providerModelPreferences: {} });
+  });
+
+  it("applies single-control edits to migrated data and preserves sibling providers and fields", () => {
+    const migratedAndEdited = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      migrateModelPreferences: legacy,
+      updateProviderModelPreference: {
+        provider: codex,
+        setModelHidden: { model: "b", hidden: false },
+      },
+    });
+    const removeFavorite = {
+      updateProviderModelPreference: {
+        provider: codex,
+        setModelFavorite: { model: "a", favorite: false },
+      },
+    };
+    const updated = applyServerSettingsPatch(migratedAndEdited, removeFavorite);
+    const reset = applyServerSettingsPatch(updated, {
+      updateProviderModelPreference: { provider: codex, modelOrder: [], favoritesFirst: false },
+    });
+    expect(reset.favorites).toEqual(legacy.favorites);
+    expect(reset.providerModelPreferences).toEqual({
+      [codex]: { modelOrder: [], hiddenModels: [], favoriteModels: ["b"] },
+      [claude]: legacy.providerModelPreferences[claude],
+    });
+    expect(applyServerSettingsPatch(updated, removeFavorite)).toEqual(updated);
+  });
+});
 
 describe("serverSettings helpers", () => {
   it("replaces saved terminal commands whole so deletions stick", () => {

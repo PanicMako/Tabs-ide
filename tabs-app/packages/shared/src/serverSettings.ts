@@ -1,3 +1,4 @@
+import type { ModelPreferences, ProviderModelPreferencePatch } from "@tabs/contracts/settings";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
@@ -338,6 +339,10 @@ export function applyServerSettingsPatch(
     // Replaced whole: a deleted or reordered command must not survive a merge.
     terminalQuickCommands: terminalQuickCommandsPatch,
     hiddenThreadTags: hiddenThreadTagsPatch,
+    favorites,
+    providerModelPreferences,
+    updateProviderModelPreference,
+    migrateModelPreferences,
     // Already translated into `projectSettingsOverrides` above; the legacy
     // maps are derived views and must never be merged directly.
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -384,8 +389,17 @@ export function applyServerSettingsPatch(
           }
         : undefined;
   const next = deepMerge(current, patchForMerge);
+  const initialModelPreferences =
+    providerModelPreferences ??
+    current.providerModelPreferences ??
+    migrateModelPreferences?.providerModelPreferences ??
+    null;
   const nextWithReplacementsBase = {
     ...next,
+    favorites: favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null,
+    providerModelPreferences: updateProviderModelPreference
+      ? applyProviderModelPreferencePatch(initialModelPreferences, updateProviderModelPreference)
+      : initialModelPreferences,
     ...(userThemePatch !== undefined ? { userTheme: userThemePatch } : {}),
     ...(subagentModelsPatch !== undefined ? { subagentModels: subagentModelsPatch } : {}),
     ...(terminalQuickCommandsPatch !== undefined
@@ -551,4 +565,76 @@ export function applyServerSettingsPatch(
     ...nextWithReplacements,
     textGenerationModelSelection: createModelSelection(instanceId, model, options),
   };
+}
+
+export function resolveModelPreferences(
+  settings: Pick<ServerSettings, keyof ModelPreferences> | null,
+  legacy: ModelPreferences,
+): ModelPreferences {
+  return {
+    favorites: settings?.favorites ?? legacy.favorites,
+    providerModelPreferences: settings?.providerModelPreferences ?? legacy.providerModelPreferences,
+  };
+}
+
+export function modelPreferencesMigrationPatch(
+  settings: Pick<ServerSettings, keyof ModelPreferences>,
+  legacy: ModelPreferences,
+): ServerSettingsPatch["migrateModelPreferences"] {
+  const favorites =
+    settings.favorites == null && legacy.favorites.length > 0 ? legacy.favorites : undefined;
+  const providerModelPreferences =
+    settings.providerModelPreferences == null &&
+    Object.keys(legacy.providerModelPreferences).length > 0
+      ? legacy.providerModelPreferences
+      : undefined;
+  return favorites === undefined && providerModelPreferences === undefined
+    ? undefined
+    : {
+        ...(favorites === undefined ? {} : { favorites }),
+        ...(providerModelPreferences === undefined ? {} : { providerModelPreferences }),
+      };
+}
+
+export function applyProviderModelPreferencePatch(
+  preferences: ModelPreferences["providerModelPreferences"] | null,
+  patch: ProviderModelPreferencePatch,
+): ModelPreferences["providerModelPreferences"] {
+  const { provider, hiddenModels, modelOrder, favoritesFirst, setModelHidden, setModelFavorite } =
+    patch;
+  const { [provider]: current, ...otherProviders } = preferences ?? {};
+  const currentHidden = hiddenModels ?? current?.hiddenModels ?? [];
+  const currentFavorites = current?.favoriteModels;
+  const nextHidden = setModelHidden
+    ? updateModelList(currentHidden, setModelHidden.model, setModelHidden.hidden)
+    : currentHidden;
+  const nextFavorites = setModelFavorite
+    ? updateModelList(currentFavorites ?? [], setModelFavorite.model, setModelFavorite.favorite)
+    : currentFavorites;
+  const nextOrder = modelOrder ?? current?.modelOrder ?? [];
+  const nextFavoritesFirst =
+    favoritesFirst === false ? undefined : (favoritesFirst ?? current?.favoritesFirst);
+  if (
+    nextHidden.length === 0 &&
+    nextOrder.length === 0 &&
+    (nextFavorites?.length ?? 0) === 0 &&
+    nextFavoritesFirst !== true
+  )
+    return otherProviders;
+  return {
+    ...otherProviders,
+    [provider]: {
+      hiddenModels: nextHidden,
+      modelOrder: nextOrder,
+      ...(nextFavoritesFirst === undefined ? {} : { favoritesFirst: nextFavoritesFirst }),
+      ...(nextFavorites === undefined || (setModelFavorite && nextFavorites.length === 0)
+        ? {}
+        : { favoriteModels: nextFavorites }),
+    },
+  };
+}
+
+function updateModelList(models: ReadonlyArray<string>, model: string, include: boolean) {
+  if (!include) return models.filter((item) => item !== model);
+  return models.includes(model) ? models : [...models, model];
 }

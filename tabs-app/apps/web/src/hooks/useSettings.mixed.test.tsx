@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, beforeAll, afterAll } from "vitest";
 import {
   applySettingsUpdate,
+  migrateLocalSettingsToServer,
   sanitizeErrorMessage,
   resetSettingsStateForTesting,
 } from "./useSettings";
@@ -79,6 +80,46 @@ describe("Transactional mixed client/server settings persistence (Option A)", ()
       failedPatch: null,
       retry: null,
     });
+  });
+
+  it("hydrates model preferences from the oldest client settings before environment migration", () => {
+    const favorites = [{ provider: "codex", model: "starred" }];
+    const providerModelPreferences = {
+      codex: { hiddenModels: ["hidden"], modelOrder: ["starred"], favoriteModels: ["starred"] },
+    };
+    mockStorage.setItem(
+      "tabs:app-settings:v1",
+      JSON.stringify({ favorites, providerModelPreferences }),
+    );
+
+    migrateLocalSettingsToServer();
+
+    expect(appAtomRegistry.get(clientSettingsAtom)).toMatchObject({
+      favorites,
+      providerModelPreferences,
+    });
+    expect(mockStorage.getItem("tabs:app-settings:v1")).toBeNull();
+    expect(mockUpdateSettingsRpc).not.toHaveBeenCalled();
+  });
+
+  it("keeps newer explicit client clears when importing old model preferences", () => {
+    mockStorage.setItem(
+      "tabs:client-settings:v1",
+      JSON.stringify({ favorites: [], providerModelPreferences: {} }),
+    );
+    mockStorage.setItem(
+      "tabs:app-settings:v1",
+      JSON.stringify({
+        favorites: [{ provider: "codex", model: "old" }],
+        providerModelPreferences: { codex: { modelOrder: ["old"] } },
+      }),
+    );
+
+    migrateLocalSettingsToServer();
+
+    const settings = appAtomRegistry.get(clientSettingsAtom);
+    expect(settings.favorites).toEqual([]);
+    expect(settings.providerModelPreferences).toEqual({});
   });
 
   it("mixed update success persists both client and server halves", async () => {
