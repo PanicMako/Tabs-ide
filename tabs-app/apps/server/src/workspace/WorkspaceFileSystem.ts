@@ -124,6 +124,7 @@ export class WorkspaceFileSystem extends Context.Service<
      */
     readonly readFile: (
       input: ProjectReadFileInput,
+      options?: { readonly transferBinary?: boolean },
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -136,6 +137,7 @@ export class WorkspaceFileSystem extends Context.Service<
      */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      options?: { readonly transferBinary?: boolean },
     ) => Effect.Effect<
       ProjectWriteFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -158,9 +160,9 @@ export const make = Effect.gen(function* () {
   const getMetadata: WorkspaceFileSystem["Service"]["getMetadata"] = Effect.fn(
     "WorkspaceFileSystem.getMetadata",
   )(function* (input, serverStateDir) {
-    const realStateDir = yield* fileSystem.realPath(serverStateDir).pipe(
-      Effect.orElseSucceed(() => path.resolve(serverStateDir)),
-    );
+    const realStateDir = yield* fileSystem
+      .realPath(serverStateDir)
+      .pipe(Effect.orElseSucceed(() => path.resolve(serverStateDir)));
     const metadataForPath = Effect.fnUntraced(function* (
       requestedPath: string,
     ): Effect.fn.Return<FilesystemEntryMetadata | null> {
@@ -295,9 +297,19 @@ export const make = Effect.gen(function* () {
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
-  )(function* (input) {
+  )(function* (input, options) {
     const target = yield* resolveReadTarget(input);
     const { realTargetPath, realWorkspaceRoot } = target;
+    if (
+      options?.transferBinary &&
+      (!realWorkspaceRoot ||
+        realTargetPath !== path.resolve(realWorkspaceRoot, target.relativePath))
+    ) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
 
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
@@ -387,7 +399,22 @@ export const make = Effect.gen(function* () {
           const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
           const buffer = Buffer.alloc(bytesToRead);
           const { bytesRead } = yield* Effect.tryPromise({
-            try: () => handle.read(buffer, 0, bytesToRead, 0),
+            try: async () => {
+              if (!options?.transferBinary) return handle.read(buffer, 0, bytesToRead, 0);
+              let bytesRead = 0;
+              while (bytesRead < bytesToRead) {
+                const chunk = await handle.read(
+                  buffer,
+                  bytesRead,
+                  bytesToRead - bytesRead,
+                  bytesRead,
+                );
+                if (chunk.bytesRead === 0)
+                  throw new Error("The selected file changed while reading.");
+                bytesRead += chunk.bytesRead;
+              }
+              return { bytesRead };
+            },
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
@@ -399,7 +426,7 @@ export const make = Effect.gen(function* () {
               }),
           });
           const fileBytes = buffer.subarray(0, bytesRead);
-          if (fileBytes.includes(0)) {
+          if (!options?.transferBinary && fileBytes.includes(0)) {
             return yield* new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
               relativePath: input.relativePath,
@@ -409,7 +436,9 @@ export const make = Effect.gen(function* () {
 
           return {
             relativePath: target.relativePath,
-            contents: new TextDecoder("utf-8").decode(fileBytes),
+            contents: options?.transferBinary
+              ? fileBytes.toString("base64")
+              : new TextDecoder("utf-8").decode(fileBytes),
             byteLength: stat.size,
             truncated: stat.size > PROJECT_READ_FILE_MAX_BYTES,
           };
@@ -432,7 +461,7 @@ export const make = Effect.gen(function* () {
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
+  )(function* (input, options) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -463,7 +492,9 @@ export const make = Effect.gen(function* () {
             if (
               relative === ".." ||
               relative.startsWith(`..${path.sep}`) ||
-              path.isAbsolute(relative)
+              path.isAbsolute(relative) ||
+              (options?.transferBinary &&
+                candidate !== path.resolve(realWorkspaceRoot, target.relativePath))
             ) {
               throw new WorkspaceFilePathEscapeError({
                 workspaceRoot: input.cwd,
@@ -515,6 +546,17 @@ export const make = Effect.gen(function* () {
     );
 
     const openFileSafely = async () => {
+      if (options?.transferBinary) {
+        const handle = await NodeFSP.open(
+          absolutePath,
+          NodeFS.constants.O_WRONLY |
+            NodeFS.constants.O_CREAT |
+            NodeFS.constants.O_EXCL |
+            (NodeFS.constants.O_NOFOLLOW ?? 0),
+          0o600,
+        );
+        return { handle, created: true };
+      }
       try {
         const handle = await NodeFSP.open(
           absolutePath,
@@ -631,7 +673,7 @@ export const make = Effect.gen(function* () {
               if (!created) {
                 await handle.truncate(0);
               }
-              await handle.writeFile(input.contents, "utf-8");
+              await handle.writeFile(input.contents, options?.transferBinary ? "base64" : "utf-8");
             },
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -642,7 +684,18 @@ export const make = Effect.gen(function* () {
                 operation: "write-file",
                 cause,
               }),
-          });
+          }).pipe(
+            Effect.tapError(() =>
+              options?.transferBinary
+                ? Effect.tryPromise(async () => {
+                    const current = await NodeFSP.lstat(absolutePath);
+                    if (current.dev === stat.dev && current.ino === stat.ino) {
+                      await NodeFSP.unlink(absolutePath);
+                    }
+                  }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
         }),
       ({ handle }) =>
         Effect.tryPromise({

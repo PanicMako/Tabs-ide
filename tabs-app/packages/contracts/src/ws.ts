@@ -1,6 +1,13 @@
 import { ListTextGeneratorModelsInput, OtlpEndpointCheckInput } from "./server.ts";
 import { ProviderMcpSignInCompleteInput, ProviderMcpSignInStartInput } from "./provider.ts";
 import * as Schema from "effect/Schema";
+
+import {
+  ProjectIgnoredFilesInput,
+  ProjectTransferReadFileInput,
+  ProjectTransferSourceInput,
+  ProjectTransferWriteFileInput,
+} from "./projectTransfer.ts";
 import * as Struct from "effect/Struct";
 import {
   BackgroundPolicySnapshot,
@@ -269,6 +276,10 @@ export const WS_METHODS = {
   projectsList: "projects.list",
   projectsListEntries: "projects.listEntries",
   projectsReadFile: "projects.readFile",
+  projectsTransferSource: "projects.transferSource",
+  projectsListIgnoredFiles: "projects.listIgnoredFiles",
+  projectsTransferReadFile: "projects.transferReadFile",
+  projectsTransferWriteFile: "projects.transferWriteFile",
   projectsRemove: "projects.remove",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
@@ -406,6 +417,8 @@ export const WS_METHODS = {
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
+  projectCloneStart: "projectClone.start",
+  subscribeProjectClones: "subscribeProjectClones",
   issuesTrackers: "issues.trackers",
   issuesConnectLinear: "issues.connectLinear",
   issuesList: "issues.list",
@@ -555,6 +568,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectsSearchContents, ProjectSearchContentsInput),
   tagRequestBody(WS_METHODS.projectsSearchEntries, ProjectSearchEntriesInput),
   tagRequestBody(WS_METHODS.projectsReadFile, ProjectReadFileInput),
+  tagRequestBody(WS_METHODS.projectsTransferSource, ProjectTransferSourceInput),
+  tagRequestBody(WS_METHODS.projectsListIgnoredFiles, ProjectIgnoredFilesInput),
+  tagRequestBody(WS_METHODS.projectsTransferReadFile, ProjectTransferReadFileInput),
+  tagRequestBody(WS_METHODS.projectsTransferWriteFile, ProjectTransferWriteFileInput),
   tagRequestBody(WS_METHODS.projectsWriteFile, ProjectWriteFileInput),
   tagRequestBody(WS_METHODS.filesystemBrowse, FilesystemBrowseInput),
   tagRequestBody(WS_METHODS.filesystemGetMetadata, FilesystemGetMetadataInput),

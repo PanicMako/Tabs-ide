@@ -42,6 +42,7 @@ import {
   DiscoveredLocalServerList,
   PreviewAutomationStreamEvent,
   PreviewEvent,
+  ProjectCloneListEvent,
   ServerConfigStreamEvent,
   ServerConfigUpdatedPayload,
   ServerProviderUpdatedPayload,
@@ -288,6 +289,16 @@ export function createWsNativeApi(options?: {
 
   const transport = options?.transport ?? new WsTransport();
 
+  let verifiedTransferConnection: {
+    environmentId: string;
+    generation: number;
+  } | null = null;
+  const transferRequestOptions = (environmentId: string) => {
+    if (verifiedTransferConnection?.environmentId !== environmentId) {
+      throw new Error("Verify the environment before transferring the project.");
+    }
+    return { connectionGeneration: verifiedTransferConnection.generation };
+  };
   let terminalObservationSupported: boolean | undefined;
   let threadFindStreamingSupported = false;
   const subscribeTerminalStream = (
@@ -666,6 +677,46 @@ export function createWsNativeApi(options?: {
       searchEntries: (input) => transport.request(WS_METHODS.projectsSearchEntries, input),
       searchContents: (input) => transport.request(WS_METHODS.projectsSearchContents, input),
       readFile: (input) => transport.request(WS_METHODS.projectsReadFile, input),
+      transferSource: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferSource,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      listIgnoredFiles: async (input) =>
+        transport.request(
+          WS_METHODS.projectsListIgnoredFiles,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      transferReadFile: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferReadFile,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      transferWriteFile: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferWriteFile,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      startClone: async (input) =>
+        transport.request(
+          WS_METHODS.projectCloneStart,
+          input,
+          input.expectedEnvironmentId
+            ? transferRequestOptions(input.expectedEnvironmentId)
+            : undefined,
+        ),
+      onClones: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.subscribeProjectClones,
+          () => ({}),
+          Schema.decodeUnknownSync(ProjectCloneListEvent),
+          callback,
+          onError,
+        ),
       ensureScratch: () => transport.request(WS_METHODS.projectsEnsureScratch, {}),
       createFromThread: (input) => transport.request(WS_METHODS.projectsCreateFromThread, input),
       writeFile: (input) => transport.request(WS_METHODS.projectsWriteFile, input),
@@ -912,6 +963,14 @@ export function createWsNativeApi(options?: {
         const config = await transport.request<ServerConfig>(WS_METHODS.serverGetConfig, {
           workspaceSnapshotsOnDemand: true,
         });
+        const generation =
+          config.environment.capabilities.projectTransfer === true
+            ? transport.getOpenConnectionGeneration()
+            : null;
+        verifiedTransferConnection =
+          generation !== null
+            ? { environmentId: config.environment.environmentId, generation }
+            : null;
         terminalObservationSupported = config.environment.capabilities.terminalObservation === true;
         threadFindStreamingSupported = config.environment.capabilities.threadFindStreaming === true;
         configureLinkedThreadRefreshes(config);

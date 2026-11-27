@@ -398,6 +398,21 @@ import type {
   ResourceTelemetryRetryResult,
 } from "./resourceTelemetry.ts";
 import * as Schema from "effect/Schema";
+
+import type {
+  ProjectCloneListEvent,
+  ProjectCloneStartInput,
+  ProjectCloneStartResult,
+} from "./projectClone.ts";
+import type {
+  ProjectIgnoredFilesInput,
+  ProjectIgnoredFilesResult,
+  ProjectTransferFile,
+  ProjectTransferReadFileInput,
+  ProjectTransferSource,
+  ProjectTransferSourceInput,
+  ProjectTransferWriteFileInput,
+} from "./projectTransfer.ts";
 import type {
   DiscoveredLocalServerList,
   PreviewAdjustInput,
@@ -2151,6 +2166,15 @@ export interface EnvironmentApi {
   projects: {
     listEntries: (input: ProjectListEntriesInput) => Promise<ProjectListEntriesResult>;
     readFile: (input: ProjectReadFileInput) => Promise<ProjectReadFileResult>;
+    transferSource: (input: ProjectTransferSourceInput) => Promise<ProjectTransferSource>;
+    listIgnoredFiles: (input: ProjectIgnoredFilesInput) => Promise<ProjectIgnoredFilesResult>;
+    transferReadFile: (input: ProjectTransferReadFileInput) => Promise<ProjectTransferFile>;
+    transferWriteFile: (input: ProjectTransferWriteFileInput) => Promise<ProjectWriteFileResult>;
+    startClone: (input: ProjectCloneStartInput) => Promise<ProjectCloneStartResult>;
+    onClones: (
+      callback: (event: ProjectCloneListEvent) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
     /** The shared scratch project, created on first use, for threads that belong to no folder. */
     ensureScratch: () => Promise<ProjectEnsureScratchResult>;
     createFromThread: (

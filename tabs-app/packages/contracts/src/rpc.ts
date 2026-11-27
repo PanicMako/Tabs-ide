@@ -491,6 +491,16 @@ import {
   ProjectCloneSubscribeInput,
 } from "./projectClone.ts";
 import {
+  ProjectIgnoredFilesInput,
+  ProjectIgnoredFilesResult,
+  ProjectTransferError,
+  ProjectTransferFile,
+  ProjectTransferReadFileInput,
+  ProjectTransferSource,
+  ProjectTransferSourceInput,
+  ProjectTransferWriteFileInput,
+} from "./projectTransfer.ts";
+import {
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,
   SourceControlDiscoveryResult,
@@ -569,6 +579,10 @@ export const WS_METHODS = {
   projectsRemove: "projects.remove",
   projectsListEntries: "projects.listEntries",
   projectsReadFile: "projects.readFile",
+  projectsTransferSource: "projects.transferSource",
+  projectsListIgnoredFiles: "projects.listIgnoredFiles",
+  projectsTransferReadFile: "projects.transferReadFile",
+  projectsTransferWriteFile: "projects.transferWriteFile",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
@@ -1729,6 +1743,30 @@ const WsProjectsListEntriesRpc = Rpc.make(WS_METHODS.projectsListEntries, {
   payload: ProjectListEntriesInput,
   success: ProjectListEntriesResult,
   error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsTransferSourceRpc = Rpc.make(WS_METHODS.projectsTransferSource, {
+  payload: ProjectTransferSourceInput,
+  success: ProjectTransferSource,
+  error: Schema.Union([ProjectTransferError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFiles, {
+  payload: ProjectIgnoredFilesInput,
+  success: ProjectIgnoredFilesResult,
+  error: Schema.Union([ProjectTransferError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsTransferReadFileRpc = Rpc.make(WS_METHODS.projectsTransferReadFile, {
+  payload: ProjectTransferReadFileInput,
+  success: ProjectTransferFile,
+  error: Schema.Union([ProjectTransferError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsTransferWriteFileRpc = Rpc.make(WS_METHODS.projectsTransferWriteFile, {
+  payload: ProjectTransferWriteFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectTransferError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
@@ -2900,6 +2938,10 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsSubscribeProjectClonesRpc,
   WsProjectsListEntriesRpc,
   WsProjectsReadFileRpc,
+  WsProjectsTransferSourceRpc,
+  WsProjectsListIgnoredFilesRpc,
+  WsProjectsTransferReadFileRpc,
+  WsProjectsTransferWriteFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,

@@ -31,6 +31,8 @@ interface SubscribeOptions {
 export interface RequestOptions {
   readonly timeoutMs?: number | null | undefined;
   readonly coalesceKey?: string | undefined;
+  /** Only send on the already verified socket. */
+  readonly connectionGeneration?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onChunk?: ((values: readonly unknown[]) => void) | undefined;
 }
@@ -154,6 +156,7 @@ export class WsTransport {
   private readonly openListeners = new Set<() => void>();
   private readonly outboundQueue: QueuedOutboundMessage[] = [];
   private reconnectAttempt = 0;
+  private connectionGeneration = 0;
   private readonly connectionStartedAt = Date.now();
   private hasOpened = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -222,6 +225,16 @@ export class WsTransport {
       throw new Error("Request aborted");
     }
 
+    const connection = options?.connectionGeneration === undefined ? null : this.ws;
+    if (
+      options?.connectionGeneration !== undefined &&
+      this.getOpenConnectionGeneration() !== options.connectionGeneration
+    ) {
+      throw new Error(
+        "The verified connection was interrupted. Check the connection and try again.",
+      );
+    }
+
     const id = String(this.nextId++);
     const body = params != null ? { ...params, _tag: method } : { _tag: method };
     const message =
@@ -272,6 +285,22 @@ export class WsTransport {
 
       if (timeoutMs !== null) {
         trackRpcRequest(id, method, () => (pendingEntry.sentAt ? "in-flight" : "transport-queued"));
+      }
+
+      if (connection) {
+        // Sensitive payloads stay on the socket whose identity was verified.
+        // The normal queue may retry a send on a different socket.
+        try {
+          connection.send(encoded);
+          pendingEntry.sentAt = Date.now();
+        } catch (cause) {
+          if (timeout !== null) clearTimeout(timeout);
+          pendingEntry.onAbort?.();
+          this.pending.delete(id);
+          acknowledgeRpcRequest(id);
+          reject(asError(cause, "Could not send on the verified connection."));
+        }
+        return;
       }
 
       this.send({
@@ -371,6 +400,12 @@ export class WsTransport {
   getLatestPush<C extends WsPushChannel>(channel: C): WsPushMessage<C> | null {
     const latest = this.latestPushByChannel.get(channel);
     return latest ? (latest as WsPushMessage<C>) : null;
+  }
+
+  getOpenConnectionGeneration(): number | null {
+    return this.state === "open" && this.ws?.readyState === WebSocket.OPEN
+      ? this.connectionGeneration
+      : null;
   }
 
   getState(): TransportState {
@@ -526,6 +561,7 @@ export class WsTransport {
       this.ws = ws;
       this.state = "open";
       this.hasOpened = true;
+      this.connectionGeneration += 1;
       this.reconnectAttempt = 0;
       this.flushQueue();
       for (const listener of this.openListeners) listener();

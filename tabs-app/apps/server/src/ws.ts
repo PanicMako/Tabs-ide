@@ -277,6 +277,7 @@ import { attachmentRelativePath, createDeterministicAttachmentId } from "./attac
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
+import { makeProjectTransfer } from "./project/ProjectTransfer.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { listWorkspaceFolders, scanWorkspaceFolders } from "./workspace/WorkspaceFolders.ts";
@@ -2306,6 +2307,13 @@ const layerWsRpc = (
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        const projectTransfer = makeProjectTransfer(
+          projectService,
+          repositoryIdentityResolver,
+          legacyGit,
+          workspaceFileSystem,
+          serverEnvironment.getEnvironmentId,
+        );
         const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
         const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
         yield* Effect.addFinalizer(() =>
@@ -4032,37 +4040,49 @@ const layerWsRpc = (
           [WS_METHODS.projectCloneStart]: (input) =>
             observeRpcEffect(
               WS_METHODS.projectCloneStart,
-              projectCloneTracker.start(input, {
-                createProject: (project) =>
-                  projectService
-                    .create({
-                      commandId: CommandId.make(`project-clone-create:${project.projectId}`),
-                      projectId: project.projectId,
-                      title: project.title,
-                      workspaceRoot: project.workspaceRoot,
-                      createWorkspaceRootIfMissing: true,
-                    })
-                    .pipe(
-                      Effect.asVoid,
-                      Effect.mapError(
-                        (cause) =>
-                          new OrchestrationDispatchCommandError({
-                            message: "Failed to create clone project.",
-                            cause,
-                          }),
-                      ),
-                    ),
-                onCloned: (project) =>
-                  repositoryIdentityResolver.resolve(project.workspaceRoot, { refresh: true }).pipe(
-                    Effect.andThen(
-                      projectService.update({
-                        commandId: CommandId.make(`project-clone-done:${project.projectId}`),
+              Effect.gen(function* () {
+                if (
+                  input.expectedEnvironmentId !== undefined &&
+                  input.expectedEnvironmentId !== (yield* serverEnvironment.getEnvironmentId)
+                ) {
+                  return yield* new OrchestrationDispatchCommandError({
+                    message: "The connected environment does not match the selected environment.",
+                  });
+                }
+                return yield* projectCloneTracker.start(input, {
+                  createProject: (project) =>
+                    projectService
+                      .create({
+                        commandId: CommandId.make(`project-clone-create:${project.projectId}`),
                         projectId: project.projectId,
-                      }),
-                    ),
-                    Effect.andThen(refreshGitStatus(project.workspaceRoot)),
-                    Effect.ignoreCause({ log: true }),
-                  ),
+                        title: project.title,
+                        workspaceRoot: project.workspaceRoot,
+                        createWorkspaceRootIfMissing: true,
+                      })
+                      .pipe(
+                        Effect.asVoid,
+                        Effect.mapError(
+                          (cause) =>
+                            new OrchestrationDispatchCommandError({
+                              message: "Failed to create clone project.",
+                              cause,
+                            }),
+                        ),
+                      ),
+                  onCloned: (project) =>
+                    repositoryIdentityResolver
+                      .resolve(project.workspaceRoot, { refresh: true })
+                      .pipe(
+                        Effect.andThen(
+                          projectService.update({
+                            commandId: CommandId.make(`project-clone-done:${project.projectId}`),
+                            projectId: project.projectId,
+                          }),
+                        ),
+                        Effect.andThen(refreshGitStatus(project.workspaceRoot)),
+                        Effect.ignoreCause({ log: true }),
+                      ),
+                });
               }),
               { "rpc.aggregate": "source-control" },
             ),
@@ -4186,6 +4206,22 @@ const layerWsRpc = (
               ),
               { "rpc.aggregate": "workspace" },
             ),
+          [WS_METHODS.projectsTransferSource]: (input) =>
+            observeRpcEffect(WS_METHODS.projectsTransferSource, projectTransfer.source(input), {
+              "rpc.aggregate": "workspace",
+            }),
+          [WS_METHODS.projectsListIgnoredFiles]: (input) =>
+            observeRpcEffect(WS_METHODS.projectsListIgnoredFiles, projectTransfer.list(input), {
+              "rpc.aggregate": "workspace",
+            }),
+          [WS_METHODS.projectsTransferReadFile]: (input) =>
+            observeRpcEffect(WS_METHODS.projectsTransferReadFile, projectTransfer.read(input), {
+              "rpc.aggregate": "workspace",
+            }),
+          [WS_METHODS.projectsTransferWriteFile]: (input) =>
+            observeRpcEffect(WS_METHODS.projectsTransferWriteFile, projectTransfer.write(input), {
+              "rpc.aggregate": "workspace",
+            }),
           [WS_METHODS.projectsReadFile]: (input) =>
             observeRpcEffect(
               WS_METHODS.projectsReadFile,

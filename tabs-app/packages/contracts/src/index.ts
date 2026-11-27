@@ -93,6 +93,7 @@ export * from "./computerUse.ts";
 export * from "./providerPolicy.ts";
 export * from "./desktopAppActivation.ts";
 export * from "./projectClone.ts";
+export * from "./projectTransfer.ts";
 export * from "./browserProfile.ts";
 export * from "./device.ts";
 

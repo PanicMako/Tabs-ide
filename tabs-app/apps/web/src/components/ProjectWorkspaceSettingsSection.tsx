@@ -69,6 +69,7 @@ import { ProjectWorktreeLayoutSettings } from "./settings/ProjectWorktreeLayoutS
 import type { BrowserProfileDefinition } from "@tabs/contracts/settings";
 import type { ProjectIconOverride } from "@tabs/contracts";
 import { ProjectFavicon } from "./ProjectFavicon";
+import { AddProjectToEnvironmentButton } from "./AddProjectToEnvironmentDialog";
 import { ProjectIconPickerDialog } from "./settings/ProjectIconPickerDialog";
 import { ensureNativeApi } from "~/nativeApi";
 import { newCommandId } from "~/lib/utils";
@@ -1287,6 +1288,7 @@ export function ProjectWorkspaceSettingsSection({
                 <div className="text-xs text-muted-foreground font-mono bg-muted/40 px-2.5 py-1.5 rounded-md w-fit break-all border border-border/50">
                   {activeProject.cwd}
                 </div>
+                <AddProjectToEnvironmentButton project={activeProject} />
                 <ProjectRepositoryStar
                   key={activeProject.id}
                   identity={activeProject.repositoryIdentity}
