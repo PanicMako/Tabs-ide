@@ -1,4 +1,5 @@
 import type { UserInputQuestion } from "@tabs/contracts";
+import { projectInlineReviewComments } from "./reviewCommentContext";
 
 const noAttachments = new Set<string>();
 const displacedAnswerSeparator = "\n\n";
@@ -92,11 +93,15 @@ export function buildPendingUserInputAnswers(
   const answers: Array<readonly [string, string]> = [];
 
   for (const question of questions) {
-    const answer = resolvePendingUserInputAnswer(draftAnswers[question.id]);
+    const draft = draftAnswers[question.id];
+    const answer = resolvePendingUserInputAnswer(draft);
     if (!answer && !attachedQuestionIds.has(question.id)) {
       return null;
     }
-    answers.push([question.id, answer ?? ""]);
+    answers.push([
+      question.id,
+      answer && draft?.customAnswer?.trim() ? projectInlineReviewComments(answer) : (answer ?? ""),
+    ]);
   }
 
   return Object.fromEntries(answers);

@@ -1,4 +1,5 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
+import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
 
 export type PullRequestReviewPosition =
@@ -45,6 +46,52 @@ export interface ReviewCommentContext {
   readonly diff: string;
   readonly fenceLanguage?: string | undefined;
   readonly selection?: ReviewCommentSelection | undefined;
+}
+
+export const ADD_REVIEW_COMMENT_TO_ANSWER_EVENT = "tabs:add-review-comment-to-answer";
+export interface AddReviewCommentToAnswerDetail {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  comment: ReviewCommentContext;
+}
+
+const inlineReviewCommentPattern = /\[([^[\]\r\n]+)\]\(tabs-review:\/\/v1\/([^\s()]+)\)/g;
+const decodeReviewComment = Schema.decodeUnknownSync(ReviewCommentContextSchema);
+
+export function inlineReviewComment(comment: ReviewCommentContext): string {
+  const label = `${comment.filePath} ${comment.rangeLabel}`.replace(/[[\]\\\r\n]/g, " ").trim();
+  const payload = encodeURIComponent(JSON.stringify(comment)).replace(/[()]/g, (character) =>
+    character === "(" ? "%28" : "%29",
+  );
+  return `[${label}](tabs-review://v1/${payload})`;
+}
+
+export function* inlineReviewComments(text: string) {
+  for (const match of text.matchAll(inlineReviewCommentPattern)) {
+    const [source, title, payload] = match;
+    if (!title || !payload) continue;
+    try {
+      const comment = decodeReviewComment(JSON.parse(decodeURIComponent(payload)));
+      yield { start: match.index, end: match.index + source.length, title, source, comment };
+    } catch {
+      // Leave invalid or incomplete references editable.
+    }
+  }
+}
+
+export function projectInlineReviewComments(text: string): string {
+  let from = 0;
+  const parts: string[] = [];
+  for (const match of inlineReviewComments(text)) {
+    parts.push(
+      text.slice(from, match.start),
+      "\n\n",
+      formatReviewCommentContext(match.comment),
+      "\n\n",
+    );
+    from = match.end;
+  }
+  return from === 0 ? text : [...parts, text.slice(from)].join("").trim();
 }
 
 interface DiffReviewLine {
@@ -224,6 +271,7 @@ export function appendReviewCommentsToPrompt(
   prompt: string,
   comments: ReadonlyArray<ReviewCommentContext>,
 ): string {
+  prompt = projectInlineReviewComments(prompt);
   const blocks = comments.map(formatReviewCommentContext);
   if (blocks.length === 0) return prompt;
   const trimmedPrompt = prompt.trim();

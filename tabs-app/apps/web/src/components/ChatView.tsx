@@ -358,7 +358,14 @@ import { applyOrchestrationV2ProjectionEvent } from "@tabs/client-runtime/state/
 import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./ComposerPromptEditor";
 import { ComposerPromptLengthValidation } from "./chat/ComposerPromptLengthValidation";
 import { getComposerPromptLengthValidationMessage } from "./chat/composerSubmission";
-import { appendReviewCommentsToPrompt, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  ADD_REVIEW_COMMENT_TO_ANSWER_EVENT,
+  appendReviewCommentsToPrompt,
+  inlineReviewComment,
+  projectInlineReviewComments,
+  type AddReviewCommentToAnswerDetail,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { ComposerPendingReviewComments } from "./chat/ComposerPendingReviewComments";
 import {
   appendPreviewAnnotationPrompt,
@@ -6333,15 +6340,49 @@ export default function ChatView({
       const cursor = snapshot.expandedCursor;
       const prefix = cursor > 0 && !/\s/.test(snapshot.value[cursor - 1] ?? "") ? " " : "";
       const replacement = prefix + text;
-      if (!applyPromptReplacement(cursor, cursor, replacement)) {
+      const inserted = applyPromptReplacement(cursor, cursor, replacement);
+      if (!inserted) {
         toastManager.add({
           type: "warning",
           title: "Finish the pending request before adding context",
         });
       }
+      return inserted;
     },
     [applyPromptReplacement, readComposerSnapshot],
   );
+  useLayoutEffect(() => {
+    if (
+      !isActivePane ||
+      threadSurface !== "chat" ||
+      isComposerApprovalState ||
+      !activePendingQuestion ||
+      !activePendingAllowsCustomAnswer ||
+      activePendingIsResponding
+    ) {
+      return;
+    }
+    const add = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const detail = (event as CustomEvent<AddReviewCommentToAnswerDetail>).detail;
+      if (detail?.threadId !== threadId || detail.environmentId !== referenceEnvironmentId) return;
+      if (insertWorkspaceContext(`${inlineReviewComment(detail.comment)} `)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener(ADD_REVIEW_COMMENT_TO_ANSWER_EVENT, add);
+    return () => window.removeEventListener(ADD_REVIEW_COMMENT_TO_ANSWER_EVENT, add);
+  }, [
+    activePendingAllowsCustomAnswer,
+    activePendingIsResponding,
+    activePendingQuestion,
+    insertWorkspaceContext,
+    isActivePane,
+    isComposerApprovalState,
+    referenceEnvironmentId,
+    threadId,
+    threadSurface,
+  ]);
   const addDroppedThreadContext = (
     target: NonNullable<ReturnType<typeof parseAgentThreadDrag>>,
   ) => {
@@ -6864,7 +6905,8 @@ export default function ChatView({
         activeThread?.latestTurn == null,
     });
   const composerPromptLengthValidationMessage =
-    submissionValidationMessage ?? getComposerPromptLengthValidationMessage(prompt);
+    submissionValidationMessage ??
+    getComposerPromptLengthValidationMessage(projectInlineReviewComments(prompt));
   const composerBannerSlot = overmindComposerActive ? (
     <OvermindComposerChip
       providers={overmindProviders}

@@ -9,6 +9,7 @@ import {
   type ComposerInlineToken,
 } from "@tabs/shared/composerInlineTokens";
 import { composerThreadReferences } from "./lib/composerThreadReference";
+import { inlineReviewComments } from "./reviewCommentContext";
 
 export type ComposerPromptSegment =
   | {
@@ -21,7 +22,7 @@ export type ComposerPromptSegment =
       source: string;
     }
   | {
-      type: "thread";
+      type: "thread" | "review-comment";
       title: string;
       source: string;
     }
@@ -140,18 +141,26 @@ function forEachMentionMatch(
 export function collectComposerPromptInlineTokens(text: string) {
   const tokens = collectComposerInlineTokens(text);
   const citations = collectAssistantCitations(text);
-  const threads = Array.from(composerThreadReferences(text), (reference) => ({
-    ...reference,
-    type: "thread" as const,
-  })).filter(
-    (thread) =>
-      !citations.some((citation) => thread.start < citation.end && thread.end > citation.start),
+  const contexts = [
+    ...Array.from(composerThreadReferences(text), (reference) => ({
+      ...reference,
+      type: "thread" as const,
+    })),
+    ...Array.from(inlineReviewComments(text), (reference) => ({
+      ...reference,
+      type: "review-comment" as const,
+    })),
+  ].filter(
+    (reference) =>
+      !citations.some(
+        (citation) => reference.start < citation.end && reference.end > citation.start,
+      ),
   );
-  if (citations.length === 0 && threads.length === 0) return tokens;
+  if (citations.length === 0 && contexts.length === 0) return tokens;
 
   // A mention or skill can appear in the label of a citation or conversation.
   const references = [
-    ...threads,
+    ...contexts,
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
   ];
   return [
@@ -185,8 +194,8 @@ function splitPromptTextIntoComposerSegments(
 
     if (match.type === "citation") {
       segments.push({ type: "citation", citation: match.citation, source: match.source });
-    } else if (match.type === "thread") {
-      segments.push({ type: "thread", title: match.title, source: match.source });
+    } else if (match.type === "thread" || match.type === "review-comment") {
+      segments.push({ type: match.type, title: match.title, source: match.source });
     } else if (match.type === "mention") {
       segments.push({
         type: "mention",

@@ -85,7 +85,7 @@ import {
   COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME,
 } from "./composerInlineChip";
 import { FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
-import { MessageSquareIcon } from "lucide-react";
+import { MessageCircleIcon, MessageSquareIcon } from "lucide-react";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import {
   buildComposerPromptHistoryEntries,
@@ -129,8 +129,15 @@ type SerializedComposerTerminalContextNode = Spread<
   SerializedLexicalNode
 >;
 
-type SerializedComposerThreadNode = Spread<
-  { title: string; source: string; type: "composer-thread"; version: 1 },
+type ComposerContextKind = "thread" | "review-comment";
+type SerializedComposerContextNode = Spread<
+  {
+    title: string;
+    source: string;
+    kind?: ComposerContextKind;
+    type: "composer-thread";
+    version: 1;
+  },
   SerializedLexicalNode
 >;
 
@@ -224,7 +231,8 @@ function $createComposerMentionNode(path: string, source?: string): ComposerMent
   return $applyNodeReplacement(new ComposerMentionNode(path, source));
 }
 
-class ComposerThreadNode extends DecoratorNode<ReactElement> {
+class ComposerContextNode extends DecoratorNode<ReactElement> {
+  __kind: ComposerContextKind;
   __title: string;
   __source: string;
 
@@ -232,25 +240,31 @@ class ComposerThreadNode extends DecoratorNode<ReactElement> {
     return "composer-thread";
   }
 
-  static override clone(node: ComposerThreadNode): ComposerThreadNode {
-    return new ComposerThreadNode(node.__title, node.__source, node.__key);
+  static override clone(node: ComposerContextNode): ComposerContextNode {
+    return new ComposerContextNode(node.__kind, node.__title, node.__source, node.__key);
   }
 
-  static override importJSON(node: SerializedComposerThreadNode): ComposerThreadNode {
-    return $createComposerThreadNode(node.title, node.source).updateFromJSON(node);
+  static override importJSON(node: SerializedComposerContextNode): ComposerContextNode {
+    return $createComposerContextNode(
+      node.kind ?? "thread",
+      node.title,
+      node.source,
+    ).updateFromJSON(node);
   }
 
-  constructor(title: string, source: string, key?: NodeKey) {
+  constructor(kind: ComposerContextKind, title: string, source: string, key?: NodeKey) {
     super(key);
+    this.__kind = kind;
     this.__title = title;
     this.__source = source;
   }
 
-  override exportJSON(): SerializedComposerThreadNode {
+  override exportJSON(): SerializedComposerContextNode {
     return {
       ...super.exportJSON(),
       title: this.__title,
       source: this.__source,
+      kind: this.__kind,
       type: "composer-thread",
       version: 1,
     };
@@ -275,24 +289,31 @@ class ComposerThreadNode extends DecoratorNode<ReactElement> {
   }
 
   override decorate(): ReactElement {
+    const isThread = this.__kind === "thread";
+    const Icon = isThread ? MessageSquareIcon : MessageCircleIcon;
     return (
       <span
         className={COMPOSER_INLINE_CHIP_CLASS_NAME}
         contentEditable={false}
         spellCheck={false}
-        data-composer-thread-chip="true"
-        aria-label={`Conversation: ${this.__title}`}
+        data-composer-thread-chip={isThread || undefined}
+        data-composer-review-comment-chip={!isThread || undefined}
+        aria-label={`${isThread ? "Conversation" : "Review comment"}: ${this.__title}`}
         title={this.__title}
       >
-        <MessageSquareIcon aria-hidden="true" className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} />
+        <Icon aria-hidden="true" className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} />
         <span className={COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME}>{this.__title}</span>
       </span>
     );
   }
 }
 
-function $createComposerThreadNode(title: string, source: string): ComposerThreadNode {
-  return $applyNodeReplacement(new ComposerThreadNode(title, source));
+function $createComposerContextNode(
+  kind: ComposerContextKind,
+  title: string,
+  source: string,
+): ComposerContextNode {
+  return $applyNodeReplacement(new ComposerContextNode(kind, title, source));
 }
 
 function ComposerTerminalContextDecorator(props: { context: TerminalContextDraft }) {
@@ -361,14 +382,14 @@ function $createComposerTerminalContextNode(
 
 type ComposerInlineTokenNode =
   | ComposerMentionNode
-  | ComposerThreadNode
+  | ComposerContextNode
   | ComposerCitationNode
   | ComposerTerminalContextNode;
 
 function isComposerInlineTokenNode(candidate: unknown): candidate is ComposerInlineTokenNode {
   return (
     candidate instanceof ComposerMentionNode ||
-    candidate instanceof ComposerThreadNode ||
+    candidate instanceof ComposerContextNode ||
     candidate instanceof ComposerCitationNode ||
     candidate instanceof ComposerTerminalContextNode
   );
@@ -772,8 +793,8 @@ function ComposerInlineTokenPastePlugin() {
               nodes.push($createComposerCitationNode(segment.citation, segment.source));
             } else if (segment.type === "mention") {
               nodes.push($createComposerMentionNode(segment.path, segment.source));
-            } else if (segment.type === "thread") {
-              nodes.push($createComposerThreadNode(segment.title, segment.source));
+            } else if (segment.type === "thread" || segment.type === "review-comment") {
+              nodes.push($createComposerContextNode(segment.type, segment.title, segment.source));
             } else if (segment.type === "text") {
               appendTextNodes(nodes, segment.text);
             }
@@ -812,8 +833,8 @@ function $setComposerEditorPrompt(
       paragraph.append($createComposerMentionNode(segment.path, segment.source));
       continue;
     }
-    if (segment.type === "thread") {
-      paragraph.append($createComposerThreadNode(segment.title, segment.source));
+    if (segment.type === "thread" || segment.type === "review-comment") {
+      paragraph.append($createComposerContextNode(segment.type, segment.title, segment.source));
       continue;
     }
     if (segment.type === "terminal-context") {
@@ -1534,7 +1555,7 @@ export const ComposerPromptEditor = forwardRef<
         ComposerMentionNode,
         ComposerCitationNode,
         ComposerTerminalContextNode,
-        ComposerThreadNode,
+        ComposerContextNode,
       ],
       editorState: () => {
         $setComposerEditorPrompt(initialValueRef.current, initialTerminalContextsRef.current);

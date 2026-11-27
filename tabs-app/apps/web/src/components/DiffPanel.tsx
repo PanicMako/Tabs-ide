@@ -38,7 +38,11 @@ import {
   createScopedComposerDraftActions,
   scopedComposerThreadId,
 } from "../state/composerDrafts";
-import type { ReviewCommentContext } from "../reviewCommentContext";
+import {
+  ADD_REVIEW_COMMENT_TO_ANSWER_EVENT,
+  type AddReviewCommentToAnswerDetail,
+  type ReviewCommentContext,
+} from "../reviewCommentContext";
 import { ConversationFileDiff } from "./diffs/ConversationFileDiff";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
@@ -590,8 +594,21 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                         sectionTitle={reviewSectionTitle}
                         comments={reviewComments}
                         onAddComment={(comment) => {
-                          if (activeThreadId)
+                          if (!activeThreadId || !routeEnvironmentId) return;
+                          const event = new CustomEvent<AddReviewCommentToAnswerDetail>(
+                            ADD_REVIEW_COMMENT_TO_ANSWER_EVENT,
+                            {
+                              cancelable: true,
+                              detail: {
+                                environmentId: routeEnvironmentId,
+                                threadId: activeThreadId,
+                                comment,
+                              },
+                            },
+                          );
+                          if (window.dispatchEvent(event)) {
                             reviewDraftActions?.addReviewComment(activeThreadId, comment);
+                          }
                         }}
                         onRemoveComment={(commentId) => {
                           if (activeThreadId)

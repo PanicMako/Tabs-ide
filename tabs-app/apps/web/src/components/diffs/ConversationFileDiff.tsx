@@ -204,7 +204,7 @@ export function ConversationFileDiff({
               rangeLabel={comment.rangeLabel}
               text={kind === "draft" ? text : comment.text}
               onTextChange={setText}
-              submitLabel="Add to chat"
+              submitLabel="Add to composer"
               onCancel={resetDraft}
               onComment={(value) => {
                 onAddComment({ ...comment, text: value });
