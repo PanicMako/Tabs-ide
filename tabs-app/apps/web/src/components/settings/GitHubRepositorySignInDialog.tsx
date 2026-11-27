@@ -1,4 +1,4 @@
-import type { SourceControlSignInPrompt } from "@tabs/contracts";
+import type { EnvironmentId, NativeApi, SourceControlSignInPrompt } from "@tabs/contracts";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import {
@@ -10,18 +10,21 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { ensureNativeApi } from "~/nativeApi";
+import { environmentApi } from "~/connection/environmentApiRegistry";
 import { toastManager } from "~/components/ui/toast";
 
 const input = { provider: "github", host: "github.com" } as const;
 
 export function GitHubRepositorySignInDialog({
+  environmentId,
   onClose,
   onComplete,
   onUseTerminal,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly onClose: () => void;
   readonly onComplete: () => void;
-  readonly onUseTerminal: () => void;
+  readonly onUseTerminal: (() => void) | undefined;
 }) {
   const [prompt, setPrompt] = useState<SourceControlSignInPrompt | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -31,13 +34,15 @@ export function GitHubRepositorySignInDialog({
   complete.current = onComplete;
 
   useEffect(() => {
-    const api = ensureNativeApi();
+    let api: NativeApi | undefined;
     let active = true;
     let flowId: string | null = null;
     const cancel = (id: string) =>
-      api.sourceControl.signInCancel({ ...input, flowId: id }).catch(() => undefined);
+      api?.sourceControl.signInCancel({ ...input, flowId: id }).catch(() => undefined);
     void Promise.resolve()
       .then(async () => {
+        if (!active) return;
+        api = await environmentApi(environmentId);
         if (!active) return;
         const started = await api.sourceControl.signInStart(input);
         if (!active) return cancel(started.flowId);
@@ -56,7 +61,7 @@ export function GitHubRepositorySignInDialog({
       active = false;
       if (flowId !== null) void cancel(flowId);
     };
-  }, [attempt]);
+  }, [attempt, environmentId]);
 
   return (
     <Dialog
@@ -107,11 +112,18 @@ export function GitHubRepositorySignInDialog({
               Requesting a device code…
             </p>
           )}
+          {!onUseTerminal && (
+            <p className="text-sm text-muted-foreground">
+              You can also run <code>gh auth login</code> in a terminal on this environment.
+            </p>
+          )}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onUseTerminal}>
-            Use terminal
-          </Button>
+          {onUseTerminal && (
+            <Button variant="ghost" onClick={onUseTerminal}>
+              Use terminal
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>

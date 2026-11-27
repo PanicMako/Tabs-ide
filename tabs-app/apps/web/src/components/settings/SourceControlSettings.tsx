@@ -22,8 +22,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
-import { GitHubRepositorySignInDialog } from "./GitHubRepositorySignInDialog";
-import { toastManager } from "~/components/ui/toast";
+import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { useServerConfig } from "~/state/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { isProjectCloneProviderOffered, PROJECT_CLONE_PROVIDERS } from "../CommandPalette.logic";
@@ -93,14 +92,13 @@ export function SourceControlSettingsPanel({
   providerActionBusy,
 }: SourceControlSettingsPanelProps) {
   const { data, isLoading, error, refetch, isFetching } = useSourceControlDiscovery();
+  const primaryConfig = useServerConfig();
   const supportsOfferedProviders =
-    useServerConfig()?.environment.capabilities.offeredSourceControlProviders === true;
+    primaryConfig?.environment.capabilities.offeredSourceControlProviders === true;
   const offeredProviders = useSettings((settings) => settings.offeredSourceControlProviders);
   const { updateSettings } = useUpdateSettings();
   const [isJjExpanded, setIsJjExpanded] = useState(false);
-  const [githubSignInOpen, setGithubSignInOpen] = useState(false);
   const useGitHubTerminal = () => {
-    setGithubSignInOpen(false);
     startProviderAction({
       provider: "github",
       providerName: "GitHub CLI",
@@ -108,6 +106,14 @@ export function SourceControlSettingsPanel({
       kind: "login",
     });
   };
+
+  const accounts = (
+    <SourceControlAccountSettings
+      primary={primaryConfig}
+      onUseTerminal={providerActionBusy ? undefined : useGitHubTerminal}
+      onPrimaryAccountChanged={() => void refetch()}
+    />
+  );
 
   const handleScan = () => {
     refetch();
@@ -139,6 +145,7 @@ export function SourceControlSettingsPanel({
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
+        {accounts}
         <SettingsSection title="Version Control" headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-muted-foreground">
             Scanning environment...
@@ -161,6 +168,7 @@ export function SourceControlSettingsPanel({
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
+        {accounts}
         <SettingsSection title="Version Control" headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-destructive">
             Failed to scan environment: {error instanceof Error ? error.message : String(error)}
@@ -209,6 +217,7 @@ export function SourceControlSettingsPanel({
       <SourceControlFlowSettings />
       <SourceControlWritingSettings />
       <RemoteCloneProviderSettings />
+      {accounts}
       <SettingsSection title="Version Control" headerAction={scanButton}>
         {vcs.map((item) => {
           const Icon = VCS_ICONS[item.system as keyof typeof VCS_ICONS];
@@ -411,6 +420,7 @@ export function SourceControlSettingsPanel({
                       </Button>
                     )}
                     {item.cliAvailable &&
+                      item.provider !== "github" &&
                       !item.authenticated &&
                       SOURCE_CONTROL_COMMANDS[item.provider]?.login && (
                         <Button
@@ -418,18 +428,14 @@ export function SourceControlSettingsPanel({
                           variant="outline"
                           className="h-7 gap-1.5 px-2.5 text-xs"
                           disabled={providerActionBusy}
-                          onClick={() => {
-                            if (item.provider === "github") {
-                              setGithubSignInOpen(true);
-                            } else {
-                              startProviderAction({
-                                provider: item.provider,
-                                providerName: SOURCE_CONTROL_COMMANDS[item.provider]!.name,
-                                command: SOURCE_CONTROL_COMMANDS[item.provider]!.login!,
-                                kind: "login",
-                              });
-                            }
-                          }}
+                          onClick={() =>
+                            startProviderAction({
+                              provider: item.provider,
+                              providerName: SOURCE_CONTROL_COMMANDS[item.provider]!.name,
+                              command: SOURCE_CONTROL_COMMANDS[item.provider]!.login!,
+                              kind: "login",
+                            })
+                          }
                         >
                           <LogInIcon className="size-3.5" />
                           Sign in
@@ -457,17 +463,6 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
-      {githubSignInOpen && (
-        <GitHubRepositorySignInDialog
-          onClose={() => setGithubSignInOpen(false)}
-          onComplete={() => {
-            setGithubSignInOpen(false);
-            void refetch();
-            toastManager.add({ type: "success", title: "Signed in to GitHub" });
-          }}
-          onUseTerminal={useGitHubTerminal}
-        />
-      )}
       <BitbucketTokenSettings />
       <GitCafeTokenSettings />
 

@@ -55,7 +55,10 @@ export function invalidateGitQueries(queryClient: QueryClient) {
  * minutes and pull request listings for thirty seconds, none of it keyed by account, so a switch
  * or sign-out has to drop that as well as this client's copies.
  */
-async function invalidateAfterAccountChange(queryClient: QueryClient, environmentId?: string) {
+export async function invalidateAfterAccountChange(
+  queryClient: QueryClient,
+  environmentId?: string,
+) {
   try {
     const api = await environmentApi(environmentId);
     await api.pullRequests.invalidate({});

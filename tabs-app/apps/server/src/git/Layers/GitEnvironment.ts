@@ -332,6 +332,34 @@ const detect: GitEnvironmentShape["detect"] = ({ cwd }) =>
     return result;
   });
 
+function accountCommandError(detail: string) {
+  return new GitHubCliError({ operation: "execute", detail });
+}
+
+function runAccountCommand(action: "switch" | "logout", host: string, login: string) {
+  // The process runner uses shell mode on Windows. Pass only host and account identifiers.
+  if (!/^[a-z0-9][a-z0-9.-]*$/i.test(host) || !/^[a-z0-9][a-z0-9_-]*$/i.test(login)) {
+    return Effect.fail(accountCommandError("Invalid GitHub CLI host or account name."));
+  }
+  const failure = accountCommandError(
+    action === "switch"
+      ? "Could not switch the GitHub CLI account."
+      : "Could not sign out of GitHub CLI.",
+  );
+  return tryRun("gh", ["auth", action, "--hostname", host, "--user", login], process.cwd()).pipe(
+    Effect.mapError(() => failure),
+    Effect.flatMap((result) =>
+      result === null
+        ? Effect.fail(
+            accountCommandError("GitHub CLI (`gh`) is required but not available on PATH."),
+          )
+        : result.code === 0
+          ? Effect.void
+          : Effect.fail(failure),
+    ),
+  );
+}
+
 const makeGitEnvironment = Effect.sync(() => {
   // Warm the slow account details (token scopes, profile login) now, so the first Accounts panel
   // after startup already has them rather than waiting on the first environment read.
@@ -361,26 +389,7 @@ const makeGitEnvironment = Effect.sync(() => {
             detail: `The ${overriding} environment variable is set, so GitHub CLI ignores the account you pick. Unset it and restart Tabs to switch accounts.`,
           });
         }
-        const result = yield* tryRun(
-          "gh",
-          ["auth", "switch", "--hostname", host, "--user", login],
-          process.cwd(),
-        );
-        if (result === null) {
-          return yield* new GitHubCliError({
-            operation: "execute",
-            detail: "GitHub CLI (`gh`) is required but not available on PATH.",
-          });
-        }
-        if (result.code !== 0) {
-          return yield* new GitHubCliError({
-            operation: "execute",
-            detail:
-              result.stderr.trim().length > 0
-                ? result.stderr.trim()
-                : `Could not switch to ${login}.`,
-          });
-        }
+        yield* runAccountCommand("switch", host, login);
         // Trust but verify: `hosts.yml` is where the CLI records the active account.
         const hosts = yield* Effect.promise(readGhHosts);
         const active = hosts?.find((account) => account.host === host && account.active);
@@ -395,21 +404,12 @@ const makeGitEnvironment = Effect.sync(() => {
         return yield* detect({ cwd: process.cwd() });
       }),
     logout: ({ host, login }) =>
-      tryRun("gh", ["auth", "logout", "--hostname", host, "--user", login], process.cwd()).pipe(
-        Effect.flatMap((result) =>
-          result === null
-            ? Effect.fail(
-                new GitHubCliError({
-                  operation: "execute",
-                  detail: "GitHub CLI (`gh`) is required but not available on PATH.",
-                }),
-              )
-            : Effect.sync(() => {
-                clearPushAccessCache();
-                clearGitHubReadMemo();
-              }).pipe(Effect.flatMap(() => detect({ cwd: process.cwd() }))),
-        ),
-      ),
+      Effect.gen(function* () {
+        yield* runAccountCommand("logout", host, login);
+        clearPushAccessCache();
+        clearGitHubReadMemo();
+        return yield* detect({ cwd: process.cwd() });
+      }),
     publishRelease: (input) =>
       tryRun(
         "gh",
