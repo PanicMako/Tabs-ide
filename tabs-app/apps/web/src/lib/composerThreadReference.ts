@@ -23,6 +23,7 @@ export function* composerThreadReferences(text: string) {
       yield {
         start: match.index,
         end: match.index + source.length,
+        source,
         title,
         environmentId: decodeURIComponent(environment),
         threadId: decodeURIComponent(thread),

@@ -8,6 +8,7 @@ import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
 } from "@tabs/shared/composerInlineTokens";
+import { composerThreadReferences } from "./lib/composerThreadReference";
 
 export type ComposerPromptSegment =
   | {
@@ -17,6 +18,11 @@ export type ComposerPromptSegment =
   | {
       type: "mention";
       path: string;
+      source: string;
+    }
+  | {
+      type: "thread";
+      title: string;
       source: string;
     }
   | {
@@ -134,19 +140,33 @@ function forEachMentionMatch(
 export function collectComposerPromptInlineTokens(text: string) {
   const tokens = collectComposerInlineTokens(text);
   const citations = collectAssistantCitations(text);
-  if (citations.length === 0) return tokens;
+  const threads = Array.from(composerThreadReferences(text), (reference) => ({
+    ...reference,
+    type: "thread" as const,
+  })).filter(
+    (thread) =>
+      !citations.some((citation) => thread.start < citation.end && thread.end > citation.start),
+  );
+  if (citations.length === 0 && threads.length === 0) return tokens;
 
-  // An unfinished @ mention can otherwise consume the start of a citation's label.
+  // A mention or skill can appear in the label of a citation or conversation.
+  const references = [
+    ...threads,
+    ...citations.map((match) => ({ ...match, type: "citation" as const })),
+  ];
   return [
     ...tokens.filter(
       (token) =>
-        !citations.some((citation) => token.start < citation.end && token.end > citation.start),
+        !references.some((reference) => token.start < reference.end && token.end > reference.start),
     ),
-    ...citations.map((match) => ({ ...match, type: "citation" as const })),
+    ...references,
   ].sort((left, right) => left.start - right.start);
 }
 
-function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegment[] {
+function splitPromptTextIntoComposerSegments(
+  text: string,
+  preserveSkillText = false,
+): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
@@ -165,12 +185,16 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
 
     if (match.type === "citation") {
       segments.push({ type: "citation", citation: match.citation, source: match.source });
+    } else if (match.type === "thread") {
+      segments.push({ type: "thread", title: match.title, source: match.source });
     } else if (match.type === "mention") {
       segments.push({
         type: "mention",
         path: match.value,
         source: match.source,
       });
+    } else if (preserveSkillText) {
+      pushTextSegment(segments, match.source);
     } else {
       segments.push({ type: "skill", name: match.value });
     }
@@ -221,7 +245,7 @@ export function selectionTouchesMentionBoundary(
 
 export function splitPastedPromptIntoComposerSegments(text: string): ComposerPromptSegment[] {
   if (!text) return [];
-  const segments = splitPromptTextIntoComposerSegments(`${text} `);
+  const segments = splitPromptTextIntoComposerSegments(`${text} `, true);
   const last = segments.at(-1);
   if (last?.type === "text") {
     last.text = last.text.slice(0, -1);
