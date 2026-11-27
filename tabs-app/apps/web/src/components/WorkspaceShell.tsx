@@ -142,7 +142,7 @@ import {
   setActiveAgentDrag,
   clearActiveAgentDrag,
 } from "./agents/agentDragPayload";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
   activateProjectSurface,
@@ -1875,6 +1875,28 @@ function AgentsThreadList(props: {
     shortcutLabelForCommand(keybindings, "chat.new") ??
     shortcutLabelForCommand(keybindings, "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
+  const deleteEnvironmentId = threadPendingDelete?.environmentId;
+  const deleteWorktreePath = threadPendingDelete?.worktreePath;
+  const deleteWorktreeThreads = useQuery({
+    queryKey: [
+      "agents",
+      "delete-worktree-threads",
+      deleteEnvironmentId,
+      threadPendingDelete?.id,
+      deleteWorktreePath,
+    ],
+    queryFn:
+      deleteEnvironmentId && deleteWorktreePath
+        ? async () => {
+            const api = await environmentApi(deleteEnvironmentId);
+            return api.orchestration.getWorktreeThreadIds({ worktreePath: deleteWorktreePath });
+          }
+        : skipToken,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const deleteWorktreeThreadIds = deleteWorktreeThreads.data?.threadIds;
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
@@ -3920,6 +3942,19 @@ function AgentsThreadList(props: {
                 ? `"${threadPendingDelete.title}" will be removed and its conversation history permanently cleared.`
                 : ""}
             </AlertDialogDescription>
+            {deleteWorktreePath && (
+              <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+                {deleteWorktreeThreads.isFetching
+                  ? t("Checking linked threads…")
+                  : deleteWorktreeThreads.isSuccess &&
+                      threadPendingDelete &&
+                      deleteWorktreeThreadIds?.includes(threadPendingDelete.id)
+                    ? deleteWorktreeThreadIds.length === 1
+                      ? t("This is the only thread linked to this worktree path.")
+                      : t("This worktree is linked to multiple threads.")
+                    : t("Could not verify which threads are linked to this worktree.")}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>

@@ -1281,6 +1281,8 @@ export function createWsNativeApi(options?: {
         transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, input),
       getNativeChildWork: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getNativeChildWork, input),
+      getWorktreeThreadIds: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, input),
       getOlderSettledThreads: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, input),
       searchThread: async (input, options) => {

@@ -1723,6 +1723,20 @@ it("keeps automation operations on the selected environment transport", async ()
   unsubscribe();
 });
 
+it("loads worktree thread IDs over the environment API", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const input = { worktreePath: "/worktrees/task" };
+  const result = { threadIds: [ThreadId.make("archived-thread")] };
+  requestMock.mockResolvedValueOnce(result);
+
+  await expect(api.orchestration.getWorktreeThreadIds(input)).resolves.toEqual(result);
+  expect(requestMock).toHaveBeenLastCalledWith(
+    ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+    input,
+  );
+});
+
 it("supports getOlderSettledThreads and subscribeShell options", async () => {
   const { createWsNativeApi } = await import("./wsNativeApi");
   const api = createWsNativeApi({ singleton: false });

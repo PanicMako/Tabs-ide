@@ -224,9 +224,15 @@ describe("RPC scope middleware", () => {
   );
 });
 
-it.effect("gates thread search, historical context, and titles on read permission", () => {
-  const { searchThread, getThreadFindContext, getThreadTitles } = ORCHESTRATION_V2_WS_METHODS;
-  const tested = [searchThread, getThreadFindContext, getThreadTitles] as const;
+it.effect("gates thread search, context, titles, and worktree threads on read access", () => {
+  const { searchThread, getThreadFindContext, getThreadTitles, getWorktreeThreadIds } =
+    ORCHESTRATION_V2_WS_METHODS;
+  const tested = [
+    searchThread,
+    getThreadFindContext,
+    getThreadTitles,
+    getWorktreeThreadIds,
+  ] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
       (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
@@ -235,6 +241,7 @@ it.effect("gates thread search, historical context, and titles on read permissio
   );
   const threadId = ThreadId.make("thread:find");
   const query = { threadId, query: "needle" };
+  const worktree = { worktreePath: "/worktrees/task" };
   const anchor = { threadId, sourceThreadId: threadId, sourceItemId: TurnItemId.make("item:old") };
   let reads = 0;
   const handlers = Layer.mergeAll(
@@ -256,6 +263,12 @@ it.effect("gates thread search, historical context, and titles on read permissio
         return { [threadId]: "Conversation" };
       }),
     ),
+    group.toLayerHandler(getWorktreeThreadIds, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { threadIds: [threadId] };
+      }),
+    ),
   );
 
   return Effect.gen(function* () {
@@ -266,6 +279,7 @@ it.effect("gates thread search, historical context, and titles on read permissio
       yield* denied[searchThread](query).pipe(Effect.flip),
       yield* denied[getThreadFindContext](anchor).pipe(Effect.flip),
       yield* denied[getThreadTitles]({ threadIds: [threadId] }).pipe(Effect.flip),
+      yield* denied[getWorktreeThreadIds](worktree).pipe(Effect.flip),
     ]) {
       expect(result).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
@@ -284,7 +298,8 @@ it.effect("gates thread search, historical context, and titles on read permissio
     expect(yield* allowed[getThreadTitles]({ threadIds: [threadId] })).toEqual({
       [threadId]: "Conversation",
     });
-    expect(reads).toBe(3);
+    expect(yield* allowed[getWorktreeThreadIds](worktree)).toEqual({ threadIds: [threadId] });
+    expect(reads).toBe(4);
   }).pipe(Effect.scoped);
 });
 

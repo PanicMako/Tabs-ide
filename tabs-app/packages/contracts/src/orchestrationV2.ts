@@ -3451,6 +3451,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadTitles: "orchestration.getThreadTitles",
+  getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -3655,6 +3656,17 @@ export const OrchestrationV2ThreadFamily = Schema.Struct({
   threads: Schema.Array(OrchestrationV2ThreadShell),
 });
 export type OrchestrationV2ThreadFamily = typeof OrchestrationV2ThreadFamily.Type;
+
+export const OrchestrationV2GetWorktreeThreadIdsInput = Schema.Struct({
+  worktreePath: TrimmedNonEmptyString,
+});
+export type OrchestrationV2GetWorktreeThreadIdsInput =
+  typeof OrchestrationV2GetWorktreeThreadIdsInput.Type;
+
+export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
+  threadIds: Schema.Array(ThreadId),
+});
+export type OrchestrationV2WorktreeThreadIds = typeof OrchestrationV2WorktreeThreadIds.Type;
 
 /** Where a page of older settled threads starts: below this settle time, then after this id. */
 export const OrchestrationV2OlderSettledCursor = Schema.Struct({
@@ -4256,6 +4268,10 @@ export interface OrchestrationV2RpcSchemasShape {
     typeof OrchestrationV2GetThreadTitlesInput,
     typeof OrchestrationV2ThreadTitles
   >;
+  readonly getWorktreeThreadIds: OrchestrationV2RpcSchemaDefinition<
+    typeof OrchestrationV2GetWorktreeThreadIdsInput,
+    typeof OrchestrationV2WorktreeThreadIds
+  >;
   readonly getOlderSettledThreads: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2GetOlderSettledThreadsInput,
     typeof OrchestrationV2OlderSettledThreadsPage
@@ -4338,6 +4354,10 @@ export const OrchestrationV2RpcSchemas: OrchestrationV2RpcSchemasShape = {
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
     output: OrchestrationV2ThreadTitles,
+  },
+  getWorktreeThreadIds: {
+    input: OrchestrationV2GetWorktreeThreadIdsInput,
+    output: OrchestrationV2WorktreeThreadIds,
   },
   getOlderSettledThreads: {
     input: OrchestrationV2GetOlderSettledThreadsInput,

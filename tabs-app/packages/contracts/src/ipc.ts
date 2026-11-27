@@ -474,6 +474,7 @@ import type {
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2GetThreadFamilyInput,
   OrchestrationV2GetThreadTitlesInput,
+  OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ReconcileIntakeInput,
@@ -485,6 +486,7 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadTitles,
+  OrchestrationV2WorktreeThreadIds,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2PromptSuggestionUpdate,
@@ -2370,6 +2372,9 @@ export interface EnvironmentApi {
     getNativeChildWork: (
       input: OrchestrationV2GetNativeChildWorkInput,
     ) => Promise<OrchestrationV2GetNativeChildWorkResult>;
+    getWorktreeThreadIds: (
+      input: OrchestrationV2GetWorktreeThreadIdsInput,
+    ) => Promise<OrchestrationV2WorktreeThreadIds>;
     getOlderSettledThreads: (
       input: OrchestrationV2GetOlderSettledThreadsInput,
     ) => Promise<OrchestrationV2OlderSettledThreadsPage>;
