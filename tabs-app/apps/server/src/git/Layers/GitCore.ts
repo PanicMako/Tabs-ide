@@ -35,6 +35,7 @@ import {
   type ExecuteGitResult,
 } from "../Services/GitCore.ts";
 import { ServerConfig } from "../../config.ts";
+import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { runProcess } from "../../processRunner.ts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 
@@ -669,7 +670,13 @@ const collectOutput = Effect.fn(function* <E>(
 
 const PUSH_ACCESS_WAIT_MS = 400;
 
-export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"] }) =>
+export const makeGitCore = (options?: {
+  executeOverride?: GitCoreShape["execute"];
+  worktreeCheckout?: {
+    readonly checkout: GitVcsDriver["Service"]["checkoutWorktree"];
+    readonly enabled: Effect.Effect<boolean>;
+  };
+}) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2505,13 +2512,49 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const sanitizedBranch = targetBranch.replace(/\//g, "-");
         const repoName = path.basename(input.cwd);
         const worktreePath = input.path ?? path.join(worktreesDir, repoName, sanitizedBranch);
-        const args = input.newBranch
-          ? ["worktree", "add", "-b", input.newBranch, worktreePath, input.branch]
-          : ["worktree", "add", worktreePath, input.branch];
-
-        yield* executeGit("GitCore.createWorktree", input.cwd, args, {
-          fallbackErrorMessage: "git worktree add failed",
-        });
+        const stockCheckout = (branchAlreadyCreated: boolean) =>
+          executeGit(
+            "GitCore.createWorktree",
+            input.cwd,
+            [
+              "worktree",
+              "add",
+              ...(branchAlreadyCreated ? ["--"] : input.newBranch ? ["-b", input.newBranch] : []),
+              worktreePath,
+              branchAlreadyCreated ? targetBranch : input.branch,
+            ],
+            { fallbackErrorMessage: "git worktree add failed" },
+          ).pipe(Effect.asVoid);
+        const cache = options?.worktreeCheckout;
+        if (cache && (yield* cache.enabled)) {
+          yield* cache
+            .checkout(
+              {
+                cwd: input.cwd,
+                worktreePath,
+                refName: input.branch,
+                newRefName: input.newBranch,
+                timeoutMs: DEFAULT_TIMEOUT_MS,
+                fastCheckout: true,
+              },
+              stockCheckout,
+            )
+            .pipe(
+              Effect.mapError((error) =>
+                error instanceof GitCommandError
+                  ? error
+                  : new GitCommandError({
+                      operation: "GitCore.createWorktree",
+                      cwd: input.cwd,
+                      command: error.command,
+                      detail: error.detail,
+                      cause: error,
+                    }),
+              ),
+            );
+        } else {
+          yield* stockCheckout(false);
+        }
 
         return {
           worktree: {

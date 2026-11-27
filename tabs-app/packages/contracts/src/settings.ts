@@ -2195,6 +2195,8 @@ export const ServerSettings = Schema.Struct({
    * or `~/worktrees`. Empty uses `<T3 home>/worktrees`.
    */
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Labs opt-in for cloning private checkout snapshots on supported hosts. */
+  fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Custom locations used before the current one. Server-maintained so
    * worktrees left there stay eligible for cleanup and review diffs.
@@ -2870,6 +2872,7 @@ export const ServerSettingsPatch = Schema.Struct({
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
+  fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   // Server settings
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),

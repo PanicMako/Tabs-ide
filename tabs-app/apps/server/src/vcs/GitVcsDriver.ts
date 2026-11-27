@@ -150,6 +150,17 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
 }
 
+export interface CheckoutWorktreeInput {
+  readonly cwd: string;
+  readonly worktreePath: string;
+  readonly refName: string;
+  readonly newRefName?: string | undefined;
+  readonly checkoutWorkers?: string;
+  readonly timeoutMs: number;
+  readonly fastCheckout?: boolean | undefined;
+  readonly claim?: Effect.Effect<void>;
+}
+
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
   /**
@@ -160,6 +171,8 @@ export interface CreateWorktreeOptions {
   readonly submodules?: WorktreeSubmodules | null;
   /** The `worktreesDirectory` setting, used when the input has no explicit path. */
   readonly worktreesDirectory?: string;
+  /** Enable the best-effort copy-on-write checkout cache on this host. */
+  readonly fastCheckout?: boolean;
 }
 
 export interface GitCommitProgress {
@@ -359,6 +372,12 @@ export class GitVcsDriver extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /** Let callers retain their stock checkout arguments and post-checkout handling. */
+    readonly checkoutWorktree: <E>(
+      input: CheckoutWorktreeInput,
+      stockCheckout: (branchAlreadyCreated: boolean) => Effect.Effect<void, E>,
+    ) => Effect.Effect<void, GitCommandError | E>;
+    readonly setWorktreeCheckoutCacheEnabled: (enabled: boolean) => Effect.Effect<void>;
     readonly fetchPullRequestBranch: (
       input: GitFetchPullRequestBranchInput,
     ) => Effect.Effect<void, GitCommandError>;

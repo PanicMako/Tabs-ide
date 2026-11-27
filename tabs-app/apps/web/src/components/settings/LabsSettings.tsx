@@ -32,6 +32,31 @@ const WallpaperSettings = lazy(() => import("./WallpaperSettings"));
 const VoiceSettings = lazy(() => import("./VoiceSettings"));
 const AgentThemeSettings = lazy(() => import("./AgentThemeSettings"));
 
+function FastWorktreeCheckoutRow() {
+  const t = useT();
+  const supported = useServerConfig()?.environment.capabilities.fastWorktreeCheckout === true;
+  const enabled = useSettings((settings) => settings.fastWorktreeCheckout);
+  const { updateSettings } = useUpdateSettings();
+  if (!supported) return null;
+
+  const title = t("Fast worktree checkout");
+  return (
+    <SettingsRow
+      title={title}
+      description={t(
+        "Create worktrees from a cached checkout on supported Mac volumes. Tabs uses Git’s regular checkout when cloning is unavailable. Turning this off clears the cache.",
+      )}
+      control={
+        <Switch
+          aria-label={title}
+          checked={enabled}
+          onCheckedChange={(fastWorktreeCheckout) => void updateSettings({ fastWorktreeCheckout })}
+        />
+      }
+    />
+  );
+}
+
 function SidebarDensitySettings() {
   const t = useT();
   const enabled = useSettings((settings) => settings.boringSidebarEnabled);
@@ -225,6 +250,7 @@ export default function LabsSettings() {
         )}
       </SettingsSection>
       <SettingsSection title="Workspace experiments">
+        <FastWorktreeCheckoutRow />
         <SidebarDensitySettings />
         <SettingsRow
           title="Agent wallpapers"
