@@ -206,7 +206,20 @@ describe("task folders", () => {
       );
 
       await fs.writeFile(path.join(webCheckout, "readme.md"), "initial content\n");
-      await call((service) => service.remove(key));
+      const expectedWorktreePaths = [apiCheckout, webCheckout];
+      expect(
+        await call((service) => service.remove({ ...key, expectedWorktreePaths: [apiCheckout] })),
+      ).toBe(false);
+      const notes = path.join(folder.projectPath, "task-notes.txt");
+      await fs.writeFile(notes, "keep local notes");
+      await expect(
+        call((service) => service.remove({ ...key, expectedWorktreePaths })),
+      ).rejects.toThrow("files that need to be kept or moved");
+      expect(await fs.readFile(notes, "utf8")).toBe("keep local notes");
+      expect(runGit(apiCheckout, "branch", "--show-current")).toBe("task");
+      expect(runGit(webCheckout, "branch", "--show-current")).toBe("task");
+      await fs.unlink(notes);
+      await call((service) => service.remove({ ...key, expectedWorktreePaths }));
       await expect(fs.lstat(folder.root)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await call((service) => service.find(key))).toEqual(folder);
       expect(await call((service) => service.restore(key))).toEqual(folder);

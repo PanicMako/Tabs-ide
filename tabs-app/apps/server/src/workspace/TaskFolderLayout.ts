@@ -145,6 +145,35 @@ export async function mirrorPlainProject(folder: TaskFolder): Promise<void> {
   await mirror(folder.projectRoot, folder.projectPath);
 }
 
+/** Check the paths outside registered worktrees before a retention sweep removes anything. */
+export async function verifyTaskDirectoryContents(
+  folder: TaskFolder,
+  checkouts: readonly string[],
+): Promise<void> {
+  if (!(await prepareTaskDirectory(folder.root, folder.root, false))) return;
+  const checkoutPaths = new Set(checkouts.map(pathKey));
+  const pending = [folder.root];
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    if (checkoutPaths.has(pathKey(directory))) continue;
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const child = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(child);
+        continue;
+      }
+      const original = folder.projectIsWorktree ? null : relativeWithin(folder.projectPath, child);
+      if (
+        !entry.isSymbolicLink() ||
+        original === null ||
+        (await fs.readlink(child)) !== path.join(folder.projectRoot, original)
+      ) {
+        throw new Error("The task folder contains files that need to be kept or moved.");
+      }
+    }
+  }
+}
+
 /** Clean generated links and empty directories without deleting anything written into the task. */
 export async function removeTaskDirectory(folder: TaskFolder): Promise<void> {
   if (!(await prepareTaskDirectory(folder.root, folder.root, false))) return;

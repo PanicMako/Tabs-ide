@@ -27,6 +27,7 @@ import {
   mirrorPlainProject,
   pathKey,
   prepareTaskDirectory,
+  verifyTaskDirectoryContents,
   relativeWithin,
   removeTaskDirectory,
   requireVacantTaskDirectory,
@@ -82,7 +83,11 @@ export class TaskFolders extends Context.Service<
     ) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly restore: (key: TaskFolderKey) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly remove: (
-      input: TaskFolderKey & { readonly forget?: boolean; readonly discard?: boolean },
+      input: TaskFolderKey & {
+        readonly forget?: boolean;
+        readonly discard?: boolean;
+        readonly expectedWorktreePaths?: readonly string[];
+      },
     ) => Effect.Effect<boolean, TaskFolderError>;
   }
 >()("tabs/workspace/TaskFolders") {}
@@ -892,6 +897,22 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const existing = yield* store.get(input);
           if (existing === null) return false;
+          if (input.expectedWorktreePaths) {
+            const expected = new Set(input.expectedWorktreePaths.map(pathKey));
+            if (
+              existing.state !== "ready" ||
+              existing.record.pendingAddition !== undefined ||
+              existing.record.checkouts.length !== expected.size ||
+              existing.record.checkouts.some(
+                (checkout) => !expected.has(pathKey(checkout.worktreePath)),
+              )
+            ) {
+              return false;
+            }
+            yield* fsEffect("remove", () =>
+              verifyTaskDirectoryContents(existing.record.folder, input.expectedWorktreePaths!),
+            );
+          }
           const record = yield* recoverAddition(existing.record);
           yield* takeDown(record, input.discard === true || existing.state === "creating");
           if (input.forget) yield* store.forget(input);
