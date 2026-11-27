@@ -1,6 +1,7 @@
 import type { UserInputQuestion } from "@tabs/contracts";
 
 const noAttachments = new Set<string>();
+const displacedAnswerSeparator = "\n\n";
 
 export interface PendingUserInputDraftAnswer {
   selectedOptionLabel?: string;
@@ -29,6 +30,31 @@ function normalizeDraftAnswer(value: string | undefined): string | null {
 
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+export function carryDisplacedCustomAnswerIntoPrompt(
+  prompt: string,
+  customAnswer: string | undefined,
+): string {
+  const answer = normalizeDraftAnswer(customAnswer);
+  if (answer === null) return prompt;
+  return prompt.trim().length === 0
+    ? answer
+    : `${prompt.trimEnd()}${displacedAnswerSeparator}${answer}`;
+}
+
+export function withdrawDisplacedCustomAnswerFromPrompt(
+  prompt: string,
+  displacedAnswer: string,
+  laterAnswers: readonly string[],
+): string {
+  const suffix = [displacedAnswer, ...laterAnswers].join(displacedAnswerSeparator);
+  if (!prompt.endsWith(suffix)) return prompt;
+  const before = prompt.slice(0, -suffix.length);
+  const after = laterAnswers.join(displacedAnswerSeparator);
+  if (before.length === 0) return after;
+  if (!before.endsWith(displacedAnswerSeparator)) return prompt;
+  return after.length === 0 ? before.slice(0, -displacedAnswerSeparator.length) : before + after;
 }
 
 export function resolvePendingUserInputAnswer(

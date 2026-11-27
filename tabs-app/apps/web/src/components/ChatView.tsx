@@ -173,8 +173,10 @@ import {
 import { isScrollContainerNearBottom } from "../chat-scroll";
 import {
   buildPendingUserInputAnswers,
+  carryDisplacedCustomAnswerIntoPrompt,
   derivePendingUserInputProgress,
   setPendingUserInputCustomAnswer,
+  withdrawDisplacedCustomAnswerFromPrompt,
   type PendingUserInputDraftAnswer,
 } from "../pendingUserInput";
 import {
@@ -771,6 +773,9 @@ export default function ChatView({
   );
   const [pendingUserInputQuestionIndexByRequestId, setPendingUserInputQuestionIndexByRequestId] =
     useState<Record<string, number>>({});
+  const displacedQuestionAnswersRef = useRef<
+    Array<{ draftId: string; requestId: string; questionId: string; text: string }>
+  >([]);
   const expandedWorkGroups = agentsState.expandedWorkGroups;
   const setExpandedWorkGroups = useCallback(
     (
@@ -1939,6 +1944,10 @@ export default function ChatView({
   const attachmentDraftThreadId = environmentId
     ? scopedComposerThreadId(environmentId, threadId)
     : threadId;
+  const getThreadDraftPrompt = useCallback(() => {
+    const drafts = useComposerDraftStore.getState().draftsByThreadId;
+    return (drafts[attachmentDraftThreadId] ?? drafts[threadId])?.prompt ?? "";
+  }, [attachmentDraftThreadId, threadId]);
   useEffect(() => {
     if (!loadedActiveProjection || !questionAttachmentsReady) return;
     reconcileQuestionAttachments(projectionKey, runtimeRequests, (returned) => {
@@ -1993,6 +2002,56 @@ export default function ChatView({
     isSendBusy,
     loadedActiveProjection,
     projectionKey,
+    threadId,
+  ]);
+  useEffect(() => {
+    if (!loadedActiveProjection || isSendBusy || sendInFlightRef.current) return;
+    if (pendingUserInputs.length === 0) {
+      displacedQuestionAnswersRef.current = displacedQuestionAnswersRef.current.filter(
+        (entry) => entry.draftId !== attachmentDraftThreadId,
+      );
+    }
+    const settled = runtimeRequests.filter(
+      (request) =>
+        request.kind === "user_input" &&
+        request.status !== "pending" &&
+        Object.hasOwn(pendingUserInputAnswersByRequestId, request.id),
+    );
+    if (settled.length === 0) return;
+    const returned: PendingUserInputDraftAnswer[] = [];
+    setPendingUserInputAnswersByRequestId((current) => {
+      const next = { ...current };
+      for (const { id, status } of settled) {
+        if (!Object.hasOwn(current, id)) continue;
+        if (status === "cancelled" || status === "expired") {
+          returned.push(...Object.values(current[id] ?? {}));
+        }
+        delete next[id];
+      }
+      return next;
+    });
+    const current = getThreadDraftPrompt();
+    const restored = returned.reduce(
+      (value, answer) => carryDisplacedCustomAnswerIntoPrompt(value, answer.customAnswer),
+      current,
+    );
+    if (restored !== current) setComposerDraftPrompt(threadId, restored);
+    setPendingUserInputQuestionIndexByRequestId((currentIndexes) => {
+      if (!settled.some(({ id }) => Object.hasOwn(currentIndexes, id))) return currentIndexes;
+      const next = { ...currentIndexes };
+      for (const { id } of settled) delete next[id];
+      return next;
+    });
+  }, [
+    attachmentDraftThreadId,
+    getThreadDraftPrompt,
+    isSendBusy,
+    loadedActiveProjection,
+    pendingUserInputAnswersByRequestId,
+    pendingUserInputs.length,
+    runtimeRequests,
+    setComposerDraftPrompt,
+    setPendingUserInputAnswersByRequestId,
     threadId,
   ]);
   const threadActivityStatus: WindowTitleStatus =
@@ -5399,22 +5458,53 @@ export default function ChatView({
       if (!activePendingUserInput) {
         return;
       }
-      setPendingUserInputAnswersByRequestId((existing) => ({
-        ...existing,
-        [activePendingUserInput.requestId]: {
-          ...existing[activePendingUserInput.requestId],
-          [questionId]: {
-            selectedOptionLabel: optionLabel,
-            ...(optionValue ? { selectedOptionValue: optionValue } : {}),
-            customAnswer: "",
+      const requestId = activePendingUserInput.requestId;
+      const previous: { customAnswer?: string } = {};
+      setPendingUserInputAnswersByRequestId((existing) => {
+        const customAnswer = existing[requestId]?.[questionId]?.customAnswer?.trim();
+        if (customAnswer) previous.customAnswer = customAnswer;
+        return {
+          ...existing,
+          [requestId]: {
+            ...existing[requestId],
+            [questionId]: {
+              selectedOptionLabel: optionLabel,
+              ...(optionValue ? { selectedOptionValue: optionValue } : {}),
+              customAnswer: "",
+            },
           },
-        },
-      }));
+        };
+      });
+      const displaced = previous.customAnswer;
+      if (displaced) {
+        setComposerDraftPrompt(
+          threadId,
+          carryDisplacedCustomAnswerIntoPrompt(getThreadDraftPrompt(), displaced),
+        );
+        displacedQuestionAnswersRef.current.push({
+          draftId: attachmentDraftThreadId,
+          requestId,
+          questionId,
+          text: displaced,
+        });
+        toastManager.add({
+          type: "info",
+          title: "Your typed text was set aside",
+          description: "It will be back in the composer once the question is answered.",
+        });
+      }
       promptRef.current = "";
       setComposerCursor(0);
       setComposerTrigger(null);
     },
-    [activePendingUserInput],
+    [
+      activePendingUserInput,
+      attachmentDraftThreadId,
+      getThreadDraftPrompt,
+      setComposerDraftPrompt,
+      setPendingUserInputAnswersByRequestId,
+      threadId,
+    ],
   );
 
   const onChangeActivePendingUserInputCustomAnswer = useCallback(
@@ -5427,6 +5517,26 @@ export default function ChatView({
     ) => {
       if (!activePendingUserInput) {
         return;
+      }
+      const requestId = activePendingUserInput.requestId;
+      const entries = displacedQuestionAnswersRef.current;
+      const index = entries.findLastIndex(
+        (entry) =>
+          entry.draftId === attachmentDraftThreadId &&
+          entry.requestId === requestId &&
+          entry.questionId === questionId &&
+          entry.text === value.trim(),
+      );
+      const displaced = entries[index];
+      if (displaced) {
+        const later = entries
+          .slice(index + 1)
+          .filter((entry) => entry.draftId === attachmentDraftThreadId)
+          .map((entry) => entry.text);
+        entries.splice(index, 1);
+        const current = getThreadDraftPrompt();
+        const next = withdrawDisplacedCustomAnswerFromPrompt(current, displaced.text, later);
+        if (next !== current) setComposerDraftPrompt(threadId, next);
       }
       promptRef.current = value;
       setPendingUserInputAnswersByRequestId((existing) => ({
@@ -5444,7 +5554,14 @@ export default function ChatView({
         cursorAdjacentToMention ? null : detectComposerTrigger(value, expandedCursor),
       );
     },
-    [activePendingUserInput],
+    [
+      activePendingUserInput,
+      attachmentDraftThreadId,
+      getThreadDraftPrompt,
+      setComposerDraftPrompt,
+      setPendingUserInputAnswersByRequestId,
+      threadId,
+    ],
   );
 
   const onAdvanceActivePendingUserInput = useCallback(() => {
