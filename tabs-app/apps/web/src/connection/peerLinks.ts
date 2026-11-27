@@ -12,10 +12,12 @@ import {
   PEER_THREADS_PATH,
   PEER_LINK_INVITE_PATH,
   PEER_LINK_NAMES_PATH,
+  PEER_LINK_PAIR_CLIENT_PATH,
   PEER_LINK_UNLINK_PATH,
   PEER_LINKS_PATH,
   PeerLink,
   PeerLinkCreateInput,
+  PeerLinkClientPairingResult,
   PeerLinkError,
   PeerLinkInvite,
   PeerLinkInviteInput,
@@ -33,13 +35,20 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@tabs/contracts";
+import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { primaryVoiceConnection } from "../speech/primaryVoiceConnection";
-import { isPrimaryEnvironment } from "./environmentApiRegistry";
+import {
+  connectEnvironmentApi,
+  connectedEnvironmentIds,
+  isPrimaryEnvironment,
+} from "./environmentApiRegistry";
 import {
   invalidateManualConnectionHttpAccess,
+  listManualConnections,
+  registerLinkedPeerRemote,
   resolveManualConnectionHttpAccess,
 } from "./manualConnections";
 
@@ -63,6 +72,8 @@ async function peerSource(viaEnvironmentId?: EnvironmentId) {
   if (!viaEnvironmentId) throw new Error("Choose a source environment.");
   return resolveManualConnectionHttpAccess(viaEnvironmentId);
 }
+
+class PeerClientPairingUnavailable extends Error {}
 
 export async function requestPeerLinkApi<A>(
   path: string,
@@ -89,6 +100,9 @@ export async function requestPeerLinkApi<A>(
     throw error;
   });
   const result: unknown = await response.json().catch(() => null);
+  if (path === PEER_LINK_PAIR_CLIENT_PATH && [404, 405].includes(response.status)) {
+    throw new PeerClientPairingUnavailable();
+  }
   if (!response.ok) {
     const error = Schema.decodeUnknownOption(Schema.Union([PeerLinkError, PeerThreadError]))(
       result,
@@ -104,7 +118,12 @@ export async function requestPeerLinkApi<A>(
     }
     throw new Error(`The server could not complete the request (${response.status}).`);
   }
-  return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
+  try {
+    return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
+  } catch (error) {
+    if (path === PEER_LINK_PAIR_CLIENT_PATH) throw new PeerClientPairingUnavailable();
+    throw error;
+  }
 }
 
 export const listPeerLinks = () => requestPeerLinkApi(PEER_LINKS_PATH, PeerLinkList);
@@ -125,6 +144,92 @@ export const linkPeerEnvironment = (input: typeof PeerLinkCreateInput.Encoded) =
 
 export const unlinkPeerEnvironment = (environmentId: EnvironmentId) =>
   requestPeerLinkApi(PEER_LINK_UNLINK_PATH, PeerLinkRemoveResult, { environmentId });
+
+type LinkedPeerConnection =
+  | { readonly type: "connected" }
+  | { readonly type: "manual"; readonly urls: readonly string[]; readonly message: string };
+
+const pendingPeerConnections = new Map<EnvironmentId, Promise<LinkedPeerConnection>>();
+
+export function connectLinkedPeer(
+  target: LinkedThreadOpenTarget,
+  manual?: { readonly host: string; readonly pairingCode: string },
+): Promise<LinkedPeerConnection> {
+  const { environmentId, viaEnvironmentId } = target;
+  if (!window.desktopBridge) {
+    return Promise.reject(new Error("Open the linked environment from the Tabs desktop app."));
+  }
+  const existing = pendingPeerConnections.get(environmentId);
+  if (existing) return existing;
+  const pending = (async (): Promise<LinkedPeerConnection> => {
+    if (!connectedEnvironmentIds().includes(environmentId)) {
+      const saved = (await listManualConnections()).find(
+        (connection) => connection.environmentId === environmentId,
+      );
+      if (saved && saved.kind !== "remote") {
+        throw new Error("Connect to the saved environment from Connections first.");
+      }
+      if (!saved) {
+        if (manual) {
+          await registerLinkedPeerRemote({
+            urls: [manual.host],
+            pairingCode: manual.pairingCode,
+            expectedEnvironmentId: environmentId,
+          });
+        } else {
+          const pairing = await requestPeerLinkApi(
+            PEER_LINK_PAIR_CLIENT_PATH,
+            PeerLinkClientPairingResult,
+            { environmentId },
+            undefined,
+            viaEnvironmentId,
+          ).catch((error: unknown) => ({
+            type: "manual" as const,
+            urls: [],
+            message:
+              error instanceof PeerClientPairingUnavailable
+                ? "This server does not support automatic desktop pairing."
+                : error instanceof Error
+                  ? error.message
+                  : "Automatic desktop pairing failed.",
+          }));
+          if ("message" in pairing) return pairing;
+          if (pairing.environmentId !== environmentId) {
+            throw new Error("The pairing response named a different environment.");
+          }
+          if (pairing.type === "manual") {
+            return {
+              type: "manual",
+              urls: pairing.urls,
+              message: "This link does not support automatic desktop pairing.",
+            };
+          }
+          if (pairing.expiresAt.epochMilliseconds <= Date.now()) {
+            throw new Error("The pairing code expired. Try opening the environment again.");
+          }
+          try {
+            await registerLinkedPeerRemote({
+              urls: pairing.urls,
+              pairingCode: Redacted.value(pairing.credential),
+              expectedEnvironmentId: environmentId,
+            });
+          } catch (error) {
+            return {
+              type: "manual",
+              urls: pairing.urls,
+              message:
+                error instanceof Error ? error.message : "Could not pair with this environment.",
+            };
+          }
+        }
+      }
+      await connectEnvironmentApi(environmentId);
+    }
+    return { type: "connected" };
+  })().finally(() => pendingPeerConnections.delete(environmentId));
+  pendingPeerConnections.set(environmentId, pending);
+  return pending;
+}
 
 function withQuery(path: string, query: Readonly<Record<string, string>>) {
   return `${path}?${new URLSearchParams(query)}`;

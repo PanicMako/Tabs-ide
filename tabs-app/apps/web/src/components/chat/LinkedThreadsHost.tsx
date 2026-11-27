@@ -14,10 +14,11 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 
 import {
   actOnPeerThread,
+  connectLinkedPeer,
   getPeerThreadHistory,
   getPeerThreadItem,
   getPeerThreadSnapshot,
@@ -621,9 +622,122 @@ function StartLinkedThread({
   );
 }
 
+function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const id = useId();
+  const [pending, setPending] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [host, setHost] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const direct = connectedEnvironmentIds().includes(target.environmentId);
+  if (!direct && !window.desktopBridge) return null;
+
+  async function handoff(manualPairing?: { host: string; pairingCode: string }) {
+    if (pending) return;
+    const startedTarget = readLinkedThreadTarget();
+    const startedLocation = router.state.location.href;
+    setPending(true);
+    setError(null);
+    setCode("");
+    try {
+      const outcome = direct
+        ? ({ type: "connected" } as const)
+        : await connectLinkedPeer(target, manualPairing);
+      if (
+        readLinkedThreadTarget() !== startedTarget ||
+        router.state.location.href !== startedLocation
+      ) {
+        return;
+      }
+      if (outcome.type === "manual") {
+        setManual(true);
+        setHost(outcome.urls[0] ?? "");
+        setError(outcome.message);
+        return;
+      }
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: target.environmentId, threadId: target.threadId },
+      });
+      if (readLinkedThreadTarget() === startedTarget) openLinkedThread(null);
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="shrink-0 space-y-2 border-b border-border px-3 py-2">
+      <div className="flex items-center justify-end gap-2">
+        {pending && (
+          <span role="status" className="text-xs text-muted-foreground">
+            Connecting…
+          </span>
+        )}
+        <Button size="xs" variant="ghost" disabled={pending} onClick={() => void handoff()}>
+          <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+          Open in environment
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {manual && (
+        <form
+          className="grid gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (host.trim() && code.trim()) void handoff({ host, pairingCode: code });
+          }}
+        >
+          <p id={`${id}-help`} className="text-xs text-muted-foreground">
+            Enter a desktop pairing code from Connections on the owning environment.
+          </p>
+          <label htmlFor={`${id}-host`} className="text-xs font-medium">
+            Environment address
+          </label>
+          <Input
+            id={`${id}-host`}
+            placeholder="https://environment.example"
+            required
+            value={host}
+            disabled={pending}
+            onChange={(event) => setHost(event.currentTarget.value)}
+          />
+          <label htmlFor={`${id}-code`} className="text-xs font-medium">
+            Desktop pairing code
+          </label>
+          <Input
+            id={`${id}-code`}
+            type="password"
+            autoComplete="off"
+            aria-describedby={`${id}-help`}
+            required
+            value={code}
+            disabled={pending}
+            onChange={(event) => setCode(event.currentTarget.value)}
+          />
+          <Button
+            size="xs"
+            type="submit"
+            className="justify-self-start"
+            disabled={pending || !host.trim() || !code.trim()}
+          >
+            Pair and open
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarget }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const directory = useQuery({
     queryKey: ["linked-environment-names", target.viaEnvironmentId],
@@ -636,7 +750,6 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
     refetchInterval: 12_000,
     retry: 0,
   });
-  const direct = connectedEnvironmentIds().includes(target.environmentId);
   const previousAction = useRef<{
     readonly fingerprint: string;
     readonly action: PeerThreadAction;
@@ -772,24 +885,11 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
           </div>
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!creating && direct && target.threadId && (
-            <div className="flex shrink-0 justify-end border-b border-border px-3 py-1">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  if (!target.threadId) return;
-                  openLinkedThread(null);
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: { environmentId: target.environmentId, threadId: target.threadId },
-                  });
-                }}
-              >
-                <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-                Open in environment
-              </Button>
-            </div>
+          {!creating && target.threadId && (
+            <LinkedThreadHandoff
+              key={target.threadId}
+              target={{ ...target, threadId: target.threadId }}
+            />
           )}
           {creating && manifest.data ? (
             <StartLinkedThread

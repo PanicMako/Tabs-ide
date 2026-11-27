@@ -77,6 +77,36 @@ function AccessPicker({
   );
 }
 
+function ClientPairingOption({
+  checked,
+  disabled,
+  onChange,
+}: {
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={id}
+          onChange={(event) => onChange(event.currentTarget.checked)}
+        />
+        Allow desktop client pairing
+      </label>
+      <p id={id} className="text-xs text-muted-foreground">
+        Administrators on the linking environment can request desktop access to the peer, including
+        terminal access.
+      </p>
+    </div>
+  );
+}
+
 function LinkDialog({
   onLinked,
   enabled,
@@ -88,6 +118,7 @@ function LinkDialog({
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
   const [access, setAccess] = useState<PeerLinkAccess>("read");
+  const [allowClientPairing, setAllowClientPairing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -97,6 +128,7 @@ function LinkDialog({
     setUrl("");
     setCode("");
     setAccess("read");
+    setAllowClientPairing(false);
     setError(null);
   }
 
@@ -127,7 +159,12 @@ function LinkDialog({
               if (pending) return;
               setPending(true);
               setError(null);
-              void linkPeerEnvironment({ url: url.trim(), pairingCode: code.trim(), access })
+              void linkPeerEnvironment({
+                url: url.trim(),
+                pairingCode: code.trim(),
+                access,
+                ...(access === "operate" && allowClientPairing ? { allowClientPairing } : {}),
+              })
                 .then(({ label }) => {
                   close();
                   onLinked();
@@ -165,6 +202,13 @@ function LinkDialog({
               />
             </div>
             <AccessPicker value={access} onChange={setAccess} disabled={pending} />
+            {access === "operate" && (
+              <ClientPairingOption
+                checked={allowClientPairing}
+                disabled={pending}
+                onChange={setAllowClientPairing}
+              />
+            )}
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -188,6 +232,7 @@ function LinkDialog({
 function InviteDialog({ enabled }: { readonly enabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<PeerLinkAccess>("read");
+  const [allowClientPairing, setAllowClientPairing] = useState(false);
   const [pending, setPending] = useState(false);
   const [invite, setInvite] = useState<PeerLinkInvite | null>(null);
   const [copied, setCopied] = useState(false);
@@ -203,6 +248,7 @@ function InviteDialog({ enabled }: { readonly enabled: boolean }) {
         if (!next) {
           setInvite(null);
           setAccess("read");
+          setAllowClientPairing(false);
           setCopied(false);
           setError(null);
         }
@@ -227,7 +273,10 @@ function InviteDialog({ enabled }: { readonly enabled: boolean }) {
               if (pending || invite) return;
               setPending(true);
               setError(null);
-              void createPeerLinkInvite({ access })
+              void createPeerLinkInvite({
+                access,
+                ...(access === "operate" && allowClientPairing ? { allowClientPairing } : {}),
+              })
                 .then(setInvite)
                 .catch((failure: unknown) => setError(errorMessage(failure)))
                 .finally(() => setPending(false));
@@ -238,6 +287,13 @@ function InviteDialog({ enabled }: { readonly enabled: boolean }) {
               onChange={setAccess}
               disabled={pending || invite !== null}
             />
+            {access === "operate" && (
+              <ClientPairingOption
+                checked={allowClientPairing}
+                disabled={pending || invite !== null}
+                onChange={setAllowClientPairing}
+              />
+            )}
             {invite && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium" htmlFor={`${id}-invite`}>
@@ -367,7 +423,12 @@ export function LinkedEnvironmentsSettings() {
         <SettingsRow
           key={link.environmentId}
           title={link.label}
-          description={`${ACCESS_LABELS[link.access]} · ${LINK_STATUS[link.status]} · ${link.urls.join(", ")}`}
+          description={[
+            ACCESS_LABELS[link.access],
+            ...(link.allowClientPairing ? ["Desktop client pairing"] : []),
+            LINK_STATUS[link.status],
+            link.urls.join(", "),
+          ].join(" · ")}
           control={
             <div className="flex flex-wrap gap-2">
               <Button

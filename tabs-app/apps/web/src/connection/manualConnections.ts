@@ -24,8 +24,10 @@ import {
   AuthStandardClientScopes,
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
 } from "@tabs/contracts";
-import { resolveRemotePairingTarget } from "@tabs/shared/remote";
+import { directPeerOrigin } from "@tabs/shared/hostClassification";
+import { type ResolvedRemotePairingTarget, resolveRemotePairingTarget } from "@tabs/shared/remote";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/unstable/http";
@@ -92,13 +94,72 @@ export async function registerManualRemote(input: { host: string; pairingCode: s
       Effect.provide(FetchHttpClient.layer),
     ),
   );
+  return registerRemoteBearerConnection(target, descriptor);
+}
+
+const directPeerHttpOptions: RequestInit = {
+  redirect: "error",
+  cache: "no-store",
+  credentials: "omit",
+};
+
+export async function registerLinkedPeerRemote(input: {
+  readonly urls: readonly string[];
+  readonly pairingCode: string;
+  readonly expectedEnvironmentId: EnvironmentId;
+}) {
+  const origins = [...new Set(input.urls.map(directPeerOrigin))]
+    .filter((origin) => origin !== null)
+    .slice(0, 5);
+  if (origins.length === 0) {
+    throw new Error(
+      "Enter an HTTPS address or an HTTP loopback address for the owning environment.",
+    );
+  }
+  const candidates = origins.map(async (host) => {
+    const target = resolveRemotePairingTarget({ host, pairingCode: input.pairingCode });
+    const descriptor = await Effect.runPromise(
+      fetchRemoteEnvironmentDescriptor({ httpBaseUrl: target.httpBaseUrl, timeoutMs: 5_000 }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.RequestInit, directPeerHttpOptions),
+      ),
+    );
+    return descriptor.environmentId === input.expectedEnvironmentId ? { target, descriptor } : null;
+  });
+  for (const pending of candidates.map((candidate) => candidate.catch(() => null))) {
+    const candidate = await pending;
+    if (candidate) {
+      return registerRemoteBearerConnection(candidate.target, candidate.descriptor, true);
+    }
+  }
+  throw new Error("This device could not reach the owning environment at the available addresses.");
+}
+
+async function registerRemoteBearerConnection(
+  target: ResolvedRemotePairingTarget,
+  descriptor: ExecutionEnvironmentDescriptor,
+  linkedPeer = false,
+) {
   const access = await Effect.runPromise(
     bootstrapRemoteBearerSession({
       httpBaseUrl: target.httpBaseUrl,
       credential: target.credential,
       scopes: AuthStandardClientScopes,
-    }).pipe(Effect.provide(FetchHttpClient.layer)),
-  );
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, linkedPeer ? directPeerHttpOptions : {}),
+    ),
+  ).catch((error: unknown) => {
+    if (linkedPeer) {
+      throw new Error(
+        "The owning environment did not accept the pairing code. Get a new code and try again.",
+      );
+    }
+    throw error;
+  });
+  if (linkedPeer && access.token_type !== "Bearer") {
+    throw new Error("The owning environment did not issue a desktop bearer session.");
+  }
   const connectionId = `bearer:${descriptor.environmentId}`;
   const registration = new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
@@ -115,7 +176,13 @@ export async function registerManualRemote(input: { host: string; pairingCode: s
     }),
     credential: new BearerConnectionCredential({ token: access.access_token }),
   });
-  await writeCatalog(registerConnectionInCatalog(await readCatalog(), registration));
+  const catalog = await readCatalog();
+  if (
+    !linkedPeer ||
+    !catalog.targets.some((entry) => entry.environmentId === descriptor.environmentId)
+  ) {
+    await writeCatalog(registerConnectionInCatalog(catalog, registration));
+  }
   return descriptor.environmentId;
 }
 

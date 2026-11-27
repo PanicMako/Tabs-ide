@@ -8,6 +8,8 @@ export const PEER_LINK_INVITE_PATH = "/api/links/invite";
 export const PEER_LINK_UNLINK_PATH = "/api/links/unlink";
 
 export const PEER_LINK_SESSION_PATH = "/api/links/session";
+export const PEER_LINK_PAIR_CLIENT_PATH = "/api/links/pair-client";
+export const PEER_LINK_ISSUE_CLIENT_PAIRING_PATH = "/api/links/session/client-pairing";
 export const PEER_LINK_SESSION_END_PATH = "/api/links/session/end";
 
 export const PeerLinkAccess = Schema.Literals(["read", "operate"]);
@@ -18,6 +20,7 @@ export const PeerLink = Schema.Struct({
   label: TrimmedNonEmptyString,
   urls: Schema.NonEmptyArray(TrimmedNonEmptyString),
   access: PeerLinkAccess,
+  allowClientPairing: Schema.optionalKey(Schema.Boolean),
   linkedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
 });
@@ -44,6 +47,7 @@ export const PeerLinkName = Schema.Struct({
 
 export const PeerLinkInviteInput = Schema.Struct({
   access: PeerLinkAccess,
+  allowClientPairing: Schema.optionalKey(Schema.Boolean),
 });
 
 export const PeerLinkInvite = Schema.Struct({
@@ -58,6 +62,7 @@ export const PeerLinkCreateInput = Schema.Struct({
   pairingCode: Schema.RedactedFromValue(TrimmedNonEmptyString),
   access: PeerLinkAccess,
   expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
+  allowClientPairing: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 
@@ -71,9 +76,32 @@ export const PeerLinkRemoveResult = Schema.Struct({
 export const PeerLinkSession = Schema.Struct({
   environmentId: EnvironmentId,
   access: PeerLinkAccess,
+  allowClientPairing: Schema.optionalKey(Schema.Boolean),
   expiresAt: Schema.DateTimeUtc,
 });
 export type PeerLinkSession = typeof PeerLinkSession.Type;
+
+export const PeerLinkClientPairingInput = Schema.Struct({ environmentId: EnvironmentId });
+
+export const PeerLinkClientPairingCredential = Schema.Struct({
+  ...PeerLinkClientPairingInput.fields,
+  credential: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  expiresAt: Schema.DateTimeUtc,
+});
+
+export const PeerLinkClientPairingResult = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("credential"),
+    ...PeerLinkClientPairingCredential.fields,
+    urls: PeerLink.fields.urls,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("manual"),
+    ...PeerLinkClientPairingInput.fields,
+    urls: PeerLink.fields.urls,
+  }),
+]);
+export type PeerLinkClientPairingResult = typeof PeerLinkClientPairingResult.Type;
 
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()(
   "PeerLinkError",

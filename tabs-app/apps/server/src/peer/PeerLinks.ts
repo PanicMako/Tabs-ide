@@ -3,14 +3,18 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthPeerOperateScope,
+  AuthPeerPairClientScope,
   AuthPeerReadScope,
   AuthTokenExchangeGrantType,
   type EnvironmentId,
   ExecutionEnvironmentDescriptor,
   PEER_LINK_SESSION_END_PATH,
+  PEER_LINK_ISSUE_CLIENT_PAIRING_PATH,
   PEER_LINK_SESSION_PATH,
   PeerLink,
   type PeerLinkAccess,
+  PeerLinkClientPairingCredential,
+  type PeerLinkClientPairingResult,
   type PeerLinkCreateInput,
   PeerLinkError,
   PeerLinkName,
@@ -19,7 +23,7 @@ import {
   type PeerLinkSummary,
   TrimmedNonEmptyString,
 } from "@tabs/contracts";
-import { isLocalLoopbackHost } from "@tabs/shared/hostClassification";
+import { directPeerOrigin as peerOrigin } from "@tabs/shared/hostClassification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,8 +40,16 @@ import * as ServerSettings from "../serverSettings.ts";
 
 export const PEER_LINK_SUBJECT = "peer-environment";
 
-export const peerLinkScopes = (access: PeerLinkAccess) =>
-  access === "operate" ? [AuthPeerReadScope, AuthPeerOperateScope] : [AuthPeerReadScope];
+export { peerOrigin };
+
+export const peerLinkScopes = (access: PeerLinkAccess, allowClientPairing = false) =>
+  access === "operate"
+    ? [
+        AuthPeerReadScope,
+        AuthPeerOperateScope,
+        ...(allowClientPairing ? [AuthPeerPairClientScope] : []),
+      ]
+    : [AuthPeerReadScope];
 
 const StoredLink = Schema.Struct({
   ...PeerLink.fields,
@@ -65,6 +77,7 @@ const publicLink = (stored: StoredLink): PeerLink => ({
   label: stored.label,
   urls: stored.urls,
   access: stored.access,
+  ...(stored.allowClientPairing ? { allowClientPairing: true } : {}),
   linkedAt: stored.linkedAt,
   expiresAt: stored.expiresAt,
 });
@@ -75,28 +88,21 @@ const fail = (reason: PeerErrorReason, message: string) =>
 const failStorage = () =>
   fail("storage", "Linked environments could not be read or saved on this machine.");
 
-export function peerOrigin(input: string): string | null {
-  const url = URL.parse(input.trim());
-  if (!url || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
-    return null;
-  }
-  return url.protocol === "https:" ||
-    (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
-    ? url.origin
-    : null;
-}
-
 export interface ResolvedPeerLink {
   readonly origin: string;
   /** Server-side only. Use this credential only at the verified origin. */
   readonly token: Redacted.Redacted<string>;
   readonly link: PeerLink;
+  readonly allowClientPairing?: boolean;
 }
 
 export class PeerLinks extends Context.Service<
   PeerLinks,
   {
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
+    readonly pairClient: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<PeerLinkClientPairingResult, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     readonly names: Effect.Effect<ReadonlyArray<typeof PeerLinkName.Type>, PeerLinkError>;
     readonly unlink: (
@@ -258,6 +264,8 @@ const make = Effect.gen(function* () {
           return {
             origin,
             token: stored.token,
+            allowClientPairing:
+              stored.allowClientPairing === true && active.allowClientPairing === true,
             link: { ...publicLink(stored), label: peer.label, expiresAt: active.expiresAt },
           } satisfies ResolvedPeerLink;
         }),
@@ -281,6 +289,9 @@ const make = Effect.gen(function* () {
     lock.withPermits(1)(
       Effect.gen(function* () {
         yield* requireEnabled;
+        if (input.allowClientPairing && input.access !== "operate") {
+          return yield* fail("pairing_rejected", "Client pairing requires an operating link.");
+        }
         const urls = [...new Set([input.url, ...(input.alternateUrls ?? [])].map(peerOrigin))];
         if (urls.includes(null) || urls.length > 5) {
           return yield* fail(
@@ -337,7 +348,7 @@ const make = Effect.gen(function* () {
             subject_token: Redacted.value(input.pairingCode),
             subject_token_type: AuthEnvironmentBootstrapTokenType,
             requested_token_type: AuthAccessTokenType,
-            scope: peerLinkScopes(input.access).join(" "),
+            scope: peerLinkScopes(input.access, input.allowClientPairing).join(" "),
             client_label: own.label,
             client_device_type: "bot",
           }),
@@ -357,7 +368,10 @@ const make = Effect.gen(function* () {
         }
         const token = Redacted.make(issued.access_token);
         const active = yield* session(origin, peer.environmentId, token);
-        if (active.access !== input.access) {
+        if (
+          active.access !== input.access ||
+          (active.allowClientPairing === true) !== (input.allowClientPairing === true)
+        ) {
           yield* endSession(origin, token);
           return yield* fail(
             "pairing_rejected",
@@ -370,6 +384,7 @@ const make = Effect.gen(function* () {
           label: peer.label,
           urls: [origin, ...candidates.slice(1).map((candidate) => candidate.origin)],
           access: active.access,
+          ...(active.allowClientPairing ? { allowClientPairing: true } : {}),
           linkedAt: DateTime.toUtc(linkedAt),
           expiresAt: active.expiresAt,
           token,
@@ -444,7 +459,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return PeerLinks.of({ link, list, names, unlink, resolve });
+  const pairClient = Effect.fn("PeerLinks.pairClient")(function* (environmentId: EnvironmentId) {
+    const peer = yield* resolve(environmentId);
+    const urls = [peer.origin, ...peer.link.urls.filter((url) => url !== peer.origin)] as const;
+    if (!peer.allowClientPairing) return { type: "manual", environmentId, urls } as const;
+    const response = yield* request(peer.origin, PEER_LINK_ISSUE_CLIENT_PAIRING_PATH, {
+      method: "POST",
+      headers: { ...authorize(peer.token), "content-type": "application/json" },
+      body: JSON.stringify({ environmentId }),
+    });
+    if ([401, 403, 404, 405].includes(response.status)) {
+      return { type: "manual", environmentId, urls } as const;
+    }
+    if (!response.ok) {
+      return yield* fail(
+        "pairing_rejected",
+        "The linked environment could not create a pairing code.",
+      );
+    }
+    const issued = yield* decode(peer.origin, response, PeerLinkClientPairingCredential);
+    if (issued.environmentId !== environmentId) {
+      return yield* fail("wrong_environment", "The pairing came from a different environment.");
+    }
+    return { type: "credential", ...issued, urls } as const;
+  });
+
+  return PeerLinks.of({ link, list, names, unlink, resolve, pairClient });
 });
 
 export const layer = Layer.effect(PeerLinks, make);

@@ -78,6 +78,18 @@ export const isLocalLoopbackHost = (host: string): boolean => {
   return parseIpv4Address(normalized)?.[0] === 127;
 };
 
+/** Direct peer addresses carry credentials, so require HTTPS except on loopback. */
+export function directPeerOrigin(input: string): string | null {
+  const url = URL.parse(input.trim());
+  if (!url || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    return null;
+  }
+  return url.protocol === "https:" ||
+    (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    ? url.origin
+    : null;
+}
+
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (

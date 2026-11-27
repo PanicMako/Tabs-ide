@@ -54,6 +54,7 @@ function linked<T, E>(
               },
             }),
           link: () => Effect.die("unused"),
+          pairClient: () => Effect.die("unused"),
           list: Effect.die("unused"),
           names: Effect.die("unused"),
           unlink: () => Effect.die("unused"),

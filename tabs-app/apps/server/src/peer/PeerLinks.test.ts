@@ -36,7 +36,11 @@ const environment = (environmentId: EnvironmentId): ExecutionEnvironmentDescript
   orchestrationProtocolVersion: 2,
 });
 
-function fixture(linkedEnvironmentsEnabled = true) {
+function fixture(
+  linkedEnvironmentsEnabled = true,
+  allowClientPairing = false,
+  pairingResponse?: Response,
+) {
   let stored: Uint8Array | undefined;
   let advertisedId = peerId;
   let revoked = false;
@@ -67,7 +71,9 @@ function fixture(linkedEnvironmentsEnabled = true) {
         return Response.json(environment(advertisedId));
       case "/oauth/token": {
         const query = request?.body as URLSearchParams;
-        expect(query.get("scope")).toBe("peer:read peer:operate");
+        expect(query.get("scope")).toBe(
+          `peer:read peer:operate${allowClientPairing ? " peer:pair-client" : ""}`,
+        );
         expect(query.get("client_label")).toBe("Here");
         expect(query.get("subject_token")).toBe("invite");
         return Response.json({
@@ -82,7 +88,24 @@ function fixture(linkedEnvironmentsEnabled = true) {
         expect(new Headers(request?.headers).get("authorization")).toBe("Bearer peer-token");
         return revoked
           ? new Response(null, { status: 401 })
-          : Response.json({ environmentId: peerId, access: "operate", expiresAt: expiry });
+          : Response.json({
+              environmentId: peerId,
+              access: "operate",
+              expiresAt: expiry,
+              ...(allowClientPairing ? { allowClientPairing } : {}),
+            });
+      case "/api/links/session/client-pairing":
+        expect(request?.method).toBe("POST");
+        expect(new Headers(request?.headers).get("authorization")).toBe("Bearer peer-token");
+        expect(JSON.parse(request?.body as string)).toEqual({ environmentId: peerId });
+        return (
+          pairingResponse ??
+          Response.json({
+            environmentId: peerId,
+            credential: "one-use-code",
+            expiresAt: expiry,
+          })
+        );
       case "/api/links/session/end":
         expect(new Headers(request?.headers).get("authorization")).toBe("Bearer peer-token");
         revoked = true;
@@ -131,16 +154,73 @@ function fixture(linkedEnvironmentsEnabled = true) {
   };
 }
 
-const link = PeerLinks.use((service) =>
-  service.link({
-    url: origin,
-    pairingCode: Redacted.make("invite"),
-    access: "operate",
-    expectedEnvironmentId: peerId,
-  }),
-);
+const linkWith = (allowClientPairing = false) =>
+  PeerLinks.use((service) =>
+    service.link({
+      url: origin,
+      pairingCode: Redacted.make("invite"),
+      access: "operate",
+      expectedEnvironmentId: peerId,
+      ...(allowClientPairing ? { allowClientPairing } : {}),
+    }),
+  );
+
+const link = linkWith();
+const pairClient = PeerLinks.use((service) => service.pairClient(peerId));
 
 describe("direct peer pairing", () => {
+  it("leaves existing operating links on manual desktop pairing", async () => {
+    const { fetch, run } = fixture();
+    await run(link);
+    fetch.mockClear();
+    expect(await run(pairClient)).toEqual({
+      type: "manual",
+      environmentId: peerId,
+      urls: [origin],
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("requests a one-time credential only from a verified, opted-in peer", async () => {
+    const { run } = fixture(true, true);
+    await expect(run(linkWith(true))).resolves.toMatchObject({ allowClientPairing: true });
+    const result = await run(pairClient);
+    expect(result).toMatchObject({ type: "credential", environmentId: peerId, urls: [origin] });
+    expect(result.type === "credential" && Redacted.value(result.credential)).toBe("one-use-code");
+  });
+
+  it("falls back to manual pairing when an opted-in peer lacks the issuance route", async () => {
+    const { run } = fixture(true, true, new Response(null, { status: 404 }));
+    await run(linkWith(true));
+    expect(await run(pairClient)).toEqual({
+      type: "manual",
+      environmentId: peerId,
+      urls: [origin],
+    });
+  });
+
+  it("rejects a credential issued for a different environment", async () => {
+    const { run } = fixture(
+      true,
+      true,
+      Response.json({
+        environmentId: localId,
+        credential: "one-use-code",
+        expiresAt: expiry,
+      }),
+    );
+    await run(linkWith(true));
+    await expect(run(pairClient)).rejects.toMatchObject({ reason: "wrong_environment" });
+  });
+
+  it("never sends a credential request after the peer session is revoked", async () => {
+    const { run, revoke, fetch } = fixture(true, true);
+    await run(linkWith(true));
+    revoke();
+    fetch.mockClear();
+    await expect(run(pairClient)).rejects.toMatchObject({ reason: "revoked" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   it("does not start direct pairing when linked environments are disabled", async () => {
     const { run, fetch } = fixture(false);
     await expect(run(link)).rejects.toMatchObject({ reason: "disabled" });

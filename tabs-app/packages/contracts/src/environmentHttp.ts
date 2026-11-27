@@ -46,12 +46,17 @@ import {
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
   PEER_LINK_INVITE_PATH,
+  PEER_LINK_ISSUE_CLIENT_PAIRING_PATH,
   PEER_LINK_NAMES_PATH,
+  PEER_LINK_PAIR_CLIENT_PATH,
   PEER_LINK_SESSION_END_PATH,
   PEER_LINK_SESSION_PATH,
   PEER_LINK_UNLINK_PATH,
   PEER_LINKS_PATH,
   PeerLink,
+  PeerLinkClientPairingCredential,
+  PeerLinkClientPairingInput,
+  PeerLinkClientPairingResult,
   PeerLinkCreateInput,
   PeerLinkError,
   PeerLinkInvite,
@@ -630,6 +635,18 @@ export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks")
       headers: OptionalBearerHeaders,
       success: PeerLinkSession,
       error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("pairClient", PEER_LINK_PAIR_CLIENT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingInput,
+      success: PeerLinkClientPairingResult,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("issueClientPairing", PEER_LINK_ISSUE_CLIENT_PAIRING_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingInput,
+      success: PeerLinkClientPairingCredential,
+      error: PeerLinkOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
     HttpApiEndpoint.post("endSession", PEER_LINK_SESSION_END_PATH, {
       headers: OptionalBearerHeaders,

@@ -64,7 +64,10 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     protocol: "rpc",
   });
   const api = createWsNativeApi({ transport, singleton: false });
-  const config = await api.server.getConfig();
+  const config = await api.server.getConfig().catch((error: unknown) => {
+    transport.dispose();
+    throw error;
+  });
   if (config.environment.environmentId !== environmentId) {
     transport.dispose();
     throw new Error(
