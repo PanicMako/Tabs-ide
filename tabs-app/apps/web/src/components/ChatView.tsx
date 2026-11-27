@@ -1,4 +1,8 @@
 import { parseCodexGoalCommand } from "@tabs/shared/codexGoalCommand";
+import {
+  appendCodexArtifactTemplateUsePrompt,
+  type CodexArtifactTemplate,
+} from "@tabs/client-runtime/codex-artifact-templates";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import {
   collectProviderUsageLimits,
@@ -6505,6 +6509,27 @@ export default function ChatView({
     ],
   );
 
+  const canUseArtifactTemplate =
+    !paintOnlyDisplayedTimeline &&
+    !isComposerApprovalState &&
+    pendingUserInputs.length === 0 &&
+    !(loadedActiveProjection && workspaceAgentContext &&
+      isProviderNativeSubagentThread(workspaceAgentContext.thread));
+  const insertArtifactTemplate = useCallback(
+    (template: CodexArtifactTemplate) => {
+      if (!canUseArtifactTemplate) return;
+      const draft = promptRef.current;
+      const next = appendCodexArtifactTemplateUsePrompt(draft, template);
+      if (next === draft) {
+        scheduleComposerFocus();
+        return;
+      }
+      applyPromptReplacement(draft.length, draft.length, next.slice(draft.length));
+    },
+    [applyPromptReplacement, canUseArtifactTemplate, scheduleComposerFocus],
+  );
+  const onUseArtifactTemplate = canUseArtifactTemplate ? insertArtifactTemplate : undefined;
+
   const readComposerSnapshot = useCallback((): {
     value: string;
     cursor: number;
@@ -8213,6 +8238,7 @@ export default function ChatView({
                     root={messagesScrollRef}
                     focusTick={findFocusTick}
                     history={findHistory}
+                    onUseArtifactTemplate={onUseArtifactTemplate}
                     skills={selectedProviderSkills}
                     historyRevision={activeThread.updatedAt}
                     environmentId={environmentId ?? undefined}
@@ -8277,6 +8303,7 @@ export default function ChatView({
                     expandedWorkGroups={expandedWorkGroups}
                     onToggleWorkGroup={onToggleWorkGroup}
                     onOpenTurnDiff={paintOnlyDisplayedTimeline ? noop : onOpenTurnDiff}
+                    onUseArtifactTemplate={onUseArtifactTemplate}
                     revertTurnCountByUserMessageId={
                       paintOnlyDisplayedTimeline
                         ? (EMPTY_MAP as Map<MessageId, number>)

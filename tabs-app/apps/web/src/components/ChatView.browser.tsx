@@ -1006,6 +1006,33 @@ describe("ChatView browser behavior (full app)", () => {
     document.body.innerHTML = "";
   });
 
+  it("adds an artifact template to the draft once and returns focus to the composer", async () => {
+    const base = createEmptyThreadSnapshot();
+    const message = createAssistantMessage({
+      id: "artifact-template" as MessageId,
+      text: '::artifact-template{artifact_kind="document" display_name="Project Brief" skill_directory="/skills/doc" skill_name="artifact-template-doc"}',
+      offsetSeconds: 1,
+    });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: { ...base, threads: base.threads.map((thread) => ({ ...thread, messages: [message] })) },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this draft.");
+    const action = page.getByRole("button", { name: "Use template" });
+    await expect.element(action).toBeVisible();
+    expect(action.element().hasAttribute("data-chat-find-ignore")).toBe(true);
+    for (let count = 0; count < 2; count += 1) {
+      (action.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => document.activeElement).toBe(editor);
+    }
+    expect(useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt).toBe(
+      "Keep this draft. Create a document using this $artifact-template-doc about…",
+    );
+  });
+
   it("starts a chat in the chosen repositories of a plain workspace", async () => {
     useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
     await using _mounted = await mountChatView({

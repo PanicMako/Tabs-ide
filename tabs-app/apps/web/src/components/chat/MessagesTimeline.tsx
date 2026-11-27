@@ -32,6 +32,7 @@ import { TaskProgressCard } from "./TaskProgressCard";
 import { WorkLogGroup } from "./WorkLogGroup";
 import { HtmlRenderPreview } from "./HtmlRenderPreview";
 import type { HtmlRenderReference } from "@tabs/shared/htmlRender";
+import type { CodexArtifactTemplate } from "@tabs/client-runtime/codex-artifact-templates";
 import { type TurnDiffSummary } from "../../types";
 import { summarizeTurnDiffStats } from "../../lib/turnDiffTree";
 import ChatMarkdown from "../ChatMarkdown";
@@ -105,6 +106,7 @@ interface MessagesTimelineProps {
   expandedWorkGroups: Record<string, boolean>;
   onToggleWorkGroup: (groupId: string) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
   isRevertingCheckpoint: boolean;
@@ -144,6 +146,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   expandedWorkGroups,
   onToggleWorkGroup,
   onOpenTurnDiff,
+  onUseArtifactTemplate,
   revertTurnCountByUserMessageId,
   onRevertUserMessage,
   isRevertingCheckpoint,
@@ -534,6 +537,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     <ChatMarkdown
                       text={messageText}
                       skills={skills}
+                      onUseArtifactTemplate={onUseArtifactTemplate}
                       cwd={markdownCwd}
                       environmentId={environmentId}
                       isStreaming={Boolean(row.message.streaming)}

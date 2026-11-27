@@ -151,6 +151,7 @@ describe("ChatMarkdown Features", () => {
     );
     expect(html).toContain("Project Brief");
     expect(html).toContain("Document template");
+    expect(html).not.toContain("Use template");
     expect(html).toContain("page.tsx · app/a");
     expect(html).toContain("page.tsx · app/b");
   });

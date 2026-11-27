@@ -4,6 +4,7 @@ import type {
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2SearchThreadResult,
 } from "@tabs/contracts";
+import type { CodexArtifactTemplate } from "@tabs/client-runtime/codex-artifact-templates";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { deriveDisplayedUserMessageState } from "@tabs/shared/userPromptText";
@@ -118,6 +119,7 @@ function EarlierMessages({
   cwd,
   environmentId,
   skills,
+  onUseArtifactTemplate,
   workspaceRoot,
 }: {
   match: HistoryMatch;
@@ -127,6 +129,7 @@ function EarlierMessages({
   cwd: string | undefined;
   environmentId: EnvironmentId | undefined;
   skills: readonly ServerProviderSkill[] | undefined;
+  onUseArtifactTemplate: ((template: CodexArtifactTemplate) => void) | undefined;
   workspaceRoot: string | undefined;
 }) {
   const selection = useRef<HTMLDivElement>(null);
@@ -214,6 +217,7 @@ function EarlierMessages({
                     cwd={cwd}
                     environmentId={environmentId}
                     skills={skills}
+                    onUseArtifactTemplate={onUseArtifactTemplate}
                     isStreaming={item.streaming}
                   />
                 </div>
@@ -262,6 +266,7 @@ export function ChatFindBar({
   cwd,
   environmentId,
   skills,
+  onUseArtifactTemplate,
   workspaceRoot,
 }: {
   root: RefObject<HTMLElement | null>;
@@ -273,6 +278,7 @@ export function ChatFindBar({
   cwd?: string | undefined;
   environmentId?: EnvironmentId | undefined;
   skills?: readonly ServerProviderSkill[] | undefined;
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   workspaceRoot?: string | undefined;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -522,6 +528,7 @@ export function ChatFindBar({
             cwd={cwd}
             environmentId={environmentId}
             skills={skills}
+            onUseArtifactTemplate={onUseArtifactTemplate}
             workspaceRoot={workspaceRoot}
           />
         )}

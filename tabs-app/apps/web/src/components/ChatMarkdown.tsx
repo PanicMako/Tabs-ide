@@ -72,9 +72,13 @@ import {
 } from "@tabs/shared/markdownFileLinks";
 import {
   codexArtifactTemplatePresentationLabel,
+  type CodexArtifactTemplate,
   type CodexArtifactTemplateKind,
 } from "@tabs/client-runtime/codex-artifact-templates";
-import { remarkCodexDirectives } from "@tabs/client-runtime/codex-markdown-directives";
+import {
+  artifactTemplateFromHastProperties,
+  remarkCodexDirectives,
+} from "@tabs/client-runtime/codex-markdown-directives";
 import { readNativeApi } from "../nativeApi";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
@@ -108,6 +112,7 @@ interface ChatMarkdownProps {
   environmentId?: string | undefined;
   isStreaming?: boolean;
   skills?: readonly ServerProviderSkill[] | undefined;
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   renderImage?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
@@ -691,14 +696,13 @@ const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
 } satisfies Record<CodexArtifactTemplateKind, LucideIcon>;
 
 function CodexArtifactTemplateCard({
-  artifactKind,
-  displayName,
-  skillName,
+  template,
+  onUse,
 }: {
-  artifactKind: CodexArtifactTemplateKind;
-  displayName: string;
-  skillName: string;
+  template: CodexArtifactTemplate;
+  onUse: ChatMarkdownProps["onUseArtifactTemplate"];
 }) {
+  const { artifactKind, displayName, skillName } = template;
   const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[artifactKind];
   const presentationLabel = codexArtifactTemplatePresentationLabel(artifactKind);
   return (
@@ -719,6 +723,18 @@ function CodexArtifactTemplateCard({
           <div className="text-xs text-muted-foreground">{presentationLabel}</div>
         </div>
       </div>
+      {onUse && (
+        <Button
+          data-chat-find-ignore
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => onUse(template)}
+        >
+          Use template
+        </Button>
+      )}
     </div>
   );
 }
@@ -730,6 +746,7 @@ function ChatMarkdown({
   isStreaming = false,
   renderImage = true,
   skills,
+  onUseArtifactTemplate,
   decorateLink,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
@@ -765,27 +782,10 @@ function ChatMarkdown({
             },
           } satisfies Components)
         : {}),
-      div({ node: _node, children, ...props }) {
-        const record = props as Record<string, unknown>;
-        if (record["data-codex-artifact-template"] === "true") {
-          const artifactKind = record["data-artifact-kind"];
-          const displayName = record["data-display-name"];
-          const skillName = record["data-skill-name"];
-          if (
-            typeof artifactKind === "string" &&
-            artifactKind in ARTIFACT_TEMPLATE_ICON_BY_KIND &&
-            typeof displayName === "string" &&
-            typeof skillName === "string"
-          ) {
-            return (
-              <CodexArtifactTemplateCard
-                artifactKind={artifactKind as CodexArtifactTemplateKind}
-                displayName={displayName}
-                skillName={skillName}
-              />
-            );
-          }
-        }
+      div({ node, children, ...props }) {
+        const template = artifactTemplateFromHastProperties(node?.properties);
+        if (template)
+          return <CodexArtifactTemplateCard template={template} onUse={onUseArtifactTemplate} />;
         return <div {...props}>{children}</div>;
       },
       blockquote({ node: _node, children, ...props }) {
@@ -911,6 +911,7 @@ function ChatMarkdown({
       diffThemeName,
       environmentId,
       isStreaming,
+      onUseArtifactTemplate,
       parentSuffixByPath,
       renderImage,
       resolvedTheme,
