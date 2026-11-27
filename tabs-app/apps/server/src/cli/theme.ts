@@ -19,6 +19,7 @@
 import * as NodeFS from "node:fs";
 
 import {
+  DefaultAppearancePreference,
   EnvironmentThemeFile,
   EnvironmentThemeId,
   environmentThemeFileHasColors,
@@ -54,6 +55,7 @@ const decodeThemeFileJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(EnvironmentThemeFile),
 );
 const isEnvironmentThemeId = Schema.is(EnvironmentThemeId);
+const isDefaultAppearancePreference = Schema.is(DefaultAppearancePreference);
 
 export class ThemeSettingsUnreadableError extends Schema.TaggedError<ThemeSettingsUnreadableError>()(
   "ThemeSettingsUnreadableError",
@@ -70,6 +72,15 @@ export class ThemeSettingsMalformedError extends Schema.TaggedError<ThemeSetting
 ) {
   override get message(): string {
     return `${this.settingsPath} is not a JSON object. Fix or remove it, then run this again.`;
+  }
+}
+
+export class AppearancePreferenceInvalidError extends Schema.TaggedError<AppearancePreferenceInvalidError>()(
+  "AppearancePreferenceInvalidError",
+  { appearance: Schema.String },
+) {
+  override get message(): string {
+    return `"${this.appearance}" is not a valid appearance (light, dark, or system).`;
   }
 }
 
@@ -230,26 +241,26 @@ const readSettingsObject = Effect.fn(function* (settingsPath: string) {
  */
 const CONCURRENT_WRITE_ATTEMPTS = 5;
 
-const writeDefaultTheme = Effect.fn(function* (input: {
+const writeEnvironmentAppearanceDefault = Effect.fn(function* (input: {
   readonly settingsPath: string;
-  readonly themeId: string;
+  readonly key: "defaultTheme" | "defaultAppearance";
+  readonly value: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
+  const timestampKey = `${input.key}SetAt`;
 
   for (let attempt = 1; ; attempt++) {
     const { raw, settings } = yield* readSettingsObject(input.settingsPath);
     const setAt = DateTime.formatIso(yield* DateTime.now);
     const next =
-      input.themeId.length > 0
+      input.value.length > 0
         ? // The timestamp is the set-generation: it lets clients apply a re-set
           // of the same value they already applied once.
-          { ...settings, defaultTheme: input.themeId, defaultThemeSetAt: setAt }
+          { ...settings, [input.key]: input.value, [timestampKey]: setAt }
         : // Clearing removes the keys rather than storing empty strings, so the
-          // file reads the same as one that never set a theme.
+          // file reads the same as one that never set the preference.
           Object.fromEntries(
-            Object.entries(settings).filter(
-              ([key]) => key !== "defaultTheme" && key !== "defaultThemeSetAt",
-            ),
+            Object.entries(settings).filter(([key]) => key !== input.key && key !== timestampKey),
           );
 
     const contents = yield* encodeSettingsJson(next);
@@ -525,9 +536,11 @@ const themeSetCommand = Command.make("set", {
       // set means set: if the default cannot be written, the publish that
       // rode along with it is undone rather than left as a side effect of a
       // command that reported failure.
-      yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId }).pipe(
-        Effect.onError(() => revertPublish),
-      );
+      yield* writeEnvironmentAppearanceDefault({
+        settingsPath: paths.settingsPath,
+        key: "defaultTheme",
+        value: themeId,
+      }).pipe(Effect.onError(() => revertPublish));
       yield* cleanupPublish;
       yield* Console.log(
         targetIsFile
@@ -543,7 +556,11 @@ const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const paths = yield* resolveThemePaths(flags.baseDir);
-      yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
+      yield* writeEnvironmentAppearanceDefault({
+        settingsPath: paths.settingsPath,
+        key: "defaultTheme",
+        value: "",
+      });
       yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
     }),
   ),
@@ -578,7 +595,57 @@ const themeShowCommand = Command.make("show", { baseDir: baseDirFlag }).pipe(
   ),
 );
 
+const appearanceSetCommand = Command.make("set", {
+  baseDir: baseDirFlag,
+  appearance: Argument.string("appearance").pipe(
+    Argument.withDescription("Appearance preference: light, dark, or system."),
+  ),
+}).pipe(
+  Command.withDescription("Set the environment's default appearance independently of its theme."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      if (!isDefaultAppearancePreference(flags.appearance) || flags.appearance.length === 0) {
+        return yield* new AppearancePreferenceInvalidError({ appearance: flags.appearance });
+      }
+      const paths = yield* resolveThemePaths(flags.baseDir);
+      yield* writeEnvironmentAppearanceDefault({
+        settingsPath: paths.settingsPath,
+        key: "defaultAppearance",
+        value: flags.appearance,
+      });
+      yield* Console.log(
+        `Environment appearance set to "${flags.appearance}" in ${paths.settingsPath}.\n`,
+      );
+    }),
+  ),
+);
+
+const appearanceClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Remove the environment's default appearance."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const paths = yield* resolveThemePaths(flags.baseDir);
+      yield* writeEnvironmentAppearanceDefault({
+        settingsPath: paths.settingsPath,
+        key: "defaultAppearance",
+        value: "",
+      });
+      yield* Console.log(`Environment appearance cleared in ${paths.settingsPath}.\n`);
+    }),
+  ),
+);
+
+const appearanceCommand = Command.make("appearance").pipe(
+  Command.withDescription("Set or clear the environment's default appearance."),
+  Command.withSubcommands([appearanceSetCommand, appearanceClearCommand]),
+);
+
 export const themeCommand = Command.make("theme").pipe(
   Command.withDescription("Inspect and set environment-wide theme defaults."),
-  Command.withSubcommands([themeSetCommand, themeClearCommand, themeShowCommand]),
+  Command.withSubcommands([
+    themeSetCommand,
+    themeClearCommand,
+    themeShowCommand,
+    appearanceCommand,
+  ]),
 );
