@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@tabs/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  htmlRenderEnableViewerKeysMessage,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderResult,
@@ -9,17 +10,27 @@ import {
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
   readHtmlRenderLinkRequest,
+  readHtmlRenderViewerAction,
   type HtmlRenderReference,
+  type HtmlRenderViewerAction,
 } from "@tabs/shared/htmlRender";
 import { T3_CODE_DARK_THEME_COLORS, T3_CODE_LIGHT_THEME_COLORS } from "@tabs/shared/themePalettes";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { openLinkFromEvent } from "../../browserLinkTarget";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { useTheme } from "../../hooks/useTheme";
 import { Button } from "../ui/button";
-import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 
 const MIN_GRANT_LIFETIME_MS = 60_000;
 
@@ -44,10 +55,12 @@ function HtmlRenderFrame({
   url,
   reference,
   zoom,
+  onViewerAction,
 }: {
   readonly url: string;
   readonly reference: HtmlRenderReference;
   readonly zoom?: number | undefined;
+  readonly onViewerAction?: ((action: HtmlRenderViewerAction) => void) | undefined;
 }) {
   const theme = usePreviewTheme();
   // A signed URL or theme refresh must not reset the artifact's running document.
@@ -56,6 +69,10 @@ function HtmlRenderFrame({
   const [contentHeight, setContentHeight] = useState<number>();
   const frame = useRef<HTMLIFrameElement>(null);
 
+  const handleViewerAction = useEffectEvent((action: HtmlRenderViewerAction) => {
+    onViewerAction?.(action);
+  });
+
   useLayoutEffect(() => {
     const iframe = frame.current;
     if (!iframe) return;
@@ -63,6 +80,12 @@ function HtmlRenderFrame({
       if (event.source !== iframe.contentWindow || event.origin !== "null") return;
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined) setContentHeight(height);
+      const viewerAction = readHtmlRenderViewerAction(event.data);
+      if (viewerAction !== undefined) {
+        // Escape does not grant transient activation. The focused frame can only affect its viewer.
+        if (document.activeElement === iframe) handleViewerAction(viewerAction);
+        return;
+      }
       // A sandboxed page can send arbitrary messages. Only honor navigation while the reader
       // is interacting with this frame, and pass the frame's conversation context to routing.
       if (document.activeElement !== iframe || navigator.userActivation?.isActive !== true) return;
@@ -94,7 +117,12 @@ function HtmlRenderFrame({
       src={src}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      onLoad={postTheme}
+      onLoad={() => {
+        postTheme();
+        if (onViewerAction) {
+          frame.current?.contentWindow?.postMessage(htmlRenderEnableViewerKeysMessage(), "*");
+        }
+      }}
       className="block w-full min-h-0 border-0"
       style={{
         height: htmlRenderFrameHeight(reference, width, contentHeight),
@@ -108,10 +136,12 @@ function GrantedHtmlRender({
   environmentId,
   reference,
   zoom,
+  onViewerAction,
 }: {
   readonly environmentId: EnvironmentId;
   readonly reference: HtmlRenderReference;
   readonly zoom?: number | undefined;
+  readonly onViewerAction?: ((action: HtmlRenderViewerAction) => void) | undefined;
 }) {
   const expanded = zoom !== undefined;
   const placeholder = useRef<HTMLParagraphElement>(null);
@@ -160,7 +190,14 @@ function GrantedHtmlRender({
     setLoadedUrl(asset.data.relativeUrl);
   }
   if (loadedUrl !== undefined) {
-    return <HtmlRenderFrame url={loadedUrl} reference={reference} zoom={zoom} />;
+    return (
+      <HtmlRenderFrame
+        url={loadedUrl}
+        reference={reference}
+        zoom={zoom}
+        onViewerAction={onViewerAction}
+      />
+    );
   }
 
   return (
@@ -180,16 +217,40 @@ function GrantedHtmlRender({
 function ExpandedHtmlRender({
   reference,
   environmentId,
+  onClose,
 }: {
   readonly reference: HtmlRenderReference;
   readonly environmentId: EnvironmentId;
+  readonly onClose: () => void;
 }) {
   const [zoom, setZoom] = useState(1);
+
+  function handleViewerAction(action: HtmlRenderViewerAction) {
+    switch (action) {
+      case "zoom-in":
+        setZoom((value) => Math.min(2, value + 0.25));
+        break;
+      case "zoom-out":
+        setZoom((value) => Math.max(0.5, value - 0.25));
+        break;
+      case "zoom-reset":
+        setZoom(1);
+        break;
+      case "close":
+        onClose();
+        break;
+    }
+  }
 
   return (
     <>
       <div className="min-h-0 overflow-auto overscroll-contain">
-        <GrantedHtmlRender environmentId={environmentId} reference={reference} zoom={zoom} />
+        <GrantedHtmlRender
+          environmentId={environmentId}
+          reference={reference}
+          zoom={zoom}
+          onViewerAction={handleViewerAction}
+        />
       </div>
       <div
         className="flex shrink-0 items-center justify-center gap-1 border-t border-border/60 px-3 py-1.5"
@@ -201,7 +262,7 @@ function ExpandedHtmlRender({
           variant="ghost"
           aria-label="Zoom out"
           disabled={zoom <= 0.5}
-          onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+          onClick={() => handleViewerAction("zoom-out")}
         >
           −
         </Button>
@@ -209,7 +270,7 @@ function ExpandedHtmlRender({
           size="xs"
           variant="ghost"
           aria-label={`Reset zoom, currently ${zoom * 100}%`}
-          onClick={() => setZoom(1)}
+          onClick={() => handleViewerAction("zoom-reset")}
         >
           {zoom * 100}%
         </Button>
@@ -218,7 +279,7 @@ function ExpandedHtmlRender({
           variant="ghost"
           aria-label="Zoom in"
           disabled={zoom >= 2}
-          onClick={() => setZoom((value) => Math.min(2, value + 0.25))}
+          onClick={() => handleViewerAction("zoom-in")}
         >
           +
         </Button>
@@ -234,8 +295,10 @@ export function HtmlRenderPreview({
   readonly environmentId: EnvironmentId;
   readonly reference: HtmlRenderReference;
 }) {
+  const [open, setOpen] = useState(false);
+
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <div className="min-w-0 overflow-hidden rounded-[var(--radius-surface)] border border-border/70 bg-background">
         <GrantedHtmlRender environmentId={environmentId} reference={reference} />
         <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
@@ -250,7 +313,15 @@ export function HtmlRenderPreview({
       </div>
       <DialogPopup bottomStickOnMobile={false} className="w-full max-w-6xl overflow-hidden">
         <DialogTitle className="min-h-14 truncate px-4 py-4 pe-14">{reference.title}</DialogTitle>
-        <ExpandedHtmlRender environmentId={environmentId} reference={reference} />
+        <DialogDescription className="sr-only">
+          With the preview focused outside a form field, press Control or Command with plus, minus,
+          or zero to change or reset zoom. Press Escape to close the preview.
+        </DialogDescription>
+        <ExpandedHtmlRender
+          environmentId={environmentId}
+          reference={reference}
+          onClose={() => setOpen(false)}
+        />
       </DialogPopup>
     </Dialog>
   );
