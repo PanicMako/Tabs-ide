@@ -1,10 +1,12 @@
 import "../index.css";
-import { MessageId, ThreadId, TurnItemId } from "@tabs/contracts";
+import { MessageId, PlanId, ThreadId, TurnItemId } from "@tabs/contracts";
 import { useRef } from "react";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ChatFindBar, type ChatFindHistory } from "./ChatFindBar";
+import { ProposedPlanCard } from "./chat/ProposedPlanCard";
 
 function Harness({ onClose, history }: { onClose: () => void; history?: ChatFindHistory }) {
   const root = useRef<HTMLDivElement>(null);
@@ -132,6 +134,130 @@ it("navigates each rendered occurrence of a mounted message", async () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("1 of 2+");
     await expect.poll(active).toBe("Solar logger");
     expect(context).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("finds a plan title and opens the clipped plan when selecting a match below the fold", async () => {
+  const planId = PlanId.make("mounted-plan");
+  const planMarkdown = [
+    "# Cedar migration",
+    ...Array.from({ length: 40 }, (_, index) => `Step ${index + 1}`),
+    "Verify the **cedar migration**.",
+  ].join("\n\n");
+  const search = vi.fn<ChatFindHistory["search"]>(async () => ({
+    matches: [
+      {
+        sourceThreadId: ThreadId.make("thread"),
+        sourceItemId: TurnItemId.make("mounted-plan-item"),
+        planId,
+        role: "plan",
+        occurrenceCount: 2,
+        snippet: "Cedar migration",
+      },
+    ],
+    truncated: false,
+  }));
+  const context = vi.fn<ChatFindHistory["context"]>();
+  function ProposedPlanHarness() {
+    const root = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <ChatFindBar
+          root={root}
+          focusTick={0}
+          onClose={() => undefined}
+          history={{ search, context }}
+        />
+        <div ref={root} data-chat-messages>
+          <div data-plan-id={planId} data-timeline-row-kind="proposed-plan">
+            <ProposedPlanCard
+              planMarkdown={planMarkdown}
+              cwd={undefined}
+              workspaceRoot={undefined}
+              environmentId={undefined}
+              findActive
+            />
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const view = await render(<ProposedPlanHarness />);
+  try {
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("cedar migration");
+    await expect.poll(() => search.mock.calls.length).toBe(1);
+    const active = () => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+    await expect.poll(active).toBe("Cedar migration");
+    await expect.element(page.getByRole("button", { name: "Expand plan" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(active).toBe("cedar migration");
+    await expect.element(page.getByRole("button", { name: "Collapse plan" })).toBeVisible();
+    expect(context).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("renders the selected match within a historical plan", async () => {
+  const sourceThreadId = ThreadId.make("thread");
+  const sourceItemId = TurnItemId.make("old-plan-item");
+  const planId = PlanId.make("old-plan");
+  const search = vi.fn<ChatFindHistory["search"]>(async () => ({
+    matches: [
+      {
+        sourceThreadId,
+        sourceItemId,
+        planId,
+        role: "plan",
+        occurrenceCount: 2,
+        snippet: "Cedar migration",
+      },
+    ],
+    truncated: false,
+  }));
+  const context = vi.fn<ChatFindHistory["context"]>(async () => ({
+    items: [
+      {
+        position: 0,
+        sourceThreadId,
+        sourceItemId,
+        visibility: "local",
+        item: {
+          id: sourceItemId,
+          threadId: sourceThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-11-27T00:00:00.000Z"),
+          type: "proposed_plan",
+          planId,
+          markdown: "# Cedar migration\n\n## Summary\n\nVerify the **cedar migration**.",
+          streaming: false,
+        },
+      },
+    ],
+  }));
+  const view = await render(<Harness onClose={() => undefined} history={{ search, context }} />);
+  try {
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("cedar migration");
+    const earlier = page.getByRole("region", { name: "Earlier conversation results" });
+    await expect.element(earlier.getByRole("heading", { name: "Cedar migration" })).toBeVisible();
+    const active = () => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+    await expect.poll(active).toBe("Cedar migration");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(active).toBe("cedar migration");
+    expect(context).toHaveBeenCalledTimes(1);
   } finally {
     await view.unmount();
   }

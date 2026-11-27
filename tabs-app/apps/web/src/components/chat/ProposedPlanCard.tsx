@@ -31,11 +31,13 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd,
   workspaceRoot,
   environmentId,
+  findActive = false,
 }: {
   planMarkdown: string;
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   environmentId: EnvironmentId | undefined;
+  findActive?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
@@ -46,9 +48,17 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const lineCount = planMarkdown.split("\n").length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
-  const collapsedPreview = canCollapse
-    ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 })
-    : null;
+  const isCollapsed = canCollapse && !expanded;
+  const planBody =
+    isCollapsed && !findActive
+      ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 })
+      : displayedPlanMarkdown;
+  const revealPlan = (element: HTMLDivElement | null) => {
+    if (!element || !isCollapsed) return;
+    const expand = () => setExpanded(true);
+    element.addEventListener("beforematch", expand);
+    return () => element.removeEventListener("beforematch", expand);
+  };
   const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
 
@@ -124,7 +134,9 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           <span className="shrink-0 text-[11px] font-mono font-bold uppercase tracking-widest text-muted-foreground/60">
             Proposed plan
           </span>
-          <span className="truncate text-sm font-medium text-foreground/80">{title}</span>
+          <span data-chat-find-text className="truncate text-sm font-medium text-foreground/80">
+            {title}
+          </span>
         </div>
         <Menu>
           <MenuTrigger render={<Button aria-label="Plan actions" size="icon-xs" variant="ghost" />}>
@@ -141,13 +153,14 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 
       {/* ── Plan content ── */}
       <div className="px-5 py-4">
-        <div className={cn("relative", canCollapse && !expanded && "max-h-104 overflow-hidden")}>
-          {canCollapse && !expanded ? (
-            <ChatMarkdown text={collapsedPreview ?? ""} cwd={cwd} isStreaming={false} />
-          ) : (
-            <ChatMarkdown text={displayedPlanMarkdown} cwd={cwd} isStreaming={false} />
-          )}
-          {canCollapse && !expanded ? (
+        <div
+          ref={revealPlan}
+          data-chat-find-text
+          data-chat-find-fold={isCollapsed ? "" : undefined}
+          className={cn("relative", isCollapsed && "max-h-104 overflow-hidden")}
+        >
+          <ChatMarkdown text={planBody} cwd={cwd} isStreaming={false} />
+          {isCollapsed ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent" />
           ) : null}
         </div>
@@ -157,6 +170,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               size="sm"
               variant="outline"
               data-scroll-anchor-ignore
+              aria-expanded={expanded}
               onClick={() => setExpanded((value) => !value)}
             >
               {expanded ? "Collapse plan" : "Expand plan"}

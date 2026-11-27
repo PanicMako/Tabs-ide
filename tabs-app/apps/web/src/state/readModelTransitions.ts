@@ -5,6 +5,7 @@ import {
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledCount,
+  type PlanId,
   type ProviderKind,
   ThreadId,
   TurnId,
@@ -16,6 +17,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2ShellThreadStatus,
   isListedThreadLineage,
 } from "@tabs/contracts";
@@ -780,6 +782,59 @@ export function inheritedConversationMessages(
   return out;
 }
 
+function mapProposedPlans(
+  projection: OrchestrationV2ThreadProjection,
+  createdAt: string,
+  updatedAt: string,
+): Thread["proposedPlans"] {
+  const visiblePlans = new Map<
+    PlanId,
+    Extract<OrchestrationV2TurnItem, { type: "proposed_plan" }>
+  >();
+  for (const { item } of projection.visibleTurnItems ?? []) {
+    if (item.type === "proposed_plan") visiblePlans.set(item.planId, item);
+  }
+
+  const plans: Thread["proposedPlans"] = [];
+  for (const artifact of projection.plans) {
+    const item = visiblePlans.get(artifact.id);
+    visiblePlans.delete(artifact.id);
+    if (artifact.detailInTurnItem && artifact.kind === "proposed_plan" && !item) continue;
+    const legacy = artifact as typeof artifact & {
+      implementedAt?: unknown;
+      implementationThreadId?: ThreadId | null;
+      createdAt?: unknown;
+      updatedAt?: unknown;
+    };
+    plans.push({
+      id: artifact.id,
+      turnId: null,
+      planMarkdown:
+        artifact.kind === "proposed_plan"
+          ? (item?.markdown ?? artifact.markdown)
+          : (artifact.explanation ?? ""),
+      implementedAt: legacy.implementedAt ? toIsoDate(legacy.implementedAt) : null,
+      implementationThreadId: legacy.implementationThreadId ?? null,
+      createdAt: toIsoDate(legacy.createdAt ?? item?.startedAt ?? item?.updatedAt ?? createdAt),
+      updatedAt: toIsoDate(legacy.updatedAt ?? item?.updatedAt ?? updatedAt),
+    });
+  }
+
+  // Inherited plans and older pages can carry their full text only as a visible turn item.
+  for (const item of visiblePlans.values()) {
+    plans.push({
+      id: item.planId,
+      turnId: null,
+      planMarkdown: item.markdown,
+      implementedAt: null,
+      implementationThreadId: null,
+      createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
+      updatedAt: toIsoDate(item.updatedAt),
+    });
+  }
+  return plans;
+}
+
 function mapThreadFromV2Shell(
   shell: OrchestrationV2ThreadShell,
   existing?: Thread,
@@ -1278,15 +1333,7 @@ export function applyThreadProjection(
     session: existing?.session ?? null,
     messages: mappedMessages,
     visibleItemCount: existing?.visibleItemCount,
-    proposedPlans: projection.plans.map((p) => ({
-      id: p.id as any,
-      turnId: null,
-      planMarkdown: p.kind === "proposed_plan" ? p.markdown : (p.explanation ?? ""),
-      implementedAt: (p as any).implementedAt ? toIsoDate((p as any).implementedAt) : null,
-      implementationThreadId: (p as any).implementationThreadId ?? null,
-      createdAt: (p as any).createdAt ? toIsoDate((p as any).createdAt) : createdAtIso,
-      updatedAt: (p as any).updatedAt ? toIsoDate((p as any).updatedAt) : updatedAtIso,
-    })),
+    proposedPlans: mapProposedPlans(projection, createdAtIso, updatedAtIso),
     error: existing?.error ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,

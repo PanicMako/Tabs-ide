@@ -8,6 +8,10 @@
       "types": "./src/chatFindText.ts",
       "import": "./src/chatFindText.ts"
     },
+    "./proposedPlanText": {
+      "types": "./src/proposedPlanText.ts",
+      "import": "./src/proposedPlanText.ts"
+    },
     "./markdownGithubAlerts": {
       "types": "./src/markdownGithubAlerts.ts",
       "import": "./src/markdownGithubAlerts.ts"

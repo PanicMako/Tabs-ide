@@ -3394,17 +3394,29 @@ export const ORCHESTRATION_V2_THREAD_FIND_CONTEXT_LIMIT = 9;
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  includePlans: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;
 
-export const OrchestrationV2ThreadFindMatch = Schema.Struct({
+const threadFindMatchFields = {
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,
-  messageId: MessageId,
-  role: Schema.Literals(["user", "assistant"]),
   snippet: Schema.String.check(Schema.isMaxLength(400)),
   occurrenceCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-});
+};
+
+export const OrchestrationV2ThreadFindMatch = Schema.Union([
+  Schema.Struct({
+    ...threadFindMatchFields,
+    messageId: MessageId,
+    role: Schema.Literals(["user", "assistant"]),
+  }),
+  Schema.Struct({
+    ...threadFindMatchFields,
+    planId: PlanId,
+    role: Schema.Literal("plan"),
+  }),
+]);
 export type OrchestrationV2ThreadFindMatch = typeof OrchestrationV2ThreadFindMatch.Type;
 
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
@@ -3419,6 +3431,7 @@ export const OrchestrationV2GetThreadFindContextInput = Schema.Struct({
   threadId: ThreadId,
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,
+  includePlans: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2GetThreadFindContextInput =
   typeof OrchestrationV2GetThreadFindContextInput.Type;

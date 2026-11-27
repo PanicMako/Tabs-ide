@@ -1004,10 +1004,15 @@ function threadFindAnchorMatches(row: ThreadFindAnchor, anchor: ThreadFindAnchor
   return row.sourceThreadId === anchor.sourceThreadId && row.sourceItemId === anchor.sourceItemId;
 }
 
-function isThreadFindMessage(
+function isThreadFindItem(
   type: OrchestrationV2TurnItem["type"],
-): type is "assistant_message" | "user_message" {
-  return type === "assistant_message" || type === "user_message";
+  includePlans: boolean | undefined,
+): type is "assistant_message" | "user_message" | "proposed_plan" {
+  return (
+    type === "assistant_message" ||
+    type === "user_message" ||
+    (includePlans === true && type === "proposed_plan")
+  );
 }
 
 function threadFindContextWindow<T extends ThreadFindAnchor>(
@@ -4835,7 +4840,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const readTimelineIndex = (
       threadId: ThreadId,
       seen: ReadonlySet<ThreadId>,
-      messagesOnly = false,
+      view: "activity" | "messages" | "messages-and-plans" = "activity",
     ): Effect.Effect<
       {
         readonly threadIds: readonly ThreadId[];
@@ -4856,7 +4861,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         }>`SELECT turn_item_id, run_id, node_id, type,
           CASE WHEN type = 'user_message' THEN json_extract(payload_json, '$.inputIntent') END AS input_intent
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}
-          ${messagesOnly ? sql`AND type IN ('user_message', 'assistant_message')` : sql``}
+          ${
+            view === "activity"
+              ? sql``
+              : view === "messages-and-plans"
+                ? sql`AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
+                : sql`AND type IN ('user_message', 'assistant_message')`
+          }
         ORDER BY ordinal ASC, turn_item_id ASC`;
         const items: Array<TimelineIndexItem> = rows.map((row) => ({
           id: TurnItemId.make(row.turn_item_id),
@@ -4882,11 +4893,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         if (fork?.type !== "run" || seen.has(fork.threadId)) {
           return { threadIds: [threadId], records, local, visible };
         }
-        const source = yield* readTimelineIndex(
-          fork.threadId,
-          new Set([...seen, threadId]),
-          messagesOnly,
-        );
+        const source = yield* readTimelineIndex(fork.threadId, new Set([...seen, threadId]), view);
         const sourceRun = source.records.runs.find((run) => run.id === fork.runId);
         let inherited: Array<TimelineIndexRow> = [];
         if (sourceRun !== undefined) {
@@ -5034,11 +5041,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         FROM json_each(${encodeIdList(threadIds)}) AS ancestor
       `.pipe(Effect.map((rows) => rows[0]?.sequence ?? 0));
 
-    const readFindIndex = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const readFindIndex = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      includePlans: boolean | undefined,
+    ) {
       yield* requireFindThread(threadId);
-      const index = yield* readTimelineIndex(threadId, new Set(), true);
+      const index = yield* readTimelineIndex(
+        threadId,
+        new Set(),
+        includePlans ? "messages-and-plans" : "messages",
+      );
       const rows = index.visible.flatMap((row, position) =>
-        isThreadFindMessage(row.item.type) ? [{ ...row, position }] : [],
+        isThreadFindItem(row.item.type, includePlans) ? [{ ...row, position }] : [],
       );
       return { rows, threadIds: index.threadIds };
     });
@@ -5046,10 +5060,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const searchThread: ProjectionStoreV2Shape["searchThread"] = Effect.fn(
       "ProjectionStore.searchThread",
     )(
-      function* ({ threadId, query }) {
+      function* ({ threadId, query, includePlans }) {
         const { rows, threadIds, revision } = yield* sql.withTransaction(
           Effect.gen(function* () {
-            const index = yield* readFindIndex(threadId);
+            const index = yield* readFindIndex(threadId, includePlans);
             return { ...index, revision: yield* readFindRevision(index.threadIds) };
           }),
         );
@@ -5061,14 +5075,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           const batch = yield* sql<{
             readonly source_thread_id: string;
             readonly source_item_id: string;
-            readonly message_id: string;
-            readonly type: "user_message" | "assistant_message";
+            readonly item_key: string;
+            readonly type: "user_message" | "assistant_message" | "proposed_plan";
             readonly text: string;
             readonly streaming: number | null;
           }>`
             SELECT item.thread_id AS source_thread_id, item.turn_item_id AS source_item_id,
-              item.type, json_extract(item.payload_json, '$.messageId') AS message_id,
-              json_extract(item.payload_json, '$.text') AS text,
+              item.type,
+              json_extract(item.payload_json,
+                CASE WHEN item.type = 'proposed_plan' THEN '$.planId' ELSE '$.messageId' END
+              ) AS item_key,
+              json_extract(item.payload_json,
+                CASE WHEN item.type = 'proposed_plan' THEN '$.markdown' ELSE '$.text' END
+              ) AS text,
               json_extract(item.payload_json, '$.streaming') AS streaming
             FROM json_each(${encodeFindAnchors(newest.slice(offset, offset + THREAD_FIND_SEARCH_BATCH_SIZE))}) AS source
             JOIN orchestration_v2_projection_turn_items AS item
@@ -5083,8 +5102,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               {
                 sourceThreadId: ThreadId.make(row.source_thread_id),
                 sourceItemId: TurnItemId.make(row.source_item_id),
-                messageId: MessageId.make(row.message_id),
-                role: row.type === "user_message" ? "user" : "assistant",
+                ...(row.type === "proposed_plan"
+                  ? ({ role: "plan", planId: PlanId.make(row.item_key) } as const)
+                  : ({
+                      role: row.type === "user_message" ? "user" : "assistant",
+                      messageId: MessageId.make(row.item_key),
+                    } as const)),
               },
               row.streaming === 1,
             );
@@ -5121,7 +5144,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         const { threadId } = input;
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const { rows } = yield* readFindIndex(threadId);
+            const { rows } = yield* readFindIndex(threadId, input.includePlans);
             const window = threadFindContextWindow(rows, input);
             if (window.length === 0) return { items: [] };
             const payloads = yield* sql<{
@@ -6742,7 +6765,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             ),
           ),
         ),
-      searchThread: ({ threadId, query }) =>
+      searchThread: ({ threadId, query, includePlans }) =>
         service.getThreadProjection(threadId).pipe(
           Effect.flatMap((projection) => {
             if (projection.thread.deletedAt !== null) {
@@ -6751,15 +6774,24 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             const matches: OrchestrationV2ThreadFindMatch[] = [];
             for (const row of projection.visibleTurnItems.toReversed()) {
               const { item } = row;
-              if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+              if (
+                item.type !== "user_message" &&
+                item.type !== "assistant_message" &&
+                !(includePlans && item.type === "proposed_plan")
+              )
+                continue;
               const match = matchThreadFindText(
-                item.text,
+                item.type === "proposed_plan" ? item.markdown : item.text,
                 query,
                 {
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
-                  messageId: item.messageId,
-                  role: item.type === "user_message" ? "user" : "assistant",
+                  ...(item.type === "proposed_plan"
+                    ? ({ role: "plan", planId: item.planId } as const)
+                    : ({
+                        role: item.type === "user_message" ? "user" : "assistant",
+                        messageId: item.messageId,
+                      } as const)),
                 },
                 item.type === "assistant_message" && item.streaming,
               );
@@ -6781,7 +6813,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               );
             }
             const rows = projection.visibleTurnItems.filter((row) =>
-              isThreadFindMessage(row.item.type),
+              isThreadFindItem(row.item.type, input.includePlans),
             );
             const window = threadFindContextWindow(rows, input);
             const items = boundThreadFindContext(window, input, (row) =>

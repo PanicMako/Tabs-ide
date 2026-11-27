@@ -5,6 +5,7 @@ import type {
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { deriveDisplayedUserMessageState } from "@tabs/shared/userPromptText";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@tabs/shared/proposedPlanText";
 import {
   clearFindHighlights,
   findTextRanges,
@@ -57,8 +58,10 @@ function watchFindText(element: HTMLElement, repaint: () => void) {
   };
 }
 
-function mountedMessage(root: HTMLElement | null, match: HistoryMatch) {
-  return root?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(match.messageId)}"]`);
+function mountedFindItem(root: HTMLElement | null, match: HistoryMatch) {
+  const attribute = match.role === "plan" ? "data-plan-id" : "data-message-id";
+  const id = match.role === "plan" ? match.planId : match.messageId;
+  return root?.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`);
 }
 
 function findHistoryMatch(state: Extract<HistorySearchState, { status: "ready" }>) {
@@ -101,25 +104,32 @@ function EarlierMessages({
 
   return (
     <section
-      aria-label="Earlier conversation messages"
+      aria-label={
+        match.role === "plan" ? "Earlier conversation results" : "Earlier conversation messages"
+      }
       data-shape="surface"
       tabIndex={0}
       className="max-h-[min(55vh,28rem)] w-md max-w-full overflow-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-md"
     >
       {value === undefined ? (
         <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-          Loading earlier messages…
+          Loading earlier conversation…
         </p>
       ) : value === null || value.items.length === 0 ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">
           {value === null
             ? "Could not load this part of the conversation."
-            : "This message is no longer available."}
+            : "This result is no longer available."}
         </p>
       ) : (
         value.items.map((row) => {
           const { item } = row;
-          if (item.type !== "user_message" && item.type !== "assistant_message") return null;
+          if (
+            item.type !== "user_message" &&
+            item.type !== "assistant_message" &&
+            item.type !== "proposed_plan"
+          )
+            return null;
           const selected =
             row.sourceItemId === match.sourceItemId && row.sourceThreadId === match.sourceThreadId;
           return (
@@ -129,11 +139,22 @@ function EarlierMessages({
               aria-current={selected ? "true" : undefined}
               className="border-b border-border px-3 py-2 last:border-b-0"
             >
-              <p data-chat-find-ignore className="mb-1 text-xs font-medium text-muted-foreground">
-                {item.type === "user_message" ? "You" : "Assistant"}
-              </p>
+              {item.type !== "proposed_plan" && (
+                <p data-chat-find-ignore className="mb-1 text-xs font-medium text-muted-foreground">
+                  {item.type === "user_message" ? "You" : "Assistant"}
+                </p>
+              )}
               {item.type === "user_message" ? (
                 <EarlierUserMessage text={item.text} cwd={cwd} />
+              ) : item.type === "proposed_plan" ? (
+                <>
+                  <h3 data-chat-find-text className="mb-1 text-xs font-medium">
+                    {proposedPlanTitle(item.markdown) ?? "Proposed plan"}
+                  </h3>
+                  <div data-chat-find-text>
+                    <ChatMarkdown text={stripDisplayedPlanMarkdown(item.markdown)} cwd={cwd} />
+                  </div>
+                </>
               ) : (
                 <div data-chat-find-text>
                   <ChatMarkdown
@@ -244,7 +265,7 @@ export function ChatFindBar({
 
   useEffect(() => {
     if (!history || !activeMatch) return;
-    if (mountedMessage(root.current, activeMatch)) {
+    if (mountedFindItem(root.current, activeMatch)) {
       setHistoricalContext(null);
       return;
     }
@@ -266,7 +287,7 @@ export function ChatFindBar({
   );
   useLayoutEffect(() => {
     const previous = selectionToReveal.current;
-    const mounted = activeMatch ? mountedMessage(root.current, activeMatch) : undefined;
+    const mounted = activeMatch ? mountedFindItem(root.current, activeMatch) : undefined;
     setMountedMatch(mounted ? activeMatch : undefined);
     const selectedOccurrence = activeMatch ? occurrence : localIndex;
     const reveal =

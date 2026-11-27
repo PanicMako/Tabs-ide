@@ -4,6 +4,7 @@ import {
   chatFindOffsets,
   normalizeChatFindText,
 } from "@tabs/shared/chatFindText";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@tabs/shared/proposedPlanText";
 import { remarkGithubAlerts } from "@tabs/shared/markdownGithubAlerts";
 import { deriveDisplayedUserMessageState, userPromptParagraphs } from "@tabs/shared/userPromptText";
 import remarkGfm from "remark-gfm";
@@ -53,18 +54,37 @@ function markdownSegments(source: string): string[] {
 
 const SNIPPET_PADDING = 72;
 
+type FindMatchTarget =
+  | Omit<Extract<OrchestrationV2ThreadFindMatch, { role: "plan" }>, "snippet" | "occurrenceCount">
+  | Omit<Exclude<OrchestrationV2ThreadFindMatch, { role: "plan" }>, "snippet" | "occurrenceCount">;
+
+function searchableSegments(
+  text: string,
+  role: FindMatchTarget["role"],
+  streaming: boolean,
+): readonly string[] {
+  switch (role) {
+    case "plan":
+      return [
+        normalizeChatFindText(proposedPlanTitle(text) ?? "Proposed plan"),
+        ...markdownSegments(stripDisplayedPlanMarkdown(text)),
+      ];
+    case "user":
+      return userPromptParagraphs(deriveDisplayedUserMessageState(text).visibleText).map(
+        normalizeChatFindText,
+      );
+    case "assistant":
+      return markdownSegments(text || (streaming ? "" : "(empty response)"));
+  }
+}
+
 export function matchThreadFindText(
   text: string,
   query: string,
-  message: Omit<OrchestrationV2ThreadFindMatch, "snippet" | "occurrenceCount">,
+  target: FindMatchTarget,
   streaming: boolean,
 ): OrchestrationV2ThreadFindMatch | null {
-  const segments =
-    message.role === "user"
-      ? userPromptParagraphs(deriveDisplayedUserMessageState(text).visibleText).map(
-          normalizeChatFindText,
-        )
-      : markdownSegments(text || (streaming ? "" : "(empty response)"));
+  const segments = searchableSegments(text, target.role, streaming);
   let occurrenceCount = 0;
   let snippet = "";
   for (const segment of segments) {
@@ -83,5 +103,5 @@ export function matchThreadFindText(
       occurrenceCount += 1;
     }
   }
-  return occurrenceCount === 0 ? null : { ...message, snippet, occurrenceCount };
+  return occurrenceCount === 0 ? null : { ...target, snippet, occurrenceCount };
 }

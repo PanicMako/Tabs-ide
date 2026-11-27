@@ -93,6 +93,7 @@ interface MessagesTimelineProps {
   activeTurnStartedAt: string | null;
   scrollContainer: HTMLDivElement | null;
   timelineEntries: ReturnType<typeof deriveTimelineEntries>;
+  findActive?: boolean;
   completionDividerBeforeEntryId: string | null;
   completionSummary: string | null;
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
@@ -129,6 +130,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   activeTurnStartedAt,
   scrollContainer,
   timelineEntries,
+  findActive = false,
   completionDividerBeforeEntryId,
   completionSummary,
   turnDiffSummaryByAssistantMessageId,
@@ -315,6 +317,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       className="pb-4"
       data-timeline-row-kind={row.kind}
       data-message-id={row.kind === "message" ? row.message.id : undefined}
+      data-plan-id={row.kind === "proposed-plan" ? row.proposedPlan.id : undefined}
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
       {row.kind === "work" &&
@@ -522,6 +525,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <div className="min-w-0 px-1 py-0.5">
           <ProposedPlanCard
             planMarkdown={row.proposedPlan.planMarkdown}
+            findActive={findActive}
             cwd={markdownCwd}
             workspaceRoot={workspaceRoot}
             environmentId={environmentId}

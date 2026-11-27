@@ -89,6 +89,16 @@ export function nextMatchIndex(count: number, current: number, direction: 1 | -1
   return (current + direction + count) % count;
 }
 
+function openFoldContainingRange(range: Range): boolean {
+  const fold = range.startContainer.parentElement?.closest<HTMLElement>("[data-chat-find-fold]");
+  if (!fold) return false;
+  const visible = fold.getBoundingClientRect();
+  const match = range.getBoundingClientRect();
+  if (match.bottom <= visible.bottom) return false;
+  fold.dispatchEvent(new Event("beforematch"));
+  return true;
+}
+
 function revealFindRange(range: Range): void {
   let element = range.startContainer.parentElement;
   element?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
@@ -124,7 +134,15 @@ export function paintFindHighlights(
     highlights.set(MATCH_HIGHLIGHT, new Highlight(...ranges));
     highlights.set(CURRENT_HIGHLIGHT, current ? new Highlight(current) : new Highlight());
   }
-  if (reveal && current) revealFindRange(current);
+  if (reveal && current) {
+    if (openFoldContainingRange(current)) {
+      requestAnimationFrame(() => {
+        if (current.startContainer.isConnected) revealFindRange(current);
+      });
+    } else {
+      revealFindRange(current);
+    }
+  }
 }
 
 export function clearFindHighlights(): void {

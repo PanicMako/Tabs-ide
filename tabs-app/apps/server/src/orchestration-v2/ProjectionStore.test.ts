@@ -10,6 +10,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ProviderThread,
   NodeId,
+  PlanId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -415,6 +416,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* addMessage(threadId, ordinal, `visible reply ${ordinal}`);
       }
       yield* addMessage(siblingId, 0, "sibling [é] 😀 needle");
+      const planItemId = TurnItemId.make(`plan-item:${threadId}`);
+      const planId = PlanId.make(`plan:${threadId}`);
+      yield* store.apply({
+        id: EventId.make(`save:${planItemId}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: planItemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "proposed_plan",
+          planId,
+          markdown: "# Router migration\n\n## Summary\n\nUse the **router migration** playbook.",
+          streaming: false,
+        },
+      });
       const latest = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
       const oldItemId = TurnItemId.make(`item:${threadId}:0`);
       assert.isFalse(
@@ -458,6 +487,42 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.lengthOf(capped.matches, 50);
       assert.equal(capped.matches[0]?.snippet, "visible reply 81");
       assert.isTrue(capped.truncated);
+
+      assert.deepEqual(yield* store.searchThread({ threadId, query: "router migration" }), {
+        matches: [],
+        truncated: false,
+      });
+      assert.deepEqual(
+        yield* store.searchThread({ threadId, query: "router migration", includePlans: true }),
+        {
+          matches: [
+            {
+              sourceThreadId: threadId,
+              sourceItemId: planItemId,
+              planId,
+              role: "plan",
+              snippet: "Router migration",
+              occurrenceCount: 2,
+            },
+          ],
+          truncated: false,
+        },
+      );
+      assert.deepEqual(
+        yield* store.searchThread({ threadId, query: "Summary", includePlans: true }),
+        { matches: [], truncated: false },
+      );
+      const planContext = yield* store.getThreadFindContext({
+        threadId,
+        sourceThreadId: threadId,
+        sourceItemId: planItemId,
+        includePlans: true,
+      });
+      assert.isTrue(
+        planContext.items.some(
+          (row) => row.sourceItemId === planItemId && row.item.type === "proposed_plan",
+        ),
+      );
 
       const anchor = { threadId, sourceThreadId: threadId, sourceItemId: oldItemId };
       const context = yield* store.getThreadFindContext(anchor);

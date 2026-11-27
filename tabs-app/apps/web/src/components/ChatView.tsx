@@ -2458,7 +2458,10 @@ export default function ChatView({
       search: async (query, signal) => {
         const api = await environmentApi(environmentId);
         signal.throwIfAborted();
-        return api.orchestration.searchThread({ threadId: activeThreadId, query }, { signal });
+        return api.orchestration.searchThread(
+          { threadId: activeThreadId, query, includePlans: true },
+          { signal },
+        );
       },
       context: async (match, signal) => {
         const api = await environmentApi(environmentId);
@@ -2468,6 +2471,7 @@ export default function ChatView({
             threadId: activeThreadId,
             sourceThreadId: match.sourceThreadId,
             sourceItemId: match.sourceItemId,
+            includePlans: true,
           },
           { signal },
         );
@@ -8108,6 +8112,7 @@ export default function ChatView({
                     }
                     activeTurnStartedAt={paintOnlyDisplayedTimeline ? null : activeWorkStartedAt}
                     scrollContainer={messagesScrollElement}
+                    findActive={findOpen && !paintOnlyDisplayedTimeline}
                     timelineEntries={visibleTimeline}
                     completionDividerBeforeEntryId={
                       paintOnlyDisplayedTimeline ? null : completionDividerBeforeEntryId
