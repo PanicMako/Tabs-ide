@@ -1,4 +1,4 @@
-import { FileDiff, type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
+import { type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -29,11 +29,17 @@ import { resolvePathLinkTarget } from "../terminal-links";
 import { parseDiffRouteSearch, stripDiffSearchParams } from "../diffRouteSearch";
 import { useTheme } from "../hooks/useTheme";
 import {
-  buildPatchCacheKey,
   getRenderablePatch,
   resolveFileDiffPath,
   type RenderablePatch,
 } from "../lib/diffRendering";
+import {
+  composerDraftsAtom,
+  createScopedComposerDraftActions,
+  scopedComposerThreadId,
+} from "../state/composerDrafts";
+import type { ReviewCommentContext } from "../reviewCommentContext";
+import { ConversationFileDiff } from "./diffs/ConversationFileDiff";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { readModelStateAtom } from "../state/readModel";
@@ -47,6 +53,7 @@ import { HideTestFilesToggle } from "./HideTestFilesToggle";
 
 type DiffRenderMode = "stacked" | "split";
 type DiffThemeType = "light" | "dark";
+const emptyReviewComments: readonly ReviewCommentContext[] = [];
 
 function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return fileDiff.cacheKey ?? `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
@@ -81,6 +88,19 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const diffSearch = useSearch({ strict: false, select: (search) => parseDiffRouteSearch(search) });
   const diffOpen = diffSearch.diff === "1";
   const activeThreadId = routeThreadId;
+  const reviewComments = useAtomValue(composerDraftsAtom, (state) => {
+    if (!activeThreadId || !routeEnvironmentId) return emptyReviewComments;
+    const draftId = scopedComposerThreadId(routeEnvironmentId, activeThreadId);
+    return (
+      state.draftsByThreadId[draftId]?.reviewComments ??
+      state.draftsByThreadId[activeThreadId]?.reviewComments ??
+      emptyReviewComments
+    );
+  });
+  const reviewDraftActions = useMemo(
+    () => (routeEnvironmentId ? createScopedComposerDraftActions(routeEnvironmentId) : null),
+    [routeEnvironmentId],
+  );
   const activeThread = useAtomValue(readModelStateAtom, (state) =>
     activeThreadId
       ? state.threads.find(
@@ -124,6 +144,8 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
       ? undefined
       : (orderedTurnDiffSummaries.find((summary) => summary.turnId === selectedTurnId) ??
         orderedTurnDiffSummaries[0]);
+  const reviewSectionId = selectedTurn ? `turn:${selectedTurn.turnId}` : "conversation-diff";
+  const reviewSectionTitle = selectedTurn ? "Turn changes" : "Conversation changes";
   const selectedCheckpointTurnCount =
     selectedTurn &&
     (selectedTurn.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[selectedTurn.turnId]);
@@ -536,7 +558,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                 {renderableFiles.map((fileDiff) => {
                   const filePath = resolveFileDiffPath(fileDiff);
                   const fileKey = buildFileDiffRenderKey(fileDiff);
-                  const themedFileKey = `${fileKey}:${resolvedTheme}`;
+                  const themedFileKey = `${routeEnvironmentId}:${activeThreadId}:${reviewSectionId}:${fileKey}:${resolvedTheme}`;
                   return (
                     <div
                       key={themedFileKey}
@@ -545,6 +567,14 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                       onClickCapture={(event) => {
                         const nativeEvent = event.nativeEvent as MouseEvent;
                         const composedPath = nativeEvent.composedPath?.() ?? [];
+                        if (
+                          composedPath.some(
+                            (node) =>
+                              node instanceof Element &&
+                              node.hasAttribute("data-diff-comment-action"),
+                          )
+                        )
+                          return;
                         const clickedHeader = composedPath.some((node) => {
                           if (!(node instanceof Element)) return false;
                           return node.hasAttribute("data-title");
@@ -553,8 +583,20 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                         openDiffFileInEditor(filePath);
                       }}
                     >
-                      <FileDiff
+                      <ConversationFileDiff
                         fileDiff={fileDiff}
+                        filePath={filePath}
+                        sectionId={reviewSectionId}
+                        sectionTitle={reviewSectionTitle}
+                        comments={reviewComments}
+                        onAddComment={(comment) => {
+                          if (activeThreadId)
+                            reviewDraftActions?.addReviewComment(activeThreadId, comment);
+                        }}
+                        onRemoveComment={(commentId) => {
+                          if (activeThreadId)
+                            reviewDraftActions?.removeReviewComment(activeThreadId, commentId);
+                        }}
                         options={{
                           diffStyle: diffRenderMode === "split" ? "split" : "unified",
                           lineDiffType: "none",

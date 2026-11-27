@@ -694,7 +694,6 @@ export default function ChatView({
     addPreviewAnnotation: addComposerDraftPreviewAnnotation,
     setPreviewAnnotations: setComposerDraftPreviewAnnotations,
     removePreviewAnnotation: removeComposerDraftPreviewAnnotation,
-    addReviewComment: addComposerDraftReviewComment,
     setReviewComments: setComposerDraftReviewComments,
     removeReviewComment: removeComposerDraftReviewComment,
     clearPersistedAttachments: clearComposerDraftPersistedAttachments,
@@ -4902,7 +4901,7 @@ export default function ChatView({
       prompt: promptForSend,
       imageCount: composerImages.length,
       fileCount: composerFiles.length,
-      contextCount: composerPreviewAnnotations.length,
+      contextCount: composerPreviewAnnotations.length + composerReviewComments.length,
       terminalContexts: composerTerminalContexts,
     });
     if (
@@ -5042,7 +5041,9 @@ export default function ChatView({
       model: selectedModel,
       models: selectedProviderModels,
       effort: selectedPromptEffort,
-      text: providerInputWithContexts || IMAGE_ONLY_BOOTSTRAP_PROMPT,
+      text:
+        appendReviewCommentsToPrompt(providerInputWithContexts, composerReviewComments) ||
+        IMAGE_ONLY_BOOTSTRAP_PROMPT,
     });
     const validationMessage = getComposerPromptLengthValidationMessage(providerInputForValidation);
     if (validationMessage) {
