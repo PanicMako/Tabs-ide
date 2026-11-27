@@ -2,6 +2,8 @@ import { useVcsBranch } from "../hooks/useVcsBranch";
 import { resolveToolbarStyle } from "../lib/toolbarStyles";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
+import { resolveThreadCurrentPullRequestLink } from "@tabs/shared/threadPullRequests";
+import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
 import { buildThreadTree, markActiveThreadPath, splitSidebarHelpers } from "../lib/threadTree";
 import {
   WorkspaceToolActions,
@@ -83,6 +85,8 @@ import { extensionProfileForProject } from "@tabs/shared/extensions";
 import type { FileDiffMetadata, Hunk } from "@pierre/diffs";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   MessageId,
@@ -169,6 +173,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   FlaskConicalIcon,
+  FolderIcon,
   FolderSearchIcon,
   GitBranchIcon,
   GlobeIcon,
@@ -466,6 +471,8 @@ import { useT } from "../i18n/I18nProvider";
 
 /** Horizontal step per nesting level in the thread list; the tree guides are drawn against it. */
 const THREAD_TREE_INDENT_PX = 20;
+const CollapsedProjectFolders = Schema.Array(Schema.String);
+const EMPTY_COLLAPSED_PROJECT_FOLDERS: readonly string[] = [];
 /** Vertical centre of a row's title (py-2 plus half a 20px line), where its branch meets it. */
 const THREAD_TREE_TITLE_CENTER_PX = 18;
 /** The list's row gap (space-y-0.5), which each guide bridges upward. */
@@ -1811,6 +1818,33 @@ function parseShortcutSegments(label: string): string[] {
   return Array.from(label);
 }
 
+function AgentsSidebarDisclosure(props: {
+  icon: typeof FolderIcon;
+  label: string;
+  count?: number | undefined;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = props.icon;
+  return (
+    <button
+      type="button"
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+      className="mt-2 flex min-h-8 w-full items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-left text-xs font-medium text-muted-foreground hover:bg-accent/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      {props.open ? (
+        <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      )}
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="flex-1 truncate">{props.label}</span>
+      {props.count !== undefined && <span className="tabular-nums">{props.count}</span>}
+    </button>
+  );
+}
+
 function AgentsThreadList(props: {
   project: Project;
   threads: ReadonlyArray<Thread>;
@@ -1828,9 +1862,22 @@ function AgentsThreadList(props: {
     shortcutLabelForCommand(useKeybindings(), "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
+  const t = useT();
+  const serverConfig = useServerConfig();
   const peerLinkSharingAvailable =
-    useServerConfig()?.environment.capabilities.peerLinks === true &&
+    serverConfig?.environment.capabilities.peerLinks === true &&
     isPrimaryEnvironment(props.project.environmentId);
+  const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
+  const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
+  const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
+    "tabs:collapsed-agent-project-folders:v1",
+    EMPTY_COLLAPSED_PROJECT_FOLDERS,
+    CollapsedProjectFolders,
+  );
+  const projectKey = projectUiStateKey(props.project.environmentId, props.project.id);
+  const folderCollapsed = collapsedFolders.includes(projectKey);
+  const [snoozedShelfOpen, setSnoozedShelfOpen] = useState(false);
+  const [settledShelfOpen, setSettledShelfOpen] = useState(false);
   const [lifecycleNow, setLifecycleNow] = useState(() => Date.now());
   const [showSettledView, setShowSettledView] = useState(false);
   const [showSnoozedView, setShowSnoozedView] = useState(false);
@@ -2085,9 +2132,7 @@ function AgentsThreadList(props: {
     },
     [draggedPinnedThreadId, props.threads],
   );
-  const [agentsState, setAgentsState] = useProjectAgentsState(
-    projectUiStateKey(props.project.environmentId, props.project.id),
-  );
+  const [agentsState, setAgentsState] = useProjectAgentsState(projectKey);
   const view = agentsState.threadListView;
   const setView = useCallback(
     (v: "current" | "archived" | ((prev: "current" | "archived") => "current" | "archived")) => {
@@ -2167,6 +2212,10 @@ function AgentsThreadList(props: {
   const activeThreads = props.threads.filter((thread) => thread.archivedAt === null);
   const archivedThreads = props.threads.filter((thread) => thread.archivedAt !== null);
   const normalizedThreadSearch = threadSearch.trim().toLocaleLowerCase();
+  const projectFolderLayout =
+    boringSidebarEnabled && !collapsed && view === "current" && !normalizedThreadSearch;
+  const activeTaskView =
+    view === "current" && (projectFolderLayout || (!showSettledView && !showSnoozedView));
   const matchesThreadSearch = (thread: Thread): boolean => {
     if (!normalizedThreadSearch) return true;
     return [
@@ -2198,7 +2247,7 @@ function AgentsThreadList(props: {
         snoozed.push(thread);
       } else if (isSettled(entry, thread.updatedAt ?? thread.createdAt)) {
         settled.push(thread);
-      } else if (entry.pinnedAt !== null) {
+      } else if (entry.pinnedAt) {
         pinned.push(thread);
       } else {
         active.push(thread);
@@ -2230,6 +2279,14 @@ function AgentsThreadList(props: {
       return leftWake - rightWake;
     });
     settled.sort((left, right) => eventTime(right) - eventTime(left));
+    if (projectFolderLayout) {
+      return [
+        { name: "pinned" as const, threads: pinned },
+        { name: "active" as const, threads: active },
+        { name: "snoozed" as const, threads: snoozed },
+        { name: "settled" as const, threads: settled },
+      ];
+    }
     if (showSnoozedView) {
       return [{ name: "snoozed" as const, threads: snoozed }];
     }
@@ -2242,6 +2299,7 @@ function AgentsThreadList(props: {
     ];
   }, [
     lifecycleNow,
+    projectFolderLayout,
     searchedActiveThreads,
     searchedArchivedThreads,
     showSettledView,
@@ -2290,6 +2348,37 @@ function AgentsThreadList(props: {
   const searchedActionableCount =
     searchedActiveThreads.length - searchedSettledCount - searchedSnoozedCount;
   const searchedArchivedCount = searchedArchivedThreads.length;
+  type SidebarItem =
+    | { kind: "disclosure"; section: "active" | "snoozed" | "settled" }
+    | (typeof visibleThreads)[number];
+  const sidebarItems = projectFolderLayout
+    ? threadSections.flatMap<SidebarItem>(({ name }) => {
+        const rows = visibleThreads.filter((entry) => entry.section === name);
+        if (name === "pinned" || name === "archived") return rows;
+        if (name === "snoozed" && snoozedCount === 0) return [];
+        if (
+          name === "settled" &&
+          settledCount === 0 &&
+          !olderHistory.hasMore &&
+          !olderHistory.countsPending &&
+          !olderHistory.loading &&
+          !olderHistory.error
+        )
+          return [];
+        const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
+        const open =
+          name === "active"
+            ? !folderCollapsed
+            : name === "snoozed"
+              ? snoozedShelfOpen
+              : settledShelfOpen;
+        return items.concat(
+          open
+            ? rows
+            : rows.filter((row) => row.kind === "thread" && row.thread.id === props.activeThreadId),
+        );
+      })
+    : visibleThreads;
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1">
@@ -2468,7 +2557,7 @@ function AgentsThreadList(props: {
                   type="button"
                   role="tab"
                   id="tab-active"
-                  aria-selected={view === "current" && !showSettledView && !showSnoozedView}
+                  aria-selected={activeTaskView}
                   onClick={() => {
                     setView("current");
                     setShowSettledView(false);
@@ -2476,14 +2565,14 @@ function AgentsThreadList(props: {
                   }}
                   className={cn(
                     "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
-                    view === "current" && !showSettledView && !showSnoozedView
+                    activeTaskView
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
                   )}
                 >
                   <span className="relative inline-flex items-center">
                     <span>Active</span>
-                    {view === "current" && !showSettledView && !showSnoozedView && (
+                    {activeTaskView && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
                   </span>
@@ -2608,7 +2697,7 @@ function AgentsThreadList(props: {
         {/* ── Thread list ── */}
         <ScrollArea hideScrollbars className="min-h-0 flex-1">
           <div className={cn("space-y-0.5", collapsed ? "p-1.5" : "px-2 pb-2")}>
-            {showSnoozedView && !collapsed && (
+            {showSnoozedView && !collapsed && !projectFolderLayout && (
               <div className="mb-2 flex items-center justify-between border-b border-border/50 px-1 pb-2 pt-1">
                 <button
                   type="button"
@@ -2695,7 +2784,8 @@ function AgentsThreadList(props: {
                   ? settledCount === 0
                   : actionableCount === 0) &&
               !normalizedThreadSearch &&
-              !collapsed && (
+              !collapsed &&
+              !projectFolderLayout && (
                 <div className="rounded-xl border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
                   {view === "archived"
                     ? "No archived threads."
@@ -2713,8 +2803,52 @@ function AgentsThreadList(props: {
                   Searching older tasks…
                 </p>
               )}
-            {visibleThreads.map((entry) => {
+            {sidebarItems.map((entry) => {
+              if (entry.kind === "disclosure") {
+                const { section } = entry;
+                if (section === "active") {
+                  return (
+                    <Fragment key={section}>
+                      <AgentsSidebarDisclosure
+                        icon={FolderIcon}
+                        label={props.project.name}
+                        open={!folderCollapsed}
+                        onToggle={() =>
+                          setCollapsedFolders((previous) =>
+                            previous.includes(projectKey)
+                              ? previous.filter((key) => key !== projectKey)
+                              : [...previous, projectKey],
+                          )
+                        }
+                      />
+                      {!folderCollapsed && actionableCount === 0 && (
+                        <p className="px-3 py-2 text-xs text-muted-foreground">
+                          {t("Nothing open. Start a new thread above.")}
+                        </p>
+                      )}
+                    </Fragment>
+                  );
+                }
+                const snoozed = section === "snoozed";
+                return (
+                  <AgentsSidebarDisclosure
+                    key={section}
+                    icon={snoozed ? Clock3Icon : CircleCheckIcon}
+                    label={snoozed ? t("Snoozed") : t("Wrapped")}
+                    count={snoozed ? snoozedCount : settledCount}
+                    open={snoozed ? snoozedShelfOpen : settledShelfOpen}
+                    onToggle={() =>
+                      snoozed
+                        ? setSnoozedShelfOpen((previous) => !previous)
+                        : setSettledShelfOpen((previous) => !previous)
+                    }
+                  />
+                );
+              }
               const { thread, section, first, depth } = entry;
+              const inProjectFolder = projectFolderLayout && section === "active";
+              const multiline = inProjectFolder && multilineFolderRows;
+              const rowIndent = (depth + Number(inProjectFolder)) * THREAD_TREE_INDENT_PX;
               if (entry.kind === "summary") {
                 return (
                   <button
@@ -2723,8 +2857,8 @@ function AgentsThreadList(props: {
                     onClick={() => toggleParentCollapsed(thread.id)}
                     aria-label={`Show ${entry.count} nested under ${thread.title}`}
                     style={{
-                      marginLeft: `${depth * THREAD_TREE_INDENT_PX}px`,
-                      width: `calc(100% - ${depth * THREAD_TREE_INDENT_PX}px)`,
+                      marginLeft: `${rowIndent}px`,
+                      width: `calc(100% - ${rowIndent}px)`,
                     }}
                     className="relative flex h-7 items-center rounded-lg px-2.5 text-left text-sm text-muted-foreground/70 hover:bg-accent/30 hover:text-foreground"
                   >
@@ -2750,6 +2884,30 @@ function AgentsThreadList(props: {
                   : workingHelpers > 0
                     ? `${workingHelpers} sub-agent${workingHelpers === 1 ? "" : "s"} working`
                     : null;
+              let folderMetadata: {
+                branch: string | null;
+                pr: string | null;
+                agent: string;
+              } | null = null;
+              if (multiline) {
+                const currentPr = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
+                const projectStatus = projectGitStatusQuery.data;
+                const prNumber =
+                  currentPr?.number ??
+                  thread.linkedPullRequest?.number ??
+                  (thread.branch && !thread.worktreePath && projectStatus?.branch === thread.branch
+                    ? projectStatus.pr?.number
+                    : undefined);
+                const instanceId = thread.modelSelection.instanceId;
+                const provider = isPrimaryEnvironment(props.project.environmentId)
+                  ? serverConfig?.providers.find((item) => item.instanceId === instanceId)
+                  : undefined;
+                folderMetadata = {
+                  branch: thread.branch,
+                  pr: prNumber === undefined ? null : t("PR #{number}", { number: prNumber }),
+                  agent: provider ? resolveProviderInstanceDisplayName(provider) : instanceId,
+                };
+              }
               const isArchived = thread.archivedAt !== null;
               const isRenaming = renamingThreadId === thread.id;
               const lifecycleEntry = thread;
@@ -2781,6 +2939,17 @@ function AgentsThreadList(props: {
                         : section === "pinned"
                           ? "pinned"
                           : "active";
+              const accessibleRowLabel = [
+                thread.title,
+                accessibleState,
+                props.project.name,
+                folderMetadata?.branch,
+                folderMetadata?.pr,
+                folderMetadata?.agent,
+                inProjectFolder && helperLabel,
+              ]
+                .filter(Boolean)
+                .join(", ");
               const threadInspector = (
                 <div className="space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-2">
@@ -2850,7 +3019,7 @@ function AgentsThreadList(props: {
                       Pinned
                     </div>
                   )}
-                  {!collapsed && first && section === "snoozed" && (
+                  {!collapsed && !projectFolderLayout && first && section === "snoozed" && (
                     <div className="mt-2 flex w-full items-center gap-2 border-t border-border/40 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
                       <Clock3Icon aria-hidden="true" className="size-3.5" />
                       <span>Snoozed</span>
@@ -2894,10 +3063,11 @@ function AgentsThreadList(props: {
                       event.preventDefault();
                       void dropPinnedThread(thread.id);
                     }}
+                    data-sidebar-folder-row={
+                      inProjectFolder ? (multiline ? "multiline" : "compact") : undefined
+                    }
                     style={
-                      depth > 0 && !collapsed
-                        ? { marginLeft: `${depth * THREAD_TREE_INDENT_PX}px` }
-                        : undefined
+                      rowIndent > 0 && !collapsed ? { marginLeft: `${rowIndent}px` } : undefined
                     }
                     className={cn(
                       "group relative flex items-center rounded-lg transition duration-150",
@@ -2912,7 +3082,9 @@ function AgentsThreadList(props: {
                         last={lastChild}
                         railLit={pathMark.railLit}
                         branchLit={pathMark.elbowLit}
-                        branchY={THREAD_TREE_TITLE_CENTER_PX}
+                        branchY={
+                          inProjectFolder ? (multiline ? 12 : 16) : THREAD_TREE_TITLE_CENTER_PX
+                        }
                       />
                     )}
                     {/* An open nested thread keeps the bar on its family's top thread; its own row is marked by the lit guide. */}
@@ -3102,9 +3274,14 @@ function AgentsThreadList(props: {
                                   }}
                                   className={cn(
                                     "min-w-0 flex-1 text-left",
-                                    section === "settled" ? "px-2.5 py-1.5" : "px-2.5 py-2",
+                                    inProjectFolder
+                                      ? "min-h-8 px-2.5 py-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                      : section === "settled"
+                                        ? "px-2.5 py-1.5"
+                                        : "px-2.5 py-2",
                                   )}
-                                  aria-label={`${thread.title}, ${accessibleState}, ${props.project.name}`}
+                                  aria-current={active ? "page" : undefined}
+                                  aria-label={accessibleRowLabel}
                                 />
                               }
                             >
@@ -3145,7 +3322,8 @@ function AgentsThreadList(props: {
                                     startRename(thread);
                                   }}
                                   className={cn(
-                                    "truncate text-sm font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                                    "truncate font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                                    inProjectFolder ? "text-xs" : "text-sm",
                                     active
                                       ? "text-foreground font-semibold"
                                       : isArchived
@@ -3155,6 +3333,15 @@ function AgentsThreadList(props: {
                                 >
                                   {overmindDisplayTitle(thread.title)}
                                 </div>
+                                {inProjectFolder && helperLabel && (
+                                  <span
+                                    aria-hidden="true"
+                                    title={helperLabel}
+                                    className="shrink-0 text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                                  >
+                                    <BotIcon className="size-3.5" />
+                                  </span>
+                                )}
                                 {entry.childCount > 0 && (
                                   <span
                                     aria-hidden="true"
@@ -3182,7 +3369,31 @@ function AgentsThreadList(props: {
                                   </span>
                                 )}
                               </div>
-                              {section !== "settled" && (
+                              {folderMetadata && (
+                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pr-2 text-[11px] leading-4 text-muted-foreground group-hover:pr-[170px] group-focus-within:pr-[170px]">
+                                  {folderMetadata.branch && (
+                                    <>
+                                      <GitBranchIcon
+                                        aria-hidden="true"
+                                        className="size-3 shrink-0"
+                                      />
+                                      <span className="truncate" title={folderMetadata.branch}>
+                                        {folderMetadata.branch}
+                                      </span>
+                                    </>
+                                  )}
+                                  {folderMetadata.pr && (
+                                    <span className="shrink-0">{folderMetadata.pr}</span>
+                                  )}
+                                  <span
+                                    className="max-w-[45%] shrink-0 truncate"
+                                    title={folderMetadata.agent}
+                                  >
+                                    {folderMetadata.agent}
+                                  </span>
+                                </div>
+                              )}
+                              {!inProjectFolder && section !== "settled" && (
                                 <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/55 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px] transition-all">
                                   {section === "snoozed" ? (
                                     <Clock3Icon className="size-3 shrink-0 text-muted-foreground/60" />
@@ -3476,7 +3687,9 @@ function AgentsThreadList(props: {
               );
             })}
             {view === "current" &&
-              (showSettledView || normalizedThreadSearch) &&
+              (projectFolderLayout
+                ? settledShelfOpen
+                : showSettledView || normalizedThreadSearch) &&
               (olderHistory.hasMore || olderHistory.loading || olderHistory.error) && (
                 <div className="p-2">
                   {olderHistory.error && (
@@ -3500,7 +3713,7 @@ function AgentsThreadList(props: {
               )}
           </div>
         </ScrollArea>
-        {view === "current" && !showSettledView && !showSnoozedView && snoozedCount > 0 && (
+        {!projectFolderLayout && activeTaskView && snoozedCount > 0 && (
           <div className={cn("shrink-0 border-t border-border/50", collapsed ? "p-1.5" : "p-2")}>
             <Tooltip>
               <TooltipTrigger

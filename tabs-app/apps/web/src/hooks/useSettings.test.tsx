@@ -6,11 +6,17 @@ import {
   settingsPersistenceAtom,
   hydrateClientSettings,
   setServerConfig,
+  updateClientSettings,
 } from "../state/settings";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { DEFAULT_CLIENT_SETTINGS } from "@tabs/contracts/settings";
 import { DEFAULT_SERVER_SETTINGS, type ServerConfig } from "@tabs/contracts";
 import { useScopedStateStore } from "~/state/scopedStateStore";
+import {
+  LEGACY_WORKSPACE_DETAILS_STORAGE_KEY,
+  RESET_WORKSPACE_DETAILS,
+  resolveWorkspaceDetailsVisibility,
+} from "../components/chat/workspaceDetails";
 
 describe("Settings persistence contract", () => {
   let store: Record<string, string> = {};
@@ -91,6 +97,44 @@ describe("Settings persistence contract", () => {
     const persistence = appAtomRegistry.get(settingsPersistenceAtom);
     expect(persistence.status).toBe("saved");
     expect(persistence.lastSavedAt).toBeGreaterThan(0);
+  });
+
+  it("migrates saved workspace card preferences and honors reset after a reload", () => {
+    mockStorage.setItem(
+      "tabs:client-settings:v1",
+      JSON.stringify({ contextWindowMeterEnabled: true }),
+    );
+    mockStorage.setItem(
+      LEGACY_WORKSPACE_DETAILS_STORAGE_KEY,
+      JSON.stringify({
+        state: { hidden: ["editor", "git-actions", "context", "retired"] },
+        version: 0,
+      }),
+    );
+    hydrateClientSettings(true);
+    const migrated = appAtomRegistry.get(clientSettingsAtom);
+    expect(migrated).toMatchObject({
+      contextWindowMeterEnabled: true,
+      threadDetailsItems: { openIn: false, gitActions: false, usage: true },
+    });
+    expect(resolveWorkspaceDetailsVisibility(migrated)).toMatchObject({
+      openIn: false,
+      gitActions: false,
+      usage: true,
+      context: false,
+    });
+
+    updateClientSettings((settings) => ({ ...settings, ...RESET_WORKSPACE_DETAILS }));
+    hydrateClientSettings(true);
+    const reset = appAtomRegistry.get(clientSettingsAtom);
+    expect(reset.threadDetailsItems).toEqual({});
+    expect(resolveWorkspaceDetailsVisibility(reset)).toMatchObject({
+      openIn: true,
+      gitActions: true,
+      usage: false,
+      context: false,
+    });
+    expect(reset.contextWindowMeterEnabled).toBe(true);
   });
 
   it("handles successful server save with optimistic update and confirmation", async () => {

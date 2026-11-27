@@ -1,7 +1,7 @@
 import { WorkspaceAutomations } from "./WorkspaceAutomations";
 import { OVERMIND_TITLE_PREFIX } from "@tabs/shared/overmind";
 import { truncateTitle } from "../../truncateTitle";
-import { useDetailShown } from "./workspaceDetails";
+import { useWorkspaceDetailsVisibility } from "../../state/settings";
 import { useWorkspaceActionExpansion } from "./workspaceActionsState";
 import {
   ThreadId,
@@ -106,7 +106,7 @@ function ScopedWorkspaceAgents({
       alternate,
     });
   const nativeChild = isProviderNativeSubagentThread(context.thread);
-  const showAutomations = useDetailShown("automations");
+  const { automations, lineage, sideChats } = useWorkspaceDetailsVisibility();
   const taskInputId = useId();
 
   const [expanded, setExpanded] = useWorkspaceActionExpansion(
@@ -158,6 +158,10 @@ function ScopedWorkspaceAgents({
     setFamilyCursor(null);
     setFamilyTotal(null);
     setFamilyError(null);
+    if (!lineage) {
+      setDelegateOpen(false);
+      return;
+    }
     if (!expanded || !supportsThreadFamily) return;
     let cancelled = false;
 
@@ -184,6 +188,7 @@ function ScopedWorkspaceAgents({
     expanded,
     childMembership,
     familyRefresh,
+    lineage,
     supportsThreadFamily,
   ]);
 
@@ -403,7 +408,11 @@ function ScopedWorkspaceAgents({
         <p className="pb-1.5 text-[11px] font-medium text-muted-foreground">Team</p>
         <SubagentTeamCard providers={availableProviders} lead={context.thread.modelSelection} />
       </section>
-      <section aria-label="Agent workflow" className="mt-2 border-t border-border/50 pt-2">
+      <section
+        hidden={!lineage}
+        aria-label="Agent workflow"
+        className="mt-2 border-t border-border/50 pt-2"
+      >
         <button
           type="button"
           className={row}
@@ -422,7 +431,7 @@ function ScopedWorkspaceAgents({
           />
         </button>
 
-        {expanded && (
+        {lineage && expanded && (
           <div id={`workspace-agents-${context.thread.id}`} className="space-y-1 pt-1">
             <p className="px-2 pb-1 text-[11px] leading-relaxed text-muted-foreground">
               Quick helpers this chat starts for a focused job. They work beside the chat and report
@@ -781,7 +790,7 @@ function ScopedWorkspaceAgents({
         )}
 
         {/* Delegation Dialog */}
-        <Dialog open={delegateOpen} onOpenChange={setDelegateOpen}>
+        <Dialog open={lineage && delegateOpen} onOpenChange={setDelegateOpen}>
           <DialogPopup>
             <DialogPanel>
               <DialogHeader>
@@ -976,14 +985,14 @@ function ScopedWorkspaceAgents({
           }}
         />
       </section>
-      {!nativeChild && (
+      {!nativeChild && sideChats && (
         <WorkspaceSideChats
           threadId={context.thread.id}
           environmentId={environmentId}
           onNavigate={openThread}
         />
       )}
-      {!nativeChild && showAutomations && (
+      {!nativeChild && automations && (
         <WorkspaceAutomations context={context} environmentId={environmentId} />
       )}
     </>

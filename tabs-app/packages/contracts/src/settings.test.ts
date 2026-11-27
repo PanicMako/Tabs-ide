@@ -64,6 +64,24 @@ describe("thread confirmation settings", () => {
   });
 });
 
+describe("sidebar density settings", () => {
+  it("preserves the existing sidebar for older settings snapshots", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      boringSidebarEnabled: false,
+      boringSidebarMultilineRows: false,
+    });
+  });
+
+  it("retains the two-line preference when switching off the project folder layout", () => {
+    const multiline = decodeClientSettingsPatch({ boringSidebarMultilineRows: true });
+    const disableFolder = decodeClientSettingsPatch({ boringSidebarEnabled: false });
+    expect(disableFolder).toEqual({ boringSidebarEnabled: false });
+    expect(
+      encodeClientSettings(decodeClientSettings({ ...multiline, ...disableFolder })),
+    ).toMatchObject({ boringSidebarEnabled: false, boringSidebarMultilineRows: true });
+  });
+});
+
 describe("new work defaults", () => {
   it("keeps new threads at full access and the project picker at the system default", () => {
     const settings = decodeServerSettings({});

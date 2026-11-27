@@ -39,6 +39,7 @@ import { ComposerFormattingSettings } from "./ComposerFormattingSettings";
 import { openWorkflows } from "../workflows/workflowsStore";
 import { toastManager } from "../ui/toast";
 import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
+import { WorkspaceDetailsMenu } from "../chat/WorkspaceDetailsMenu";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import {
   getCustomModelOptionsByInstance,
@@ -632,6 +633,11 @@ export function GeneralSettings() {
               </SelectPopup>
             </Select>
           }
+        />
+        <SettingsRow
+          title={t("Thread details")}
+          description={t("Choose what appears in the thread's workspace card.")}
+          control={<WorkspaceDetailsMenu inSettings />}
         />
         <SettingsRow
           title="Open subagents and side chats in"

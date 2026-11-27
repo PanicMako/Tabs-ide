@@ -1006,6 +1006,39 @@ describe("ChatView browser behavior (full app)", () => {
     document.body.innerHTML = "";
   });
 
+  it("keeps the active thread visible when the compact project folder is collapsed", async () => {
+    updateClientSettings((settings) => ({
+      ...settings,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    }));
+    const snapshot = addThreadToSnapshot(
+      createEmptyThreadSnapshot(),
+      "compact-sidebar-second-thread" as ThreadId,
+    );
+    const sidebar = page.elementLocator(document.body).getByRole("button", {
+      name: "Project",
+      exact: true,
+    });
+    const getMultilineRows = () =>
+      document.querySelectorAll(".agents-tab [data-sidebar-folder-row='multiline']");
+    {
+      await using _mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
+      await expect.poll(() => getMultilineRows().length).toBe(2);
+      expect(getMultilineRows()[1]?.textContent).toContain("main");
+
+      (sidebar.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+      await expect.poll(() => getMultilineRows().length).toBe(1);
+      expect(getMultilineRows()[0]?.querySelector('[aria-current="page"]')).not.toBeNull();
+    }
+    await using _remounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+    await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => getMultilineRows().length).toBe(1);
+  });
+
   it("adds an artifact template to the draft once and returns focus to the composer", async () => {
     const base = createEmptyThreadSnapshot();
     const message = createAssistantMessage({

@@ -22,6 +22,11 @@ import { applyUserTheme } from "../userTheme";
 import { ensureNativeApi } from "../nativeApi";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
 import { appAtomRegistry } from "./atomRegistry";
+import {
+  LEGACY_WORKSPACE_DETAILS_STORAGE_KEY,
+  migrateWorkspaceDetailItems,
+  resolveWorkspaceDetailsVisibility,
+} from "../components/chat/workspaceDetails";
 
 const CLIENT_SETTINGS_STORAGE_KEY = "tabs:client-settings:v1";
 
@@ -61,6 +66,14 @@ export const clientSettingsAtom = Atom.make<ClientSettings>(DEFAULT_CLIENT_SETTI
   Atom.withLabel("tabs-client-settings"),
   Atom.keepAlive,
 );
+
+const workspaceDetailsVisibilityAtom = Atom.make((get) =>
+  resolveWorkspaceDetailsVisibility(get(clientSettingsAtom)),
+);
+
+export function useWorkspaceDetailsVisibility() {
+  return useAtomValue(workspaceDetailsVisibilityAtom);
+}
 
 let clientSettingsHydrated = false;
 let refreshServerConfigPromise: Promise<ServerConfig | null> | null = null;
@@ -170,6 +183,20 @@ export function hydrateClientSettings(force = false) {
     const persisted = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
     let settings = persisted ?? DEFAULT_CLIENT_SETTINGS;
     if (typeof window !== "undefined") {
+      if (settings.threadDetailsItems === undefined) {
+        try {
+          const legacy = window.localStorage.getItem(LEGACY_WORKSPACE_DETAILS_STORAGE_KEY);
+          if (legacy !== null) {
+            const threadDetailsItems = migrateWorkspaceDetailItems(settings, JSON.parse(legacy));
+            if (threadDetailsItems !== undefined) {
+              settings = { ...settings, threadDetailsItems };
+              setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+            }
+          }
+        } catch (error) {
+          console.error("[CLIENT_SETTINGS] workspace details migration failed", error);
+        }
+      }
       const desktopLanguage = window.desktopBridge?.getLanguagePreference?.();
       if (typeof desktopLanguage === "string" && desktopLanguage.trim().length > 0) {
         if (settings.language !== desktopLanguage) {

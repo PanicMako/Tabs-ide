@@ -83,7 +83,8 @@ import { WorkspaceAgentsEmpty } from "./WorkspaceAgentsEmpty";
 import { WorkspaceUsagePane } from "./WorkspaceUsagePane";
 import { WorkspaceDetailsMenu } from "./WorkspaceDetailsMenu";
 import { WorkspaceContextUsage } from "./WorkspaceContextUsage";
-import { useDetailShown } from "./workspaceDetails";
+import { WorkspaceServers } from "./WorkspaceServers";
+import { useWorkspaceDetailsVisibility } from "../../state/settings";
 import { WorkspaceLookPane } from "./WorkspaceLookPane";
 import type { ContextWindowSnapshot } from "~/lib/contextWindow";
 import { toastManager } from "~/components/ui/toast";
@@ -884,14 +885,17 @@ export const ChatHeader = memo(function ChatHeader({
     (state) => state.entries[workspaceKey]?.open ?? state.entries[legacyWorkspaceKey]?.open,
   );
   const workspaceOpen = savedOpen ?? (typeof window !== "undefined" && window.innerWidth >= 1440);
-  const showUsage = useDetailShown("usage");
-  const showContext = useDetailShown("context");
-  const showEnvironment = useDetailShown("environment");
-  const showEditor = useDetailShown("editor");
-  const showScripts = useDetailShown("scripts");
-  const showBranch = useDetailShown("branch");
-  const showGitActions = useDetailShown("git-actions");
-  const showChanges = useDetailShown("changes");
+  const {
+    usage: showUsage,
+    context: showContext,
+    environment: showEnvironment,
+    openIn: showEditor,
+    scripts: showScripts,
+    branch: showBranch,
+    gitActions: showGitActions,
+    changes: showChanges,
+    servers: showServers,
+  } = useWorkspaceDetailsVisibility();
   const tabOrder: WorkspaceActionSection[] = showUsage
     ? ["git", "run", "agents", "usage", "look"]
     : ["git", "run", "agents", "look"];
@@ -984,8 +988,12 @@ export const ChatHeader = memo(function ChatHeader({
   useEffect(() => {
     if (!workspaceOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (document.querySelector('[role="dialog"], [data-state="open"][role="menu"]')) return;
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (
+          (e.target instanceof Element && e.target.closest('[role="menu"]')) ||
+          document.querySelector('[role="dialog"], [role="menu"][data-open]')
+        )
+          return;
         setWorkspaceOpen(false);
         workspaceTriggerRef.current?.focus();
       }
@@ -1041,7 +1049,7 @@ export const ChatHeader = memo(function ChatHeader({
             {openInCwd ?? "Path unavailable"}
           </p>
         </div>
-        {openInCwd && availableEditors.includes("file-manager") && (
+        {showEditor && openInCwd && availableEditors.includes("file-manager") && (
           <button
             type="button"
             aria-label="Open project folder"
@@ -1169,6 +1177,13 @@ export const ChatHeader = memo(function ChatHeader({
               </button>
             ))}
           </div>
+        )}
+        {showServers && section === "run" && (
+          <WorkspaceServers
+            threadId={activeThreadId}
+            environmentId={environmentId}
+            projectId={projectId}
+          />
         )}
       </div>
       {/* Git section */}

@@ -3,6 +3,7 @@ import { ImageIcon, MicIcon, PaletteIcon } from "lucide-react";
 import { TabsExtensionIcon } from "../Icons";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { useTheme } from "../../hooks/useTheme";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SegmentedControl } from "../ui/segmented-control";
@@ -29,6 +30,48 @@ const ExtensionsSettings = lazy(() => import("./ExtensionsSettings"));
 const WallpaperSettings = lazy(() => import("./WallpaperSettings"));
 const VoiceSettings = lazy(() => import("./VoiceSettings"));
 const AgentThemeSettings = lazy(() => import("./AgentThemeSettings"));
+
+function SidebarDensitySettings() {
+  const t = useT();
+  const enabled = useSettings((settings) => settings.boringSidebarEnabled);
+  const multiline = useSettings((settings) => settings.boringSidebarMultilineRows);
+  const { updateSettings } = useUpdateSettings();
+
+  return (
+    <>
+      <SettingsRow
+        title={t("Boring sidebar")}
+        description={t(
+          "Use compact rows in the project folder, with pinned threads above it and Snoozed and Wrapped below.",
+        )}
+        control={
+          <Switch
+            aria-label={t("Boring sidebar")}
+            checked={enabled}
+            onCheckedChange={(checked) => void updateSettings({ boringSidebarEnabled: checked })}
+          />
+        }
+      />
+      {enabled && (
+        <SettingsRow
+          title={t("Two-line folder rows")}
+          description={t(
+            "Show the branch, pull request, and agent below each thread title in the project folder.",
+          )}
+          control={
+            <Switch
+              aria-label={t("Two-line folder rows")}
+              checked={multiline}
+              onCheckedChange={(checked) =>
+                void updateSettings({ boringSidebarMultilineRows: checked })
+              }
+            />
+          }
+        />
+      )}
+    </>
+  );
+}
 
 export default function LabsSettings() {
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
@@ -161,6 +204,7 @@ export default function LabsSettings() {
         )}
       </SettingsSection>
       <SettingsSection title="Workspace experiments">
+        <SidebarDensitySettings />
         <SettingsRow
           title="Agent wallpapers"
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."

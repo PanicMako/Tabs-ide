@@ -1,59 +1,89 @@
-import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import type { ClientSettings } from "@tabs/contracts/settings";
 
-import { createMemoryStorage } from "../../lib/storage";
+export const LEGACY_WORKSPACE_DETAILS_STORAGE_KEY = "tabs:workspace-details:v1";
 
-/**
- * The parts of the workspace card a user can show or hide ("Show in thread
- * details"). Everything is shown until the user turns something off.
- */
+// These IDs are persisted in client settings.
 export const WORKSPACE_DETAILS = [
-  { id: "environment", label: "Environment and worktree" },
-  { id: "editor", label: "Open in editor" },
-  { id: "scripts", label: "Project scripts" },
-  { id: "branch", label: "Branch and pull request" },
-  { id: "git-actions", label: "Git actions" },
-  { id: "changes", label: "Changes" },
-  { id: "automations", label: "Automations" },
-  { id: "context", label: "Context window" },
-  { id: "usage", label: "Usage" },
+  { id: "environment", label: "Environment and worktree", defaultVisible: true },
+  { id: "openIn", label: "Open in editor", defaultVisible: true, legacyId: "editor" },
+  { id: "scripts", label: "Project scripts", defaultVisible: true },
+  { id: "branch", label: "Branch and pull request", defaultVisible: true },
+  { id: "gitActions", label: "Git actions", defaultVisible: true, legacyId: "git-actions" },
+  { id: "changes", label: "Changes", defaultVisible: true },
+  { id: "servers", label: "Servers", defaultVisible: true },
+  { id: "automations", label: "Automations", defaultVisible: true },
+  { id: "lineage", label: "Lineage", defaultVisible: true },
+  { id: "sideChats", label: "Side chats", defaultVisible: true },
+  { id: "usage", label: "Usage limits", defaultVisible: false },
+  { id: "context", label: "Context window", defaultVisible: false },
 ] as const;
 
-export type WorkspaceDetailId = (typeof WORKSPACE_DETAILS)[number]["id"];
+type WorkspaceDetail = (typeof WORKSPACE_DETAILS)[number];
+type WorkspaceDetailId = WorkspaceDetail["id"];
+type WorkspaceDetailSettings = Pick<
+  ClientSettings,
+  "threadDetailsItems" | "threadDetailsUsageEnabled"
+>;
+type WorkspaceDetailItems = NonNullable<ClientSettings["threadDetailsItems"]>;
+type WorkspaceDetailVisibility = Readonly<Record<WorkspaceDetailId, boolean>>;
 
-const KNOWN = new Set<string>(WORKSPACE_DETAILS.map((detail) => detail.id));
+export const RESET_WORKSPACE_DETAILS = {
+  threadDetailsItems: {},
+  threadDetailsUsageEnabled: false,
+} satisfies WorkspaceDetailSettings;
 
-export function isDetailShown(hidden: ReadonlyArray<string>, id: WorkspaceDetailId): boolean {
-  return !hidden.includes(id);
+function defaultVisible(item: WorkspaceDetail, settings: WorkspaceDetailSettings): boolean {
+  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  return item.defaultVisible;
 }
 
-/** Flips one detail; ids that no longer exist are dropped so saved state cannot grow stale. */
-export function toggleDetail(hidden: ReadonlyArray<string>, id: WorkspaceDetailId): string[] {
-  const kept = hidden.filter((entry) => KNOWN.has(entry));
-  return kept.includes(id) ? kept.filter((entry) => entry !== id) : [...kept, id];
+export function resolveWorkspaceDetailsVisibility(
+  settings: WorkspaceDetailSettings,
+): WorkspaceDetailVisibility {
+  return Object.fromEntries(
+    WORKSPACE_DETAILS.map((item) => [
+      item.id,
+      settings.threadDetailsItems?.[item.id] ?? defaultVisible(item, settings),
+    ]),
+  ) as WorkspaceDetailVisibility;
 }
 
-export const useWorkspaceDetails = create<{
-  hidden: ReadonlyArray<string>;
-  toggle: (id: WorkspaceDetailId) => void;
-  showAll: () => void;
-}>()(
-  persist(
-    (set) => ({
-      hidden: [],
-      toggle: (id) => set((state) => ({ hidden: toggleDetail(state.hidden, id) })),
-      showAll: () => set({ hidden: [] }),
-    }),
-    {
-      name: "tabs:workspace-details:v1",
-      storage: createJSONStorage(() =>
-        typeof window === "undefined" ? createMemoryStorage() : window.localStorage,
-      ),
-    },
-  ),
-);
+export function setWorkspaceDetailItem(
+  settings: WorkspaceDetailSettings,
+  item: WorkspaceDetail,
+  visible: boolean,
+): WorkspaceDetailItems {
+  const { [item.id]: _previous, ...rest } = settings.threadDetailsItems ?? {};
+  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+}
 
-/** Whether a detail is shown, for use inside components. */
-export function useDetailShown(id: WorkspaceDetailId): boolean {
-  return useWorkspaceDetails((state) => isDetailShown(state.hidden, id));
+export function isDefaultWorkspaceDetails(visibility: WorkspaceDetailVisibility): boolean {
+  return WORKSPACE_DETAILS.every((item) => visibility[item.id] === item.defaultVisible);
+}
+
+/** The old Tabs card showed every existing item unless its ID was in the hidden array. */
+export function migrateWorkspaceDetailItems(
+  settings: WorkspaceDetailSettings,
+  legacy: unknown,
+): WorkspaceDetailItems | undefined {
+  if (settings.threadDetailsItems !== undefined) return settings.threadDetailsItems;
+  if (
+    typeof legacy !== "object" ||
+    legacy === null ||
+    !("state" in legacy) ||
+    typeof legacy.state !== "object" ||
+    legacy.state === null ||
+    !("hidden" in legacy.state) ||
+    !Array.isArray(legacy.state.hidden)
+  ) {
+    return undefined;
+  }
+  const hidden = new Set<unknown>(legacy.state.hidden);
+  const overrides: Record<string, boolean> = {};
+  for (const item of WORKSPACE_DETAILS) {
+    const legacyId = "legacyId" in item ? item.legacyId : item.id;
+    const visible = !hidden.has(legacyId);
+    if (visible !== defaultVisible(item, settings)) overrides[item.id] = visible;
+  }
+  return overrides;
 }

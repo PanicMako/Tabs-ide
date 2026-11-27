@@ -5,9 +5,12 @@ import { useWorkspaceActionsState } from "./workspaceActionsState";
 import "../../index.css";
 import { ThreadId } from "@tabs/contracts";
 import { beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ChatHeader } from "./ChatHeader";
+import { AppAtomRegistryProvider } from "../../state/atomRegistry";
+import { hydrateClientSettings } from "../../state/settings";
+import { WorkspaceDetailsMenu } from "./WorkspaceDetailsMenu";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const branchCalls = vi.hoisted(() => ({ checkout: vi.fn(async (_input: unknown) => ({})) }));
@@ -68,6 +71,15 @@ vi.mock("../../hooks/useCheckoutPullRequest", () => ({
 }));
 
 vi.mock("../ui/sidebar", () => ({ SidebarTrigger: () => null }));
+vi.mock("../../nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../nativeApi")>()),
+  readNativeApi: () => undefined,
+  ensureNativeApi: () => ({ server: { getConfig: async () => null } }),
+}));
+vi.mock("../../state/settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/settings")>()),
+  useServerConfig: () => null,
+}));
 vi.mock("../GitActionsControl", () => ({ default: () => <button>Commit &amp; push</button> }));
 vi.mock("./OpenInPicker", () => ({ OpenInPicker: () => <button>Open in editor</button> }));
 vi.mock("~/state/vcs", () => ({
@@ -342,5 +354,58 @@ it("offers an opaque searchable branch picker and closes after checkout", async 
     await expect.element(search).not.toBeInTheDocument();
   } finally {
     await view.unmount();
+  }
+});
+
+it("applies keyboard and Settings choices to the actual workspace card", async () => {
+  const settingsKey = "tabs:client-settings:v1";
+  const saved = localStorage.getItem(settingsKey);
+  localStorage.setItem(settingsKey, JSON.stringify({ threadDetailsItems: {} }));
+  hydrateClientSettings(true);
+  useWorkspaceActionsState
+    .getState()
+    .update(JSON.stringify(["primary", "/repo/layout"]), { open: true });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <LayoutFixture width={760} />
+        <WorkspaceDetailsMenu inSettings />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+
+  try {
+    const card = page.getByRole("region", { name: "Workspace actions" });
+    const usage = page.getByRole("tab", { name: "Usage" });
+    const customize = page.getByRole("button", { name: "Show in thread details" });
+    await expect.element(usage).not.toBeInTheDocument();
+
+    (customize.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const usageItem = page.getByRole("menuitemcheckbox", { name: "Usage limits" });
+    await expect.element(usageItem).toHaveAttribute("aria-checked", "false");
+    await userEvent.keyboard("{Home}" + "{ArrowDown}".repeat(10));
+    await expect.element(usageItem).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(usageItem).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(card).toBeVisible();
+    await expect.element(customize).toHaveFocus();
+    await expect.element(usage).toBeVisible();
+    await usage.click();
+
+    await page.getByRole("button", { name: "Thread details, 11 of 12 on" }).click();
+    await expect.element(usageItem).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("menuitem", { name: "Reset to default" }).click();
+    await expect.element(usage).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("tab", { name: "Git" }))
+      .toHaveAttribute("aria-selected", "true");
+  } finally {
+    await view.unmount();
+    if (saved === null) localStorage.removeItem(settingsKey);
+    else localStorage.setItem(settingsKey, saved);
+    hydrateClientSettings(true);
   }
 });
