@@ -130,6 +130,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Command palette triage.** Twenty focused tests passed for environment selection, the existing palette actions, and scoped triage preparation. The palette preserves the active conversation’s environment and offers a supported connection from the home screen.
 
+- **Legacy microphone preference.** Older saved microphone IDs seed the device order when it is empty. A disconnected device falls back to System default. Twenty-two focused settings and hydration tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -139,7 +141,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
   - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, automatic agent feedback and multi-turn feedback traces, general thread link metadata, and worktree lookups, generated math, file chips for inline code and images, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
   - *Issues, PRs, and workflows.* Tracker connection and project bindings, additional issue hosts and attachments, offered provider and host settings, line-count breakdown for T3’s TanStack Source provider, and project-specific review guide overrides.
   - *Projects, server, storage, and preview.* Fast worktree checkout, standalone server release tracks, and the reference WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
-  - *Presentation, settings, and usage:* app-wide shortcut forwarding inside HTML artifacts, opening a remote loopback port in Browser, `voiceMicrophone` (legacy fallback only in T3), `favorites`, `providerModelPreferences`, `cloudSpeechCredentials`, shared default differences (`followUpBehavior`, `mathRenderingEnabled`, `sidebarWorkingShelfEnabled`, `continueThreadsAfterServerUpdate`), and literal shortcut rule differences.
+  - *Presentation, settings, and usage:* app-wide shortcut forwarding inside HTML artifacts, opening a remote loopback port in Browser, `favorites`, `providerModelPreferences`, `cloudSpeechCredentials`, shared default differences (`followUpBehavior`, `mathRenderingEnabled`, `sidebarWorkingShelfEnabled`, `continueThreadsAfterServerUpdate`), and literal shortcut rule differences.
 
 ## Manual verification
 
@@ -217,7 +219,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 87 T3 · 123 Tabs · 86 shared · 1 T3-only
 
-`voiceMicrophone`
+`voiceMicrophone` is a legacy storage field. Tabs reads it during desktop settings hydration and saves the modern microphone order.
 
 ### Top-level server settings
 

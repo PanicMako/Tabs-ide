@@ -13,6 +13,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
 } from "@tabs/contracts/settings";
 import { Atom } from "@tabs/client-runtime/state";
+import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
@@ -20,6 +21,7 @@ import { setEnvironmentThemes, refreshTheme } from "../hooks/useTheme";
 import { adoptDefaultThemeFromServerConfig } from "../hooks/useDefaultTheme";
 import { applyUserTheme } from "../userTheme";
 import { ensureNativeApi } from "../nativeApi";
+import { isSystemDefaultDeviceId } from "../speech/microphoneOrder";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
 import { appAtomRegistry } from "./atomRegistry";
 import {
@@ -29,6 +31,10 @@ import {
 } from "../components/chat/workspaceDetails";
 
 const CLIENT_SETTINGS_STORAGE_KEY = "tabs:client-settings:v1";
+const StoredClientSettings = ClientSettingsSchema.mapFields((fields) => ({
+  ...fields,
+  voiceMicrophone: Schema.optionalKey(Schema.Unknown),
+}));
 
 export const serverConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
   Atom.withLabel("tabs-server-config"),
@@ -180,8 +186,21 @@ export function hydrateClientSettings(force = false) {
   if (clientSettingsHydrated && !force) return;
   clientSettingsHydrated = true;
   try {
-    const persisted = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
-    let settings = persisted ?? DEFAULT_CLIENT_SETTINGS;
+    const stored = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
+    const { voiceMicrophone, ...persisted } = stored ?? {
+      ...DEFAULT_CLIENT_SETTINGS,
+      voiceMicrophone: undefined,
+    };
+    let settings = persisted;
+    if (settings.voiceMicrophones.length === 0 && typeof voiceMicrophone === "string") {
+      const deviceId = voiceMicrophone.trim();
+      if (!isSystemDefaultDeviceId(deviceId)) {
+        settings = {
+          ...settings,
+          voiceMicrophones: [{ kind: "device", deviceId, label: "" }, { kind: "default" }],
+        };
+      }
+    }
     if (typeof window !== "undefined") {
       if (settings.threadDetailsItems === undefined) {
         try {
@@ -203,8 +222,8 @@ export function hydrateClientSettings(force = false) {
           settings = { ...settings, language: desktopLanguage };
           setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
         }
-      } else if (persisted?.language) {
-        syncDesktopLanguagePreference(persisted.language);
+      } else if (stored?.language) {
+        syncDesktopLanguagePreference(stored.language);
       }
     }
     appAtomRegistry.set(clientSettingsAtom, settings);
