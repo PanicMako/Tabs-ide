@@ -476,6 +476,7 @@ import type {
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2GetThreadFamilyInput,
   OrchestrationV2GetThreadTitlesInput,
+  OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2OlderSettledThreadsPage,
@@ -2372,6 +2373,9 @@ export interface EnvironmentApi {
     getThreadTitles: (
       input: OrchestrationV2GetThreadTitlesInput,
     ) => Promise<OrchestrationV2ThreadTitles>;
+    getThreadLinkMetadata: (
+      input: OrchestrationV2GetThreadTitlesInput,
+    ) => Promise<Readonly<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>>>;
     getThreadFamily: (
       input: OrchestrationV2GetThreadFamilyInput,
     ) => Promise<OrchestrationV2ThreadFamily>;

@@ -3451,6 +3451,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadTitles: "orchestration.getThreadTitles",
+  getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
@@ -4239,6 +4240,13 @@ export type OrchestrationV2GetThreadTitlesInput = typeof OrchestrationV2GetThrea
 export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
 export type OrchestrationV2ThreadTitles = typeof OrchestrationV2ThreadTitles.Type;
 
+export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
+  title: Schema.String,
+  projectId: ProjectId,
+});
+export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
+const OrchestrationV2ThreadLinkMetadataById = Schema.Record(ThreadId, OrchestrationV2ThreadLinkMetadata);
+
 export interface OrchestrationV2RpcSchemasShape {
   readonly dispatchCommand: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2Command,
@@ -4267,6 +4275,10 @@ export interface OrchestrationV2RpcSchemasShape {
   readonly getThreadTitles: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2GetThreadTitlesInput,
     typeof OrchestrationV2ThreadTitles
+  >;
+  readonly getThreadLinkMetadata: OrchestrationV2RpcSchemaDefinition<
+    typeof OrchestrationV2GetThreadTitlesInput,
+    typeof OrchestrationV2ThreadLinkMetadataById
   >;
   readonly getWorktreeThreadIds: OrchestrationV2RpcSchemaDefinition<
     typeof OrchestrationV2GetWorktreeThreadIdsInput,
@@ -4354,6 +4366,10 @@ export const OrchestrationV2RpcSchemas: OrchestrationV2RpcSchemasShape = {
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
     output: OrchestrationV2ThreadTitles,
+  },
+  getThreadLinkMetadata: {
+    input: OrchestrationV2GetThreadTitlesInput,
+    output: OrchestrationV2ThreadLinkMetadataById,
   },
   getWorktreeThreadIds: {
     input: OrchestrationV2GetWorktreeThreadIdsInput,

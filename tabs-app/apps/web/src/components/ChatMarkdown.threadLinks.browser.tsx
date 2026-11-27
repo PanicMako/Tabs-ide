@@ -1,5 +1,5 @@
 import "../index.css";
-import { EnvironmentId, THREAD_TITLE_LOOKUP_LIMIT, ThreadId } from "@tabs/contracts";
+import { EnvironmentId, ProjectId, THREAD_TITLE_LOOKUP_LIMIT, ThreadId } from "@tabs/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -15,10 +15,18 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
-import type { Thread } from "../types";
+import type { Project, Thread } from "../types";
 import ChatMarkdown from "./ChatMarkdown";
 
-const { getThreadTitles, listPeerLinkNames, openLinkedThread } = vi.hoisted(() => ({
+const {
+  getThreadTitles,
+  getThreadLinkMetadata,
+  supportsMetadata,
+  listPeerLinkNames,
+  openLinkedThread,
+} = vi.hoisted(() => ({
+  supportsMetadata: new Set<string>(),
+  getThreadLinkMetadata: vi.fn(),
   getThreadTitles: vi.fn(),
   listPeerLinkNames: vi.fn(),
   openLinkedThread: vi.fn(),
@@ -28,10 +36,18 @@ vi.mock("../connection/environmentApiRegistry", async (importOriginal) => ({
   environmentApi: async (environmentId: string) => ({
     orchestration: {
       getThreadTitles: (input: { threadIds: string[] }) => getThreadTitles(environmentId, input),
+      getThreadLinkMetadata: (input: { threadIds: string[] }) =>
+        getThreadLinkMetadata(environmentId, input),
     },
   }),
   environmentConfig: (environmentId: string) =>
-    ["source", "owner", "other"].includes(environmentId) ? {} : null,
+    ["source", "owner", "other"].includes(environmentId)
+      ? {
+          environment: {
+            capabilities: { threadLinkMetadata: supportsMetadata.has(environmentId) },
+          },
+        }
+      : null,
 }));
 vi.mock("../connection/peerLinks", () => ({ listPeerLinkNames, openLinkedThread }));
 
@@ -43,6 +59,7 @@ const previous = appAtomRegistry.get(readModelStateAtom);
 afterEach(() => {
   appAtomRegistry.set(readModelStateAtom, previous);
   vi.resetAllMocks();
+  supportsMetadata.clear();
 });
 
 function setShells(shells: Array<[EnvironmentId, string, string]>) {
@@ -207,6 +224,32 @@ it("bounds title reads per Markdown message and retains the label on older serve
     await expect
       .element(page.getByRole("link", { name: "Saved 32", exact: true }))
       .toHaveAttribute("href", "/source/id-32");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("shows an archived conversation’s project on keyboard focus using its owning environment", async () => {
+  const projectId = ProjectId.make("same-project");
+  supportsMetadata.add(owner);
+  appAtomRegistry.set(readModelStateAtom, {
+    ...previous,
+    projects: [
+      { id: projectId, environmentId: source, name: "Wrong project", cwd: "/source" },
+      { id: projectId, environmentId: owner, name: "Owning project", cwd: "/owner" },
+    ] as Project[],
+  });
+  getThreadLinkMetadata.mockResolvedValue({ target: { title: "Archived target", projectId } });
+  const view = await renderMarkdown("<t3-thread://v2/owner/target>");
+  try {
+    const link = page.getByRole("link", { name: "Archived target" });
+    await expect.element(link).toHaveAttribute("href", "/owner/target");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(link).toHaveFocus();
+    await expect.element(link).toHaveAccessibleDescription("Project Owning project");
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("Project Owning project");
+    expect(getThreadLinkMetadata).toHaveBeenCalledExactlyOnceWith(owner, { threadIds: ["target"] });
+    expect(getThreadTitles).not.toHaveBeenCalled();
   } finally {
     await view.unmount();
   }
