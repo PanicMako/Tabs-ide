@@ -78,6 +78,7 @@ export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";
 export * from "./threadTitle.ts";
+export * from "./peerThread.ts";
 export * from "./scheduledTask.ts";
 export * from "./teammates.ts";
 export * from "./sessionSearch.ts";

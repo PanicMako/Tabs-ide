@@ -38,6 +38,7 @@ import {
 } from "./baseSchemas.ts";
 import {
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
@@ -71,6 +72,29 @@ import {
   PeerWorkflowStartInput,
   PeerWorkflowTurn,
 } from "./peerWorkflow.ts";
+import {
+  PEER_RECEIVE_THREAD_ACTION_PATH,
+  PEER_RECEIVE_THREAD_HISTORY_PATH,
+  PEER_RECEIVE_THREAD_ITEM_PATH,
+  PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREADS_PATH,
+  PEER_THREAD_ACTION_PATH,
+  PEER_THREAD_HISTORY_PATH,
+  PEER_THREAD_ITEM_PATH,
+  PEER_THREAD_PATH,
+  PEER_THREADS_PATH,
+  PeerThreadAction,
+  PeerThreadActionInput,
+  PeerThreadEnvironment,
+  PeerThreadError,
+  PeerThreadHistoryInput,
+  PeerThreadHistoryRef,
+  PeerThreadIds,
+  PeerThreadItemInput,
+  PeerThreadItemRef,
+  PeerThreadManifest,
+  PeerThreadRef,
+} from "./peerThread.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   CloudSpeechApiKey,
@@ -636,6 +660,70 @@ export class EnvironmentPeerWorkflowsHttpApi extends HttpApiGroup.make("peerWork
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const PeerThreadOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError, PeerThreadError] as const;
+
+export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThreads").add(
+  HttpApiEndpoint.get("list", PEER_THREADS_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadEnvironment,
+    success: PeerThreadManifest,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("snapshot", PEER_THREAD_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadRef,
+    success: OrchestrationV2ThreadBoundedSnapshot,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("history", PEER_THREAD_HISTORY_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadHistoryRef,
+    success: OrchestrationV2ThreadHistoryPage,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("item", PEER_THREAD_ITEM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadItemRef,
+    success: OrchestrationV2GetTurnItemResult,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("action", PEER_THREAD_ACTION_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadActionInput,
+    success: PeerThreadIds,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveList", PEER_RECEIVE_THREADS_PATH, {
+    headers: OptionalBearerHeaders,
+    success: PeerThreadManifest,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveSnapshot", PEER_RECEIVE_THREAD_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadIds,
+    success: OrchestrationV2ThreadBoundedSnapshot,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveHistory", PEER_RECEIVE_THREAD_HISTORY_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadHistoryInput,
+    success: OrchestrationV2ThreadHistoryPage,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveItem", PEER_RECEIVE_THREAD_ITEM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadItemInput,
+    success: OrchestrationV2GetTurnItemResult,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("receiveAction", PEER_RECEIVE_THREAD_ACTION_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadAction,
+    success: PeerThreadIds,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
   threadId: ThreadId,
 });
@@ -958,6 +1046,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentPeerLinksHttpApi)
   .add(EnvironmentPeerWorkflowsHttpApi)
+  .add(EnvironmentPeerThreadsHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)

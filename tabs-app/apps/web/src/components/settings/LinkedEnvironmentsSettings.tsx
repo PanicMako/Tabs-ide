@@ -5,6 +5,7 @@ import {
   createPeerLinkInvite,
   linkPeerEnvironment,
   listPeerLinks,
+  openLinkedThread,
   unlinkPeerEnvironment,
 } from "~/connection/peerLinks";
 import { useConfirm } from "~/hooks/useConfirm";
@@ -346,44 +347,54 @@ export function LinkedEnvironmentsSettings() {
           title={link.label}
           description={`${ACCESS_LABELS[link.access]} · ${LINK_STATUS[link.status]} · ${link.urls.join(", ")}`}
           control={
-            data.canManage && (
+            <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy !== null}
-                aria-label={`Unlink ${link.label}`}
-                onClick={() => {
-                  void (async () => {
-                    if (!(await confirm(`Unlink ${link.label}?`))) return;
-                    setBusy(link.environmentId);
-                    try {
-                      const { removed, endedThere } = await unlinkPeerEnvironment(
-                        link.environmentId,
-                      );
-                      if (removed && !endedThere) {
-                        toastManager.add({
-                          type: "warning",
-                          title: "Link removed from this machine",
-                          description:
-                            "The peer could not confirm revocation. Revoke its session from Connections there.",
-                        });
-                      }
-                      await refresh();
-                    } catch (failure) {
-                      toastManager.add({
-                        type: "error",
-                        title: "Could not unlink environment",
-                        description: errorMessage(failure),
-                      });
-                    } finally {
-                      setBusy(null);
-                    }
-                  })();
-                }}
+                aria-label={`View threads on ${link.label}`}
+                onClick={() => openLinkedThread({ environmentId: link.environmentId })}
               >
-                {busy === link.environmentId ? "Unlinking…" : "Unlink"}
+                Threads
               </Button>
-            )
+              {data.canManage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== null}
+                  aria-label={`Unlink ${link.label}`}
+                  onClick={() => {
+                    void (async () => {
+                      if (!(await confirm(`Unlink ${link.label}?`))) return;
+                      setBusy(link.environmentId);
+                      try {
+                        const { removed, endedThere } = await unlinkPeerEnvironment(
+                          link.environmentId,
+                        );
+                        if (removed && !endedThere) {
+                          toastManager.add({
+                            type: "warning",
+                            title: "Link removed from this machine",
+                            description:
+                              "The peer could not confirm revocation. Revoke its session from Connections there.",
+                          });
+                        }
+                        await refresh();
+                      } catch (failure) {
+                        toastManager.add({
+                          type: "error",
+                          title: "Could not unlink environment",
+                          description: errorMessage(failure),
+                        });
+                      } finally {
+                        setBusy(null);
+                      }
+                    })();
+                  }}
+                >
+                  {busy === link.environmentId ? "Unlinking…" : "Unlink"}
+                </Button>
+              )}
+            </div>
           }
         />
       ))}

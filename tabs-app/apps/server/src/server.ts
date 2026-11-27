@@ -130,6 +130,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerLinksHttp from "./peer/PeerLinksHttp.ts";
+import * as PeerThreadsHttp from "./peer/PeerThreadsHttp.ts";
 import * as PeerThreadOwnership from "./peer/PeerThreadOwnership.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
@@ -751,6 +752,7 @@ const layerMakeRoutes = Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(PeerLinksHttp.layer),
+      Layer.provide(PeerThreadsHttp.layer),
       Layer.provide(PeerWorkflowsHttp.layer),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),

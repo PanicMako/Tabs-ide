@@ -66,9 +66,10 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { useSourceControlDiscovery } from "~/lib/sourceControlReactQuery";
 import { listManualConnections } from "~/connection/manualConnections";
+import { listPeerLinkNames, openLinkedThread } from "~/connection/peerLinks";
 import { readNativeApi } from "../nativeApi";
 import { readModelStateAtom } from "../state/readModel";
-import { useKeybindings } from "../state/settings";
+import { useKeybindings, useServerConfig } from "../state/settings";
 import { useThreadTerminalState } from "../state/terminal";
 import { cn, newCommandId, newProjectId } from "../lib/utils";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -267,6 +268,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const navigate = useNavigate();
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
+  const peerLinksEnabled = useServerConfig()?.environment.capabilities.peerLinks === true;
   const teammatesEnabled = useSettings((settings) => settings.teammatesEnabled);
   const { active: activeTeammate } = useTeammatesData();
   const teammateAvatarHidden = useTeammatesUiStore((state) => state.cornerHidden);
@@ -921,6 +923,28 @@ function OpenCommandPaletteDialog(props: {
       goToSettings(navigate);
     },
   });
+
+  if (peerLinksEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:linked-threads",
+      searchTerms: ["linked", "peer", "environment", "remote", "threads"],
+      title: "Open linked threads",
+      icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const links = await listPeerLinkNames();
+        if (links.length > 0) {
+          openLinkedThread({ environmentId: links[0]!.environmentId });
+        } else {
+          toastManager.add({
+            type: "info",
+            title: "No linked environments",
+            description: "Pair another Tabs server in Settings → Connections.",
+          });
+        }
+      },
+    });
+  }
 
   if (sessionSearchEnabled) {
     actionItems.push({

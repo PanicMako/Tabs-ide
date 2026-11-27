@@ -143,6 +143,7 @@ import {
 import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
 import { IssuesDialog } from "./issues/IssuesDialog";
+import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
 import { issueAgentPrompt, issueRef } from "./issues/issueLogic";
 import type { IssueDetail, IssueRef } from "@tabs/contracts";
 
@@ -14636,6 +14637,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             }}
           />
         )}
+        <LinkedThreadsHost />
         <SessionSearchPanel
           runInTerminal={
             activeProject ? (command) => runQuickAction("scratch-terminal", command) : undefined

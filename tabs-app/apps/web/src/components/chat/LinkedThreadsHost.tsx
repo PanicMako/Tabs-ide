@@ -1,0 +1,757 @@
+import type {
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+  PeerThreadAction,
+  PeerThreadManifest,
+  PeerThreadRef,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@tabs/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { useNavigate } from "@tanstack/react-router";
+
+import {
+  actOnPeerThread,
+  getPeerThreadHistory,
+  getPeerThreadItem,
+  getPeerThreadSnapshot,
+  type LinkedThreadOpenTarget,
+  listPeerLinkNames,
+  listPeerThreads,
+  openLinkedThread,
+  readLinkedThreadTarget,
+  subscribeToLinkedThreadOpens,
+} from "~/connection/peerLinks";
+import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
+import { cn, newCommandId } from "~/lib/utils";
+import ChatMarkdown from "../ChatMarkdown";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
+import { Textarea } from "../ui/textarea";
+
+type WithoutCommand<T> = T extends PeerThreadAction ? Omit<T, "commandId"> : never;
+type LinkedAction = WithoutCommand<PeerThreadAction>;
+
+function itemRows(rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
+  return Array.from(new Map(rows.map(({ item }) => [item.id, item])).values());
+}
+
+function failureText(error: unknown) {
+  return error instanceof Error ? error.message : "Try again.";
+}
+
+function LinkedQuestion({
+  item,
+  busy,
+  answer,
+}: {
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+  readonly busy: boolean;
+  readonly answer: (answers: Record<string, string | string[]>) => void;
+}) {
+  const prefix = useId();
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  const complete = item.questions.every((question) => {
+    const value = answers[question.id];
+    return (
+      question.required === false ||
+      (Array.isArray(value) ? value.length > 0 : Boolean(value?.trim()))
+    );
+  });
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (complete && !busy) answer(answers);
+      }}
+    >
+      {item.questions.map((question, index) => {
+        const group = `${prefix}-${index}`;
+        const selected = answers[question.id];
+        const custom =
+          typeof selected === "string" &&
+          !question.options.some((option) => (option.value ?? option.label) === selected)
+            ? selected
+            : "";
+        return (
+          <fieldset key={question.id} disabled={busy}>
+            <legend className="mb-1.5 text-sm font-medium">{question.question}</legend>
+            <div className="space-y-1">
+              {question.options.map((option, index) => {
+                const value = option.value ?? option.label;
+                const checked = Array.isArray(selected)
+                  ? selected.includes(value)
+                  : value === selected;
+                return (
+                  <label className="flex items-start gap-2 text-sm" key={`${value}-${index}`}>
+                    <input
+                      type={question.multiSelect ? "checkbox" : "radio"}
+                      name={group}
+                      checked={checked}
+                      onChange={() =>
+                        setAnswers((current) => {
+                          if (!question.multiSelect) return { ...current, [question.id]: value };
+                          const previous = current[question.id];
+                          const groupValues = Array.isArray(previous) ? previous : [];
+                          return {
+                            ...current,
+                            [question.id]: checked
+                              ? groupValues.filter((entry) => entry !== value)
+                              : [...groupValues, value],
+                          };
+                        })
+                      }
+                    />
+                    <span>
+                      {option.label}
+                      <small className="block text-muted-foreground">{option.description}</small>
+                    </span>
+                  </label>
+                );
+              })}
+              {(question.allowCustomAnswer === true || question.options.length === 0) && (
+                <Input
+                  aria-label={`Custom answer for ${question.header}`}
+                  placeholder="Type an answer"
+                  value={custom}
+                  onChange={(event) =>
+                    setAnswers((current) => ({ ...current, [question.id]: event.target.value }))
+                  }
+                />
+              )}
+            </div>
+          </fieldset>
+        );
+      })}
+      <Button size="sm" type="submit" disabled={!complete || busy}>
+        {busy ? "Sending…" : "Send answers"}
+      </Button>
+    </form>
+  );
+}
+
+function LinkedCommand({
+  item,
+  target,
+}: {
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+  readonly target: PeerThreadRef;
+}) {
+  const [open, setOpen] = useState(false);
+  const detail = useQuery({
+    queryKey: [
+      "peer-thread-item",
+      target.environmentId,
+      target.threadId,
+      item.id,
+      item.updatedAt.epochMilliseconds,
+    ],
+    queryFn: () => getPeerThreadItem(target, item.id),
+    enabled: open && item.outputOmitted === true,
+  });
+  const loaded = detail.data?.item;
+  const output = loaded?.type === "command_execution" ? loaded.output : item.output;
+  return (
+    <details className="text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer truncate font-mono">{item.input}</summary>
+      {detail.isFetching && <p role="status">Loading output…</p>}
+      {detail.error && (
+        <p role="alert" className="text-destructive">
+          {failureText(detail.error)}
+        </p>
+      )}
+      {output && (
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs">{output}</pre>
+      )}
+    </details>
+  );
+}
+
+function LinkedTurnRow({
+  row,
+  target,
+  busy,
+  pending,
+  onAct,
+}: {
+  readonly row: OrchestrationV2TurnItem;
+  readonly target: PeerThreadRef;
+  readonly busy: boolean;
+  readonly pending: ReadonlySet<RuntimeRequestId>;
+  readonly onAct: (action: LinkedAction) => void;
+}) {
+  switch (row.type) {
+    case "user_message":
+    case "assistant_message":
+      return (
+        <article
+          className={cn(
+            "space-y-1",
+            row.type === "user_message" && "rounded-[var(--radius-surface)] bg-muted/50 px-3 py-2",
+          )}
+        >
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {row.type === "user_message" ? "User" : "Assistant"}
+          </h3>
+          <ChatMarkdown
+            text={row.text}
+            cwd={undefined}
+            isStreaming={row.type === "assistant_message" && row.streaming}
+          />
+          {(row.attachments?.length ?? 0) > 0 && (
+            <p className="text-xs text-muted-foreground">{row.attachments?.length} attached</p>
+          )}
+        </article>
+      );
+    case "proposed_plan":
+      return (
+        <article className="space-y-1 border-t border-border pt-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Proposed plan</h3>
+          <ChatMarkdown text={row.markdown} cwd={undefined} isStreaming={row.streaming} />
+        </article>
+      );
+    case "todo_list":
+      return (
+        <ul className="list-disc pl-5 text-sm">
+          {row.steps.map((step, index) => (
+            <li key={index}>
+              {step.text} · {step.status}
+            </li>
+          ))}
+        </ul>
+      );
+    case "command_execution":
+      return <LinkedCommand item={row} target={target} />;
+    case "user_input_request":
+      return pending.has(row.requestId) ? (
+        <LinkedQuestion
+          item={row}
+          busy={busy}
+          answer={(answers) =>
+            onAct({
+              type: "answer",
+              threadId: target.threadId,
+              requestId: row.requestId,
+              answers,
+            })
+          }
+        />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {row.questions.map((question) => question.question).join(" · ")}
+        </p>
+      );
+    case "approval_request":
+      return (
+        <section className="space-y-2 text-sm">
+          <h3 className="font-medium">Approval request</h3>
+          {row.prompt && <p className="whitespace-pre-wrap">{row.prompt}</p>}
+          {pending.has(row.requestId) && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  onAct({
+                    type: "approve",
+                    threadId: target.threadId,
+                    requestId: row.requestId,
+                    decision: "accept",
+                  })
+                }
+              >
+                Approve once
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  onAct({
+                    type: "approve",
+                    threadId: target.threadId,
+                    requestId: row.requestId,
+                    decision: "decline",
+                  })
+                }
+              >
+                Decline
+              </Button>
+            </div>
+          )}
+        </section>
+      );
+    case "file_change":
+      return <p className="break-all font-mono text-xs text-muted-foreground">{row.fileName}</p>;
+    case "run_interrupt_request":
+    case "run_interrupt_result":
+    case "system_notice":
+      return <p className="text-sm text-muted-foreground">{row.message}</p>;
+    case "error":
+      return <p className="text-sm text-destructive">{row.failure.message}</p>;
+    default:
+      return null;
+  }
+}
+
+function LinkedThreadView({
+  target,
+  canOperate,
+  onAct,
+  pendingAction,
+  actionError,
+}: {
+  readonly target: PeerThreadRef;
+  readonly canOperate: boolean;
+  readonly onAct: (action: LinkedAction, complete?: () => void) => void;
+  readonly pendingAction: boolean;
+  readonly actionError: Error | null;
+}) {
+  const [draft, setDraft] = useState("");
+  const [previous, setPrevious] = useState<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const snapshot = useQuery({
+    queryKey: ["peer-thread", target.environmentId, target.threadId],
+    queryFn: ({ signal }) => getPeerThreadSnapshot(target, signal),
+    refetchInterval: 3_000,
+    retry: 0,
+  });
+  const projection = snapshot.data?.projection;
+  const cursor = olderCursor === undefined ? snapshot.data?.historyCursor : olderCursor;
+  const canEdit = canOperate && !snapshot.error;
+  const pending = new Set(
+    canEdit
+      ? projection?.runtimeRequests
+          .filter(
+            (request) =>
+              request.status === "pending" && request.responseCapability.type !== "not_resumable",
+          )
+          .map((request) => request.id)
+      : [],
+  );
+  const latest = projection?.visibleTurnItems ?? [];
+  const rows = itemRows([...previous, ...latest]);
+  const running = projection?.runs.some(
+    (run) =>
+      run.status === "running" ||
+      run.status === "waiting" ||
+      run.status === "starting" ||
+      run.status === "preparing",
+  );
+
+  return (
+    <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
+        {canEdit && running && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={pendingAction}
+            onClick={() => onAct({ type: "stop", threadId: target.threadId })}
+          >
+            Stop
+          </Button>
+        )}
+      </header>
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
+        {snapshot.isPending && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading linked thread…
+          </p>
+        )}
+        {snapshot.error && (
+          <div className="space-y-2 text-sm" role="alert">
+            <p>{failureText(snapshot.error)}</p>
+            <Button size="sm" variant="outline" onClick={() => void snapshot.refetch()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {!snapshot.error && cursor && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={historyBusy}
+            onClick={() => {
+              setHistoryBusy(true);
+              setHistoryError(null);
+              void getPeerThreadHistory(target, cursor)
+                .then((page) => {
+                  setPrevious((current) => [...page.items, ...current, ...latest]);
+                  setOlderCursor(page.nextCursor);
+                })
+                .catch((error: unknown) => setHistoryError(failureText(error)))
+                .finally(() => setHistoryBusy(false));
+            }}
+          >
+            <Clock3Icon className="size-3.5" aria-hidden="true" />
+            {historyBusy ? "Loading history…" : "Load earlier turns"}
+          </Button>
+        )}
+        {historyError && (
+          <p role="alert" className="text-sm text-destructive">
+            {historyError}
+          </p>
+        )}
+        {!snapshot.error &&
+          rows.map((row) => (
+            <LinkedTurnRow
+              key={row.id}
+              row={row}
+              target={target}
+              busy={pendingAction}
+              pending={pending}
+              onAct={onAct}
+            />
+          ))}
+        {!snapshot.error && projection && rows.length === 0 && (
+          <p className="text-sm text-muted-foreground">No messages yet.</p>
+        )}
+      </div>
+      {actionError && (
+        <p className="px-4 pb-2 text-sm text-destructive" role="alert">
+          {failureText(actionError)}
+        </p>
+      )}
+      {canEdit && projection && (
+        <form
+          className="shrink-0 space-y-2 border-t border-border p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draft.trim() && !pendingAction)
+              onAct({ type: "send", threadId: target.threadId, text: draft.trim() }, () =>
+                setDraft(""),
+              );
+          }}
+        >
+          <Textarea
+            aria-label="Message"
+            placeholder="Send a follow-up"
+            value={draft}
+            maxLength={100_000}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <div className="flex justify-end">
+            <Button size="sm" type="submit" disabled={pendingAction || !draft.trim()}>
+              {pendingAction ? "Sending…" : "Send"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function StartLinkedThread({
+  projects,
+  onAct,
+  pending,
+  error,
+}: {
+  readonly projects: PeerThreadManifest["projects"];
+  readonly onAct: (action: LinkedAction) => void;
+  readonly pending: boolean;
+  readonly error: Error | null;
+}) {
+  const [projectId, setProjectId] = useState<ProjectId | null>(projects[0]?.projectId ?? null);
+  const [title, setTitle] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const id = useId();
+  return (
+    <form
+      className="flex-1 space-y-3 overflow-y-auto p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (projectId && prompt.trim() && !pending) {
+          onAct({
+            type: "launch",
+            projectId,
+            title: title.trim() || prompt.trim().split("\n")[0]!.slice(0, 100),
+            text: prompt.trim(),
+          });
+        }
+      }}
+    >
+      <h3 className="text-sm font-medium">Start a linked thread</h3>
+      <label id={`${id}-project`} className="block text-xs font-medium">
+        Project
+      </label>
+      <Select value={projectId} onValueChange={setProjectId} disabled={pending}>
+        <SelectTrigger aria-labelledby={`${id}-project`}>
+          {projects.find((project) => project.projectId === projectId)?.title ?? "Choose a project"}
+        </SelectTrigger>
+        <SelectPopup>
+          {projects.map((project) => (
+            <SelectItem key={project.projectId} value={project.projectId}>
+              {project.title}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+      <label htmlFor={`${id}-title`} className="block text-xs font-medium">
+        Thread title
+      </label>
+      <Input
+        id={`${id}-title`}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        maxLength={200}
+        disabled={pending}
+      />
+      <label htmlFor={`${id}-prompt`} className="block text-xs font-medium">
+        Prompt
+      </label>
+      <Textarea
+        id={`${id}-prompt`}
+        value={prompt}
+        onChange={(event) => setPrompt(event.target.value)}
+        maxLength={100_000}
+        disabled={pending}
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {failureText(error)}
+        </p>
+      )}
+      <Button size="sm" type="submit" disabled={pending || !projectId || !prompt.trim()}>
+        {pending ? "Starting…" : "Start thread"}
+      </Button>
+    </form>
+  );
+}
+
+function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarget }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
+  const directory = useQuery({
+    queryKey: ["linked-environment-names"],
+    queryFn: listPeerLinkNames,
+  });
+  const manifestKey = ["peer-threads", target.environmentId] as const;
+  const manifest = useQuery({
+    queryKey: manifestKey,
+    queryFn: ({ signal }) => listPeerThreads(target.environmentId, signal),
+    refetchInterval: 12_000,
+    retry: 0,
+  });
+  const direct = connectedEnvironmentIds().includes(target.environmentId);
+  const previousAction = useRef<{
+    readonly fingerprint: string;
+    readonly action: PeerThreadAction;
+  } | null>(null);
+  const operation = useMutation({
+    mutationFn: (action: PeerThreadAction) => actOnPeerThread(target.environmentId, action),
+  });
+
+  function onAct(input: LinkedAction, complete?: () => void) {
+    if (operation.isPending) return;
+    const fingerprint = JSON.stringify(input);
+    const action =
+      previousAction.current?.fingerprint === fingerprint
+        ? previousAction.current.action
+        : { ...input, commandId: newCommandId() };
+    previousAction.current = { fingerprint, action };
+    operation.mutate(action, {
+      onSuccess: ({ threadId }) => {
+        previousAction.current = null;
+        void queryClient.invalidateQueries({ queryKey: manifestKey });
+        void queryClient.invalidateQueries({
+          queryKey: ["peer-thread", target.environmentId, threadId],
+        });
+        if (input.type === "launch") {
+          setCreating(false);
+          openLinkedThread({ environmentId: target.environmentId, threadId });
+        }
+        complete?.();
+      },
+    });
+  }
+
+  function select(threadId: ThreadId) {
+    operation.reset();
+    setCreating(false);
+    openLinkedThread({ environmentId: target.environmentId, threadId });
+  }
+
+  const currentPeerLabel = directory.data?.find(
+    (link) => link.environmentId === target.environmentId,
+  )?.label;
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Linked threads</DialogTitle>
+        <DialogDescription>
+          <span className="sr-only">{currentPeerLabel ?? "Linked environment"}</span>
+        </DialogDescription>
+        {(directory.data?.length ?? 0) > 1 ? (
+          <Select
+            value={target.environmentId}
+            disabled={operation.isPending}
+            onValueChange={(environmentId: EnvironmentId | null) => {
+              if (environmentId) openLinkedThread({ environmentId });
+            }}
+          >
+            <SelectTrigger aria-label="Linked environment" size="sm">
+              {currentPeerLabel ?? "Linked environment"}
+            </SelectTrigger>
+            <SelectPopup>
+              {directory.data?.map((link) => (
+                <SelectItem key={link.environmentId} value={link.environmentId}>
+                  {link.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {currentPeerLabel ?? "Linked environment"}
+          </p>
+        )}
+      </DialogHeader>
+      <DialogPanel className="flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:flex-row">
+        <aside
+          aria-label="Linked thread list"
+          className="flex min-h-0 shrink-0 flex-col border-b border-border sm:w-56 sm:border-b-0 sm:border-r"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <h3 className="text-sm font-medium">Threads</h3>
+            {manifest.data?.canOperate && manifest.data.projects.length > 0 && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={operation.isPending}
+                onClick={() => {
+                  operation.reset();
+                  setCreating(true);
+                }}
+              >
+                <PlusIcon className="size-3.5" aria-hidden="true" />
+                New
+              </Button>
+            )}
+          </div>
+          <div className="max-h-40 space-y-1 overflow-y-auto px-2 pb-2 sm:max-h-none">
+            {manifest.isPending && (
+              <p className="px-2 text-xs text-muted-foreground" role="status">
+                Loading threads…
+              </p>
+            )}
+            {manifest.error && (
+              <div className="space-y-2 px-2 text-xs" role="alert">
+                <p>{failureText(manifest.error)}</p>
+                <Button size="xs" variant="outline" onClick={() => void manifest.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {manifest.data?.threads.length === 0 && (
+              <p className="px-2 text-xs text-muted-foreground">No threads available.</p>
+            )}
+            {manifest.data?.threads.map((thread) => {
+              const selected = !creating && thread.threadId === target.threadId;
+              return (
+                <Button
+                  key={thread.threadId}
+                  className="grid h-auto w-full justify-start py-2 text-left"
+                  variant={selected ? "secondary" : "ghost"}
+                  disabled={operation.isPending}
+                  aria-pressed={selected}
+                  onClick={() => select(thread.threadId)}
+                >
+                  <span className="max-w-40 truncate">{thread.title}</span>
+                  <span className="max-w-40 truncate text-xs text-muted-foreground">
+                    {thread.projectTitle} · {thread.status.replaceAll("_", " ")}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        </aside>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!creating && direct && target.threadId && (
+            <div className="flex shrink-0 justify-end border-b border-border px-3 py-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  if (!target.threadId) return;
+                  openLinkedThread(null);
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId: target.environmentId, threadId: target.threadId },
+                  });
+                }}
+              >
+                <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                Open in environment
+              </Button>
+            </div>
+          )}
+          {creating && manifest.data ? (
+            <StartLinkedThread
+              projects={manifest.data.projects}
+              onAct={onAct}
+              pending={operation.isPending}
+              error={operation.error}
+            />
+          ) : target.threadId ? (
+            <LinkedThreadView
+              key={target.threadId}
+              target={{ environmentId: target.environmentId, threadId: target.threadId }}
+              pendingAction={operation.isPending}
+              actionError={operation.error}
+              canOperate={manifest.data?.canOperate === true && !manifest.error}
+              onAct={onAct}
+            />
+          ) : (
+            <p className="p-4 text-sm text-muted-foreground">Select a thread.</p>
+          )}
+        </div>
+      </DialogPanel>
+    </>
+  );
+}
+
+export function LinkedThreadsHost() {
+  const target = useSyncExternalStore(
+    subscribeToLinkedThreadOpens,
+    readLinkedThreadTarget,
+    () => null,
+  );
+  return (
+    <Dialog
+      open={target !== null}
+      onOpenChange={(open) => {
+        if (!open) openLinkedThread(null);
+      }}
+    >
+      <DialogContent className="h-[min(720px,85dvh)] max-w-4xl" bottomStickOnMobile={false}>
+        {target && <LinkedThreadBrowser key={target.environmentId} target={target} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
