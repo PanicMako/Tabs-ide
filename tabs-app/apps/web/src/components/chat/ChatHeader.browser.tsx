@@ -31,7 +31,8 @@ vi.mock("../../hooks/useThreadWorkspaceContext", () => ({
   }),
 }));
 
-vi.mock("~/connection/environmentApiRegistry", () => ({
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     git: {
       listBranches: async () => ({

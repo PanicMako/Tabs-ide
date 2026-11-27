@@ -9,7 +9,7 @@ import {
   SquareIcon,
   WifiOffIcon,
 } from "lucide-react";
-import type { DiscoveredLocalServer, EnvironmentId } from "@tabs/contracts";
+import type { DiscoveredLocalServer } from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -50,7 +50,6 @@ export async function probeServerReadiness(
 interface ServerReadinessBadgeProps {
   compact?: boolean;
   currentUrl?: string | undefined;
-  environmentId?: EnvironmentId | null | undefined;
   onNavigateToUrl?: (url: string) => void;
   onReload?: () => void;
   onOpenChange?: ((open: boolean) => void) | undefined;
@@ -59,7 +58,6 @@ interface ServerReadinessBadgeProps {
 export function ServerReadinessBadge({
   currentUrl,
   compact = false,
-  environmentId = null,
   onNavigateToUrl,
   onReload,
   onOpenChange,
@@ -74,7 +72,7 @@ export function ServerReadinessBadge({
     stopping.current = true;
     try {
       if (!(await showCustomConfirm(`Stop the local server on port ${server.port}?`))) return;
-      const api = await environmentApi(environmentId);
+      const api = await environmentApi(null);
       await api.preview.stopLocalServer({
         pid: server.pid,
         port: server.port,
@@ -94,7 +92,7 @@ export function ServerReadinessBadge({
   const probeGate = useRef(new ReadinessProbeGate()).current;
 
   const discoveredServers = useDiscoveredLocalServers({
-    environmentId: environmentId ?? null,
+    environmentId: null,
     configuredUrls: currentUrl ? [currentUrl] : [],
   });
 

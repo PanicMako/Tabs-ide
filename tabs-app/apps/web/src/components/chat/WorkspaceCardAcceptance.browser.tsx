@@ -6,7 +6,8 @@ import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ChatHeader } from "./ChatHeader";
 
-vi.mock("~/connection/environmentApiRegistry", () => ({
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     git: {
       listBranches: async () => ({ branches: [] }),

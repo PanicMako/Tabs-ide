@@ -121,6 +121,7 @@ interface ChatHeaderProps {
   onRunScript?: ((script: ProjectScript) => void) | undefined;
   projectId?: ProjectId | undefined;
   activeThreadId: ThreadId;
+  threadEnvironmentId?: string | undefined;
   pullRequestLinks?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   activeThreadTitle: string;
   activeProjectName: string | undefined;
@@ -839,6 +840,7 @@ export const ChatHeader = memo(function ChatHeader({
   onRunScript,
   projectId,
   activeThreadId,
+  threadEnvironmentId,
   pullRequestLinks = [],
   activeThreadTitle,
   activeProjectName,
@@ -1182,7 +1184,7 @@ export const ChatHeader = memo(function ChatHeader({
         {showServers && section === "run" && (
           <WorkspaceServers
             threadId={activeThreadId}
-            environmentId={environmentId}
+            environmentId={threadEnvironmentId ?? environmentId}
             projectId={projectId}
           />
         )}

@@ -8127,6 +8127,7 @@ export default function ChatView({
             }}
             projectId={activeProject?.id}
             activeThreadId={activeThread.id}
+            threadEnvironmentId={activeThread.environmentId ?? environmentId}
             activeThreadTitle={activeThread.title}
             activeProjectName={activeProject?.name}
             activeProjectFavicon={

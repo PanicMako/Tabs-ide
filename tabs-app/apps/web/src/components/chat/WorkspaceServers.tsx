@@ -1,11 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { ProjectId, ThreadId } from "@tabs/contracts";
-import { ServerIcon } from "lucide-react";
+import type { DiscoveredLocalServer, ProjectId, ThreadId } from "@tabs/contracts";
+import { ServerIcon, SquareIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useT } from "../../i18n/I18nProvider";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
-import { serverConfigAtom } from "../../state/settings";
+import { showCustomConfirm } from "../../lib/customConfirm";
 import { workspaceShellActions } from "../../state/workspaceShell";
+import { toastManager } from "../ui/toast";
 
 interface WorkspaceServersProps {
   readonly threadId: ThreadId;
@@ -13,24 +14,31 @@ interface WorkspaceServersProps {
   readonly projectId?: ProjectId | null | undefined;
 }
 
-export function WorkspaceServers({ environmentId, ...props }: WorkspaceServersProps) {
-  // The desktop port subscription is scoped to the primary environment.
-  const primaryEnvironmentId = useAtomValue(
-    serverConfigAtom,
-    (config) => config?.environment?.environmentId,
-  );
-  if (environmentId && environmentId !== "primary" && environmentId !== primaryEnvironmentId) {
-    return null;
-  }
-  return <WorkspaceServerList {...props} />;
-}
-
-function WorkspaceServerList({
-  threadId,
-  projectId,
-}: Omit<WorkspaceServersProps, "environmentId">) {
-  const servers = useThreadDiscoveredPorts({ environmentId: null, threadId });
+export function WorkspaceServers({ environmentId, threadId, projectId }: WorkspaceServersProps) {
+  const { servers, primary, stopServer } = useThreadDiscoveredPorts({
+    environmentId: environmentId ?? null,
+    threadId,
+  });
+  const [stopping, setStopping] = useState(false);
   const t = useT();
+
+  const confirmStopServer = async (server: DiscoveredLocalServer) => {
+    if (!stopServer || stopping) return;
+    setStopping(true);
+    try {
+      if (await showCustomConfirm(t("Stop server on port {port}?", { port: server.port }))) {
+        await stopServer(server);
+      }
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: t("Could not stop the server on port {port}", { port: server.port }),
+        description: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setStopping(false);
+    }
+  };
 
   if (!servers.length) return null;
 
@@ -43,8 +51,8 @@ function WorkspaceServerList({
             ? t("{process} on port {port}", { process: server.processName, port: server.port })
             : t("Port {port}", { port: server.port });
           return (
-            <li key={server.url}>
-              {projectId ? (
+            <li key={server.url} className="flex items-center gap-1">
+              {primary && projectId ? (
                 <button
                   type="button"
                   className="surface-control flex h-8 w-full min-w-0 items-center gap-2 px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
@@ -58,8 +66,23 @@ function WorkspaceServerList({
                   <span className="truncate">{label}</span>
                 </button>
               ) : (
-                <span className="block truncate px-2 py-1 text-xs">{label}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-xs">
+                  <ServerIcon aria-hidden="true" className="size-3 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </span>
               )}
+              {stopServer && server.canStop && server.pid !== null ? (
+                <button
+                  type="button"
+                  className="surface-control flex size-8 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring"
+                  aria-label={t("Stop server on port {port}", { port: server.port })}
+                  title={t("Stop server on port {port}", { port: server.port })}
+                  disabled={stopping}
+                  onClick={() => void confirmStopServer(server)}
+                >
+                  <SquareIcon aria-hidden="true" className="size-3" />
+                </button>
+              ) : null}
             </li>
           );
         })}

@@ -2,12 +2,12 @@ import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
   type DiscoveredLocalServer,
-  type DiscoveredLocalServerList,
-  type EnvironmentId,
+  type NativeApi,
   type ThreadId,
 } from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
 import { useEffect, useMemo, useState } from "react";
+import { onEnvironmentApiRegistryEvent } from "./connection/environmentApiRegistry";
 import { readNativeApi } from "./nativeApi";
 
 const EMPTY_PORTS: ReadonlyArray<DiscoveredLocalServer> = Object.freeze([]);
@@ -41,53 +41,128 @@ export function boundConfiguredLocalServerUrls(
   return bounded;
 }
 
-export function useDiscoveredPortsState(
-  _environmentId: EnvironmentId | null,
-  _configuredUrls?: ReadonlyArray<string>,
-): DiscoveredPortsState {
-  const [state, setState] = useState<DiscoveredLocalServerList>({
-    servers: [],
-    scannedAt: "",
-    configuredUrlProbing: true,
-  });
+interface PortDiscovery {
+  readonly state: DiscoveredPortsState;
+  readonly primary: boolean;
+  readonly stopServer?: (server: DiscoveredLocalServer) => Promise<void> | undefined;
+}
+
+const EMPTY_DISCOVERY: PortDiscovery = {
+  state: { servers: EMPTY_PORTS, configuredUrlProbing: true },
+  primary: false,
+};
+
+function usePortDiscovery(environmentId: string | null): PortDiscovery {
+  const target = useMemo(() => ({ environmentId }), [environmentId]);
+  const [current, setCurrent] = useState<{
+    target: typeof target;
+    discovery: PortDiscovery;
+  } | null>(null);
 
   useEffect(() => {
-    const api = readNativeApi();
-    if (!api?.preview?.subscribePorts) return;
+    let subscribedApi: NativeApi | undefined;
+    let unsubscribePorts: (() => void) | undefined;
 
-    const unsubscribe = api.preview.subscribePorts((snapshot) => {
-      setState(snapshot);
+    const reset = () => {
+      unsubscribePorts?.();
+      unsubscribePorts = undefined;
+      subscribedApi = undefined;
+      setCurrent(null);
+    };
+
+    const subscribe = (api: NativeApi, primary: boolean) => {
+      if (subscribedApi === api) return;
+      reset();
+      if (!api.preview?.subscribePorts) return;
+      subscribedApi = api;
+      let active = true;
+      const stopServer: PortDiscovery["stopServer"] = api.preview.stopLocalServer
+        ? (server) => {
+            if (!active || !server.canStop || server.pid === null || !server.terminal) return;
+            return api.preview.stopLocalServer({
+              threadId: server.terminal.threadId,
+              pid: server.pid,
+              port: server.port,
+            });
+          }
+        : undefined;
+      const unsubscribe = api.preview.subscribePorts(
+        (snapshot) => {
+          if (!active) return;
+          setCurrent({
+            target,
+            discovery: {
+              state: {
+                servers: snapshot.servers,
+                configuredUrlProbing: snapshot.configuredUrlProbing === true,
+              },
+              primary,
+              ...(stopServer ? { stopServer } : {}),
+            },
+          });
+        },
+        {
+          onResubscribe: () => {
+            if (active) setCurrent(null);
+          },
+        },
+      );
+      unsubscribePorts = () => {
+        active = false;
+        unsubscribe();
+      };
+    };
+
+    const owner = target.environmentId;
+    if (owner === null || owner === "primary") {
+      const api = readNativeApi();
+      if (api) subscribe(api, true);
+      return () => unsubscribePorts?.();
+    }
+
+    // The registry replays existing connections and reports disconnects and replacements.
+    const unsubscribeRegistry = onEnvironmentApiRegistryEvent((event) => {
+      if (event.environmentId !== owner) return;
+      if (event.type === "disconnected") {
+        reset();
+      } else {
+        subscribe(event.api, event.primary);
+      }
     });
+    return () => {
+      unsubscribeRegistry();
+      unsubscribePorts?.();
+    };
+  }, [target]);
 
-    return unsubscribe;
-  }, []);
+  return current?.target === target ? current.discovery : EMPTY_DISCOVERY;
+}
 
-  return useMemo(
-    () => ({
-      servers: state.servers ?? EMPTY_PORTS,
-      configuredUrlProbing: state.configuredUrlProbing === true,
-    }),
-    [state.configuredUrlProbing, state.servers],
-  );
+export function useDiscoveredPortsState(
+  environmentId: string | null,
+  _configuredUrls?: ReadonlyArray<string>,
+): DiscoveredPortsState {
+  return usePortDiscovery(environmentId).state;
 }
 
 export function useDiscoveredPorts(
-  environmentId: EnvironmentId | null,
+  environmentId: string | null,
   configuredUrls?: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredLocalServer> {
   return useDiscoveredPortsState(environmentId, configuredUrls).servers;
 }
 
 export function useThreadDiscoveredPorts(input: {
-  readonly environmentId: EnvironmentId | null;
+  readonly environmentId: string | null;
   readonly threadId: ThreadId | null;
-}): ReadonlyArray<DiscoveredLocalServer> {
-  const ports = useDiscoveredPorts(input.environmentId);
-  return useMemo(
+}) {
+  const { state, primary, stopServer } = usePortDiscovery(input.environmentId);
+  const servers = useMemo(
     () =>
       input.threadId
-        ? ports.filter((port) => port.terminal?.threadId === input.threadId)
+        ? state.servers.filter((port) => port.terminal?.threadId === input.threadId)
         : EMPTY_PORTS,
-    [input.threadId, ports],
+    [input.threadId, state.servers],
   );
+  return { servers, primary, stopServer };
 }
