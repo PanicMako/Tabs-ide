@@ -18,10 +18,18 @@ export const TurnCountRange = Schema.Struct({
   ),
 );
 
+const CheckpointDiffRepository = Schema.Struct({
+  name: Schema.String,
+  pathPrefix: Schema.String,
+  checkoutPath: Schema.String,
+});
+export type CheckpointDiffRepository = typeof CheckpointDiffRepository.Type;
+
 export const ThreadTurnDiff = TurnCountRange.mapFields(
   Struct.assign({
     threadId: ThreadId,
     diff: Schema.String,
+    repositories: Schema.optional(Schema.Array(CheckpointDiffRepository)),
   }),
   { unsafePreserveChecks: true },
 );

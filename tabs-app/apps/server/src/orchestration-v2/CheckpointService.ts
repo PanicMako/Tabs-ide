@@ -182,10 +182,17 @@ type RepositoryCheckpoint = NonNullable<OrchestrationV2Checkpoint["repositories"
 function taskCheckouts(folder: TaskFolder) {
   return [
     ...(folder.projectIsWorktree
-      ? [{ repositoryPath: folder.projectRoot, worktreePath: folder.projectPath }]
+      ? [
+          {
+            name: NodePath.basename(folder.projectRoot),
+            repositoryPath: folder.projectRoot,
+            worktreePath: folder.projectPath,
+          },
+        ]
       : []),
     ...folder.repositories,
-  ].map(({ repositoryPath, worktreePath }) => ({
+  ].map(({ name, repositoryPath, worktreePath }) => ({
+    name,
     repositoryPath,
     checkoutPath: worktreePath,
     pathPrefix: NodePath.relative(folder.projectPath, worktreePath).split(NodePath.sep).join("/"),

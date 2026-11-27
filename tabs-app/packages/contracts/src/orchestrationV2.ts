@@ -1254,6 +1254,7 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   repositories: Schema.optional(
     Schema.Array(
       Schema.Struct({
+        name: Schema.optional(Schema.String),
         checkoutPath: Schema.String,
         repositoryPath: Schema.String,
         pathPrefix: Schema.String,

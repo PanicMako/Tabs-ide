@@ -21,6 +21,10 @@ import {
 } from "react";
 import { deriveTimelineEntries, formatElapsed } from "../../session-logic";
 import { isScrollContainerNearBottom } from "../../chat-scroll";
+import {
+  checkpointFileRelativePath,
+  groupCheckpointFiles,
+} from "../../lib/checkpointRepositoryGroups";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./timelineScrollAnchoring";
 import { TaskProgressCard } from "./TaskProgressCard";
@@ -593,14 +597,36 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               </Button>
             </div>
           </div>
-          <ChangedFilesTree
-            key={`changed-files-tree:${turnSummary.turnId}`}
-            turnId={turnSummary.turnId}
-            files={checkpointFiles}
-            allDirectoriesExpanded={allDirectoriesExpanded}
-            resolvedTheme={resolvedTheme}
-            onOpenTurnDiff={onOpenTurnDiff}
-          />
+          {groupCheckpointFiles(checkpointFiles, turnSummary.repositories, (file) => file.path).map(
+            ({ repository, files }) => (
+              <div key={repository?.checkoutPath ?? "ungrouped"}>
+                {repository && (
+                  <p className="mt-2 truncate px-2 text-xs font-medium text-foreground">
+                    {repository.name}
+                  </p>
+                )}
+                <ChangedFilesTree
+                  turnId={turnSummary.turnId}
+                  files={
+                    repository?.pathPrefix
+                      ? files.map((file) => ({
+                          ...file,
+                          path: checkpointFileRelativePath(file.path, repository),
+                        }))
+                      : files
+                  }
+                  allDirectoriesExpanded={allDirectoriesExpanded}
+                  resolvedTheme={resolvedTheme}
+                  onOpenTurnDiff={(turnId, file) =>
+                    onOpenTurnDiff(
+                      turnId,
+                      repository?.pathPrefix && file ? `${repository.pathPrefix}/${file}` : file,
+                    )
+                  }
+                />
+              </div>
+            ),
+          )}
         </div>
       </div>
     );

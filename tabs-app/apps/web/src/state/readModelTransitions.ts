@@ -1320,6 +1320,17 @@ export function applyThreadProjection(
       checkpointTurnCount: (cp as any).checkpointTurnCount ?? cp.ordinalWithinScope,
       checkpointRef: cp.ref,
       files: cp.files.map((f) => ({ ...f })),
+      ...(cp.repositories
+        ? {
+            repositories: cp.repositories.map(
+              ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
+                name: name || repositoryPath.split(/[\\/]/).at(-1) || "Repository",
+                pathPrefix,
+                checkoutPath,
+              }),
+            ),
+          }
+        : {}),
     })),
     // Tool calls, commands and errors live in the projection's turn items, not its messages.
     activities: mergeTurnItemActivities(

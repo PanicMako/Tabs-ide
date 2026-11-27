@@ -15,6 +15,7 @@ import {
   type ThreadId,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
+import * as Path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -251,7 +252,20 @@ export const make = Effect.gen(function* () {
             })
             .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
 
-      const turnDiff = buildTurnDiffResult(input, diff);
+      const turnDiff = {
+        ...buildTurnDiffResult(input, diff),
+        ...(toCheckpoint.repositories
+          ? {
+              repositories: toCheckpoint.repositories.map(
+                ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
+                  name: name || Path.basename(repositoryPath) || "Repository",
+                  pathPrefix,
+                  checkoutPath,
+                }),
+              ),
+            }
+          : {}),
+      };
       if (!isTurnDiffResult(turnDiff)) {
         return yield* new CheckpointDiffResultInvalidError({
           operation,

@@ -144,6 +144,10 @@ it.effect("collects a task diff from each original repository after checkout cle
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
     assert.strictEqual(result.diff, "patch /repo .\npatch /api api");
+    assert.deepEqual(result.repositories, [
+      { name: "repo", pathPrefix: "", checkoutPath: "/worktrees/task" },
+      { name: "api", pathPrefix: "api", checkoutPath: "/worktrees/task/api" },
+    ]);
     assert.deepEqual(
       diffCheckpoints.mock.calls.map(([input]) => input.fromCheckpointRef),
       [previousRef, previousRef],
