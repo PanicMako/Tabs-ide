@@ -1,4 +1,6 @@
+import type { HtmlRenderShortcuts } from "@tabs/shared/htmlRender";
 import {
+  matchesShortcut,
   matchesShortcutModifiers as matchesSharedShortcutModifiers,
   matchesWhenClause,
   normalizeEventKey,
@@ -119,17 +121,97 @@ function matchesCommandShortcut(
   return resolveShortcutCommand(event, keybindings, options) === command;
 }
 
+// An artifact can forge messages from its own sandbox. The permitted commands
+// only change what the reader sees. Never pass the same chord to an editing action.
+const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "commandPalette.toggle",
+  "filePicker.toggle",
+  "projectSearch.toggle",
+  "chat.find",
+  "sidebar.toggle",
+  "rightPanel.toggle",
+  "rightPanel.toggleMaximized",
+  "threadPanel.toggle",
+  "terminal.toggle",
+  "preview.toggle",
+  "navigation.back",
+  "navigation.forward",
+  "thread.previous",
+  "thread.next",
+  ...THREAD_JUMP_KEYBINDING_COMMANDS,
+  ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+]);
+const forwardedArtifactEvents = new WeakSet<ShortcutEventLike>();
+
+export function htmlRenderShortcuts(
+  keybindings: ResolvedKeybindingsConfig,
+  ownerKeybindings: ResolvedKeybindingsConfig | undefined,
+  platform = navigator.platform,
+): HtmlRenderShortcuts {
+  const mac = isMacPlatform(platform);
+  const toChord = ({ shortcut }: ResolvedKeybindingsConfig[number]) => ({
+    key: shortcut.key,
+    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
+    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
+    altKey: shortcut.altKey,
+    shiftKey: shortcut.shiftKey,
+  });
+  return {
+    allowed: keybindings
+      .filter(
+        ({ command, shortcut }) =>
+          HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
+          (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey),
+      )
+      .map(toChord),
+    blocked: [...keybindings, ...(ownerKeybindings ?? [])]
+      .filter(({ command }) => !HTML_RENDER_SHORTCUT_COMMANDS.has(command))
+      .map(toChord),
+  };
+}
+
+export function forwardHtmlRenderShortcut(
+  frame: HTMLIFrameElement,
+  input: ShortcutEventLike & { readonly repeat: boolean },
+  shortcuts: HtmlRenderShortcuts,
+  platform = navigator.platform,
+): void {
+  if (!input.ctrlKey && !input.metaKey) return;
+  const matches = (shortcut: HtmlRenderShortcuts["allowed"][number]) =>
+    matchesShortcut(input, { ...shortcut, modKey: false }, platform);
+  if (shortcuts.blocked.some(matches)) return;
+  const key = normalizeEventKey(input.key);
+  const chord = shortcuts.allowed.find(
+    (shortcut) =>
+      matches(shortcut) && (shortcut.key === key || input.key.length === 1 || key === "dead"),
+  );
+  if (chord === undefined) return;
+  const event = new KeyboardEvent("keydown", {
+    ...chord,
+    repeat: input.repeat,
+    bubbles: true,
+    cancelable: true,
+  });
+  forwardedArtifactEvents.add(event);
+  frame.dispatchEvent(event);
+}
+
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
-  return resolveSharedShortcutCommand(
+  const command = resolveSharedShortcutCommand(
     event,
     keybindings,
     resolvePlatform(options),
     resolveContext(options),
   );
+  return command !== null &&
+    forwardedArtifactEvents.has(event) &&
+    !HTML_RENDER_SHORTCUT_COMMANDS.has(command)
+    ? null
+    : command;
 }
 
 export function formatShortcutKeyLabel(key: string): string {

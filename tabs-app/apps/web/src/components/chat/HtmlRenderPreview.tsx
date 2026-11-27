@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@tabs/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -5,11 +6,13 @@ import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderResult,
+  htmlRenderShortcutsMessage,
   htmlRenderTheme,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
   readHtmlRenderLinkRequest,
+  readHtmlRenderShortcutKeydown,
   readHtmlRenderViewerAction,
   type HtmlRenderReference,
   type HtmlRenderViewerAction,
@@ -27,8 +30,13 @@ import {
 } from "react";
 
 import { openLinkFromEvent } from "../../browserLinkTarget";
-import { environmentApi } from "../../connection/environmentApiRegistry";
+import {
+  environmentApi,
+  remoteEnvironmentConfigsAtom,
+} from "../../connection/environmentApiRegistry";
 import { useTheme } from "../../hooks/useTheme";
+import { forwardHtmlRenderShortcut, htmlRenderShortcuts } from "../../keybindings";
+import { useKeybindings } from "../../state/settings";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 
@@ -52,11 +60,13 @@ function usePreviewTheme() {
 }
 
 function HtmlRenderFrame({
+  environmentId,
   url,
   reference,
   zoom,
   onViewerAction,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly url: string;
   readonly reference: HtmlRenderReference;
   readonly zoom?: number | undefined;
@@ -68,6 +78,20 @@ function HtmlRenderFrame({
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const [contentHeight, setContentHeight] = useState<number>();
   const frame = useRef<HTMLIFrameElement>(null);
+  const keybindings = useKeybindings();
+  const ownerKeybindings = useAtomValue(
+    remoteEnvironmentConfigsAtom,
+    (configs) => configs.get(environmentId)?.keybindings,
+  );
+  const shortcuts = useMemo(
+    () => htmlRenderShortcuts(keybindings, ownerKeybindings),
+    [keybindings, ownerKeybindings],
+  );
+
+  const handleShortcut = useEffectEvent((iframe: HTMLIFrameElement, data: unknown) => {
+    const shortcut = readHtmlRenderShortcutKeydown(data);
+    if (shortcut) forwardHtmlRenderShortcut(iframe, shortcut, shortcuts);
+  });
 
   const handleViewerAction = useEffectEvent((action: HtmlRenderViewerAction) => {
     onViewerAction?.(action);
@@ -90,7 +114,10 @@ function HtmlRenderFrame({
       // is interacting with this frame, and pass the frame's conversation context to routing.
       if (document.activeElement !== iframe || navigator.userActivation?.isActive !== true) return;
       const request = readHtmlRenderLinkRequest(event.data);
-      if (request === undefined) return;
+      if (request === undefined) {
+        handleShortcut(iframe, event.data);
+        return;
+      }
       openLinkFromEvent(request.url, { ...request, target: iframe });
       iframe.contentWindow?.postMessage(htmlRenderResult(request.id), "*");
     };
@@ -109,6 +136,10 @@ function HtmlRenderFrame({
     frame.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   }, [theme]);
   useEffect(postTheme, [postTheme]);
+  const postShortcuts = useCallback(() => {
+    frame.current?.contentWindow?.postMessage(htmlRenderShortcutsMessage(shortcuts), "*");
+  }, [shortcuts]);
+  useEffect(postShortcuts, [postShortcuts]);
 
   return (
     <iframe
@@ -119,6 +150,7 @@ function HtmlRenderFrame({
       referrerPolicy="no-referrer"
       onLoad={() => {
         postTheme();
+        postShortcuts();
         if (onViewerAction) {
           frame.current?.contentWindow?.postMessage(htmlRenderEnableViewerKeysMessage(), "*");
         }
@@ -192,6 +224,7 @@ function GrantedHtmlRender({
   if (loadedUrl !== undefined) {
     return (
       <HtmlRenderFrame
+        environmentId={environmentId}
         url={loadedUrl}
         reference={reference}
         zoom={zoom}
