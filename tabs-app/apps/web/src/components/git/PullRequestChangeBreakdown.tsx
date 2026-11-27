@@ -1,12 +1,15 @@
-import type { NativeApi, PullRequestChangeBreakdown, PullRequestRef } from "@tabs/contracts";
+import type { NativeApi, PullRequestRef } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
+import {
+  resolveWorkingTreeChangeBreakdown,
+  type ChangeBreakdown,
+  type LineCounts,
+  type WorkingTreeLineCounts,
+} from "./changeBreakdownCounts";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-
-type LineCounts = { additions: number; deletions: number };
-type Breakdown = NonNullable<PullRequestChangeBreakdown>;
 
 const FILE_KINDS = [
   ["code", "Code"],
@@ -14,7 +17,7 @@ const FILE_KINDS = [
   ["mocks", "Mocks"],
   ["generated", "Generated"],
   ["docs", "Docs"],
-] as const satisfies ReadonlyArray<readonly [keyof Breakdown, string]>;
+] as const satisfies ReadonlyArray<readonly [keyof ChangeBreakdown, string]>;
 
 type BreakdownSource = {
   api?: NativeApi | null | undefined;
@@ -55,10 +58,24 @@ export function PullRequestDiffStat({
       className={cn("inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums", className)}
     >
       {additions === undefined ? null : (
-        <span className="text-diff-addition">+{additions.toLocaleString()}</span>
+        <>
+          <span className="sr-only">
+            {additions.toLocaleString()} {additions === 1 ? "addition" : "additions"}
+          </span>
+          <span aria-hidden="true" className="text-diff-addition">
+            +{additions.toLocaleString()}
+          </span>
+        </>
       )}
       {deletions === undefined ? null : (
-        <span className="text-diff-deletion">−{deletions.toLocaleString()}</span>
+        <>
+          <span className="sr-only">
+            {deletions.toLocaleString()} {deletions === 1 ? "deletion" : "deletions"}
+          </span>
+          <span aria-hidden="true" className="text-diff-deletion">
+            −{deletions.toLocaleString()}
+          </span>
+        </>
       )}
     </span>
   );
@@ -67,6 +84,7 @@ export function PullRequestDiffStat({
 export function PullRequestChangeBreakdownTooltip({
   children,
   totals,
+  breakdown,
   api,
   environmentId,
   reference,
@@ -74,11 +92,19 @@ export function PullRequestChangeBreakdownTooltip({
 }: {
   children: ReactElement;
   totals?: LineCounts | undefined;
+  breakdown?: ChangeBreakdown | undefined;
   api?: NativeApi | null | undefined;
   environmentId?: string | undefined;
   reference: PullRequestRef | null;
   eager?: boolean;
 }) {
+  if (breakdown && totals) {
+    return (
+      <LineChangeBreakdownTooltip breakdown={breakdown} totals={totals}>
+        {children}
+      </LineChangeBreakdownTooltip>
+    );
+  }
   return reference && api !== null ? (
     <ChangeBreakdownTooltip
       api={api}
@@ -124,6 +150,7 @@ export function PullRequestChangeBreakdownStat({
   additions,
   deletions,
   className,
+  breakdown,
   ...source
 }: Omit<BreakdownSource, "reference"> & {
   reference: PullRequestRef | null;
@@ -131,26 +158,70 @@ export function PullRequestChangeBreakdownStat({
   deletions?: number | undefined;
   className?: string | undefined;
   eager?: boolean;
+  breakdown?: ChangeBreakdown | undefined;
 }) {
   const stat = (
     <PullRequestDiffStat additions={additions} deletions={deletions} className={className} />
   );
-  if (!source.reference || !(additions || deletions) || source.api === null) return stat;
-  return (
-    <PullRequestChangeBreakdownTooltip
-      {...source}
-      totals={
-        additions === undefined || deletions === undefined ? undefined : { additions, deletions }
-      }
+  if (!(additions || deletions)) return stat;
+  const totals =
+    additions === undefined || deletions === undefined ? undefined : { additions, deletions };
+  const trigger = (
+    <span
+      tabIndex={0}
+      className="inline-flex rounded-(--radius-control) focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <span
-        tabIndex={0}
-        className="inline-flex rounded-(--radius-control) focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        {stat}
-      </span>
+      {stat}
+    </span>
+  );
+  if (!breakdown && (!source.reference || source.api === null)) return stat;
+  return (
+    <PullRequestChangeBreakdownTooltip {...source} breakdown={breakdown} totals={totals}>
+      {trigger}
     </PullRequestChangeBreakdownTooltip>
   );
+}
+
+function LineChangeBreakdownTooltip({
+  breakdown,
+  totals,
+  children,
+}: {
+  breakdown: ChangeBreakdown;
+  totals: LineCounts;
+  children: ReactElement;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} />
+      <TooltipPopup key={JSON.stringify(breakdown)} side="bottom">
+        <BreakdownTable breakdown={breakdown} totals={totals} />
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+export function WorkingTreeChangeBreakdown({
+  workingTree,
+  children,
+}: {
+  workingTree?: WorkingTreeLineCounts | undefined;
+  children?: ReactElement;
+}) {
+  if (!workingTree) return children ?? null;
+  const totals = { additions: workingTree.insertions, deletions: workingTree.deletions };
+  const breakdown = resolveWorkingTreeChangeBreakdown(workingTree);
+  if (children) {
+    return breakdown ? (
+      <LineChangeBreakdownTooltip breakdown={breakdown} totals={totals}>
+        {children}
+      </LineChangeBreakdownTooltip>
+    ) : (
+      children
+    );
+  }
+  if (!(totals.additions || totals.deletions)) return null;
+  return <PullRequestChangeBreakdownStat {...totals} reference={null} breakdown={breakdown} />;
 }
 
 export function PullRequestChangeBreakdownRows(source: BreakdownSource) {
@@ -164,7 +235,7 @@ function BreakdownTable({
   breakdown,
   totals,
 }: {
-  breakdown: Breakdown;
+  breakdown: ChangeBreakdown;
   totals?: LineCounts | undefined;
 }) {
   return (

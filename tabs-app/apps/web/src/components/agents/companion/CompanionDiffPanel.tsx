@@ -36,6 +36,8 @@ import {
 } from "~/components/ui/select";
 import { CompanionEmpty } from "./CompanionChrome";
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
+import { summarizeLineChanges } from "~/components/git/changeBreakdownCounts";
+import { PullRequestChangeBreakdownStat } from "~/components/git/PullRequestChangeBreakdown";
 import { getRenderablePatch } from "~/lib/diffRendering";
 import { CompanionDiffLayout, diffFileStats } from "./CompanionDiffLayouts";
 const TurnDiff = lazy(() => import("~/components/DiffPanel"));
@@ -256,15 +258,26 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
     () => getRenderablePatch(activePatch, `companion-diff:${resolvedTheme}`),
     [activePatch, resolvedTheme],
   );
+  const branchStats = showingBranchRange ? branchPreview.data?.files : undefined;
+  const branchTruncated = showingBranchRange && branchPreview.data?.truncated;
+  const patchStats = showingBranchRange ? undefined : patch.data?.stats;
   const totals = useMemo(() => {
-    if (renderable?.kind !== "files") return null;
-    const stats = diffFileStats(renderable.files);
+    const files =
+      branchStats ?? (renderable?.kind === "files" ? diffFileStats(renderable.files) : null);
+    if (!files) return null;
+    const { breakdown, additions, deletions } = summarizeLineChanges(files);
+    const complete =
+      branchStats !== undefined ||
+      (!branchTruncated &&
+        (!patchStats ||
+          (additions === patchStats.insertions && deletions === patchStats.deletions)));
     return {
-      files: stats.length,
-      additions: stats.reduce((sum, stat) => sum + stat.additions, 0),
-      deletions: stats.reduce((sum, stat) => sum + stat.deletions, 0),
+      files: files.length,
+      additions,
+      deletions,
+      breakdown: complete ? breakdown : undefined,
     };
-  }, [renderable]);
+  }, [branchStats, branchTruncated, patchStats, renderable]);
   if (target)
     return (
       <div className="companion-workspace cd-diff-surface">
@@ -315,8 +328,13 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
               {totals && (
                 <span className="cd-diff-summary" aria-live="polite">
                   {totals.files} {totals.files === 1 ? "file" : "files"}
-                  <span className="cd-diff-add">+{totals.additions}</span>
-                  <span className="cd-diff-del">−{totals.deletions}</span>
+                  <PullRequestChangeBreakdownStat
+                    reference={null}
+                    additions={totals.additions}
+                    deletions={totals.deletions}
+                    breakdown={totals.breakdown}
+                    className="text-[11px]"
+                  />
                 </span>
               )}
               <div className="cd-seg" role="group" aria-label="Diff layout">

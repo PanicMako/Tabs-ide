@@ -84,7 +84,18 @@ vi.mock("../GitActionsControl", () => ({ default: () => <button>Commit &amp; pus
 vi.mock("./OpenInPicker", () => ({ OpenInPicker: () => <button>Open in editor</button> }));
 vi.mock("~/state/vcs", () => ({
   useVcs: () => ({
-    status: { branch: "feature/design", workingTree: { insertions: 12, deletions: 3 } },
+    status: {
+      branch: "feature/design",
+      workingTree: {
+        insertions: 12,
+        deletions: 3,
+        files: [
+          { path: "src/app.ts", insertions: 8, deletions: 3 },
+          { path: "src/app.test.ts", insertions: 4, deletions: 0 },
+          { path: "logo.png", insertions: 0, deletions: 0 },
+        ],
+      },
+    },
     error: null,
   }),
 }));
@@ -138,7 +149,13 @@ it("shows workspace actions directly and allows the card to be tucked away", asy
     const lastRect = [...card.querySelectorAll("button")].at(-1)!.getBoundingClientRect();
     expect(lastRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 1);
     expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
-    await page.getByRole("button", { name: "Changes +12 −3" }).click();
+    const changes = page.getByRole("button", { name: "Changes 12 additions 3 deletions" });
+    await changes.hover();
+    const breakdown = page.getByRole("table", { name: "Changed lines by file type" });
+    await expect.element(breakdown.getByRole("rowheader", { name: "Code" })).toBeVisible();
+    await expect.element(breakdown.getByRole("rowheader", { name: "Tests" })).toBeVisible();
+    await expect.element(breakdown.getByRole("rowheader", { name: "Total" })).toBeVisible();
+    await changes.click();
     expect(onToggleDiff).toHaveBeenCalledOnce();
     await page.getByRole("tab", { name: "Run", exact: true }).click();
     const scriptButton = page.getByRole("button", { name: `Run ${script.name}`, exact: true });

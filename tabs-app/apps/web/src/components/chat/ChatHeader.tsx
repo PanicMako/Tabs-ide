@@ -89,6 +89,7 @@ import { WorkspaceLookPane } from "./WorkspaceLookPane";
 import type { ContextWindowSnapshot } from "~/lib/contextWindow";
 import { toastManager } from "~/components/ui/toast";
 import { environmentApi } from "~/connection/environmentApiRegistry";
+import { PullRequestDiffStat, WorkingTreeChangeBreakdown } from "../git/PullRequestChangeBreakdown";
 import { gitWorkspaceScopeKey } from "~/components/git/gitApiContext";
 import {
   loadPinnedBranches,
@@ -1223,29 +1224,27 @@ export const ChatHeader = memo(function ChatHeader({
             />
           )}
 
-          {/* Changed files */}
           {showChanges && (
-            <button
-              type="button"
-              disabled={!isGitRepo}
-              className="surface-control flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
-              onClick={() => {
-                if (!diffOpen) onToggleDiff();
-              }}
-            >
-              <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
-              <span className="flex-1 text-left">Changes</span>
-              {vcs.status && (
-                <span className="flex gap-2 font-mono tabular-nums text-[11px]">
-                  <span className="text-emerald-500 font-medium">
-                    +{vcs.status.workingTree.insertions}
-                  </span>
-                  <span className="text-red-400 font-medium">
-                    −{vcs.status.workingTree.deletions}
-                  </span>
-                </span>
-              )}
-            </button>
+            <WorkingTreeChangeBreakdown workingTree={vcs.status?.workingTree}>
+              <button
+                type="button"
+                disabled={!isGitRepo}
+                className="surface-control flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
+                onClick={() => {
+                  if (!diffOpen) onToggleDiff();
+                }}
+              >
+                <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+                <span className="flex-1 text-left">Changes</span>
+                {vcs.status?.workingTree && (
+                  <PullRequestDiffStat
+                    additions={vcs.status.workingTree.insertions}
+                    deletions={vcs.status.workingTree.deletions}
+                    className="gap-2 text-[11px] font-medium"
+                  />
+                )}
+              </button>
+            </WorkingTreeChangeBreakdown>
           )}
 
           {/* Divergence Space shortcut link */}

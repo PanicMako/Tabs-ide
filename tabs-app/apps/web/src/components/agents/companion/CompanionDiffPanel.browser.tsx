@@ -61,13 +61,18 @@ const api = vi.hoisted(() => ({
               ? "library.ts"
               : "demo.ts",
         ),
-    stats: { filesChanged: 1, insertions: 1, deletions: 0 },
+    stats: { filesChanged: 1, insertions: input.commit ? 1 : 2, deletions: input.commit ? 0 : 1 },
   })),
   getDiffPreview: vi.fn(async (input: { baseRef?: string }) => ({
     sources: [
       {
         kind: "branch-range",
         title: `Changes vs ${input.baseRef ?? "main"}`,
+        truncated: true,
+        files: [
+          { path: "src/branch.ts", previousPath: null, additions: 1, deletions: 0 },
+          { path: "README.md", previousPath: null, additions: 5, deletions: 3 },
+        ],
         diff: "diff --git a/src/branch.ts b/src/branch.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/branch.ts\n@@ -0,0 +1 @@\n+branch contents\n",
       },
     ],
@@ -305,6 +310,10 @@ it("reviews a branch range and commit in an ordinary worktree with keyboard navi
     await userEvent.keyboard("{ArrowRight}");
     await expect.element(page.getByRole("tab", { name: "Branch" })).toHaveFocus();
     await expect.element(page.getByRole("button", { name: /branch\.ts/ })).toBeVisible();
+    await page.getByText("+6", { exact: true }).hover();
+    const breakdown = page.getByRole("table", { name: "Changed lines by file type" });
+    await expect.element(breakdown.getByRole("row", { name: "Docs +5 −3" })).toBeVisible();
+    await expect.element(breakdown.getByRole("row", { name: "Total +6 −3" })).toBeVisible();
     await expect.element(page.getByText("Showing the latest 1 commit.")).toBeVisible();
     expect(api.getDiffPreview).toHaveBeenCalledWith({ cwd: worktree });
     expect(api.getBranchCommits).toHaveBeenCalledWith({ cwd: worktree });

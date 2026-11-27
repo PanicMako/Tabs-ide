@@ -27,6 +27,7 @@ import { environmentApi } from "../connection/environmentApiRegistry";
 import { AccountsPanel } from "./git/AccountsPanel";
 import { BranchesPanel } from "./git/BranchesPanel";
 import { ChangesPanel } from "./git/ChangesPanel";
+import { WorkingTreeChangeBreakdown } from "./git/PullRequestChangeBreakdown";
 import { DiffPage } from "./git/DiffPage";
 import { DivergencePanel } from "./git/DivergencePanel";
 import { GitCheckingState } from "./git/GitCheckingState";
@@ -561,6 +562,11 @@ export function GitToolV2({
                   : (NAV.find((item) => item.id === panel)?.label ?? panelName)
             }
             description={NAV.find((item) => item.id === panel)?.desc ?? ""}
+            actions={
+              panel === "changes" && statusData?.workingTree ? (
+                <WorkingTreeChangeBreakdown workingTree={statusData.workingTree} />
+              ) : undefined
+            }
           />
         )}
         {content}

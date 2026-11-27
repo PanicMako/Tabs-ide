@@ -105,6 +105,7 @@ import {
   PullRequestChangeBreakdownTooltip,
   PullRequestDiffStat,
 } from "./PullRequestChangeBreakdown";
+import { resolvePullRequestLineCounts, type ChangeBreakdown } from "./changeBreakdownCounts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { useReviewGuide } from "./useReviewGuide";
 import { pullRequestLinkTarget, pullRequestRefFromUrl } from "./pullRequestLinkTarget";
@@ -1146,8 +1147,15 @@ function GitPRsPanel({
                 const breakdownReference =
                   pr.reference ??
                   pullRequestRefFromUrl(panelProjectId, resolved?.url || pr.url, pr.n);
-                const additions = resolved?.additions ?? pr.additions;
-                const deletions = resolved?.deletions ?? pr.deletions;
+                const changedFiles = resolved?.changedFiles ?? pr.changedFiles;
+                const { additions, deletions, breakdown } = resolvePullRequestLineCounts(
+                  resolved?.files,
+                  changedFiles,
+                  {
+                    additions: resolved?.additions ?? pr.additions,
+                    deletions: resolved?.deletions ?? pr.deletions,
+                  },
+                );
                 const actions = (
                   <div className={compact ? "companion-pr-actions" : "flex items-center gap-2"}>
                     {(() => {
@@ -2372,7 +2380,8 @@ function GitPRsPanel({
                           updatedAt={detailQuery.data?.pullRequest?.updatedAt}
                           additions={additions}
                           deletions={deletions}
-                          changedFiles={resolved?.changedFiles ?? pr.changedFiles}
+                          changedFiles={changedFiles}
+                          breakdown={breakdown}
                           api={api}
                           environmentId={environmentId}
                           breakdownReference={breakdownReference}
@@ -2401,8 +2410,13 @@ function GitPRsPanel({
                         <PullRequestChangeBreakdownTooltip
                           api={api}
                           environmentId={environmentId}
-                          reference={pr.additions || pr.deletions ? breakdownReference : null}
-                          totals={{ additions: pr.additions ?? 0, deletions: pr.deletions ?? 0 }}
+                          reference={additions || deletions ? breakdownReference : null}
+                          totals={
+                            additions === undefined || deletions === undefined
+                              ? undefined
+                              : { additions, deletions }
+                          }
+                          breakdown={breakdown}
                         >
                           <button
                             type="button"
@@ -2448,13 +2462,11 @@ function GitPRsPanel({
                                 ) : null}
                               </span>
                             </span>
-                            {pr.additions !== undefined || pr.deletions !== undefined ? (
-                              <PullRequestDiffStat
-                                className="pr-row-stat text-[11px]"
-                                additions={pr.additions ?? 0}
-                                deletions={pr.deletions ?? 0}
-                              />
-                            ) : null}
+                            <PullRequestDiffStat
+                              className="pr-row-stat text-[11px]"
+                              additions={additions}
+                              deletions={deletions}
+                            />
                             <ChevronRight aria-hidden="true" className="pr-row-chevron" />
                           </button>
                         </PullRequestChangeBreakdownTooltip>
@@ -2553,6 +2565,7 @@ function GitPRsPanel({
                               reference={breakdownReference}
                               additions={additions}
                               deletions={deletions}
+                              breakdown={breakdown}
                               eager={expandedPrNumber === pr.n}
                             />
                             {pr.labels.slice(0, 3).map((label) => (
@@ -2763,6 +2776,7 @@ function PullRequestPageHead(props: {
   api: ReturnType<typeof useGitApi>;
   environmentId?: string | undefined;
   breakdownReference: PullRequestRef | null;
+  breakdown?: ChangeBreakdown | undefined;
   checksState?: "passing" | "failing" | "pending" | undefined;
   reviewDecision?: "approved" | "changes_requested" | "review_required" | undefined;
   conflicting: boolean;
@@ -2838,6 +2852,7 @@ function PullRequestPageHead(props: {
               reference={props.breakdownReference}
               additions={props.additions}
               deletions={props.deletions}
+              breakdown={props.breakdown}
               eager
             />
           </span>
