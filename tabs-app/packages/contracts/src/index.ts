@@ -22,6 +22,7 @@ export * from "./modelDiscovery.ts";
 export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./settings.ts";
+export * from "./managedPolicy.ts";
 export { resolveProviderInstanceEnabled } from "./providerInstance.ts";
 export * from "./extensions.ts";
 export * from "./git.ts";

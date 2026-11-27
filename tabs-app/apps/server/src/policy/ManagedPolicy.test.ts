@@ -1,0 +1,139 @@
+import { assert, it } from "@effect/vitest";
+import { HostProcessPlatform } from "@tabs/shared/hostProcess";
+import { Effect, FileSystem, Layer, PlatformError, Result } from "effect";
+import { ProcessRunner, type ProcessRunOutput } from "../processRunner.ts";
+import {
+  load,
+  macPreferencesPath,
+  managedPolicyPath,
+  windowsPolicySource,
+} from "./ManagedPolicy.ts";
+
+const document = {
+  schemaVersion: 1,
+  organization: "Example Corp",
+  settings: { enableAgentBrowserAccess: { locked: true, value: false } },
+};
+
+function read(
+  platform: NodeJS.Platform,
+  files: Readonly<Record<string, string>>,
+  stdout = "null",
+  exitCode = 0,
+) {
+  return load.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(HostProcessPlatform, platform),
+        FileSystem.layerNoop({
+          readFileString: (path) =>
+            Object.hasOwn(files, path)
+              ? Effect.succeed(files[path]!)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: path,
+                  }),
+                ),
+        }),
+        Layer.succeed(ProcessRunner, {
+          run: () =>
+            Effect.succeed({
+              stdout,
+              stderr: "",
+              code: exitCode as ProcessRunOutput["code"],
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        }),
+      ),
+    ),
+  );
+}
+
+it.effect("loads the system file on Linux and treats only a missing policy as unmanaged", () =>
+  Effect.gen(function* () {
+    const path = managedPolicyPath("linux")!;
+    assert.isUndefined((yield* read("linux", {})).summary);
+    assert.deepEqual((yield* read("linux", { [path]: JSON.stringify(document) })).summary, {
+      organization: document.organization,
+      lockedSettings: ["enableAgentBrowserAccess"],
+    });
+    const invalid = yield* read("linux", { [path]: "{" }).pipe(Effect.result);
+    assert.isTrue(Result.isFailure(invalid));
+    if (Result.isFailure(invalid)) assert.strictEqual(invalid.failure.source, path);
+  }),
+);
+
+it.effect("rejects unsupported, invalid and inconsistent settings at startup", () =>
+  Effect.gen(function* () {
+    const path = managedPolicyPath("linux")!;
+    for (const raw of [
+      { ...document, limits: { maxRuntimeMode: "approval-required" } },
+      { ...document, settings: { observe: { locked: true, value: false } } },
+      { ...document, settings: { enableAgentBrowserAccess: { locked: true, value: "false" } } },
+      { ...document, settings: { enableAgentBrowserAccess: { locked: true } } },
+      {
+        ...document,
+        settings: { "storageCleanup.worktreeOnMerge": { locked: true, value: true } },
+      },
+    ]) {
+      assert.isTrue(
+        Result.isFailure(yield* read("linux", { [path]: JSON.stringify(raw) }).pipe(Effect.result)),
+      );
+    }
+  }),
+);
+
+it.effect("reads macOS device profiles and rejects both a profile and a file", () =>
+  Effect.gen(function* () {
+    const files = { [macPreferencesPath]: "plist" };
+    const profile = JSON.stringify({
+      Forced: [{ mcx_preference_settings: document }],
+      PayloadUUID: "uuid",
+    });
+    assert.strictEqual(
+      (yield* read("darwin", files, profile)).summary?.organization,
+      document.organization,
+    );
+    const duplicate = yield* read(
+      "darwin",
+      {
+        ...files,
+        [managedPolicyPath("darwin")!]: JSON.stringify(document),
+      },
+      profile,
+    ).pipe(Effect.result);
+    assert.isTrue(Result.isFailure(duplicate));
+    if (Result.isFailure(duplicate)) assert.include(duplicate.failure.reason, "also exists");
+  }),
+);
+
+it.effect("reads Windows JSON and settings Group Policy and refuses native reader failure", () =>
+  Effect.gen(function* () {
+    const registry = (values: readonly { name: string; kind: string; data: string }[]) =>
+      JSON.stringify({ values, subkeys: [] });
+    const organization = { name: "organization", kind: "String", data: document.organization };
+    const settings = { name: "Settings", kind: "String", data: JSON.stringify(document.settings) };
+    const whole = { name: "Policy", kind: "String", data: JSON.stringify(document) };
+    for (const values of [[whole], [organization, settings]]) {
+      assert.deepEqual((yield* read("win32", {}, registry(values))).summary?.lockedSettings, [
+        "enableAgentBrowserAccess",
+      ]);
+    }
+    for (const failure of [
+      read("win32", {}, registry([whole, organization])),
+      read("win32", {}, "", 1),
+      read("win32", { [managedPolicyPath("win32")!]: JSON.stringify(document) }, registry([whole])),
+    ]) {
+      const result = yield* failure.pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) assert.strictEqual(result.failure.source, windowsPolicySource);
+    }
+  }),
+);

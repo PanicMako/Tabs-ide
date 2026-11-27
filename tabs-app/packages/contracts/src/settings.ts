@@ -2557,6 +2557,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "check-exists",
   "create-provider-instance",
   "write-secret-provider",
+  "write-managed-setting",
   "read-file",
   "read-provider-history",
   "read-project-settings",
@@ -2576,12 +2577,17 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
     operation: ServerSettingsOperation,
     providerInstanceId: Schema.optional(Schema.String),
     environmentVariable: Schema.optional(Schema.String),
+    managedSetting: Schema.optional(Schema.String),
+    managedBy: Schema.optional(Schema.String),
     // Validation failures (e.g. a create colliding with an existing
     // instance) originate without an upstream defect.
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.managedSetting !== undefined) {
+      return `Server setting "${this.managedSetting}" is managed by ${this.managedBy ?? "machine policy"}.`;
+    }
     const provider =
       this.providerInstanceId === undefined ? "" : ` for provider ${this.providerInstanceId}`;
     const variable =

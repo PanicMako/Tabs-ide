@@ -20,6 +20,7 @@ import {
   ProjectId,
   ProjectScript,
   ProjectSettingsOverrides,
+  type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type TextGeneratorConfig,
@@ -64,6 +65,7 @@ import {
   isModelSelectionProviderEnabled,
 } from "@tabs/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
 
 export { resolveSourceControlWriterModelSelection } from "@tabs/shared/serverSettings";
 
@@ -324,6 +326,9 @@ export class ServerSettingsService extends Context.Service<
     /** Await settings runtime readiness. */
     readonly ready: Effect.Effect<void, ServerSettingsError>;
 
+    /** Metadata for the settings policy loaded at startup. */
+    readonly managedPolicy?: ManagedPolicySummary;
+
     /** Read the current settings. */
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
@@ -436,6 +441,7 @@ const ServerSettingsJson = fromLenientJson(
   }),
 );
 const decodeServerSettingsJsonExit = Schema.decodeUnknownExit(ServerSettingsJson);
+const decodeStoredChoices = Schema.decodeUnknownOption(fromLenientJson(Schema.Unknown));
 const PersistedOptionalProviderSettings = Schema.Struct({
   providers: Schema.optionalKey(
     Schema.Struct({
@@ -686,7 +692,16 @@ function foldLegacyProjectSettings(
   };
 }
 
+interface StoredSettings {
+  readonly settings: ServerSettings;
+  readonly choices: ReadonlySet<string>;
+  readonly trusted: boolean;
+}
+
 const make = Effect.gen(function* () {
+  const { settings: managed, summary: managedPolicy } = yield* ManagedPolicy;
+  const effectiveSettings = (stored: StoredSettings, materialized = stored.settings) =>
+    resolveTextGenerationProvider(managed.effective(materialized, stored.choices));
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
@@ -694,13 +709,13 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
-  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const changesPubSub = yield* PubSub.unbounded<StoredSettings>();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
-  const emitChange = (settings: ServerSettings) =>
+  const emitChange = (settings: StoredSettings) =>
     PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
 
   const readConfigExists = fs.exists(settingsPath).pipe(
@@ -726,9 +741,10 @@ const make = Effect.gen(function* () {
   );
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
+    function* (settings: ServerSettings, choices: ReadonlySet<string>) {
+      const sparse = stripDefaultServerSettings(settings, PERSISTED_SERVER_SETTINGS_DEFAULTS) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        stripDefaultServerSettings(settings, PERSISTED_SERVER_SETTINGS_DEFAULTS) ?? {},
+        managed.keepExplicitChoices(sparse, settings, choices),
       );
 
       return yield* writeFileStringAtomically({
@@ -798,6 +814,7 @@ const make = Effect.gen(function* () {
 
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = DEFAULT_SERVER_SETTINGS;
+    let choices = managed.storedChoices(undefined);
     let persisted: typeof PersistedOptionalProviderSettings.Type = {};
     // A file that failed to decode must stay on disk for the user to repair;
     // the fold below only writes when it started from the file's real contents.
@@ -822,6 +839,9 @@ const make = Effect.gen(function* () {
         }
       } else {
         settings = decoded.value;
+        if (managedPolicy !== undefined) {
+          choices = managed.storedChoices(Option.getOrUndefined(decodeStoredChoices(raw)));
+        }
       }
     }
 
@@ -883,13 +903,13 @@ const make = Effect.gen(function* () {
     // Only rewrite a file that decoded cleanly; an untrusted one stays for the user to repair.
     const migrated = settingsFileTrusted ? yield* moveInlineBitbucketTokens(folded) : folded;
     if (migrated !== loaded) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(migrated, choices);
     }
-    return migrated;
+    return { settings: migrated, choices, trusted: settingsFileTrusted } satisfies StoredSettings;
   });
 
   // A failed read is not kept: the next read retries instead of replaying the failure.
-  const settingsCache = yield* Cache.makeWith<typeof cacheKey, ServerSettings, ServerSettingsError>(
+  const settingsCache = yield* Cache.makeWith<typeof cacheKey, StoredSettings, ServerSettingsError>(
     () => loadSettingsFromDisk,
     {
       capacity: 1,
@@ -1010,21 +1030,25 @@ const make = Effect.gen(function* () {
       };
     });
 
-  const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
+  const materializeEffectiveSettings = (stored: StoredSettings) =>
+    materializeProviderEnvironmentSecrets(stored.settings).pipe(
+      Effect.map((materialized) => effectiveSettings(stored, materialized)),
+    );
+
+  const materializeChanges = (changes: Stream.Stream<StoredSettings>) =>
     changes.pipe(
-      Stream.mapEffect((settings) =>
-        materializeProviderEnvironmentSecrets(settings).pipe(
+      Stream.mapEffect((stored) =>
+        materializeEffectiveSettings(stored).pipe(
           Effect.catch((error: ServerSettingsError) =>
             Effect.logWarning("failed to materialize provider environment secrets", {
               operation: error.operation,
               providerInstanceId: error.providerInstanceId,
               environmentVariable: error.environmentVariable,
               cause: error.cause,
-            }).pipe(Effect.as(settings)),
+            }).pipe(Effect.as(effectiveSettings(stored))),
           ),
         ),
       ),
-      Stream.map(resolveTextGenerationProvider),
     );
 
   type SecretChange = {
@@ -1336,12 +1360,38 @@ const make = Effect.gen(function* () {
   };
 
   const updateAndPersistSettings = (
+    patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const current = yield* getSettingsFromCache;
-        const updated = yield* update(current);
+        // A disk edit can reach this write before the debounced watcher sees it.
+        const stored = yield* managedPolicy === undefined
+          ? getSettingsFromCache
+          : loadSettingsFromDisk;
+        const current = stored.settings;
+        if (managedPolicy !== undefined && !stored.trusted) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "read-file",
+            cause: new Error("Repair settings.json before writing managed settings."),
+          });
+        }
+
+        let updated = yield* update(current);
+        if (managed.lockedPaths.length > 0) {
+          const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+          if ("locked" in vetted) {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vetted.locked,
+              ...(managedPolicy === undefined ? {} : { managedBy: managedPolicy.organization }),
+            });
+          }
+          updated = vetted.settings;
+        }
+        const choices = managed.recordChoices(stored.choices, patch);
         const persisted = yield* persistProviderEnvironmentSecrets(current, updated);
         const next = yield* normalizeServerSettings(persisted.settings);
         const materialized = yield* Effect.uninterruptibleMask(() =>
@@ -1356,7 +1406,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, choices));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
@@ -1364,19 +1414,16 @@ const make = Effect.gen(function* () {
             return materializedExit.value;
           }),
         );
-        yield* Cache.set(settingsCache, cacheKey, next);
-        yield* emitChange(next);
-        return resolveTextGenerationProvider(materialized);
+        const nextStored: StoredSettings = { settings: next, choices, trusted: true };
+        yield* Cache.set(settingsCache, cacheKey, nextStored);
+        yield* emitChange(nextStored);
+        return effectiveSettings(nextStored, materialized);
       }),
     );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(
-      getSettingsFromCache.pipe(
-        Effect.flatMap(materializeProviderEnvironmentSecrets),
-        Effect.map(resolveTextGenerationProvider),
-        Effect.flatMap(use),
-      ),
+      getSettingsFromCache.pipe(Effect.flatMap(materializeEffectiveSettings), Effect.flatMap(use)),
     );
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
@@ -1488,18 +1535,16 @@ const make = Effect.gen(function* () {
   return {
     start,
     ready: Deferred.await(startedDeferred),
-    getSettings: getSettingsFromCache.pipe(
-      Effect.flatMap(materializeProviderEnvironmentSecrets),
-      Effect.map(resolveTextGenerationProvider),
-    ),
+    ...(managedPolicy === undefined ? {} : { managedPolicy }),
+    getSettings: getSettingsFromCache.pipe(Effect.flatMap(materializeEffectiveSettings)),
     updateSettings: (patch) =>
-      updateAndPersistSettings((current) =>
+      updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings((current) =>
+      updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);

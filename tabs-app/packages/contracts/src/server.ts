@@ -22,6 +22,7 @@ import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ModelCapabilities } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ServerSettings, TextGeneratorConfig, TextGeneratorModel } from "./settings.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
@@ -721,6 +722,7 @@ export const ServerConfig = Schema.Struct({
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
   settings: ServerSettings,
+  managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   /** Whether shell subscriptions can emit an opt-in catch-up completion marker. */
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports thread families and omitted subagent shells. */
