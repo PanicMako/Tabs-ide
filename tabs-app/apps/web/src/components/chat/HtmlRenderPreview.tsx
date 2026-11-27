@@ -43,11 +43,11 @@ function usePreviewTheme() {
 function HtmlRenderFrame({
   url,
   reference,
-  expanded,
+  zoom,
 }: {
   readonly url: string;
   readonly reference: HtmlRenderReference;
-  readonly expanded: boolean;
+  readonly zoom?: number | undefined;
 }) {
   const theme = usePreviewTheme();
   // A signed URL or theme refresh must not reset the artifact's running document.
@@ -62,7 +62,7 @@ function HtmlRenderFrame({
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframe.contentWindow || event.origin !== "null") return;
       const height = readHtmlRenderContentHeight(event.data);
-      if (height !== undefined && !expanded) setContentHeight(height);
+      if (height !== undefined) setContentHeight(height);
       // A sandboxed page can send arbitrary messages. Only honor navigation while the reader
       // is interacting with this frame, and pass the frame's conversation context to routing.
       if (document.activeElement !== iframe || navigator.userActivation?.isActive !== true) return;
@@ -72,17 +72,15 @@ function HtmlRenderFrame({
       iframe.contentWindow?.postMessage(htmlRenderResult(request.id), "*");
     };
     window.addEventListener("message", onMessage);
-    const observer = expanded
-      ? undefined
-      : new ResizeObserver(([entry]) => {
-          if (entry) setWidth(entry.contentRect.width);
-        });
-    observer?.observe(iframe);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    observer.observe(iframe);
     return () => {
-      observer?.disconnect();
+      observer.disconnect();
       window.removeEventListener("message", onMessage);
     };
-  }, [expanded]);
+  }, []);
 
   const postTheme = useCallback(() => {
     frame.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -99,9 +97,8 @@ function HtmlRenderFrame({
       onLoad={postTheme}
       className="block w-full min-h-0 border-0"
       style={{
-        height: expanded
-          ? "min(75dvh, 60rem)"
-          : htmlRenderFrameHeight(reference, width, contentHeight),
+        height: htmlRenderFrameHeight(reference, width, contentHeight),
+        zoom,
       }}
     />
   );
@@ -110,12 +107,13 @@ function HtmlRenderFrame({
 function GrantedHtmlRender({
   environmentId,
   reference,
-  expanded = false,
+  zoom,
 }: {
   readonly environmentId: EnvironmentId;
   readonly reference: HtmlRenderReference;
-  readonly expanded?: boolean;
+  readonly zoom?: number | undefined;
 }) {
+  const expanded = zoom !== undefined;
   const placeholder = useRef<HTMLParagraphElement>(null);
   const [requestGrant, setRequestGrant] = useState(expanded);
   useEffect(() => {
@@ -162,7 +160,7 @@ function GrantedHtmlRender({
     setLoadedUrl(asset.data.relativeUrl);
   }
   if (loadedUrl !== undefined) {
-    return <HtmlRenderFrame url={loadedUrl} reference={reference} expanded={expanded} />;
+    return <HtmlRenderFrame url={loadedUrl} reference={reference} zoom={zoom} />;
   }
 
   return (
@@ -171,13 +169,61 @@ function GrantedHtmlRender({
       role="status"
       className="grid place-items-center px-3 py-4 text-xs text-muted-foreground"
       style={{
-        minHeight: expanded
-          ? "min(75dvh, 60rem)"
-          : htmlRenderFrameHeight(reference, HTML_RENDER_COLUMN_WIDTH),
+        minHeight: htmlRenderFrameHeight(reference, HTML_RENDER_COLUMN_WIDTH),
       }}
     >
       {asset.isError ? "HTML preview unavailable." : "Loading HTML preview…"}
     </p>
+  );
+}
+
+function ExpandedHtmlRender({
+  reference,
+  environmentId,
+}: {
+  readonly reference: HtmlRenderReference;
+  readonly environmentId: EnvironmentId;
+}) {
+  const [zoom, setZoom] = useState(1);
+
+  return (
+    <>
+      <div className="min-h-0 overflow-auto overscroll-contain">
+        <GrantedHtmlRender environmentId={environmentId} reference={reference} zoom={zoom} />
+      </div>
+      <div
+        className="flex shrink-0 items-center justify-center gap-1 border-t border-border/60 px-3 py-1.5"
+        role="group"
+        aria-label="Preview zoom"
+      >
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label="Zoom out"
+          disabled={zoom <= 0.5}
+          onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+        >
+          −
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`Reset zoom, currently ${zoom * 100}%`}
+          onClick={() => setZoom(1)}
+        >
+          {zoom * 100}%
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label="Zoom in"
+          disabled={zoom >= 2}
+          onClick={() => setZoom((value) => Math.min(2, value + 0.25))}
+        >
+          +
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -204,7 +250,7 @@ export function HtmlRenderPreview({
       </div>
       <DialogPopup bottomStickOnMobile={false} className="w-full max-w-6xl overflow-hidden">
         <DialogTitle className="min-h-14 truncate px-4 py-4 pe-14">{reference.title}</DialogTitle>
-        <GrantedHtmlRender environmentId={environmentId} reference={reference} expanded />
+        <ExpandedHtmlRender environmentId={environmentId} reference={reference} />
       </DialogPopup>
     </Dialog>
   );

@@ -126,6 +126,23 @@ it("widens the artifact independently and refreshes an expired grant when expand
     expect(inlineFrame()?.src).toBe(initialSrc);
     expect(api.createUrl).toHaveBeenCalledTimes(2);
 
+    const expandedFrame = dialog.element().querySelector("iframe")!;
+    const expandedLayoutWidth = expandedFrame.clientWidth;
+    await dialog.getByRole("button", { name: "Zoom in" }).click();
+    await expect
+      .element(dialog.getByRole("button", { name: "Reset zoom, currently 125%" }))
+      .toBeVisible();
+    expect(Number(expandedFrame.style.zoom)).toBe(1.25);
+    expect(expandedFrame.clientWidth).toBeLessThan(expandedLayoutWidth);
+    expect(expandedFrame.getBoundingClientRect().width).toBeCloseTo(
+      expandedFrame.parentElement!.getBoundingClientRect().width,
+      0,
+    );
+    expect(dialog.element().querySelector("iframe")).toBe(expandedFrame);
+    expect(api.createUrl).toHaveBeenCalledTimes(2);
+    await dialog.getByRole("button", { name: "Reset zoom, currently 125%" }).click();
+    expect(Number(expandedFrame.style.zoom)).toBe(1);
+
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(expand).toHaveFocus();
