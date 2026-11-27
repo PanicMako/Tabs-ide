@@ -252,7 +252,7 @@ export function ChatFindBar({
   focusTick: number;
   onClose: () => void;
   history?: ChatFindHistory | undefined;
-  historyRevision?: string;
+  historyRevision?: string | undefined;
   cwd?: string | undefined;
   environmentId?: EnvironmentId | undefined;
   workspaceRoot?: string | undefined;
