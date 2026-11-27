@@ -387,3 +387,250 @@ it("rejects a binding if the account is removed during team discovery", async ()
     }).pipe(Effect.scoped, Effect.provide(env)),
   );
 });
+
+it("verifies, persists, lists, and resolves issues across additional Linear teams while preserving legacy fallback", async () => {
+  const { env, secrets } = fixture();
+  const encoder = new TextEncoder();
+  const missingOpsToken = "lin_api_fixture_only_eng";
+  const multiFetch = vi.fn(async (_url: string, request: RequestInit) => {
+    const token = new Headers(request.headers).get("authorization");
+    const body = JSON.parse(String(request.body)) as {
+      query: string;
+      variables: {
+        after?: string | null;
+        filter?: { team?: { key?: { eq?: string }; id?: { eq?: string } } };
+        key?: string;
+      };
+    };
+    if (body.query.includes("TabsLinearAccount")) {
+      if (token === missingOpsToken) {
+        return Response.json({
+          data: {
+            viewer: { displayName: "First User", name: "User" },
+            organization: { urlKey: "first-workspace" },
+            teams: {
+              nodes: [{ id: "team-eng", key: "ENG", name: "Engineering" }],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        });
+      }
+      return Response.json({
+        data: {
+          viewer: { displayName: "First User", name: "User" },
+          organization: { urlKey: "first-workspace" },
+          teams: {
+            nodes: [
+              { id: "team-ops", key: "OPS", name: "Operations" },
+              { id: "team-eng", key: "ENG", name: "Engineering" },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      });
+    }
+    if (body.query.includes("TabsIssues(")) {
+      const teamKey = body.variables.filter?.team?.key?.eq;
+      const teamId = body.variables.filter?.team?.id?.eq;
+      if (teamKey === "ENG") {
+        expect(teamId).toBe("team-eng");
+        const cursor = body.variables.after ?? null;
+        return Response.json({
+          data: {
+            issues: {
+              nodes:
+                cursor === null
+                  ? [
+                      {
+                        id: "eng-1",
+                        identifier: "ENG-1",
+                        title: "Primary team issue",
+                        url: "https://linear.app/first-workspace/issue/ENG-1",
+                        createdAt: "2026-11-28T01:00:00Z",
+                        updatedAt: "2026-11-28T01:00:00Z",
+                        state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
+                        team: { id: "team-eng", key: "ENG" },
+                        assignee: null,
+                        labels: { nodes: [] },
+                      },
+                    ]
+                  : [],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        });
+      }
+      expect(teamKey).toBe("OPS");
+      expect(teamId).toBe("team-ops");
+      const cursor = body.variables.after ?? null;
+      return Response.json({
+        data: {
+          issues: {
+            nodes: [
+              {
+                id: cursor ? "ops-2" : "ops-1",
+                identifier: cursor ? "OPS-2" : "OPS-1",
+                title: cursor ? "Second page ops issue" : "Additional team issue",
+                url: `https://linear.app/first-workspace/issue/${cursor ? "OPS-2" : "OPS-1"}`,
+                createdAt: cursor ? "2026-11-27T01:00:00Z" : "2026-11-28T02:00:00Z",
+                updatedAt: cursor ? "2026-11-27T01:00:00Z" : "2026-11-28T02:00:00Z",
+                state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
+                team: { id: "team-ops", key: "OPS" },
+                assignee: null,
+                labels: { nodes: [] },
+              },
+            ],
+            pageInfo: {
+              hasNextPage: cursor === null,
+              endCursor: cursor === null ? "ops-page-2" : null,
+            },
+          },
+        },
+      });
+    }
+    if (body.query.includes("TabsIssueViewer")) {
+      return Response.json({ data: { viewer: { id: "viewer-1" } } });
+    }
+    if (body.query.includes("TabsIssue(")) {
+      if (body.variables.key === "OPS-99") {
+        return Response.json({
+          data: {
+            issue: {
+              id: "ops-99",
+              identifier: "OPS-99",
+              title: "Ops detail",
+              url: "https://linear.app/first-workspace/issue/OPS-99",
+              createdAt: "2026-11-28T02:00:00Z",
+              updatedAt: "2026-11-28T02:00:00Z",
+              description: "Additional team description",
+              state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
+              team: {
+                id: "team-ops",
+                key: "OPS",
+                states: { nodes: [{ id: "s1", name: "Todo", type: "unstarted", position: 1 }] },
+              },
+              assignee: null,
+              labels: { nodes: [] },
+              comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+            },
+          },
+        });
+      }
+      return Response.json({
+        data: { issue: { id: "collision", team: { id: "other-ops", key: "OPS" } } },
+      });
+    }
+    throw new Error(`Unexpected Linear query: ${body.query}`);
+  });
+  vi.stubGlobal("fetch", multiFetch);
+  secrets.set(legacyName, encoder.encode(JSON.stringify({ token: "legacy-key", team: legacyKey })));
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* IssueService;
+      const { connect, bindProject, list } = service.connections;
+      yield* connect({ tracker: linear, token: Redacted.make(firstToken) });
+
+      const unverifiedExtra = yield* Effect.flip(
+        bindProject({
+          projectId,
+          binding: { tracker: linear, scope: "ENG", additionalScopes: ["NOPE"] },
+        }),
+      );
+      expect(unverifiedExtra.detail).toContain("cannot access");
+
+      yield* bindProject({
+        projectId,
+        binding: { tracker: linear, scope: "eng", additionalScopes: ["ops", "ENG"] },
+      });
+      const saved = yield* list;
+      expect(saved.bindings[projectId]).toEqual({
+        tracker: linear,
+        scope: "ENG",
+        additionalScopes: ["OPS"],
+      });
+
+      const losingExtraTeam = yield* Effect.flip(
+        connect({ tracker: linear, token: Redacted.make(missingOpsToken) }),
+      );
+      expect(losingExtraTeam.detail).toContain("every team");
+
+      expect((yield* service.trackers(projectId)).map(({ scope }) => scope)).toEqual([
+        "tabs/example",
+        "ENG",
+        "OPS",
+      ]);
+      expect((yield* service.projectScope(projectId)).scope).toBe("ENG");
+
+      const opsOnly = yield* service.list({
+        projectId,
+        tracker: linear,
+        scope: "OPS",
+        state: "all",
+      });
+      expect(opsOnly.entries.map(({ key }) => key)).toEqual(["OPS-1"]);
+      expect(opsOnly.nextCursor).toBe("ops-page-2");
+
+      const primary = yield* service.list({ projectId, tracker: linear, state: "all" });
+      expect(primary.entries.map(({ key }) => key)).toEqual(["ENG-1"]);
+      expect(primary.nextCursor).toBeNull();
+
+      const page2 = yield* service.list({
+        projectId,
+        tracker: linear,
+        state: "all",
+        scope: "OPS",
+        cursor: opsOnly.nextCursor!,
+      });
+      expect(page2.entries.map(({ key }) => key)).toEqual(["OPS-2"]);
+      expect(page2.nextCursor).toBeNull();
+
+      const resolved = yield* service.resolveUrl(
+        "https://linear.app/first-workspace/issue/OPS-99/ops-detail",
+        projectId,
+      );
+      expect(resolved).toEqual({
+        projectId,
+        tracker: linear,
+        host: "linear.app",
+        scope: "OPS",
+        key: "OPS-99",
+      });
+
+      const wrongWorkspace = yield* Effect.flip(
+        service.resolveUrl("https://linear.app/other-workspace/issue/OPS-99", projectId),
+      );
+      expect(wrongWorkspace.detail).toContain("different Linear workspace");
+
+      const unknownTeam = yield* Effect.flip(
+        service.resolveUrl("https://linear.app/first-workspace/issue/OTHER-1", projectId),
+      );
+      expect(unknownTeam.detail).toContain("does not identify an issue");
+
+      const detail = yield* service.detail(resolved);
+      expect(detail.title).toBe("Ops detail");
+
+      const collision = yield* Effect.flip(
+        service.comment({
+          projectId,
+          tracker: linear,
+          host: "linear.app",
+          scope: "OPS",
+          key: "OPS-1",
+          body: "Should reject wrong team id.",
+        }),
+      );
+      expect(collision.detail).toContain("does not belong");
+
+      yield* bindProject({ projectId, binding: { tracker: linear, scope: "ENG" } });
+      expect((yield* list).bindings[projectId]).toEqual({ tracker: linear, scope: "ENG" });
+      expect((yield* service.trackers(projectId)).map(({ scope }) => scope)).toEqual([
+        "tabs/example",
+        "ENG",
+      ]);
+
+      yield* bindProject({ projectId, binding: null });
+      expect((yield* service.projectScope(projectId)).scope).toBe(legacyKey);
+    }).pipe(Effect.provide(env)),
+  );
+});

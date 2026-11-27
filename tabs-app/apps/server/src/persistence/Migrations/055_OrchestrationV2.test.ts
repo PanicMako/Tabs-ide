@@ -43,6 +43,7 @@ layer("055_OrchestrationV2", (it) => {
         [69, "McpAppModelContext"],
         [70, "IdleCompactionCandidateIndex"],
         [71, "IssueTrackerAccounts"],
+        [72, "IssueTrackerAdditionalScopes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

@@ -26,8 +26,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
@@ -39,15 +39,19 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import { findLinearTeam, linearHost, linearIssues } from "./LinearIssues.ts";
 
 type IssueEffect<A> = Effect.Effect<A, IssueOperationError>;
-type LinearProjectCredentials = {
-  readonly token: string;
+type LinearTeamCredentials = {
   readonly team: string;
-  readonly teamId?: string;
+  readonly teamId?: string | undefined;
 };
+type LinearProjectCredentials = LinearTeamCredentials & {
+  readonly token: string;
+  readonly teams?: readonly LinearTeamCredentials[] | undefined;
+};
+const linearTeamsOf = (credentials: LinearProjectCredentials): readonly LinearTeamCredentials[] =>
+  credentials.teams ?? [{ team: credentials.team, teamId: credentials.teamId }];
 const storedConnection = Schema.fromJsonString(
   Schema.Struct({ token: Schema.String, team: Schema.String }),
 );
-
 const validIssueKey = ({ tracker, key, scope }: IssueRef) =>
   tracker === "linear"
     ? /^[A-Z0-9_-]+-[1-9][0-9]{0,11}$/i.test(key) &&
@@ -156,6 +160,23 @@ const make = Effect.gen(function* () {
     } satisfies IssueScopeRef;
   });
 
+  const openLinearDrivers = Effect.fn("IssueService.openLinearDrivers")(function* (
+    projectId: ProjectId,
+  ) {
+    const connection = yield* readLinear(projectId);
+    if (Option.isNone(connection)) return null;
+    const { token } = connection.value;
+    return linearTeamsOf(connection.value).map(({ team, teamId }) => {
+      const scope = {
+        projectId,
+        tracker: "linear",
+        host: linearHost,
+        scope: team,
+      } satisfies IssueScopeRef;
+      return { scope, api: linearIssues(token, scope, teamId) };
+    });
+  });
+
   const trackers = Effect.fn("IssueService.trackers")(function* (projectId: ProjectId) {
     const cwd = yield* projectRoot(projectId);
     const [repository, linear] = yield* Effect.all(
@@ -164,7 +185,9 @@ const make = Effect.gen(function* () {
     );
     const scopes: IssueScopeRef[] = repository ? [repository] : [];
     if (Option.isSome(linear)) {
-      scopes.push({ projectId, tracker: "linear", host: linearHost, scope: linear.value.team });
+      for (const { team } of linearTeamsOf(linear.value)) {
+        scopes.push({ projectId, tracker: "linear", host: linearHost, scope: team });
+      }
     }
     return scopes;
   });
@@ -172,22 +195,28 @@ const make = Effect.gen(function* () {
   const openDriver = Effect.fn("IssueService.openDriver")(function* (
     projectId: ProjectId,
     tracker?: IssueTrackerKind,
+    requestedScope?: string,
   ) {
     const cwd = yield* projectRoot(projectId);
     if (tracker === undefined || tracker === "linear") {
-      const connection = yield* readLinear(projectId);
-      if (Option.isSome(connection)) {
-        const { token, team, teamId } = connection.value;
-        const scope = {
-          projectId,
-          tracker: "linear",
-          host: linearHost,
-          scope: team,
-        } satisfies IssueScopeRef;
-        return { scope, api: linearIssues(token, scope, teamId) };
-      }
-      if (tracker === "linear")
+      const drivers = yield* openLinearDrivers(projectId);
+      if (drivers !== null && drivers.length > 0) {
+        if (requestedScope !== undefined) {
+          const matched = drivers.find(
+            ({ scope }) => scope.scope.toLowerCase() === requestedScope.toLowerCase(),
+          );
+          if (matched) return matched;
+          if (tracker === "linear") {
+            return yield* issueError(
+              "This issue tracker scope is no longer connected to the project.",
+            );
+          }
+        } else {
+          return drivers[0]!;
+        }
+      } else if (tracker === "linear") {
         return yield* issueError("Connect a Linear team in the project's Issues tab.");
+      }
     }
     const scope = yield* repositoryScope(projectId, cwd);
     if (scope === null || (tracker !== undefined && scope.tracker !== tracker)) {
@@ -207,7 +236,7 @@ const make = Effect.gen(function* () {
   });
 
   const forScope = Effect.fn("IssueService.forScope")(function* (ref: IssueScopeRef) {
-    const driver = yield* openDriver(ref.projectId, ref.tracker);
+    const driver = yield* openDriver(ref.projectId, ref.tracker, ref.scope);
     if (
       driver.scope.host !== ref.host.toLowerCase() ||
       driver.scope.scope.toLowerCase() !== ref.scope.toLowerCase()
@@ -255,6 +284,30 @@ const make = Effect.gen(function* () {
       const gitlab = parseGitLabIssuePath(url.pathname);
       const tracker = gitlab ? "gitlab" : url.hostname === linearHost ? "linear" : "github";
       if (tracker !== "gitlab" && url.port) return yield* issueError("Enter a valid issue URL.");
+      if (tracker === "linear") {
+        yield* projectRoot(projectId);
+        const drivers = yield* openLinearDrivers(projectId);
+        if (drivers === null || drivers.length === 0)
+          return yield* issueError("Connect a Linear team in the project's Issues tab.");
+        if (url.host !== linearHost)
+          return yield* issueError("This issue belongs to a different host.");
+        const teamKey =
+          name === "issue" ? /^([a-z0-9_-]+)-[1-9]\d{0,11}$/i.exec(resource ?? "")?.[1] : undefined;
+        const matched = teamKey
+          ? drivers.find(({ scope }) => scope.scope.toLowerCase() === teamKey.toLowerCase())
+          : undefined;
+        if (!matched || !resource)
+          return yield* issueError("This URL does not identify an issue in the project's tracker.");
+        if (!validIssueKey({ ...matched.scope, key: resource }))
+          return yield* issueError("Invalid issue reference.");
+        const issue = yield* matched.api.detail(resource);
+        // Linear team keys recur across organizations. Compare the canonical workspace
+        // before accepting a URL from a different organization with the same issue key.
+        if (issue.url.split("/")[3] !== owner) {
+          return yield* issueError("This issue belongs to a different Linear workspace.");
+        }
+        return { ...matched.scope, key: issue.key };
+      }
       const { scope, api } = yield* openDriver(projectId, tracker);
       if (url.host !== scope.host)
         return yield* issueError("This issue belongs to a different host.");
@@ -263,27 +316,20 @@ const make = Effect.gen(function* () {
           ? gitlab.scope.toLowerCase() === scope.scope.toLowerCase()
             ? gitlab.key
             : undefined
-          : tracker === "linear"
-            ? name === "issue" &&
-              resource?.toUpperCase().startsWith(`${scope.scope.toUpperCase()}-`)
-              ? resource
-              : undefined
-            : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
-              ? number
-              : undefined;
+          : resource === "issues" && `${owner}/${name}`.toLowerCase() === scope.scope
+            ? number
+            : undefined;
       if (!key)
         return yield* issueError("This URL does not identify an issue in the project's tracker.");
       if (!validIssueKey({ ...scope, key })) return yield* issueError("Invalid issue reference.");
       const issue = yield* api.detail(key);
-      // Linear team keys recur across organizations. Compare the canonical workspace
-      // before accepting a URL from a different organization with the same issue key.
-      if (tracker === "linear" && issue.url.split("/")[3] !== owner) {
-        return yield* issueError("This issue belongs to a different Linear workspace.");
-      }
       return { ...scope, key: issue.key };
     }),
     list: Effect.fn("IssueService.list")(function* (input) {
-      const { api } = yield* openDriver(input.projectId, input.tracker);
+      const { api, scope } = yield* openDriver(input.projectId, input.tracker, input.scope);
+      if (input.scope !== undefined && input.scope.toLowerCase() !== scope.scope.toLowerCase()) {
+        return yield* issueError("This issue tracker scope is no longer connected to the project.");
+      }
       return yield* api.list(input).pipe(Effect.map((result) => ({ ...result, errors: [] })));
     }),
     detail: (ref) =>

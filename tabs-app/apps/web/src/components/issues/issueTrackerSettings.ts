@@ -1,9 +1,11 @@
 import {
   AuthSettingsWriteScope,
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   type EnvironmentId,
   type IssueTrackerAccountId,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
+  type IssueTrackerProjectBinding,
   type NativeApi,
   type ProjectId,
 } from "@tabs/contracts";
@@ -46,6 +48,31 @@ export const trackerAccountKey = (account: IssueTrackerConnection) =>
 
 export const trackerAccountLabel = (account: IssueTrackerConnection) =>
   [account.displayName, account.workspace, account.account].filter(Boolean).join(" · ");
+
+export function bindingScopes(
+  binding: Pick<IssueTrackerProjectBinding, "scope" | "additionalScopes"> | undefined,
+): readonly string[] {
+  return binding ? [binding.scope, ...(binding.additionalScopes ?? [])] : [];
+}
+
+export function additionalTeamOptions(
+  account: Pick<IssueTrackerConnection, "scopes">,
+  primaryTeam: string,
+  selectedAdditional: readonly string[],
+): ReadonlyArray<{ readonly key: string; readonly name: string; readonly addable: boolean }> {
+  const offered = new Set(account.scopes.map((scope) => scope.key));
+  const full = selectedAdditional.length >= MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES;
+  return [
+    ...account.scopes.filter((scope) => scope.key !== primaryTeam),
+    ...selectedAdditional
+      .filter((key) => key !== primaryTeam && !offered.has(key))
+      .map((key) => ({ key, name: key })),
+  ].map((scope) => ({
+    key: scope.key,
+    name: scope.name,
+    addable: !full || selectedAdditional.includes(scope.key),
+  }));
+}
 
 export async function refreshIssueTrackerSettings(
   client: QueryClient,

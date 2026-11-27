@@ -664,3 +664,124 @@ it("creates a GitLab issue from a project template on the selected environment",
     client.clear();
   }
 });
+
+it("binds additional verified Linear teams and switches between bound teams in the dialog", async () => {
+  const multiAccount: IssueTrackerConnection = {
+    ...connectedAccount,
+    scopes: [
+      { key: "WEB", name: "Frontend" },
+      { key: "OPS", name: "Operations" },
+      { key: "DOCS", name: "Documentation" },
+    ],
+  };
+  const webScope = { projectId, tracker: "linear", host: "linear.app", scope: "WEB" } as const;
+  const opsScope = { projectId, tracker: "linear", host: "linear.app", scope: "OPS" } as const;
+  const opsIssue: IssueDetail = {
+    ...issue,
+    ...opsScope,
+    key: "OPS-9",
+    displayKey: "OPS-9",
+    title: "Scale incident queue",
+    url: "https://linear.app/workspace-one/issue/OPS-9",
+    nextCommentCursor: null,
+  };
+  let connections: IssueTrackerConnectionList = {
+    trackers: [multiAccount],
+    accounts: [],
+    bindings: {},
+    accountBindings: {},
+  };
+  let boundScopes = [scope];
+  environments.project = issueTrackerConfig(environmentId, "Local");
+  api.issueTrackers.list.mockImplementation(async () => connections);
+  api.issueTrackers.bindProject.mockClear();
+  api.issueTrackers.bindProject.mockImplementation(async (input: IssueTrackerBindProjectInput) => {
+    connections = {
+      ...connections,
+      bindings: input.binding ? { [projectId]: input.binding } : {},
+    };
+    if (input.binding) {
+      boundScopes = [
+        scope,
+        ...[input.binding.scope, ...(input.binding.additionalScopes ?? [])].map((team) => ({
+          projectId,
+          tracker: "linear" as const,
+          host: "linear.app" as const,
+          scope: team,
+        })),
+      ] as unknown as typeof boundScopes;
+    } else {
+      boundScopes = [scope];
+    }
+  });
+  api.issues.trackers.mockImplementation(async () => boundScopes);
+  api.issues.list.mockImplementation(async (input) => ({
+    entries: input.scope === "OPS" ? [opsIssue] : [],
+    errors: [],
+    nextCursor: null,
+  }));
+  api.issues.detail.mockResolvedValue(opsIssue);
+  api.issues.resolveUrl.mockResolvedValue({ ...opsScope, key: "OPS-9" });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="Multi-team project"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: "Issue tracker settings" }).click();
+    await page.getByRole("combobox", { name: "Issue tracker account" }).click();
+    await userEvent.keyboard("{End}{Enter}");
+    await page.getByRole("combobox", { name: "Issue tracker team" }).click();
+    await page.getByRole("option", { name: "Frontend (WEB)" }).click();
+
+    await page.getByRole("checkbox", { name: "Operations (OPS)" }).click();
+    await page.getByRole("button", { name: "Save binding" }).click();
+    expect(api.issueTrackers.bindProject).toHaveBeenLastCalledWith({
+      projectId,
+      binding: { tracker: "linear", scope: "WEB", additionalScopes: ["OPS"] },
+    });
+    await expect
+      .element(page.getByText(/Current binding: .*Workspace One.*Frontend, Operations/))
+      .toBeVisible();
+
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.getByRole("combobox", { name: "Tracker", exact: true }).click();
+    await page.getByRole("option", { name: "Linear", exact: true }).click();
+    const teamSelect = page.getByRole("combobox", { name: "Team", exact: true });
+    await expect.element(teamSelect).toHaveTextContent("WEB");
+    await teamSelect.click();
+    await page.getByRole("option", { name: "OPS", exact: true }).click();
+    await expect
+      .poll(() => api.issues.list.mock.lastCall?.[0])
+      .toMatchObject({ projectId, tracker: "linear", scope: "OPS" });
+    await expect.element(page.getByRole("button", { name: /Scale incident queue/ })).toBeVisible();
+
+    await teamSelect.click();
+    await page.getByRole("option", { name: "WEB", exact: true }).click();
+    await page.getByRole("button", { name: "Open by URL" }).click();
+    await page
+      .getByRole("textbox", { name: "Issue URL" })
+      .fill("https://linear.app/workspace-one/issue/OPS-9");
+    await page.getByRole("button", { name: "Open issue" }).click();
+    await expect.element(page.getByRole("heading", { name: opsIssue.title })).toBeVisible();
+    await expect.element(teamSelect).toHaveTextContent("OPS");
+    expect(webScope.scope).toBe("WEB");
+  } finally {
+    environments.project = undefined;
+    await view.unmount();
+    client.clear();
+  }
+});

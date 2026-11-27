@@ -135,6 +135,7 @@ export const IssueProjectTrackers = Schema.Array(IssueScopeRef);
 export const IssueListInput = Schema.Struct({
   ...IssueProjectInput.fields,
   tracker: Schema.optionalKey(IssueTrackerKind),
+  scope: Schema.optionalKey(TrimmedNonEmptyString),
   state: IssueListState,
   query: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   labels: Schema.optionalKey(IssueNames),
@@ -269,10 +270,15 @@ export const IssueTrackerScope = Schema.Struct({
 });
 export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
+export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
+
 export const IssueTrackerProjectBinding = Schema.Struct({
   tracker: IssueTrackerKind,
   accountId: Schema.optionalKey(IssueTrackerAccountId),
   scope: LinearTeamKey,
+  additionalScopes: Schema.optionalKey(
+    Schema.Array(LinearTeamKey).check(Schema.isMaxLength(MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES)),
+  ),
 });
 export type IssueTrackerProjectBinding = typeof IssueTrackerProjectBinding.Type;
 

@@ -266,6 +266,9 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
     environmentConfig(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
   const queryKey = ["issues", environmentId, projectId] as const;
   const [tracker, setTracker] = useState<IssueTrackerKind>(props.initialIssue?.tracker ?? "github");
+  const [selectedScope, setSelectedScope] = useState<string | null>(
+    props.initialIssue?.scope ?? null,
+  );
   const [selected, setSelected] = useState<IssueRef | null>(props.initialIssue);
   const [state, setState] = useState<IssueListState>("open");
   const [sort, setSort] = useState<IssueViewFilters["sort"]>("updated");
@@ -287,7 +290,20 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
     queryFn: () => api.issues.trackers({ projectId }),
     retry: false,
   });
-  const scope = trackers.data?.find((item) => item.tracker === tracker) ?? trackers.data?.[0];
+  const scope =
+    (selectedScope
+      ? trackers.data?.find(
+          (item) =>
+            item.tracker === tracker && item.scope.toLowerCase() === selectedScope.toLowerCase(),
+        )
+      : undefined) ??
+    trackers.data?.find((item) => item.tracker === tracker) ??
+    trackers.data?.[0];
+  const trackerOptions = trackers.data
+    ? [...new Set(trackers.data.map((item) => item.tracker))]
+    : [];
+  const trackerScopes =
+    trackers.data && scope ? trackers.data.filter((item) => item.tracker === scope.tracker) : [];
   const list = useInfiniteQuery({
     queryKey: [...queryKey, "list", scope, state, query, labels, assignee, sort],
     initialPageParam: undefined as string | undefined,
@@ -295,6 +311,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
       api.issues.list({
         projectId,
         ...(scope ? { tracker: scope.tracker } : {}),
+        ...(scope && trackerScopes.length > 1 ? { scope: scope.scope } : {}),
         state,
         ...(sort === "created" ? { sort } : {}),
         ...(query ? { query } : {}),
@@ -310,11 +327,15 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
     mutationFn: (value: string) => api.issues.resolveUrl({ projectId, url: value }),
     onSuccess: (ref) => {
       setSelected(ref);
-      if (ref.tracker !== scope?.tracker) {
+      if (
+        ref.tracker !== scope?.tracker ||
+        ref.scope.toLowerCase() !== scope?.scope.toLowerCase()
+      ) {
         setLabels([]);
         setAssignee(undefined);
       }
       setTracker(ref.tracker);
+      setSelectedScope(ref.scope);
       setShowLink(false);
       setUrl("");
     },
@@ -341,7 +362,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
     ...new Map(
       list.data?.pages
         .flatMap((page) => page.entries)
-        .map((item) => [`${item.tracker}:${item.key}`, item]),
+        .map((item) => [`${item.tracker}:${item.host}:${item.scope}:${item.key}`, item]),
     ).values(),
   ];
   const linear = trackers.data?.find((item) => item.tracker === "linear");
@@ -427,16 +448,17 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
       <div className="flex flex-wrap items-center gap-2 border-y border-border px-5 py-3">
         {scope && (
           <>
-            {trackers.data && trackers.data.length > 1 ? (
+            {trackerOptions.length > 1 ? (
               <TrackerSelect
                 label="Tracker"
                 value={scope.tracker}
-                options={trackers.data.map((item) => ({
-                  value: item.tracker,
-                  label: trackerName(item.tracker),
+                options={trackerOptions.map((item) => ({
+                  value: item,
+                  label: trackerName(item),
                 }))}
                 onChange={(next) => {
                   setTracker(next);
+                  setSelectedScope(null);
                   setSelected(null);
                   setSection(null);
                   setLabels([]);
@@ -448,7 +470,25 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                 {trackerName(scope.tracker)}
               </span>
             )}
-            <span className="font-mono text-xs text-muted-foreground">{scope.scope}</span>
+            {trackerScopes.length > 1 ? (
+              <TrackerSelect
+                label="Team"
+                value={scope.scope}
+                options={trackerScopes.map((item) => ({
+                  value: item.scope,
+                  label: item.scope,
+                }))}
+                onChange={(next) => {
+                  setSelectedScope(next);
+                  setSelected(null);
+                  setSection(null);
+                  setLabels([]);
+                  setAssignee(undefined);
+                }}
+              />
+            ) : (
+              <span className="font-mono text-xs text-muted-foreground">{scope.scope}</span>
+            )}
           </>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -629,6 +669,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                 scopes={trackers.data ?? []}
                 onApply={(filters) => {
                   setTracker(filters.tracker);
+                  setSelectedScope(filters.scope);
                   setState(filters.state);
                   setQuery(filters.query);
                   setSearch(filters.query);
@@ -666,7 +707,10 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               {entries.map((issue) => {
                 const current = sameIssue(selected, issue);
                 return (
-                  <li key={issue.key} className="hover:bg-muted/60 has-aria-pressed:bg-muted">
+                  <li
+                    key={`${issue.tracker}:${issue.host}:${issue.scope}:${issue.key}`}
+                    className="hover:bg-muted/60 has-aria-pressed:bg-muted"
+                  >
                     <button
                       type="button"
                       aria-pressed={current}

@@ -3,6 +3,7 @@ import {
   IssueOperationError,
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
@@ -18,7 +19,11 @@ import * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
-import type { LinearAccountKey } from "../persistence/IssueTrackerBindings.ts";
+import {
+  linearBindingTeams,
+  type LinearAccountKey,
+  type LinearTeamBinding,
+} from "../persistence/IssueTrackerBindings.ts";
 import { linearHost, probeLinearAccount } from "./LinearIssues.ts";
 
 const descriptor = {
@@ -122,11 +127,23 @@ export const make = (
                     ),
               { concurrency: 4 },
             );
-            const toEntry = ({ projectId, accountId, scope }: (typeof rows)[number]) =>
-              [projectId, { tracker: "linear", ...accountField(accountId), scope }] satisfies [
-                ProjectId,
-                IssueTrackerProjectBinding,
-              ];
+            const toEntry = ({
+              projectId,
+              accountId,
+              scope,
+              additionalTeams,
+            }: (typeof rows)[number]) =>
+              [
+                projectId,
+                {
+                  tracker: "linear",
+                  ...accountField(accountId),
+                  scope,
+                  ...(additionalTeams.length === 0
+                    ? {}
+                    : { additionalScopes: additionalTeams.map((team) => team.scope) }),
+                },
+              ] satisfies [ProjectId, IssueTrackerProjectBinding];
             return {
               trackers: accounts.slice(0, 1),
               accounts: accounts.slice(1),
@@ -196,7 +213,13 @@ export const make = (
             .listForAccount(id)
             .pipe(Effect.mapError(() => fail("The project bindings could not be read.")));
           const availableTeams = new Map(result.teams.map((team) => [team.id, team.key]));
-          if (currentBindings.some(({ teamId, scope }) => availableTeams.get(teamId) !== scope))
+          if (
+            currentBindings.some((binding) =>
+              linearBindingTeams(binding).some(
+                ({ teamId, scope }) => availableTeams.get(teamId) !== scope,
+              ),
+            )
+          )
             return yield* fail("The new key must have access to every team bound to this account.");
 
           yield* Effect.gen(function* () {
@@ -235,17 +258,34 @@ export const make = (
       if (Option.isNone(token))
         return yield* fail("Connect a Linear account before binding a project.");
       const result = yield* probe(token.value);
-      const team = result.teams.find(
-        ({ key }) => key.toUpperCase() === binding.scope.toUpperCase(),
-      );
-      if (!team) return yield* fail("This Linear account cannot access the selected team.");
+      const requestedScopes = [binding.scope, ...(binding.additionalScopes ?? [])];
+      const verifiedTeams: LinearTeamBinding[] = [];
+      const seenTeamIds = new Set<string>();
+      for (const requestedScope of requestedScopes) {
+        const team = result.teams.find(
+          ({ key }) => key.toUpperCase() === requestedScope.toUpperCase(),
+        );
+        if (!team) return yield* fail("This Linear account cannot access the selected team.");
+        if (seenTeamIds.has(team.id)) continue;
+        seenTeamIds.add(team.id);
+        verifiedTeams.push({ scope: team.key, teamId: team.id });
+      }
+      const [primary, ...additionalTeams] = verifiedTeams;
+      if (!primary || additionalTeams.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES)
+        return yield* fail("This Linear account cannot access the selected team.");
       yield* lock.withPermit(
         Effect.gen(function* () {
           const current = yield* readToken(id);
           if (Option.isNone(current) || current.value !== token.value)
             return yield* fail("The Linear account changed. Select the team again.");
           yield* bindings
-            .set({ projectId, accountId: id, scope: team.key, teamId: team.id })
+            .set({
+              projectId,
+              accountId: id,
+              scope: primary.scope,
+              teamId: primary.teamId,
+              additionalTeams,
+            })
             .pipe(Effect.mapError(() => fail("The project binding could not be saved.")));
         }),
       );
@@ -272,7 +312,15 @@ export const make = (
           return yield* new IssueOperationError({
             detail: "The project's managed Linear account is disconnected.",
           });
-        return Option.some({ token: token.value, team: binding.scope, teamId: binding.teamId });
+        return Option.some({
+          token: token.value,
+          team: binding.scope,
+          teamId: binding.teamId,
+          teams: linearBindingTeams(binding).map(({ scope, teamId }) => ({
+            team: scope,
+            teamId,
+          })),
+        });
       }).pipe(lock.withPermit);
 
     return { list, connect, bindProject, projectBinding, projectCredentials };

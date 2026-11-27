@@ -1,10 +1,18 @@
-import type { EnvironmentId, NativeApi, ProjectId } from "@tabs/contracts";
+import {
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+  type EnvironmentId,
+  type NativeApi,
+  type ProjectId,
+} from "@tabs/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useT } from "~/i18n/I18nProvider";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { TrackerSelect } from "./IssueControls";
 import {
+  additionalTeamOptions,
+  bindingScopes,
   trackerAccountField,
   trackerAccountKey,
   trackerAccountLabel,
@@ -32,7 +40,11 @@ export function ProjectIssueTrackerSettings({
   const t = useT();
   const query = useIssueTrackerConnections(environmentId, () => api);
   const writer = useIssueTrackerWrite(environmentId, () => api, projectId);
-  const [draft, setDraft] = useState<{ account: string; team: string } | null>(null);
+  const [draft, setDraft] = useState<{
+    account: string;
+    team: string;
+    additionalTeams: readonly string[];
+  } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -50,15 +62,25 @@ export function ProjectIssueTrackerSettings({
   );
   const accountKey = draft?.account ?? (boundAccount ? trackerAccountKey(boundAccount) : "");
   const teamKey = draft?.team ?? binding?.scope ?? "";
+  const additionalTeamKeys = draft?.additionalTeams ?? binding?.additionalScopes ?? [];
   const account = verified.find((item) => trackerAccountKey(item) === accountKey);
   const team = account?.scopes.find((item) => item.key === teamKey);
+  const additionalOptions =
+    account && team ? additionalTeamOptions(account, team.key, additionalTeamKeys) : [];
+  const normalizedAdditional = additionalTeamKeys.filter((key) => key !== team?.key);
+  const boundAdditional = binding?.additionalScopes ?? [];
   const unchanged =
     account !== undefined &&
     account.tracker === binding?.tracker &&
     account.accountId === binding.accountId &&
-    team?.key === binding.scope;
+    team?.key === binding.scope &&
+    normalizedAdditional.length === boundAdditional.length &&
+    normalizedAdditional.every((key, index) => key === boundAdditional[index]);
   const disabled = writer.busy || writer.denied || query.isFetching || query.isError;
   const legacy = !binding && !query.isPending && !query.isError && onManageLegacy;
+  const boundTeamSummary = bindingScopes(binding)
+    .map((key) => boundAccount?.scopes.find((item) => item.key === key)?.name ?? key)
+    .join(", ");
 
   return (
     <section aria-labelledby={titleId} className="overflow-y-auto p-5">
@@ -66,7 +88,14 @@ export function ProjectIssueTrackerSettings({
         className="grid max-w-xl gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!account || !team || unchanged || disabled) return;
+          if (
+            !account ||
+            !team ||
+            unchanged ||
+            disabled ||
+            normalizedAdditional.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES
+          )
+            return;
           void writer.write(
             (trackers) =>
               trackers.bindProject({
@@ -75,6 +104,9 @@ export function ProjectIssueTrackerSettings({
                   tracker: account.tracker,
                   ...trackerAccountField(account.accountId),
                   scope: team.key,
+                  ...(normalizedAdditional.length === 0
+                    ? {}
+                    : { additionalScopes: normalizedAdditional }),
                 },
               }),
             {
@@ -120,9 +152,7 @@ export function ProjectIssueTrackerSettings({
                     account: boundAccount
                       ? trackerAccountLabel(boundAccount)
                       : t("Unavailable account"),
-                    team:
-                      boundAccount?.scopes.find((item) => item.key === binding.scope)?.name ??
-                      binding.scope,
+                    team: boundTeamSummary,
                   })
                 : legacy
                   ? t("This project uses its own Linear connection.")
@@ -140,34 +170,84 @@ export function ProjectIssueTrackerSettings({
               </Button>
             )}
             {verified.length > 0 ? (
-              <div className="grid gap-2">
-                <TrackerSelect
-                  label={t("Issue tracker account")}
-                  value={account ? accountKey : ""}
-                  options={[
-                    { value: "", label: t("Select an account") },
-                    ...verified.map((item) => ({
-                      value: trackerAccountKey(item),
-                      label: trackerAccountLabel(item),
-                    })),
-                  ]}
-                  disabled={disabled}
-                  onChange={(next) => setDraft({ account: next, team: "" })}
-                />
-                {account && (
+              <div className="grid gap-3">
+                <div className="grid gap-2">
                   <TrackerSelect
-                    label={t("Issue tracker team")}
-                    value={team ? teamKey : ""}
+                    label={t("Issue tracker account")}
+                    value={account ? accountKey : ""}
                     options={[
-                      { value: "", label: t("Select a verified team") },
-                      ...account.scopes.map((item) => ({
-                        value: item.key,
-                        label: `${item.name} (${item.key})`,
+                      { value: "", label: t("Select an account") },
+                      ...verified.map((item) => ({
+                        value: trackerAccountKey(item),
+                        label: trackerAccountLabel(item),
                       })),
                     ]}
                     disabled={disabled}
-                    onChange={(next) => setDraft({ account: accountKey, team: next })}
+                    onChange={(next) => setDraft({ account: next, team: "", additionalTeams: [] })}
                   />
+                  {account && (
+                    <TrackerSelect
+                      label={t("Issue tracker team")}
+                      value={team ? teamKey : ""}
+                      options={[
+                        { value: "", label: t("Select a verified team") },
+                        ...account.scopes.map((item) => ({
+                          value: item.key,
+                          label: `${item.name} (${item.key})`,
+                        })),
+                      ]}
+                      disabled={disabled}
+                      onChange={(next) =>
+                        setDraft({
+                          account: accountKey,
+                          team: next,
+                          additionalTeams: additionalTeamKeys.filter((key) => key !== next),
+                        })
+                      }
+                    />
+                  )}
+                </div>
+                {team && additionalOptions.length > 0 && (
+                  <fieldset className="grid gap-2">
+                    <legend className="text-sm font-medium">{t("Additional teams")}</legend>
+                    <p className="text-xs text-muted-foreground">
+                      {t(
+                        "Issues from additional teams also list for this project; agents file new issues in the primary team above unless asked for another.",
+                      )}
+                    </p>
+                    <div className="grid max-h-40 gap-1.5 overflow-y-auto rounded-md border border-border p-2.5">
+                      {additionalOptions.map((option) => {
+                        const checked = normalizedAdditional.includes(option.key);
+                        const label = `${option.name} (${option.key})`;
+                        return (
+                          <label
+                            key={option.key}
+                            className="flex cursor-pointer items-center gap-2 text-sm"
+                          >
+                            <Checkbox
+                              aria-label={label}
+                              checked={checked}
+                              disabled={disabled || !option.addable}
+                              onCheckedChange={(isChecked) => {
+                                const next = isChecked
+                                  ? [
+                                      ...normalizedAdditional.filter((key) => key !== option.key),
+                                      option.key,
+                                    ]
+                                  : normalizedAdditional.filter((key) => key !== option.key);
+                                setDraft({
+                                  account: accountKey,
+                                  team: team.key,
+                                  additionalTeams: next,
+                                });
+                              }}
+                            />
+                            <span className="truncate">{label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
                 )}
               </div>
             ) : (
