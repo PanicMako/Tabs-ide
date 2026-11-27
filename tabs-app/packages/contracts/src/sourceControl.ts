@@ -71,6 +71,13 @@ export const SourceControlRepositoryInfo = Schema.Struct({
 });
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
+export const SourceControlStarredInput = Schema.Struct({
+  provider: Schema.Literal("github"),
+  host: Schema.Literal("github.com"),
+  repository: TrimmedNonEmptyString.check(Schema.isMaxLength(140)),
+});
+export type SourceControlStarredInput = typeof SourceControlStarredInput.Type;
+
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,

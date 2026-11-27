@@ -483,6 +483,7 @@ import type {
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryInfo,
   SourceControlRepositoryLookupInput,
+  SourceControlStarredInput,
 } from "./sourceControl.ts";
 import type {
   IssueCommentInput,
@@ -2169,6 +2170,8 @@ export interface EnvironmentApi {
     setReaction: (input: IssueReactionInput) => Promise<void>;
   };
   sourceControl: {
+    starred: (input: SourceControlStarredInput) => Promise<boolean>;
+    star: (input: SourceControlStarredInput) => Promise<boolean>;
     lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Promise<SourceControlRepositoryInfo>;

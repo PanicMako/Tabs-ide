@@ -1499,6 +1499,8 @@ export function createWsNativeApi(options?: {
       setReaction: (input) => transport.request(WS_METHODS.issuesReact, input),
     },
     sourceControl: {
+      starred: (input) => transport.request(WS_METHODS.sourceControlStarred, input),
+      star: (input) => transport.request(WS_METHODS.sourceControlStar, input),
       lookupRepository: async () => {
         throw new Error("Unsupported in web");
       },

@@ -311,6 +311,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as AzureDevOpsCli from "./sourceControl/AzureDevOpsCli.ts";
 import * as BitbucketApi from "./sourceControl/BitbucketApi.ts";
 import * as GitHubCli from "./sourceControl/GitHubCli.ts";
+import { githubRepositoryStar } from "./sourceControl/GitHubRepositoryStar.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -1929,6 +1930,7 @@ const layerWsRpc = (
         );
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
+        const githubCli = yield* GitHubCli.GitHubCli;
         const withPullRequestViewer = pullRequests.withRoutingCredential;
         const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const sessions = yield* SessionStore.SessionStore;
@@ -3886,6 +3888,18 @@ const layerWsRpc = (
               {
                 "rpc.aggregate": "pull-requests",
               },
+            ),
+          [WS_METHODS.sourceControlStarred]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.sourceControlStarred,
+              githubRepositoryStar(githubCli, config.cwd, input, "GET"),
+              { "rpc.aggregate": "source-control" },
+            ),
+          [WS_METHODS.sourceControlStar]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.sourceControlStar,
+              githubRepositoryStar(githubCli, config.cwd, input, "PUT"),
+              { "rpc.aggregate": "source-control" },
             ),
           [WS_METHODS.sourceControlLookupRepository]: (input) =>
             observeRpcEffect(

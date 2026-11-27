@@ -64,6 +64,7 @@ import {
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import { ProjectOverrideSettings } from "./settings/ProjectOverrideSettings";
 import { ProjectRepositoriesSettings } from "./settings/ProjectRepositoriesSettings";
+import { ProjectRepositoryStar } from "./settings/ProjectRepositoryStar";
 import { ProjectWorktreeLayoutSettings } from "./settings/ProjectWorktreeLayoutSettings";
 import type { BrowserProfileDefinition } from "@tabs/contracts/settings";
 import type { ProjectIconOverride } from "@tabs/contracts";
@@ -1283,6 +1284,11 @@ export function ProjectWorkspaceSettingsSection({
                 <div className="text-xs text-muted-foreground font-mono bg-muted/40 px-2.5 py-1.5 rounded-md w-fit break-all border border-border/50">
                   {activeProject.cwd}
                 </div>
+                <ProjectRepositoryStar
+                  key={activeProject.id}
+                  identity={activeProject.repositoryIdentity}
+                  environmentId={activeProject.environmentId}
+                />
               </div>
             </CardContent>
           </Card>

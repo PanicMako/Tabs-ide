@@ -334,6 +334,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issuesSetState]: AuthOrchestrationOperateScope,
   [WS_METHODS.issuesReact]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlStarred]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlStar]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectCloneStart]: AuthOrchestrationOperateScope,
