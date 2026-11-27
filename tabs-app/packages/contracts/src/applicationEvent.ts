@@ -37,6 +37,7 @@ export const ApplicationEventMetadata = Schema.Struct({
   requestId: Schema.optional(ApprovalRequestId),
   ingestedAt: Schema.optional(IsoDateTime),
   origin: Schema.optional(OrchestrationClientOrigin),
+  promotedFromProjectId: Schema.optional(ProjectId),
 });
 export type ApplicationEventMetadata = typeof ApplicationEventMetadata.Type;
 

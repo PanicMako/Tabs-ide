@@ -13,6 +13,7 @@ import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -302,6 +303,18 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
+const layerScratchThreadPromotion = ScratchThreadPromotion.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerManagedProjectFoldersProvided,
+      layerScheduledTaskProvided,
+      layerEventSinkProvided,
+      ProjectStore.layer,
+      ProjectionStore.layer,
+      ThreadCommandExecutor.layer,
+    ),
+  ),
+);
 const layerTeammateServiceProvided = TeammateService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -382,6 +395,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadLifecycleProvided,
   layerScheduledTaskProvided,
+  layerScratchThreadPromotion,
   layerTeammateServiceProvided,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(

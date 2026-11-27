@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@tabs/contracts";
 import * as KeyedLock from "@tabs/shared/KeyedLock";
+import { withProjectWorkspaceLock } from "./projectWorkspaceLock.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -168,7 +169,6 @@ export const make = Effect.gen(function* () {
   // Commands for one project run in order. Commands that claim a workspace root
   // also hold that root, so two projects cannot both claim it.
   const projectLocks = yield* KeyedLock.make<ProjectId>();
-  const workspaceLocks = yield* KeyedLock.make<string>();
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -289,7 +289,7 @@ export const make = Effect.gen(function* () {
         projectId,
         workspaceRoot === undefined
           ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
+          : withProjectWorkspaceLock(workspaceRoot, planAndCommit),
       )
       .pipe(Effect.mapError(dispatchError));
     if (receipt.projectId !== projectId || receipt.commandType !== command.type) {

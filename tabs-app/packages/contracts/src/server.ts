@@ -745,6 +745,8 @@ export const ServerConfig = Schema.Struct({
   reasoningMessages: Schema.optionalKey(Schema.Boolean),
   /** Folder behind this environment's Scratch project. */
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Whether this connection can turn a dedicated Scratch folder into a project. */
+  canCreateProjectFromThread: Schema.optionalKey(Schema.Boolean),
   /** Folder that holds projects started from just a name. */
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),

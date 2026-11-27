@@ -540,6 +540,7 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === WS_METHODS.serverGetConfig) {
     return fixture.serverConfig;
   }
+  if (tag === WS_METHODS.projectsCreateFromThread) return { projectId: "promoted-project" };
   if (tag === WS_METHODS.workspaceListFolders) return fixture.workspaceFolders ?? { folders: [] };
   if (tag === WS_METHODS.workspaceTaskFolder) return fixture.taskFolder ?? null;
   if (tag === WS_METHODS.workspaceCreateTaskFolder && fixture.workspaceFolders) {
@@ -1004,6 +1005,43 @@ describe("ChatView browser behavior (full app)", () => {
 
   afterEach(() => {
     document.body.innerHTML = "";
+  });
+
+  it("confirms promotion from the Scratch thread's keyboard-accessible action menu", async () => {
+    const base = createEmptyThreadSnapshot();
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: base.threads.map((thread) => ({
+          ...thread,
+          worktreePath: "/repo/project/dedicated-folder",
+        })),
+      },
+      configureFixture: (fixture) => {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          canCreateProjectFromThread: true,
+          scratchWorkspaceRoot: "/repo/project",
+        };
+      },
+    });
+    const trigger = page.getByRole("button", { name: "Thread actions for Empty thread" });
+    await expect.element(trigger).toBeInTheDocument();
+    (trigger.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const action = page.getByRole("menuitem", { name: "Create Project from Thread…" });
+    await expect.element(action).toBeVisible();
+    (action.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    const promotionRequests = () =>
+      wsRequests.filter((body) => body._tag === WS_METHODS.projectsCreateFromThread);
+    expect(promotionRequests()).toHaveLength(0);
+
+    await page.getByRole("button", { name: "Create project", exact: true }).click();
+    await expect.poll(promotionRequests).toMatchObject([{ threadId: THREAD_ID }]);
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("keeps the active thread visible when the compact project folder is collapsed", async () => {

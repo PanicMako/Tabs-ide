@@ -1862,11 +1862,30 @@ function AgentsThreadList(props: {
     shortcutLabelForCommand(useKeybindings(), "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
+  const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
   const serverConfig = useServerConfig();
+  const projectIsLocal = isPrimaryEnvironment(props.project.environmentId);
+  const remoteConfig = useQuery({
+    ...serverConfigQueryOptions(props.project.environmentId),
+    enabled: !projectIsLocal,
+  });
+  const projectConfig = projectIsLocal ? serverConfig : remoteConfig.data;
+  const scratchRoot =
+    projectConfig?.canCreateProjectFromThread === true ? projectConfig.scratchWorkspaceRoot : null;
+  const promoteThread = useMutation({
+    mutationFn: async (thread: Thread) => {
+      const api = await environmentApi(thread.environmentId ?? props.project.environmentId);
+      return api.projects.createFromThread({ threadId: thread.id });
+    },
+    onSuccess: () => {
+      setThreadToPromote(null);
+      toastManager.add({ type: "success", title: "Project created" });
+    },
+  });
   const peerLinkSharingAvailable =
     serverConfig?.environment.capabilities.peerLinks === true &&
-    isPrimaryEnvironment(props.project.environmentId);
+    projectIsLocal;
   const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
   const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
   const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
@@ -3670,6 +3689,20 @@ function AgentsThreadList(props: {
                                   Share with linked environments…
                                 </MenuItem>
                               )}
+                              {scratchRoot &&
+                                props.project.cwd === scratchRoot &&
+                                thread.worktreePath &&
+                                thread.worktreePath !== scratchRoot && (
+                                  <MenuItem
+                                    onClick={() => {
+                                      promoteThread.reset();
+                                      setThreadToPromote(thread);
+                                    }}
+                                  >
+                                    <FolderIcon aria-hidden="true" className="size-3.5" />
+                                    Create Project from Thread…
+                                  </MenuItem>
+                                )}
                               <MenuItem
                                 variant="destructive"
                                 onClick={() => setThreadPendingDelete(thread)}
@@ -3786,6 +3819,43 @@ function AgentsThreadList(props: {
           onClose={() => setThreadToShare(null)}
         />
       )}
+      <AlertDialog
+        open={threadToPromote !== null}
+        onOpenChange={(open) => {
+          if (!open && !promoteThread.isPending) setThreadToPromote(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Create project from thread?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {threadToPromote
+                ? `The folder, branch, and history for “${threadToPromote.title}” stay in place. Other conversations using this folder will join the project.`
+                : null}
+            </AlertDialogDescription>
+            {promoteThread.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {promoteThread.error.message}
+              </p>
+            )}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              render={<Button variant="outline" disabled={promoteThread.isPending} />}
+            >
+              Cancel
+            </AlertDialogClose>
+            <Button
+              disabled={promoteThread.isPending}
+              onClick={() => {
+                if (threadToPromote) promoteThread.mutate(threadToPromote);
+              }}
+            >
+              {promoteThread.isPending ? "Creating project…" : "Create project"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
       {/* ── Delete confirmation dialog ── */}
       <AlertDialog
         open={threadPendingDelete !== null}

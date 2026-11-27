@@ -183,6 +183,15 @@ describe("wsNativeApi", () => {
     expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.projectsEnsureScratch, {});
   });
 
+  it("creates a project through the thread's connection", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = { threadId: ThreadId.make("thread-project-source") };
+    requestMock.mockResolvedValueOnce({ projectId: "promoted-project" });
+    expect(await api.projects.createFromThread(input)).toEqual({ projectId: "promoted-project" });
+    expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.projectsCreateFromThread, input);
+  });
+
   it("subscribes to resource telemetry as an RPC stream instead of a unary request", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

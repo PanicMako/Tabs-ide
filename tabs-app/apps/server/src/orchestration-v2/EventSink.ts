@@ -1,6 +1,7 @@
 import {
   CommandId,
   type OrchestrationV2Run,
+  type ProjectCreateFromThreadResult,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   ProviderThreadId,
@@ -71,7 +72,24 @@ export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 /**
  * SERVICE DEFINITION
  */
+type ThreadProjectPromotion = ProjectCreateFromThreadResult & {
+  readonly schedulesMoved: boolean;
+} & (
+    | { readonly projectEvent?: undefined }
+    | {
+        readonly projectEvent: UnsequencedProjectEvent;
+        readonly threadEvents: ReadonlyArray<OrchestrationV2DomainEvent>;
+      }
+  );
+
 export interface EventSinkV2Shape {
+  /** Plan and publish a project's creation and its thread moves as one application transaction. */
+  readonly commitThreadProjectPromotion: <E>(
+    plan: Effect.Effect<ThreadProjectPromotion, E>,
+  ) => Effect.Effect<
+    ProjectCreateFromThreadResult & { readonly schedulesMoved: boolean },
+    E | EventSinkWriteError
+  >;
   readonly write: (input: {
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -541,6 +559,58 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const commitThreadProjectPromotion: EventSinkV2Shape["commitThreadProjectPromotion"] = (plan) =>
+      commitThenPublish(
+        Effect.gen(function* () {
+          const planned = yield* plan;
+          const { projectId, projectEvent, schedulesMoved } = planned;
+          const persist = Effect.gen(function* () {
+            if (projectEvent === undefined) return { projectEvent: undefined, threadEvents: [] };
+            const created = yield* eventStore.appendProjectEvent(projectEvent);
+            yield* projectStore.apply(created);
+            const threadEvents = yield* eventStore.append({
+              ...(projectEvent.commandId === null ? {} : { commandId: projectEvent.commandId }),
+              events: planned.threadEvents,
+            });
+            yield* applyStoredEvents(threadEvents);
+            return { projectEvent: created, threadEvents };
+          }).pipe(Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })));
+          return { projectId, schedulesMoved, ...(yield* persist) };
+        }),
+        ({ projectEvent, threadEvents }) =>
+          projectEvent === undefined
+            ? Effect.void
+            : eventStore
+                .publishCommitted([projectEvent, ...threadEvents])
+                .pipe(Effect.andThen(publishLiveEvents(threadEvents))),
+      ).pipe(
+        Effect.catchTag("SqlError", (cause) =>
+          Effect.fail(new EventSinkWriteError({ eventCount: 1, cause })),
+        ),
+        Effect.map(({ projectId, schedulesMoved }) => ({ projectId, schedulesMoved })),
+      );
+
+    const rejectStaleScratchThreadCreation = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      for (const event of events) {
+        if (event.type !== "thread.created" || event.payload.worktreePath === null) continue;
+        const [owner] = yield* sql`
+          SELECT 1 FROM projection_projects AS p
+          JOIN orchestration_events AS e ON e.stream_id = p.project_id
+            AND e.aggregate_kind = 'project' AND e.event_type = 'project.created'
+          WHERE p.workspace_root = ${event.payload.worktreePath} AND p.deleted_at IS NULL
+            AND json_extract(e.metadata_json, '$.promotedFromProjectId') = ${event.payload.projectId}
+          LIMIT 1
+        `;
+        if (owner !== undefined) {
+          return yield* Effect.fail(
+            new Error("This folder became a project. Open that project to start a new thread."),
+          );
+        }
+      }
+    });
+
     const existingCommandResult = (commandId: CommandId) =>
       Effect.gen(function* () {
         const existing = yield* commandReceipts.getByCommandId(commandId);
@@ -575,6 +645,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          yield* rejectStaleScratchThreadCreation(input.events);
           const normalized = yield* normalizeEvents(input.events);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -836,6 +907,7 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
+      commitThreadProjectPromotion,
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError(

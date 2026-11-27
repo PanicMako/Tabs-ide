@@ -667,6 +667,7 @@ export function createWsNativeApi(options?: {
       searchContents: (input) => transport.request(WS_METHODS.projectsSearchContents, input),
       readFile: (input) => transport.request(WS_METHODS.projectsReadFile, input),
       ensureScratch: () => transport.request(WS_METHODS.projectsEnsureScratch, {}),
+      createFromThread: (input) => transport.request(WS_METHODS.projectsCreateFromThread, input),
       writeFile: (input) => transport.request(WS_METHODS.projectsWriteFile, input),
       filesystemBrowse: (input) => transport.request(WS_METHODS.filesystemBrowse, input),
       listEntries: (input) => transport.request(WS_METHODS.projectsListEntries, input),

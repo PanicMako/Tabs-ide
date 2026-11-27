@@ -292,6 +292,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
+import { ScratchThreadPromotion } from "./project/ScratchThreadPromotion.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import { projectMutationOperation } from "./project/ProjectMutation.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
@@ -2229,6 +2230,7 @@ const layerWsRpc = (
         const projectStore = yield* ProjectStore.ProjectStoreV2;
         const projectService = yield* ProjectService.ProjectService;
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const scratchThreadPromotion = yield* ScratchThreadPromotion;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2802,7 +2804,12 @@ const layerWsRpc = (
               threadSnapshotPagination: true,
               ...Option.match(scratchWorkspaceRoot, {
                 onNone: () => ({}),
-                onSome: (root) => ({ scratchWorkspaceRoot: root }),
+                onSome: (root) => ({
+                  scratchWorkspaceRoot: root,
+                  canCreateProjectFromThread: currentSession.scopes.includes(
+                    AuthOrchestrationOperateScope,
+                  ),
+                }),
               }),
               newProjectsRoot: managedFolders.namedProjectsRoot,
             };
@@ -4068,6 +4075,19 @@ const layerWsRpc = (
                     new OrchestrationDispatchCommandError({ message: cause.message, cause }),
                 ),
               ),
+              { "rpc.aggregate": "orchestration" },
+            ),
+          [WS_METHODS.projectsCreateFromThread]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.projectsCreateFromThread,
+              scratchThreadPromotion
+                .promote(input)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+                  ),
+                ),
               { "rpc.aggregate": "orchestration" },
             ),
           [WS_METHODS.projectsCreateNew]: (input) =>

@@ -330,6 +330,8 @@ import type {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
   ProjectEnsureScratchResult,
+  ProjectCreateFromThreadInput,
+  ProjectCreateFromThreadResult,
   ProjectReadFileError,
   ProjectReadFileInput,
   ProjectReadFileResult,
@@ -2151,6 +2153,9 @@ export interface EnvironmentApi {
     readFile: (input: ProjectReadFileInput) => Promise<ProjectReadFileResult>;
     /** The shared scratch project, created on first use, for threads that belong to no folder. */
     ensureScratch: () => Promise<ProjectEnsureScratchResult>;
+    createFromThread: (
+      input: ProjectCreateFromThreadInput,
+    ) => Promise<ProjectCreateFromThreadResult>;
     searchContents: (input: ProjectSearchContentsInput) => Promise<ProjectSearchContentsResult>;
     searchEntries: (input: ProjectSearchEntriesInput) => Promise<ProjectSearchEntriesResult>;
     writeFile: (input: ProjectWriteFileInput) => Promise<ProjectWriteFileResult>;
