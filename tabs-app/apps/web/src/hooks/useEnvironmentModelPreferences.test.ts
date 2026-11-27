@@ -41,15 +41,15 @@ vi.mock("../connection/environmentApiRegistry", async () => {
   return {
     environmentApi: vi.fn(),
     remoteEnvironmentConfigsAtom,
-    applyRemoteModelPreferencesResult: (
+    applyRemoteSettingsFields: (
       id: string,
       expected: ServerConfig["settings"],
-      settings: ServerConfig["settings"],
+      fields: Partial<ServerConfig["settings"]>,
     ) => {
       appAtomRegistry.update(remoteEnvironmentConfigsAtom, (current) => {
         const config = current.get(id);
         if (config?.settings !== expected) return current;
-        return new Map(current).set(id, { ...config, settings });
+        return new Map(current).set(id, { ...config, settings: { ...expected, ...fields } });
       });
     },
   };

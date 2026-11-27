@@ -221,6 +221,7 @@ export const make = Effect.gen(function* () {
       peerLinks: true,
       modelPreferences: true,
       projectTransfer: true,
+      offeredSourceControlProviders: true,
       attachmentUploads: true,
       questionAttachments: true,
       ...(serverConfig.mode === "desktop" ? { agentFeedback: true } : {}),

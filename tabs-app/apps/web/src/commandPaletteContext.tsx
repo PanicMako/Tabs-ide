@@ -2,7 +2,8 @@ import { createContext, use, type ReactNode } from "react";
 
 export interface WorkspaceProjectSourceActions {
   readonly openLocalProject: (initializeGit: boolean) => Promise<void>;
-  readonly openClonedProject: (cwd: string) => Promise<void>;
+  readonly environmentId?: string | null;
+  readonly openClonedProject: (cwd: string, environmentId: string | null) => Promise<void>;
 }
 
 type OpenAddProject = (workspace?: WorkspaceProjectSourceActions) => void;

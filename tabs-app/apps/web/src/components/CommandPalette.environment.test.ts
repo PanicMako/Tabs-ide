@@ -7,7 +7,29 @@ import {
   buildThreadActionItems,
   resolveCommandPaletteWorkspaceContext,
   resolveEnvironmentLabel,
+  isProjectCloneProviderOffered,
+  PROJECT_CLONE_PROVIDERS,
 } from "./CommandPalette.logic";
+
+describe("project clone provider visibility", () => {
+  it("preserves existing hosts for old servers and default settings", () => {
+    for (const provider of PROJECT_CLONE_PROVIDERS) {
+      expect(isProjectCloneProviderOffered(provider, undefined)).toBe(true);
+      expect(isProjectCloneProviderOffered(provider, {})).toBe(true);
+    }
+  });
+
+  it("applies only the owning environment's explicit overrides", () => {
+    const local = { github: false, bitbucket: true };
+    const remote = { bitbucket: false, gitlab: false, "another-host": true };
+    expect(
+      PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, local)),
+    ).toEqual(["azure-devops", "bitbucket", "gitlab"]);
+    expect(
+      PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, remote)),
+    ).toEqual(["github", "azure-devops"]);
+  });
+});
 
 describe("resolveCommandPaletteWorkspaceContext", () => {
   it("does not select a same-id thread or project from another environment", () => {

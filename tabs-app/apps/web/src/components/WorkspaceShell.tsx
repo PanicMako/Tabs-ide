@@ -12887,15 +12887,22 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   }, [openPendingTab, closePendingTab, requestCloseProject, focusProject, navigate]);
 
   const ensureProjectForWorkspaceRoot = useCallback(
-    async (workspaceRoot: string): Promise<ProjectId> => {
-      const existing = projects.find((project) => project.cwd === workspaceRoot);
+    async (workspaceRoot: string, environmentId: string | null = null): Promise<ProjectId> => {
+      const existing = projects.find(
+        (project) =>
+          project.cwd === workspaceRoot &&
+          (environmentId === null
+            ? isPrimaryEnvironment(project.environmentId)
+            : project.environmentId === environmentId),
+      );
       if (existing) {
         openProject(existing.id);
         return existing.id;
       }
 
       const projectId = newProjectId();
-      await ensureNativeApi().orchestration.dispatchCommand({
+      const api = environmentId === null ? ensureNativeApi() : await environmentApi(environmentId);
+      await api.orchestration.dispatchCommand({
         type: "project.create",
         commandId: newCommandId(),
         projectId,
@@ -12913,8 +12920,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const openProjectSourcePalette = useOpenAddProjectCommandPalette();
   const handleClonedRepository = useCallback(
-    async (clonedPath: string) => {
-      const projectId = await ensureProjectForWorkspaceRoot(clonedPath);
+    async (clonedPath: string, environmentId: string | null) => {
+      const projectId = await ensureProjectForWorkspaceRoot(clonedPath, environmentId);
       if (activePendingTabId) {
         resolvePendingTab(activePendingTabId, projectId);
       }
@@ -12934,6 +12941,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const openProjectSources = () =>
     openProjectSourcePalette({
+      environmentId: activeProject?.environmentId ?? null,
       openClonedProject: handleClonedRepository,
       openLocalProject: async (initializeGit) => {
         try {

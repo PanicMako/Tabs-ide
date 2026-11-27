@@ -396,6 +396,10 @@ export function applyServerSettingsPatch(
     null;
   const nextWithReplacementsBase = {
     ...next,
+    ...(patch.offeredSourceControlProviders &&
+    Object.keys(patch.offeredSourceControlProviders).length === 0
+      ? { offeredSourceControlProviders: {} }
+      : {}),
     favorites: favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null,
     providerModelPreferences: updateProviderModelPreference
       ? applyProviderModelPreferencePatch(initialModelPreferences, updateProviderModelPreference)

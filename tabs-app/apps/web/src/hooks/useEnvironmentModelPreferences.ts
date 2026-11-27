@@ -14,7 +14,7 @@ import {
 import { useCallback } from "react";
 import { toastManager } from "../components/ui/toast";
 import {
-  applyRemoteModelPreferencesResult,
+  applyRemoteSettingsFields,
   environmentApi,
   environmentConfig,
   onEnvironmentApiRegistryEvent,
@@ -81,7 +81,10 @@ function applyResult(config: ServerConfig, saved: ServerSettings) {
       },
     };
   });
-  applyRemoteModelPreferencesResult(id, config.settings, saved);
+  applyRemoteSettingsFields(id, config.settings, {
+    favorites: saved.favorites,
+    providerModelPreferences: saved.providerModelPreferences,
+  });
 }
 
 function currentConfig(environmentId: string | undefined) {

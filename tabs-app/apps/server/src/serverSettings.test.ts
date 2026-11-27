@@ -60,6 +60,29 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("persists per-host visibility overrides and restores defaults on reset", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      assert.deepEqual((yield* settings.getSettings).offeredSourceControlProviders, {});
+      yield* settings.updateSettings({ offeredSourceControlProviders: { github: false } });
+      yield* settings.updateSettings({
+        offeredSourceControlProviders: { bitbucket: false, "future-host": true },
+      });
+      const reloaded = yield* Layer.build(ServerSettingsLive);
+      const saved = yield* ServerSettingsService.use((service) => service.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.deepEqual(saved.offeredSourceControlProviders, {
+        github: false,
+        bitbucket: false,
+        "future-host": true,
+      });
+
+      yield* settings.updateSettings({ offeredSourceControlProviders: {} });
+      assert.deepEqual((yield* settings.getSettings).offeredSourceControlProviders, {});
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("persists personal commit generation preferences across service reloads", () =>
     Effect.gen(function* () {
       const settings = yield* ServerSettingsService;

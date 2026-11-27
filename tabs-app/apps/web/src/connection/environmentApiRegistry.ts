@@ -37,21 +37,14 @@ function publishRemoteConfig(environmentId: string, config: ServerConfig | null)
   publishRemoteTags(environmentId, config?.settings);
 }
 
-export function applyRemoteModelPreferencesResult(
+export function applyRemoteSettingsFields(
   environmentId: string,
   expected: ServerConfig["settings"],
-  saved: ServerConfig["settings"],
+  fields: Partial<ServerConfig["settings"]>,
 ) {
   const entry = entries.get(environmentId);
   if (!entry?.transport || entry.config.settings !== expected) return;
-  entry.config = {
-    ...entry.config,
-    settings: {
-      ...expected,
-      favorites: saved.favorites,
-      providerModelPreferences: saved.providerModelPreferences,
-    },
-  };
+  entry.config = { ...entry.config, settings: { ...expected, ...fields } };
   publishRemoteConfig(environmentId, entry.config);
 }
 

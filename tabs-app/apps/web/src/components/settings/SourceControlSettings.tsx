@@ -1,3 +1,4 @@
+import { RemoteCloneProviderSettings } from "./RemoteCloneProviderSettings";
 import { CommitDraftSettings } from "./CommitDraftSettings";
 import { SourceControlFlowSettings } from "./SourceControlFlowSettings";
 import { SourceControlWritingSettings } from "./SourceControlWritingSettings";
@@ -23,6 +24,9 @@ import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
 import { GitHubRepositorySignInDialog } from "./GitHubRepositorySignInDialog";
 import { toastManager } from "~/components/ui/toast";
+import { useServerConfig } from "~/state/settings";
+import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { isProjectCloneProviderOffered, PROJECT_CLONE_PROVIDERS } from "../CommandPalette.logic";
 
 const SOURCE_CONTROL_COMMANDS: Record<string, { name: string; install?: string; login?: string }> =
   {
@@ -89,6 +93,10 @@ export function SourceControlSettingsPanel({
   providerActionBusy,
 }: SourceControlSettingsPanelProps) {
   const { data, isLoading, error, refetch, isFetching } = useSourceControlDiscovery();
+  const supportsOfferedProviders =
+    useServerConfig()?.environment.capabilities.offeredSourceControlProviders === true;
+  const offeredProviders = useSettings((settings) => settings.offeredSourceControlProviders);
+  const { updateSettings } = useUpdateSettings();
   const [isJjExpanded, setIsJjExpanded] = useState(false);
   const [githubSignInOpen, setGithubSignInOpen] = useState(false);
   const useGitHubTerminal = () => {
@@ -130,6 +138,7 @@ export function SourceControlSettingsPanel({
         <CommitDraftSettings />
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
+        <RemoteCloneProviderSettings />
         <SettingsSection title="Version Control" headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-muted-foreground">
             Scanning environment...
@@ -151,6 +160,7 @@ export function SourceControlSettingsPanel({
         <CommitDraftSettings />
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
+        <RemoteCloneProviderSettings />
         <SettingsSection title="Version Control" headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-destructive">
             Failed to scan environment: {error instanceof Error ? error.message : String(error)}
@@ -198,6 +208,7 @@ export function SourceControlSettingsPanel({
       <CommitDraftSettings />
       <SourceControlFlowSettings />
       <SourceControlWritingSettings />
+      <RemoteCloneProviderSettings />
       <SettingsSection title="Version Control" headerAction={scanButton}>
         {vcs.map((item) => {
           const Icon = VCS_ICONS[item.system as keyof typeof VCS_ICONS];
@@ -298,7 +309,12 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
-      <SettingsSection title="Source Control Providers">
+      <SettingsSection
+        title="Source Control Providers"
+        description={
+          supportsOfferedProviders ? "Choose which hosts appear when cloning a project." : undefined
+        }
+      >
         {providers.map((item) => {
           const Icon =
             item.provider in SOURCE_CONTROL_PROVIDER_ICONS
@@ -307,6 +323,8 @@ export function SourceControlSettingsPanel({
                 ]
               : null;
           const dotClassName = itemStatusDot(item);
+          const cloneProvider = PROJECT_CLONE_PROVIDERS.find((kind) => kind === item.provider);
+          const providerLabel = item.provider === "azure-devops" ? "Azure DevOps" : item.provider;
 
           return (
             <div key={item.provider} className="border-t border-border/60 first:border-t-0">
@@ -327,7 +345,7 @@ export function SourceControlSettingsPanel({
                         </span>
                       )}
                       <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground capitalize">
-                        {item.provider === "azure-devops" ? "Azure DevOps" : item.provider}
+                        {providerLabel}
                       </span>
                       {item.cliAvailable && item.version ? (
                         <code className="text-xs text-muted-foreground">{item.version}</code>
@@ -417,7 +435,20 @@ export function SourceControlSettingsPanel({
                           Sign in
                         </Button>
                       )}
-                    <Switch checked={item.cliAvailable && item.authenticated} disabled />
+                    {supportsOfferedProviders && cloneProvider && (
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>Offer in project picker</span>
+                        <Switch
+                          aria-label={`Offer ${providerLabel} in the project picker`}
+                          checked={isProjectCloneProviderOffered(cloneProvider, offeredProviders)}
+                          onCheckedChange={(checked) =>
+                            void updateSettings({
+                              offeredSourceControlProviders: { [cloneProvider]: checked },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
               </div>

@@ -73,6 +73,12 @@ function mergeServerSettingsPatch(
     ...restPatch
   } = patch;
   let next = deepMerge(current, restPatch as any);
+  if (
+    patch.offeredSourceControlProviders &&
+    Object.keys(patch.offeredSourceControlProviders).length === 0
+  ) {
+    next = { ...next, offeredSourceControlProviders: {} };
+  }
   // The server replaces the user theme whole; merging would keep colors the user removed.
   if (patch.userTheme) next = { ...next, userTheme: patch.userTheme };
   if (patch.subagentModels) next = { ...next, subagentModels: patch.subagentModels };

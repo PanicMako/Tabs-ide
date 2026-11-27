@@ -2417,6 +2417,10 @@ export const ServerSettings = Schema.Struct({
   commitDraftLocalModel: TrimmedNonEmptyString.pipe(
     Schema.withDecodingDefault(Effect.succeed("qwen3:1.7b")),
   ),
+  /** Overrides repository host visibility in project pickers, by provider kind. */
+  offeredSourceControlProviders: Schema.Record(Schema.String, Schema.Boolean).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   sourceControlWritingStyle: SourceControlWritingStyleSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2956,6 +2960,8 @@ export const ServerSettingsPatch = Schema.Struct({
   removeAgentCreditsOnMerge: Schema.optionalKey(Schema.Boolean),
   commitDraftSource: Schema.optionalKey(Schema.Literals(["auto", "local", "openrouter"])),
   commitDraftLocalModel: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Merges per provider. An empty record restores the default visibility. */
+  offeredSourceControlProviders: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   sourceControlWritingStyle: Schema.optionalKey(
     Schema.Struct({
       mode: Schema.optionalKey(SourceControlWritingStyleMode),
