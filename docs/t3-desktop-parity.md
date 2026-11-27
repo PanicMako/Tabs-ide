@@ -145,10 +145,12 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Project picker hosts by environment (`ccd61da4e`).** Thirty-nine focused tests and two Chromium tests passed. Source Control controls provider visibility on the primary and connected environments. Lookup, clone, and project registration follow the selected environment. Older servers retain the standard choices.
 - **Optional worktree cleanup on thread delete (`1c4f33ec0`).** Thirty-two focused server tests and two transport tests passed. The owning server checks the checkout, local changes, occupants, and runtime cleanup before removal. Managed task folders use the existing cleanup flow. An unchecked choice or an older connection allows ordinary conversation deletion.
 - **Markdown conversation links (`fc722c4be`).** Thirty-two focused unit tests and nine Chromium tests passed. Versioned T3 links and copied Tabs Markdown links resolve through the owning environment or the linked viewer. The Agents menu copies a scoped link. Unavailable targets retain their authored label.
-- **Linear account and project binding backend (`02825ed4d`).** Thirty focused connection, authorization, and migration tests passed. The server stores credentials in its secret store, validates team access, and binds a project to a reusable account. Existing project credentials remain available. Desktop account and binding controls are in progress.
+- **Linear accounts and project bindings (`02825ed4d`, `06ffa3985`).** Thirty focused server tests and five Chromium tests passed. Settings → Connections manages reusable accounts. A project’s Issues dialog binds one verified team and preserves legacy Linear and implicit GitHub connections. Account and binding changes require settings-write permission. Standard direct pairing remains read-only for these controls.
 
 - **Cloud speech credential storage (`b676651b2`).** Nineteen focused settings and speech tests passed. Voice settings on the primary transcription environment manage literal keys and secret references. The server stores literal keys outside settings and preserves explicit removal across restart. Credential changes require administrative access and do not change transcription consent.
 - **Managed provider allowlists (`b6ff60597`).** Eighty-nine focused policy, runtime, queue, settings, and CLI tests passed. A machine policy can restrict Tabs-managed provider execution, including queued and scheduled work. Denied saved configurations remain on disk, and the UI identifies the organization. An allowed ACP driver continues to use its configured command.
+
+- **Conversation link project metadata (`8e276292c`).** Twenty-three focused server tests and ten Chromium tests passed. Scoped links to archived and off-sidebar conversations resolve project metadata from the owning server. Keyboard focus and hover show the project when it is available to the client. Older connections use the title lookup.
 
 ## Still differs
 
@@ -156,8 +158,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - Machine policy still needs per-driver launch field settings, standalone Windows Group Policy controls for provider limits, and native deployment verification. The agent permission ceiling relies on trusted provider binaries and their ambient configuration. Linked environments enforce their own policies, and operator-authored workflow code has its own execution boundary. T3 prefetches a version-matched source checkout during triage preparation. The Tabs playbook guides source lookup from the new draft.
 - **Remaining desktop/web/server gaps:**
   - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Verify saved-connection reuse, one-time pairing, and manual fallback across two running desktops.
-  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, automatic agent feedback and multi-turn feedback traces, full thread link metadata beyond titles, generated math, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
-  - *Issues, PRs, and workflows.* Desktop settings for reusable Linear accounts and project bindings, additional issue hosts and attachments, desktop repository publishing, host authentication settings, and line-count breakdown for T3’s TanStack Source provider.
+  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, automatic agent feedback and multi-turn feedback traces, generated math, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
+  - *Issues, PRs, and workflows.* An explicit settings-write pairing flow for remote Linear management, additional issue hosts and attachments, desktop repository publishing, host authentication settings, and line-count breakdown for T3’s TanStack Source provider.
   - *Projects, server, storage, and preview.* Standalone server release tracks, and the reference WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* app-wide shortcut forwarding inside HTML artifacts, opening a remote loopback port in Browser, remote Voice credential management, shared default differences (`followUpBehavior`, `mathRenderingEnabled`, `sidebarWorkingShelfEnabled`, `continueThreadsAfterServerUpdate`), and literal shortcut rule differences.
 
@@ -172,7 +174,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Enable fast checkout on a macOS server and create two worktrees on the same APFS volume. Exercise a repository with checkout hooks and turn the setting off to verify cache cleanup.
 - Toggle a project picker host on one of two connected environments and check that the clone choices change only for that destination. Clone using a manual Git URL on each environment.
 - In a disposable worktree thread, verify the removal checkbox is unchecked by default. Select it for a clean unshared worktree and compare the conversation and checkout results. Repeat with a dirty checkout or another thread attached.
-- Copy a conversation link from Agents, paste it into another thread, and activate it with Enter. Exercise a connected environment, a linked-only environment, and an unavailable target.
+- Copy a conversation link from Agents, paste it into another thread, and focus it to check the owning project before activating it with Enter. Exercise a connected environment, a linked-only environment, and an unavailable target.
 - Enable Clone into host folders and clone one HTTPS and one SSH repository. Use Choose parent folder to verify the suggested layout moves under the selected base.
 - In Workspace Settings, transfer an active project to another configured desktop environment. Verify that the destination opens with the selected clone protocol, checked ignored files arrive, unchecked files stay on the source, and a destination file collision leaves the file in place. Transfer a selected draft with a portable attachment and repeat with a terminal or review reference that stays at the source.
 - Start triage from General, a connected environment in Connections, and the command palette. Confirm the troubleshooting draft opens on the selected environment, an existing draft is preserved, and the trace summary contains counts and timings.
@@ -185,6 +187,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Install a policy whose provider allowlist excludes one saved provider. Confirm the managing organization is shown and that a new launch, queued delivery, and resume cannot use that driver. Remove the policy, restart, and confirm the saved provider is available.
 - Set `limits.maxRuntimeMode` to `approval-required` and restart the server. Check that an older Full access thread can lower its mode and resume, and that queued and scheduled work respects the ceiling. Verify supported Codex and Claude launches on the managed machine.
 - Enable Agent feedback in Labs, ask an agent using Tabs MCP to prepare a report, and verify Later keeps it pending after the turn ends. Confirm the preview starts unchecked when reopening the card. Use Don't send to verify dismissal without delivery.
+- Add a Linear account in Connections, bind a verified team from a project’s Issues dialog, and verify the issue list refreshes. Remove the account and confirm other accounts and their bindings remain available.
 - Exercise GitHub repository sign-in, starring, multi-issue linking, issue-link navigation from chat, and per-repository PR ownership in a multi-repo task folder against live GitHub/Linear accounts.
 - Verify Windows `netstat` custom-port preview discovery, macOS/Linux terminal-owned preview Stop, usage-limit fallback model selection on a limited account, and native OS registration/signing/accessibility behavior.
 - Choose Use template in a Codex response and in older Find context. Check that existing draft text is preserved and a second click keeps the same draft.
@@ -214,7 +217,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 
 Run `bun scripts/compare-t3-contracts.ts /path/to/t3code-main` from `tabs-app`. It reads the TypeScript declarations in both copies. The output covers named WebSocket methods, the static keyboard lists including their spreads, orchestration command type tags, top-level settings, and differences in literal shortcut rules and setting defaults. The shortcut table shows literal rules in their declared order. A dash means the comparator found no literal rule. Computed rules and defaults require source review. An identical name still needs a working UI, compatible inputs, authorization and equivalent outcomes. Differently named paths can provide equivalent behavior, as Tabs' session-wide search illustrates.
 
-The current mechanical comparison reports 259 T3 and 422 Tabs method names, with 243 shared and 16 T3-only. Tabs exposes individual subagent Stop through a dedicated RPC and keeps the durable command internal. Device and Connect-related names remain in the inventory for reproducibility but are excluded from desktop parity conclusions. Tabs uses HTTP peer routes as alternatives to T3 `peerLinks.*` WebSocket RPCs; these are distinct transports with comparable workflows, not missing behavior solely because method names differ. The [earlier comparison](t3-vs-tabs-comparison.md) records previous work on restart handling, providers, 1Password and pull-request hosts.
+The current mechanical comparison reports 259 T3 and 423 Tabs method names, with 244 shared and 15 T3-only. Tabs exposes individual subagent Stop through a dedicated RPC and keeps the durable command internal. Device and Connect-related names remain in the inventory for reproducibility but are excluded from desktop parity conclusions. Tabs uses HTTP peer routes as alternatives to T3 `peerLinks.*` WebSocket RPCs; these are distinct transports with comparable workflows, not missing behavior solely because method names differ. The [earlier comparison](t3-vs-tabs-comparison.md) records previous work on restart handling, providers, 1Password and pull-request hosts.
 
 ## Contract inventory during implementation
 
@@ -222,11 +225,10 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Named WebSocket methods
 
-259 T3 · 422 Tabs · 243 shared · 16 T3-only
+259 T3 · 423 Tabs · 244 shared · 15 T3-only
 
 - `device.easAccount`, `device.simlockIdentity` (excluded mobile)
 - `guestShare.create` (excluded T3 Connect)
-- `orchestration.getThreadLinkMetadata`
 - `peerLinks.answerRequest`, `peerLinks.link`, `peerLinks.list`, `peerLinks.names`, `peerLinks.pairClient`, `peerLinks.pairLink`, `peerLinks.subscribeThread`, `peerLinks.threadHistoryPage`, `peerLinks.threadItem`, `peerLinks.unlink`
 - `preview.clearProfile`
 - `server.getNpmRelease`
