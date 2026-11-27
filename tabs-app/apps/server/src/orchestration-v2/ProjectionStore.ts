@@ -10,7 +10,6 @@ import type {
   OrchestrationV2CheckpointScope,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PlanArtifact,
-  PlanId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProjectedTurnItem,
@@ -63,6 +62,7 @@ import {
   ThreadId,
   TurnItemId,
   NodeId,
+  PlanId,
   ProjectId,
 } from "@tabs/contracts";
 import {
