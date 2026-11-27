@@ -48,6 +48,11 @@ export const WorkspaceCompatibilityRpcs = [
     success: Cleanup.WorkspaceCleanupRun,
     error: Schema.Union([WorkspaceCompatibilityError, EnvironmentAuthorizationError]),
   }),
+  Rpc.make("workspaceCleanup.threadWorktree", {
+    payload: Cleanup.WorkspaceCleanupThreadWorktreeInput,
+    success: Cleanup.WorkspaceCleanupThreadWorktreeResult,
+    error: Schema.Union([WorkspaceCompatibilityError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make("workspaceCleanup.history", {
     payload: Cleanup.WorkspaceCleanupHistoryInput,
     success: Cleanup.WorkspaceCleanupHistoryResult,

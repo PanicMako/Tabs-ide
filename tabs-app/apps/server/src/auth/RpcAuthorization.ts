@@ -33,6 +33,7 @@ export const RPC_REQUIRED_SCOPES = {
   "worktrees.remove": AuthOrchestrationOperateScope,
   "workspaceCleanup.scan": AuthOrchestrationReadScope,
   "workspaceCleanup.apply": AuthOrchestrationOperateScope,
+  "workspaceCleanup.threadWorktree": AuthOrchestrationOperateScope,
   "workspaceCleanup.history": AuthOrchestrationReadScope,
   "git.environment": AuthOrchestrationReadScope,
   "terminal.list": AuthOrchestrationReadScope,

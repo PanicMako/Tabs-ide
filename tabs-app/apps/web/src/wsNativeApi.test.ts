@@ -1737,6 +1737,26 @@ it("loads worktree thread IDs over the environment API", async () => {
   );
 });
 
+it("previews and applies worktree removal through the owning environment API", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const preview = { threadId: ThreadId.make("archived-thread"), worktreePath: "/worktrees/task" };
+  const ready = { status: "ready", checkoutId: "checkout-id" };
+  requestMock.mockResolvedValueOnce(ready).mockResolvedValueOnce({ status: "removed" });
+
+  await expect(api.maintenance?.cleanupThreadWorktree?.(preview)).resolves.toEqual(ready);
+  const apply = { ...preview, checkoutId: ready.checkoutId };
+  await expect(api.maintenance?.cleanupThreadWorktree?.(apply)).resolves.toEqual({
+    status: "removed",
+  });
+  expect(requestMock).toHaveBeenNthCalledWith(1, "workspaceCleanup.threadWorktree", preview, {
+    timeoutMs: 120_000,
+  });
+  expect(requestMock).toHaveBeenNthCalledWith(2, "workspaceCleanup.threadWorktree", apply, {
+    timeoutMs: 120_000,
+  });
+});
+
 it("supports getOlderSettledThreads and subscribeShell options", async () => {
   const { createWsNativeApi } = await import("./wsNativeApi");
   const api = createWsNativeApi({ singleton: false });

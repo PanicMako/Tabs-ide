@@ -141,6 +141,7 @@ export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
       ).pipe(Effect.mapError(maintenanceError)),
     "workspaceCleanup.scan": cleanup.scan,
     "workspaceCleanup.apply": cleanup.apply,
+    "workspaceCleanup.threadWorktree": cleanup.threadWorktree,
     "workspaceCleanup.history": cleanup.history,
     "terminal.list": () => terminalManager.list(),
     "git.fetch": (input) =>

@@ -209,8 +209,7 @@ export async function gatherEvidence(
         context.includeDisk ? diskUsageBytes(entry.path) : Promise.resolve(null),
       ]);
     if (status.code !== 0) throw new Error("git status failed");
-    if (context.protectAllIgnoredFiles && ignored.code !== 0)
-      throw new Error("could not inspect ignored files");
+    if (ignored.code !== 0) throw new Error("could not inspect ignored files");
     if (unpushed.code !== 0) throw new Error("could not count unpushed commits");
     const seconds = Number.parseInt(lastCommit.stdout.trim(), 10);
     return {

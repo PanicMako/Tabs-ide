@@ -1,5 +1,21 @@
 // Adapted from Orca (MIT, (c) 2026 Lovecast Inc.) — src/main/workspaces/cleanup/*
 import * as Schema from "effect/Schema";
+import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const WorkspaceCleanupThreadWorktreeInput = Schema.Struct({
+  threadId: ThreadId,
+  worktreePath: TrimmedNonEmptyString,
+  /** Omit to preview. Pass the preview ID after deleting the conversation to apply. */
+  checkoutId: Schema.optional(TrimmedNonEmptyString),
+});
+export type WorkspaceCleanupThreadWorktreeInput = typeof WorkspaceCleanupThreadWorktreeInput.Type;
+
+export const WorkspaceCleanupThreadWorktreeResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("ready"), checkoutId: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("kept"), detail: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("removed") }),
+]);
+export type WorkspaceCleanupThreadWorktreeResult = typeof WorkspaceCleanupThreadWorktreeResult.Type;
 
 /** Rules that turn worktree evidence into a verdict. Sent with every scan and apply. */
 export const WorkspaceCleanupRules = Schema.Struct({

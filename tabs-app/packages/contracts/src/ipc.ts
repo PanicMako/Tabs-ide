@@ -51,6 +51,8 @@ import type {
   WorkspaceCleanupRun,
   WorkspaceCleanupScanInput,
   WorkspaceCleanupScanResult,
+  WorkspaceCleanupThreadWorktreeInput,
+  WorkspaceCleanupThreadWorktreeResult,
 } from "./workspaceCleanup.ts";
 import type {
   PullRequestAuthorCandidateList,
@@ -2503,6 +2505,9 @@ export interface NativeApi extends LocalApi, EnvironmentApi {
     removeWorktree: (cwd: string, path: string) => Promise<void>;
     cleanupScan: (input: WorkspaceCleanupScanInput) => Promise<WorkspaceCleanupScanResult>;
     cleanupApply: (input: WorkspaceCleanupApplyInput) => Promise<WorkspaceCleanupRun>;
+    cleanupThreadWorktree?: (
+      input: WorkspaceCleanupThreadWorktreeInput,
+    ) => Promise<WorkspaceCleanupThreadWorktreeResult>;
     cleanupHistory: (limit?: number) => Promise<WorkspaceCleanupHistoryResult>;
   };
   testing: TestingApi;

@@ -241,6 +241,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useId,
 } from "react";
 
 import { useDesktopIconThemeSync } from "../hooks/useDesktopIconTheme";
@@ -277,6 +278,7 @@ import {
   gitInitMutationOptions,
   gitStashListQueryOptions,
   gitStatusQueryOptions,
+  invalidateGitQueries,
 } from "../lib/gitReactQuery";
 import { GitAccountMenu } from "./git/GitAccountMenu";
 import { GitEnvironmentGate } from "./git/GitEnvironmentGate";
@@ -1865,7 +1867,7 @@ function AgentsThreadList(props: {
   onSelectThread: (threadId: ThreadId) => void;
   onOpenThreadToSide?: (threadId: ThreadId) => void;
   onCreateThread: () => void;
-  onDeleteThread: (thread: Thread) => void | Promise<void>;
+  onDeleteThread: (thread: Thread, checkoutId?: string) => Promise<void>;
   onArchiveThread: (thread: Thread) => void | Promise<void>;
   onUnarchiveThread: (thread: Thread) => void | Promise<void>;
   children: ReactNode;
@@ -1875,7 +1877,11 @@ function AgentsThreadList(props: {
     shortcutLabelForCommand(keybindings, "chat.new") ??
     shortcutLabelForCommand(keybindings, "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
-  const deleteEnvironmentId = threadPendingDelete?.environmentId;
+  const [selectedCheckoutId, setSelectedCheckoutId] = useState<string>();
+  const deleteWorktreePathId = useId();
+  const deleteEnvironmentId = threadPendingDelete
+    ? (threadPendingDelete.environmentId ?? props.project.environmentId)
+    : undefined;
   const deleteWorktreePath = threadPendingDelete?.worktreePath;
   const deleteWorktreeThreads = useQuery({
     queryKey: [
@@ -1892,14 +1898,73 @@ function AgentsThreadList(props: {
             return api.orchestration.getWorktreeThreadIds({ worktreePath: deleteWorktreePath });
           }
         : skipToken,
-    staleTime: 0,
+    staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
   const deleteWorktreeThreadIds = deleteWorktreeThreads.data?.threadIds;
+  const eligibleThreadId =
+    deleteWorktreeThreads.isSuccess &&
+    deleteWorktreeThreadIds?.length === 1 &&
+    deleteWorktreeThreadIds[0] === threadPendingDelete?.id
+      ? threadPendingDelete?.id
+      : undefined;
+  const deleteWorktreeEligibility = useQuery({
+    queryKey: [
+      "agents",
+      "delete-worktree-eligibility",
+      deleteEnvironmentId,
+      eligibleThreadId,
+      deleteWorktreePath,
+    ],
+    queryFn:
+      deleteEnvironmentId && eligibleThreadId && deleteWorktreePath
+        ? async () => {
+            const api = await environmentApi(deleteEnvironmentId);
+            return (
+              (await api.maintenance?.cleanupThreadWorktree?.({
+                threadId: eligibleThreadId,
+                worktreePath: deleteWorktreePath,
+              })) ?? null
+            );
+          }
+        : skipToken,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const checkoutId =
+    !deleteWorktreeThreads.isFetching &&
+    !deleteWorktreeEligibility.isFetching &&
+    deleteWorktreeEligibility.isSuccess &&
+    deleteWorktreeEligibility.data?.status === "ready"
+      ? deleteWorktreeEligibility.data.checkoutId
+      : undefined;
+  const removeCheckout = checkoutId !== undefined && selectedCheckoutId === checkoutId;
+  const closeDeleteDialog = () => {
+    setThreadPendingDelete(null);
+    setSelectedCheckoutId(undefined);
+  };
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
+  let deleteWorktreeStatus = t("Could not verify which threads are linked to this worktree.");
+  if (deleteWorktreeThreads.isFetching) {
+    deleteWorktreeStatus = t("Checking linked threads…");
+  } else if (eligibleThreadId) {
+    if (checkoutId) {
+      deleteWorktreeStatus = t("This is the only thread linked to this worktree.");
+    } else if (deleteWorktreeEligibility.isFetching) {
+      deleteWorktreeStatus = t("Checking whether the worktree can be removed…");
+    } else {
+      deleteWorktreeStatus =
+        deleteWorktreeEligibility.data?.status === "kept"
+          ? deleteWorktreeEligibility.data.detail
+          : t("Worktree removal is unavailable on this connection.");
+    }
+  } else if (threadPendingDelete && deleteWorktreeThreadIds?.includes(threadPendingDelete.id)) {
+    deleteWorktreeStatus = t("This worktree is linked to multiple threads.");
+  }
   const serverConfig = useServerConfig();
   const projectIsLocal = isPrimaryEnvironment(props.project.environmentId);
   const remoteConfig = useQuery({
@@ -3931,7 +3996,7 @@ function AgentsThreadList(props: {
       <AlertDialog
         open={threadPendingDelete !== null}
         onOpenChange={(open) => {
-          if (!open) setThreadPendingDelete(null);
+          if (!open) closeDeleteDialog();
         }}
       >
         <AlertDialogPopup>
@@ -3944,29 +4009,47 @@ function AgentsThreadList(props: {
             </AlertDialogDescription>
             {deleteWorktreePath && (
               <p role="status" className="text-xs leading-relaxed text-muted-foreground">
-                {deleteWorktreeThreads.isFetching
-                  ? t("Checking linked threads…")
-                  : deleteWorktreeThreads.isSuccess &&
-                      threadPendingDelete &&
-                      deleteWorktreeThreadIds?.includes(threadPendingDelete.id)
-                    ? deleteWorktreeThreadIds.length === 1
-                      ? t("This is the only thread linked to this worktree path.")
-                      : t("This worktree is linked to multiple threads.")
-                    : t("Could not verify which threads are linked to this worktree.")}
+                {deleteWorktreeStatus}
               </p>
             )}
           </AlertDialogHeader>
+          {checkoutId && (
+            <label className="flex min-w-0 items-start gap-2 text-sm">
+              <Checkbox
+                aria-label={t("Also remove the Git worktree")}
+                aria-describedby={deleteWorktreePathId}
+                checked={removeCheckout}
+                onCheckedChange={(checked) =>
+                  setSelectedCheckoutId(checked ? checkoutId : undefined)
+                }
+              />
+              <span className="min-w-0">
+                {t("Also remove the Git worktree")}
+                <span
+                  id={deleteWorktreePathId}
+                  className="block break-all text-xs text-muted-foreground"
+                >
+                  {deleteWorktreePath}
+                </span>
+              </span>
+            </label>
+          )}
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {
                 const target = threadPendingDelete;
-                setThreadPendingDelete(null);
-                if (target) void props.onDeleteThread(target);
+                closeDeleteDialog();
+                if (target) {
+                  void props.onDeleteThread(
+                    { ...target, environmentId: deleteEnvironmentId },
+                    removeCheckout ? checkoutId : undefined,
+                  );
+                }
               }}
             >
-              Delete thread
+              {removeCheckout ? t("Delete thread and worktree") : t("Delete thread")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -13039,19 +13122,58 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     [handleNewThread, setActiveProject, setActiveTool, settings.defaultThreadEnvMode],
   );
 
+  const threadDeleteQueryClient = useQueryClient();
   const handleDeleteThread = useCallback(
-    async (thread: Thread) => {
-      const api = await environmentApi(thread.environmentId);
-      await api.orchestration.dispatchCommand({
-        type: "thread.delete",
-        commandId: newCommandId(),
-        threadId: thread.id,
-      });
+    async (thread: Thread, checkoutId?: string) => {
+      let api: Awaited<ReturnType<typeof environmentApi>>;
+      try {
+        api = await environmentApi(thread.environmentId);
+        await api.orchestration.dispatchCommand({
+          type: "thread.delete",
+          commandId: newCommandId(),
+          threadId: thread.id,
+        });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: "Could not confirm thread deletion",
+          description: error instanceof Error ? error.message : undefined,
+        });
+        return;
+      }
       if (routeThreadId === thread.id && routeEnvironmentId === thread.environmentId) {
         void navigate({ to: "/" });
       }
+      if (checkoutId === undefined || !thread.worktreePath) return;
+
+      try {
+        const result = await api.maintenance?.cleanupThreadWorktree?.({
+          threadId: thread.id,
+          worktreePath: thread.worktreePath,
+          checkoutId,
+        });
+        if (result?.status === "removed") {
+          void invalidateGitQueries(threadDeleteQueryClient);
+          toastManager.add({ type: "success", title: "Thread deleted and worktree removed" });
+        } else {
+          toastManager.add({
+            type: "warning",
+            title: "Thread deleted. Worktree kept.",
+            description:
+              result?.status === "kept"
+                ? result.detail
+                : "Worktree removal is unavailable on this connection.",
+          });
+        }
+      } catch (error) {
+        toastManager.add({
+          type: "warning",
+          title: "Thread deleted. Could not confirm worktree removal.",
+          description: error instanceof Error ? error.message : undefined,
+        });
+      }
     },
-    [navigate, routeEnvironmentId, routeThreadId],
+    [navigate, routeEnvironmentId, routeThreadId, threadDeleteQueryClient],
   );
 
   const handleArchiveThread = useCallback(

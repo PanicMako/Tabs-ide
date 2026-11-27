@@ -804,6 +804,8 @@ export function createWsNativeApi(options?: {
       cleanupScan: (input) => transport.request("workspaceCleanup.scan", input),
       cleanupApply: (input) =>
         transport.request("workspaceCleanup.apply", input, { timeoutMs: 300_000 }),
+      cleanupThreadWorktree: (input) =>
+        transport.request("workspaceCleanup.threadWorktree", input, { timeoutMs: 120_000 }),
       cleanupHistory: (limit) =>
         transport.request("workspaceCleanup.history", limit === undefined ? {} : { limit }),
     },

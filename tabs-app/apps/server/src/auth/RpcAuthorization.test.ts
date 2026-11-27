@@ -39,6 +39,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("requires the same permission for thread worktree cleanup as for workspace cleanup", () => {
+    expect(requiredScopeForRpcMethod("workspaceCleanup.threadWorktree")).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("authorizes background policy reporting and observation deliberately", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverReportClientActivity)).toBe(
       AuthOrchestrationReadScope,
