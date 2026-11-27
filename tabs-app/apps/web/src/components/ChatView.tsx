@@ -2458,38 +2458,6 @@ export default function ChatView({
   const heldPaintContext = paintOnlyDisplayedTimeline
     ? peekHeldThreadTimeline<typeof timelineEntries>()
     : null;
-  const findHistory = useMemo<ChatFindHistory | undefined>(() => {
-    if (!environmentId || !activeThreadId || !isServerThread) return undefined;
-    return {
-      search: async (query, signal, onProgress) => {
-        const api = await environmentApi(environmentId);
-        signal.throwIfAborted();
-        return api.orchestration.searchThread(
-          {
-            threadId: activeThreadId,
-            query,
-            includePlans: true,
-            ...(gitCwd ? { cwd: gitCwd } : {}),
-            ...(activeProject?.cwd ? { workspaceRoot: activeProject.cwd } : {}),
-          },
-          { signal, ...(onProgress ? { onProgress } : {}) },
-        );
-      },
-      context: async (match, signal) => {
-        const api = await environmentApi(environmentId);
-        signal.throwIfAborted();
-        return api.orchestration.getThreadFindContext(
-          {
-            threadId: activeThreadId,
-            sourceThreadId: match.sourceThreadId,
-            sourceItemId: match.sourceItemId,
-            includePlans: true,
-          },
-          { signal },
-        );
-      },
-    };
-  }, [activeProject?.cwd, activeThreadId, environmentId, gitCwd, isServerThread]);
   const visibleTimeline = useMemo(
     () =>
       visibleChatTimeline(
@@ -2585,6 +2553,38 @@ export default function ChatView({
       })
     : null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
+  const findHistory = useMemo<ChatFindHistory | undefined>(() => {
+    if (!environmentId || !activeThreadId || !isServerThread) return undefined;
+    return {
+      search: async (query, signal, onProgress) => {
+        const api = await environmentApi(environmentId);
+        signal.throwIfAborted();
+        return api.orchestration.searchThread(
+          {
+            threadId: activeThreadId,
+            query,
+            includePlans: true,
+            ...(gitCwd ? { cwd: gitCwd } : {}),
+            ...(activeProject?.cwd ? { workspaceRoot: activeProject.cwd } : {}),
+          },
+          { signal, ...(onProgress ? { onProgress } : {}) },
+        );
+      },
+      context: async (match, signal) => {
+        const api = await environmentApi(environmentId);
+        signal.throwIfAborted();
+        return api.orchestration.getThreadFindContext(
+          {
+            threadId: activeThreadId,
+            sourceThreadId: match.sourceThreadId,
+            sourceItemId: match.sourceItemId,
+            includePlans: true,
+          },
+          { signal },
+        );
+      },
+    };
+  }, [activeProject?.cwd, activeThreadId, environmentId, gitCwd, isServerThread]);
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProject?.cwd ?? undefined;
   useLayoutEffect(() => {
     if (
