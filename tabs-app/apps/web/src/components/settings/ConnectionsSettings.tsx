@@ -6,6 +6,7 @@ import { Input } from "~/components/ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { ConnectionGuideDialog } from "./ConnectionGuideDialog";
 import { RemoteAccessSection } from "./RemoteAccessSettings";
+import { IssueTrackerSettings } from "./IssueTrackerSettings";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
@@ -747,6 +748,8 @@ export function ConnectionsSettings() {
           </div>
         </div>
       </SettingsSection>
+
+      <IssueTrackerSettings />
 
       <p className="text-xs text-muted-foreground/60 px-0.5">
         Remote environments let Tabs connect to other machines, VMs, or instances running the

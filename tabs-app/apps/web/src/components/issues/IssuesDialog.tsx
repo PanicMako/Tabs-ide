@@ -11,7 +11,7 @@ import type {
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRightIcon, PlusIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { environmentApi } from "../../connection/environmentApiRegistry";
+import { environmentApi, environmentConfig } from "../../connection/environmentApiRegistry";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -19,6 +19,8 @@ import { IssueCandidatePicker } from "./IssueCandidatePicker";
 import { IssueForm, type IssueFields } from "./IssueForm";
 import { Failure, TrackerSelect } from "./IssueControls";
 import { IssueDetailView, type IssueThreadActions } from "./IssueDetailView";
+import { ProjectIssueTrackerSettings } from "./ProjectIssueTrackerSettings";
+import { issueTrackerFailureMessage, refreshIssueTrackerSettings } from "./issueTrackerSettings";
 import { issueRef, sameIssue, trackerName } from "./issueLogic";
 
 interface Props extends IssueThreadActions {
@@ -188,7 +190,10 @@ function LinearSettings({
         projectId,
         connection: disconnect ? null : { token: token.trim(), team: team.trim() },
       }),
-    onSuccess: onSaved,
+    onSuccess: () => {
+      setToken("");
+      onSaved();
+    },
   });
   return (
     <form
@@ -221,7 +226,14 @@ function LinearSettings({
           required
         />
       </label>
-      <Failure error={save.error} />
+      {save.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {issueTrackerFailureMessage(
+            save.error,
+            "Could not update the project Linear connection.",
+          )}
+        </p>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         {connected && (
           <Button
@@ -247,6 +259,8 @@ function LinearSettings({
 function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const { projectId, environmentId } = props;
   const client = useQueryClient();
+  const managedTrackers =
+    environmentConfig(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
   const queryKey = ["issues", environmentId, projectId] as const;
   const [tracker, setTracker] = useState<IssueTrackerKind>(props.initialIssue?.tracker ?? "github");
   const [selected, setSelected] = useState<IssueRef | null>(props.initialIssue);
@@ -256,11 +270,12 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [assignee, setAssignee] = useState<string | undefined>();
   const [url, setUrl] = useState("");
-  const [section, setSection] = useState<"create" | "linear" | null>(null);
+  const [section, setSection] = useState<"create" | "linear" | "binding" | null>(null);
   const [showLink, setShowLink] = useState(false);
   const lastOpenedRow = useRef<HTMLButtonElement>(null);
   const backFocus = useRef<HTMLButtonElement>(null);
   const newIssueButton = useRef<HTMLButtonElement>(null);
+  const trackerSettingsButton = useRef<HTMLButtonElement>(null);
   const focusBack = useRef(false);
 
   const trackers = useQuery({
@@ -324,6 +339,18 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
         .map((item) => [`${item.tracker}:${item.key}`, item]),
     ).values(),
   ];
+  const linear = trackers.data?.find((item) => item.tracker === "linear");
+  const closeTrackerSettings = () => {
+    setSection(null);
+    trackerSettingsButton.current?.focus();
+  };
+  const onTrackerChanged = () => {
+    if (selected?.tracker === "linear") setSelected(null);
+    if (scope?.tracker === "linear") {
+      setLabels([]);
+      setAssignee(undefined);
+    }
+  };
   let rightPane: ReactNode;
   if (section === "create" && scope) {
     rightPane = (
@@ -341,25 +368,29 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
         onCreate={(fields) => create.mutate({ ...scope, ...fields })}
       />
     );
+  } else if (section === "binding") {
+    rightPane = (
+      <ProjectIssueTrackerSettings
+        api={api}
+        environmentId={environmentId}
+        projectId={projectId}
+        onChanged={onTrackerChanged}
+        onClose={closeTrackerSettings}
+        onManageLegacy={linear ? () => setSection("linear") : undefined}
+      />
+    );
   } else if (section === "linear") {
     rightPane = (
       <section aria-label="Linear connection" className="overflow-y-auto p-5">
         <LinearSettings
           api={api.issues}
           projectId={projectId}
-          connected={trackers.data?.find((item) => item.tracker === "linear")}
-          onCancel={() => setSection(null)}
+          connected={linear}
+          onCancel={closeTrackerSettings}
           onSaved={() => {
-            if (selected?.tracker === "linear") setSelected(null);
-            if (scope?.tracker === "linear") {
-              setLabels([]);
-              setAssignee(undefined);
-            }
-            setSection(null);
-            void client.invalidateQueries({ queryKey });
-            void client.invalidateQueries({
-              queryKey: ["issue-candidates", environmentId, projectId, "linear"],
-            });
+            onTrackerChanged();
+            closeTrackerSettings();
+            void refreshIssueTrackerSettings(client, environmentId, projectId);
           }}
         />
       </section>
@@ -433,11 +464,18 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             type="button"
             size="sm"
             variant="ghost"
-            onClick={() => setSection(section === "linear" ? null : "linear")}
+            ref={trackerSettingsButton}
+            aria-expanded={section === "linear" || section === "binding"}
+            onClick={() => {
+              if (section === "linear" || section === "binding") closeTrackerSettings();
+              else setSection(managedTrackers ? "binding" : "linear");
+            }}
           >
-            {trackers.data?.some((item) => item.tracker === "linear")
-              ? "Manage Linear"
-              : "Connect Linear"}
+            {managedTrackers
+              ? "Issue tracker settings"
+              : linear
+                ? "Manage Linear"
+                : "Connect Linear"}
           </Button>
           <Button
             ref={newIssueButton}

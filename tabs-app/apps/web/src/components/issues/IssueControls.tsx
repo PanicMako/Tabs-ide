@@ -21,15 +21,22 @@ export function TrackerSelect<T extends string>({
   label,
   value,
   options,
+  disabled,
   onChange,
 }: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
+  disabled?: boolean;
   onChange: (value: T) => void;
 }) {
   return (
-    <Select items={options} value={value} onValueChange={(next) => next !== null && onChange(next)}>
+    <Select
+      disabled={disabled}
+      items={options}
+      value={value}
+      onValueChange={(next) => next !== null && onChange(next)}
+    >
       <SelectTrigger size="sm" aria-label={label} className="min-w-0 w-auto">
         <SelectValue />
       </SelectTrigger>

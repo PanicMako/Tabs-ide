@@ -2,19 +2,27 @@ import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   EnvironmentId,
+  IssueTrackerAccountId,
   ProjectId,
   ThreadId,
   type IssueDetail,
   type IssueRef,
+  type IssueTrackerBindProjectInput,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type ServerConfig,
 } from "@tabs/contracts";
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useState } from "react";
 import type { Thread } from "../../types";
+import { IssueTrackerSettings } from "../settings/IssueTrackerSettings";
 import { IssuesDialog } from "./IssuesDialog";
+import { environmentApi } from "../../connection/environmentApiRegistry";
 
 const api = vi.hoisted(() => ({
+  issueTrackers: { list: vi.fn(), connect: vi.fn(), bindProject: vi.fn() },
   issues: {
     trackers: vi.fn(),
     list: vi.fn(),
@@ -29,7 +37,30 @@ const api = vi.hoisted(() => ({
     update: vi.fn(),
   },
 }));
-vi.mock("../../connection/environmentApiRegistry", () => ({ environmentApi: async () => api }));
+const environments = vi.hoisted(() => ({
+  project: undefined as ServerConfig | undefined,
+  primary: undefined as ServerConfig | undefined,
+  remote: new Map<string, ServerConfig>(),
+  remoteApi: { issueTrackers: { list: vi.fn(), connect: vi.fn(), bindProject: vi.fn() } },
+}));
+vi.mock("../../connection/environmentApiRegistry", async (importOriginal) => {
+  const { Atom } = await import("@tabs/client-runtime/state");
+  return {
+    ...(await importOriginal<typeof import("../../connection/environmentApiRegistry")>()),
+    environmentApi: vi.fn(async () => api),
+    environmentConfig: () => environments.project,
+    connectedEnvironmentApi: () => environments.remoteApi,
+    remoteEnvironmentConfigsAtom: Atom.make(() => environments.remote),
+  };
+});
+vi.mock("../../state/settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/settings")>()),
+  useServerConfig: () => environments.primary ?? null,
+}));
+vi.mock("../../nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../nativeApi")>()),
+  readNativeApi: () => api,
+}));
 
 const environmentId = EnvironmentId.make("local-environment");
 const projectId = ProjectId.make("issue-project");
@@ -252,6 +283,218 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(trigger).toHaveFocus();
   } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+const additionalId = IssueTrackerAccountId.make("6f37f294-e735-4322-9af2-750b8fe86510");
+const remoteId = EnvironmentId.make("remote-issues");
+const connectedAccount: IssueTrackerConnection = {
+  tracker: "linear",
+  host: "linear.app",
+  displayName: "Linear",
+  scopeNoun: "team",
+  credential: { label: "Personal API key", helpUrl: null },
+  connected: true,
+  account: "Owner",
+  detail: null,
+  workspace: "Workspace One",
+  scopes: [{ key: "WEB", name: "Frontend" }],
+};
+const additionalAccount: IssueTrackerConnection = {
+  ...connectedAccount,
+  accountId: additionalId,
+  account: "Editor",
+  workspace: "Workspace Two",
+  scopes: [{ key: "INFRA", name: "Infrastructure" }],
+};
+
+function issueTrackerConfig(id: EnvironmentId, label: string) {
+  return {
+    environment: { environmentId: id, label, capabilities: { issueTrackerAccounts: true } },
+  } as ServerConfig;
+}
+
+function accountList(accounts: readonly IssueTrackerConnection[]): IssueTrackerConnectionList {
+  return { trackers: [connectedAccount], accounts, bindings: {}, accountBindings: {} };
+}
+
+it("binds a verified team and unbinds the expected account on the project environment", async () => {
+  environments.project = issueTrackerConfig(remoteId, "Remote");
+  let connections = accountList([additionalAccount]);
+  api.issueTrackers.list.mockImplementation(async () => connections);
+  api.issueTrackers.bindProject.mockClear();
+  api.issueTrackers.bindProject.mockImplementation(async (input: IssueTrackerBindProjectInput) => {
+    connections = {
+      ...connections,
+      accountBindings: input.binding ? { [projectId]: input.binding } : {},
+    };
+  });
+  api.issues.trackers.mockResolvedValue([scope]);
+  api.issues.list.mockResolvedValue({ entries: [], errors: [], nextCursor: null });
+  const client = new QueryClient();
+  const staleKey = ["issue-candidates", remoteId, projectId, "linear", "linear.app", "INFRA"];
+  const otherKey = ["issue-candidates", environmentId, projectId, "linear", "linear.app", "INFRA"];
+  client.setQueryData(staleKey, { labels: ["stale"] });
+  client.setQueryData(otherKey, { labels: ["keep"] });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={remoteId}
+        projectName="Remote project"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    const settings = page.getByRole("button", { name: "Issue tracker settings" });
+    await settings.click();
+    expect(environmentApi).toHaveBeenCalledWith(remoteId);
+    await expect
+      .element(page.getByRole("heading", { name: "Issue tracker binding" }))
+      .toHaveFocus();
+    const account = page.getByRole("combobox", { name: "Issue tracker account" });
+    const chooseTeam = page.getByRole("button", { name: "Save binding" });
+    await expect.element(chooseTeam).toBeDisabled();
+    // Use the Select primitive with a keyboard, including focus and option selection.
+    await account.click();
+    await userEvent.keyboard("{End}{Enter}");
+    const team = page.getByRole("combobox", { name: "Issue tracker team" });
+    await team.click();
+    await userEvent.keyboard("{End}{Enter}");
+    await chooseTeam.click();
+    await expect
+      .element(page.getByText(/Current binding: .*Workspace Two.*Infrastructure/))
+      .toBeVisible();
+    expect(api.issueTrackers.bindProject).toHaveBeenLastCalledWith({
+      projectId,
+      binding: { tracker: "linear", accountId: additionalId, scope: "INFRA" },
+    });
+    expect(client.getQueryData(staleKey)).toBeUndefined();
+    expect(client.getQueryData(otherKey)).toEqual({ labels: ["keep"] });
+
+    await page.getByRole("button", { name: "Unbind project" }).click();
+    await expect
+      .element(page.getByText("This project has no managed issue tracker binding."))
+      .toBeVisible();
+    expect(api.issueTrackers.bindProject).toHaveBeenLastCalledWith({
+      projectId,
+      binding: null,
+      accountId: additionalId,
+    });
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect.element(settings).toHaveFocus();
+    await expect.element(page.getByText("GitHub", { exact: true })).toBeVisible();
+  } finally {
+    environments.project = undefined;
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("selects a connected environment, clears credential drafts, and confirms account removal", async () => {
+  environments.primary = issueTrackerConfig(environmentId, "Local");
+  environments.remote.set(remoteId, issueTrackerConfig(remoteId, "Remote"));
+  const remote = environments.remoteApi.issueTrackers;
+  const credential = "fixture-password";
+  let connections = accountList([]);
+  api.issueTrackers.list.mockResolvedValue(accountList([]));
+  remote.list
+    .mockRejectedValueOnce(new Error("Fixture list request failed"))
+    .mockImplementation(async () => connections);
+  remote.connect.mockClear();
+  remote.connect
+    .mockImplementationOnce(async () => {
+      throw new Error(`raw failure for ${credential}`);
+    })
+    .mockImplementationOnce(async () => {
+      connections = accountList([additionalAccount]);
+      return additionalAccount;
+    })
+    .mockImplementationOnce(async () => {
+      connections = accountList([]);
+      return additionalAccount;
+    })
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Forbidden"), { requiredScope: "settings:write" }),
+    );
+  const client = new QueryClient();
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssueTrackerSettings />
+    </QueryClientProvider>,
+  );
+  try {
+    const environment = page.getByRole("combobox", { name: "Issue tracker environment" });
+    await page.getByRole("button", { name: "Replace key" }).click();
+    await page.getByLabelText("Personal API key").fill("discarded-draft");
+    await environment.click();
+    await page.getByRole("option", { name: "Remote" }).click();
+    await expect.element(page.getByLabelText("Personal API key")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Could not load issue tracker accounts.");
+    await page.getByRole("button", { name: "Retry" }).click();
+
+    const add = page.getByRole("button", { name: "Add account" });
+    await add.click();
+    const key = page.getByLabelText("API key for the new account");
+    await expect.element(key).toHaveFocus();
+    await key.fill(credential);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Could not save the issue tracker account.");
+    await expect.element(key).toHaveValue("");
+    await expect.element(page.getByText(credential, { exact: false })).not.toBeInTheDocument();
+
+    await key.fill(credential);
+    await page.getByRole("button", { name: "Save account" }).click();
+    await expect.element(page.getByText("Account saved.")).toBeVisible();
+    await expect.element(key).not.toBeInTheDocument();
+    await expect.element(add).toHaveFocus();
+    expect(remote.connect).toHaveBeenCalledWith({
+      tracker: "linear",
+      addAccount: true,
+      token: credential,
+    });
+
+    const remove = page.getByRole("button", { name: /Remove.*Workspace Two/ });
+    await remove.click();
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    expect(remote.connect).toHaveBeenCalledTimes(2);
+    await expect.element(remove).toHaveFocus();
+    await remove.click();
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect.element(page.getByText("Account removed.")).toBeVisible();
+    await expect.element(remove).not.toBeInTheDocument();
+    expect(remote.connect).toHaveBeenLastCalledWith({
+      tracker: "linear",
+      accountId: additionalId,
+      token: null,
+    });
+
+    await add.click();
+    await key.fill(credential);
+    await page.getByRole("button", { name: "Save account" }).click();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("This connection needs settings write permission");
+    await expect.element(key).toHaveValue("");
+    await expect.element(add).toBeDisabled();
+  } finally {
+    environments.primary = undefined;
+    environments.remote.clear();
     await view.unmount();
     client.clear();
   }
