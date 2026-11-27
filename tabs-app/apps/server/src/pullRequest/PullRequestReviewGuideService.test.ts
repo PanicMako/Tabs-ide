@@ -4,7 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { describe } from "vitest";
 
-import type { PullRequestRef, PullRequestReviewGuide } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  type PullRequestRef,
+  type PullRequestReviewGuide,
+} from "@tabs/contracts";
 
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -41,6 +46,7 @@ const input = {
   host: "github.com",
 } as PullRequestRef;
 const key = { host: "github.com", repository: "o/r", number: 7 };
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "m" };
 
 function harness(options: {
   generate?: TextGeneration.TextGenerationShape["generateReviewGuide"];
@@ -73,8 +79,10 @@ function harness(options: {
   } as unknown as ProjectService.ProjectService["Service"];
   const settings = {
     getSettings: Effect.succeed({
-      textGenerationModelSelection:
-        options.model === false ? null : { instanceId: "codex", model: "m" },
+      ...DEFAULT_SERVER_SETTINGS,
+      reviewGuidesEnabled: true,
+      reviewGuideInstructions: "Focus on error handling",
+      textGenerationModelSelection: options.model === false ? null : modelSelection,
     }),
   } as unknown as ServerSettings.ServerSettingsService["Service"];
   const textGeneration = {
@@ -108,6 +116,8 @@ describe("PullRequestReviewGuideService", () => {
         generate: (request) =>
           Effect.sync(() => {
             assert.strictEqual(request.cwd, "/repo");
+            assert.strictEqual(request.instructions, "Focus on error handling");
+            assert.deepStrictEqual(request.modelSelection, modelSelection);
             assert.deepStrictEqual([...request.files].sort(), ["src/a.ts", "src/b.ts"]);
             return {
               stops: [

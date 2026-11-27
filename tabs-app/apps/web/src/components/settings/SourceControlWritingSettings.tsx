@@ -30,10 +30,12 @@ export function SourceControlWritingSettings() {
 
   const writer =
     settings.sourceControlWriterModelSelection ?? settings.textGenerationModelSelection;
+  const reviewGuideModel =
+    settings.reviewGuideModelSelection ?? settings.textGenerationModelSelection;
   const targets = useTextGenerationTargets({
     settings,
     providers: serverProviders,
-    selections: [writer],
+    selections: [writer, reviewGuideModel],
   });
   const entries = targets.entries;
   const optionsByInstance = useMemo(
@@ -45,6 +47,16 @@ export function SourceControlWritingSettings() {
         writer?.model ?? null,
       ),
     [settings, targets.providers, writer?.instanceId, writer?.model],
+  );
+  const reviewGuideOptionsByInstance = useMemo(
+    () =>
+      getCustomModelOptionsByInstance(
+        settings,
+        targets.providers,
+        reviewGuideModel?.instanceId ?? null,
+        reviewGuideModel?.model ?? null,
+      ),
+    [settings, targets.providers, reviewGuideModel?.instanceId, reviewGuideModel?.model],
   );
   const setStyle = (patch: Partial<typeof style>) =>
     updateSettings({ sourceControlWritingStyle: { ...style, ...patch } });
@@ -141,6 +153,65 @@ export function SourceControlWritingSettings() {
           ) : null
         }
       />
+      <SettingsRow
+        title="Pull request review guides"
+        description="Allow Tabs to generate a guide for reviewing pull requests."
+        control={
+          <Switch
+            checked={settings.reviewGuidesEnabled}
+            onCheckedChange={(checked) => updateSettings({ reviewGuidesEnabled: Boolean(checked) })}
+            aria-label="Pull request review guides"
+          />
+        }
+      />
+      {settings.reviewGuidesEnabled ? (
+        <>
+          <SettingsRow
+            title="Review guide model"
+            description="Uses the text generation model from General unless you choose a different model here."
+            resetAction={
+              settings.reviewGuideModelSelection ? (
+                <SettingResetButton
+                  label="review guide model"
+                  onClick={() => updateSettings({ reviewGuideModelSelection: null })}
+                />
+              ) : null
+            }
+            control={
+              reviewGuideModel ? (
+                <SettingsProviderModelPicker
+                  activeInstanceId={reviewGuideModel.instanceId}
+                  model={reviewGuideModel.model}
+                  instanceEntries={entries}
+                  modelOptionsByInstance={reviewGuideOptionsByInstance}
+                  triggerVariant="outline"
+                  triggerClassName="min-w-0 max-w-none shrink-0"
+                  onInstanceModelChange={(instanceId, model) =>
+                    updateSettings({
+                      reviewGuideModelSelection: createModelSelection(instanceId, model),
+                    })
+                  }
+                />
+              ) : null
+            }
+          />
+          <SettingsRow
+            title="Review guide instructions"
+            description="Extra guidance followed when Tabs writes a pull request review guide."
+            control={
+              <Textarea
+                className="w-80"
+                rows={3}
+                aria-label="Review guide instructions"
+                value={settings.reviewGuideInstructions}
+                onChange={(event) =>
+                  updateSettings({ reviewGuideInstructions: event.target.value })
+                }
+              />
+            }
+          />
+        </>
+      ) : null}
     </SettingsSection>
   );
 }

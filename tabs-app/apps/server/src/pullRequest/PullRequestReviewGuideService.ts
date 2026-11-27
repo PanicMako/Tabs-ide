@@ -21,6 +21,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as PullRequestService from "./PullRequestService.ts";
+import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
 
 /** Slices of one diff read for a guide: enough for a large change, bounded so a run ends. */
@@ -151,7 +152,12 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const modelSelection = settings.textGenerationModelSelection;
+    const effectiveSettings = resolveProjectSettings(settings, input.projectId).settings;
+    if (!effectiveSettings.reviewGuidesEnabled) {
+      return yield* fail("generateReviewGuide", "Review guides are turned off in Settings.");
+    }
+    const modelSelection =
+      effectiveSettings.reviewGuideModelSelection ?? effectiveSettings.textGenerationModelSelection;
     if (modelSelection === null || modelSelection === undefined) {
       return yield* fail(
         "generateReviewGuide",
@@ -184,7 +190,7 @@ const make = Effect.gen(function* () {
         onNone: () => "",
         onSome: settledReviewSummary,
       }),
-      instructions: "",
+      instructions: effectiveSettings.reviewGuideInstructions,
       modelSelection,
     }).pipe(
       Effect.mapError((cause) =>
