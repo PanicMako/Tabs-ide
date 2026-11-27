@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { threadPullRequestKeysEqual, threadPullRequestsOf } from "@tabs/shared/threadPullRequests";
 import {
   canonicalRepositoryKey,
   sourceControlRepositorySelector,
@@ -32,6 +35,8 @@ import { forkParked } from "../serverActivation.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import type { RepositoryIdentity, TaskFolderRepository } from "@tabs/contracts";
 
 class ThreadPullRequestServiceV2 extends Context.Service<
   ThreadPullRequestServiceV2,
@@ -93,6 +98,29 @@ export function projectWorkspaceMatchesSnapshot(
   );
 }
 
+/** Discover incomplete checkout records conservatively and use the pull request's canonical host identity. */
+export function taskRepositoryPullRequestKey(input: {
+  readonly checkout: Pick<TaskFolderRepository, "repositoryPath" | "worktreePath">;
+  readonly identity: RepositoryIdentity | null;
+  readonly detected: GitManager.GitBranchPullRequest | null;
+  readonly branch: string;
+  readonly localBranch: string | null;
+}) {
+  const { checkout, identity, detected, branch, localBranch } = input;
+  if (
+    identity === null ||
+    detected?.repositoryKey == null ||
+    detected.state !== "open" ||
+    localBranch !== branch ||
+    canonicalRepositoryKey(detected.repositoryKey) !== canonicalRepositoryKey(identity.canonicalKey)
+  )
+    return null;
+  const parsed = parseChangeRequestUrl(detected.url);
+  return parsed?.number === detected.number
+    ? { ...parsed, url: detected.url, repositoryPath: checkout.repositoryPath }
+    : null;
+}
+
 const BACKFILL_ATTEMPTS = 5;
 
 interface RefreshRequest {
@@ -109,6 +137,7 @@ export const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const crypto = yield* Crypto.Crypto;
   const fileSystem = yield* FileSystem.FileSystem;
+  const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
 
@@ -143,6 +172,80 @@ export const make = Effect.gen(function* () {
           const thread = yield* orchestrator.getThreadShell(threadId);
           return { snapshotSequence, threads: thread === null ? [] : [thread] };
         });
+
+  const linkTaskRepositoryPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.linkTaskRepositoryPullRequests",
+  )(function* (thread: OrchestrationV2ThreadShell, refresh: boolean) {
+    const { id: threadId, archivedAt, branch, worktreePath, projectId } = thread;
+    if (
+      taskFolders._tag === "None" ||
+      archivedAt !== null ||
+      worktreePath === null ||
+      branch === null
+    )
+      return;
+    const task = yield* taskFolders.value.findByPath(projectId, worktreePath);
+    if (
+      task === null ||
+      task.threadId !== threadId ||
+      task.projectPath !== worktreePath ||
+      task.branch !== branch
+    )
+      return;
+    const existing = threadPullRequestsOf(thread);
+    yield* Effect.forEach(
+      task.repositories,
+      (checkout) =>
+        Effect.gen(function* () {
+          if (!(yield* fileSystem.exists(join(checkout.worktreePath, ".git")))) return;
+          const local = yield* git.localStatus({ cwd: checkout.worktreePath });
+          if (!local.isRepo || local.refName !== branch || local.isDefaultRef) return;
+          const [identity, detected] = yield* Effect.all(
+            [
+              repositoryIdentities.resolve(checkout.repositoryPath, { refresh }),
+              git.branchPullRequest({ cwd: checkout.worktreePath, branch }, { refresh }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          const key = taskRepositoryPullRequestKey({
+            checkout,
+            identity,
+            detected,
+            branch,
+            localBranch: local.refName,
+          });
+          if (
+            key === null ||
+            existing.some(
+              (link) =>
+                threadPullRequestKeysEqual(link, key) &&
+                (link.source === "stack-dismissed" || link.repositoryPath !== undefined),
+            )
+          )
+            return;
+          const uuid = yield* crypto.randomUUIDv4;
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`server:task-repository-pull-request:${threadId}:${uuid}`),
+            threadId,
+            expectedWorkspace: { projectId, worktreePath, branch },
+            ...key,
+            source: "created",
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("task repository pull request lookup failed", {
+                threadId,
+                checkout: checkout.worktreePath,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { concurrency: 4, discard: true },
+    );
+  });
 
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
@@ -383,7 +486,23 @@ export const make = Effect.gen(function* () {
       // GraphQL document, instead of one `gh pr list` per branch.
       { concurrency: 32, discard: true },
     );
-    if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    if (request.threadId === null) {
+      noPullRequestRechecks.retain(groups);
+    } else {
+      const requested = threadSnapshot.threads[0];
+      if (requested) {
+        yield* linkTaskRepositoryPullRequests(requested, request.refresh).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("task folder pull request discovery failed", {
+                threadId: requested.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        );
+      }
+    }
   });
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>

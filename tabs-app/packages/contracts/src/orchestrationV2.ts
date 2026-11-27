@@ -2917,6 +2917,14 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
     url: TrimmedNonEmptyString,
+    repositoryPath: Schema.optional(TrimmedNonEmptyString),
+    expectedWorkspace: Schema.optional(
+      Schema.Struct({
+        projectId: ProjectId,
+        worktreePath: TrimmedNonEmptyString,
+        branch: TrimmedNonEmptyString,
+      }),
+    ),
     source: ThreadPullRequestLinkSource,
   }),
   Schema.Struct({

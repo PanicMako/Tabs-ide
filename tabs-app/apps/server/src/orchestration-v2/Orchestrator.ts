@@ -2828,6 +2828,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
     }
+    if (command.type === "thread.pull-request.link" && command.expectedWorkspace !== undefined) {
+      const expected = command.expectedWorkspace;
+      if (
+        thread.archivedAt !== null ||
+        thread.projectId !== expected.projectId ||
+        thread.worktreePath !== expected.worktreePath ||
+        thread.branch !== expected.branch
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} changed before repository pull request discovery.`,
+        });
+      }
+    }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
       const currentSequence = yield* eventSink.latestSequence({ threadId: command.threadId }).pipe(
@@ -3293,11 +3308,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               existing?.source === "stack-dismissed" &&
               command.source !== "stack" &&
               command.source !== "stack-dismissed";
-            if (existing && !undismisses) return thread;
+            if (
+              existing &&
+              !undismisses &&
+              (command.repositoryPath === undefined ||
+                existing.repositoryPath === command.repositoryPath)
+            )
+              return thread;
+            if (existing?.source === "stack-dismissed" && command.expectedWorkspace !== undefined) {
+              return thread;
+            }
+            const repository =
+              command.repositoryPath === undefined
+                ? {}
+                : { repositoryPath: command.repositoryPath };
             const link = existing
-              ? { ...existing, source: command.source, url: command.url }
+              ? {
+                  ...existing,
+                  ...repository,
+                  ...(undismisses ? { source: command.source, url: command.url } : {}),
+                }
               : {
                   ...key,
+                  ...repository,
                   url: command.url,
                   source: command.source,
                   linkedAt: DateTime.formatIso(now),
@@ -3307,7 +3340,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const branch = thread.branchPullRequest;
             const branchKey = branch ? legacyThreadPullRequestKey(branch) : null;
             pullRequests = [
-              ...(command.source === "manual" &&
+              ...((command.source === "manual" || command.repositoryPath !== undefined) &&
               branch &&
               branchKey &&
               visibleThreadPullRequests(links).length === 0 &&
@@ -3330,6 +3363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } else if (command.type === "thread.pull-request.unlink") {
             if (!existing) return thread;
             const belongsToStack =
+              existing.repositoryPath !== undefined ||
               existing.source === "stack" ||
               existing.stack !== null ||
               links.some(

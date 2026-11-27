@@ -97,6 +97,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { listWorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRateLimit from "../sourceControl/SourceControlRateLimit.ts";
 import {
@@ -884,6 +885,7 @@ export const make = Effect.gen(function* () {
 
   const listWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    includeProjectRepositories = false,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     (filter.projectId === undefined
       ? projects.listShells(
@@ -898,6 +900,25 @@ export const make = Effect.gen(function* () {
             detail: "The project list could not be read.",
             cause: error,
           }),
+      ),
+      Effect.flatMap((registered) =>
+        includeProjectRepositories
+          ? Effect.forEach(
+              registered,
+              (project) =>
+                listWorkspaceFolders(project.workspaceRoot, project.trackedFolders).pipe(
+                  Effect.map(({ folders }) =>
+                    folders.flatMap((folder) =>
+                      folder.state === "git"
+                        ? [{ ...project, workspaceRoot: folder.path, repositoryIdentity: null }]
+                        : [],
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => []),
+                ),
+              { concurrency: REPOSITORY_CONCURRENCY },
+            ).pipe(Effect.map((additional) => [...registered, ...additional.flat()]))
+          : Effect.succeed(registered),
       ),
       Effect.flatMap((projects) =>
         Effect.forEach(
@@ -1020,43 +1041,45 @@ export const make = Effect.gen(function* () {
           );
         }
         const repositoryKey = canonicalRepositoryKey(`${host}/${repository}`.toLowerCase());
-        // Azure SSH and legacy clone hosts differ from the browser URL's host. Compare
-        // the complete repository identity before narrowing those checkouts by host.
-        return listWorkspaceProjects(
-          repositoryKey.startsWith("dev.azure.com/") ? {} : { host },
-        ).pipe(
-          Effect.flatMap(({ supported }) => {
-            const onHost = supported.filter((candidate) => candidate.host === host);
-            const route =
-              supported.find(
-                (candidate) =>
-                  candidate.api.kind === "azure-devops" &&
-                  candidate.project.repositoryIdentity != null &&
-                  canonicalRepositoryKey(
-                    candidate.project.repositoryIdentity.canonicalKey.toLowerCase(),
-                  ) === repositoryKey,
-              ) ??
-              onHost.find(
-                (candidate) =>
-                  candidate.api.kind !== "azure-devops" &&
-                  candidate.repository.toLowerCase() === repository.toLowerCase(),
-              ) ??
-              onHost.find((candidate) => candidate.api.kind !== "azure-devops");
-            if (route === undefined) {
-              return Effect.fail(
-                new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+        const matchingRepository = (candidate: SupportedProject) =>
+          candidate.api.kind === "azure-devops"
+            ? candidate.project.repositoryIdentity != null &&
+              canonicalRepositoryKey(
+                candidate.project.repositoryIdentity.canonicalKey.toLowerCase(),
+              ) === repositoryKey
+            : candidate.host === host &&
+              candidate.repository.toLowerCase() === repository.toLowerCase();
+        // A hosted ref in a multi-repository project should use the registered member's
+        // own checkout and credentials before falling back to another checkout on the host.
+        const fallbackRepository = () =>
+          // Azure SSH and legacy clone hosts differ from the browser URL's host.
+          listWorkspaceProjects(repositoryKey.startsWith("dev.azure.com/") ? {} : { host }).pipe(
+            Effect.flatMap(({ supported }) => {
+              const onHost = supported.filter((candidate) => candidate.host === host);
+              const route =
+                supported.find(matchingRepository) ??
+                onHost.find((candidate) => candidate.api.kind !== "azure-devops");
+              if (route === undefined) {
+                return Effect.fail(
+                  new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+                );
+              }
+              return Effect.succeed(
+                route.api.kind === "azure-devops" ||
+                  route.repository.toLowerCase() === repository.toLowerCase()
+                  ? route
+                  : {
+                      ...route,
+                      repository,
+                      remote: normalizeGitRemoteUrl(`https://${host}/${repository}`),
+                    },
               );
-            }
-            return Effect.succeed(
-              route.api.kind === "azure-devops" ||
-                route.repository.toLowerCase() === repository.toLowerCase()
-                ? route
-                : {
-                    ...route,
-                    repository,
-                    remote: normalizeGitRemoteUrl(`https://${host}/${repository}`),
-                  },
-            );
+            }),
+          );
+        return listWorkspaceProjects({ projectId: ref.projectId }, true).pipe(
+          Effect.flatMap(({ supported: projectRepositories }) => {
+            const local = projectRepositories.find(matchingRepository);
+            return local ? Effect.succeed(local) : fallbackRepository();
           }),
         );
       }),

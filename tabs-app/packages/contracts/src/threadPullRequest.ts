@@ -127,6 +127,8 @@ export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 export const ThreadPullRequestLink = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   url: TrimmedNonEmptyString,
+  /** Original repository of a checkout in a managed task folder. */
+  repositoryPath: Schema.optional(TrimmedNonEmptyString),
   source: ThreadPullRequestLinkSource,
   linkedAt: IsoDateTime,
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),

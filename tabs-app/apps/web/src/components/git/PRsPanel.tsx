@@ -2693,6 +2693,7 @@ function GitPRsPanel({
  */
 export function PRsPanel(props: {
   cwd: string;
+  separateRepository?: boolean;
   projectId?: ProjectId | undefined;
   environmentId?: string | undefined;
   branchName: string;
@@ -2708,11 +2709,11 @@ export function PRsPanel(props: {
         : candidate.id === props.projectId) &&
       (props.environmentId === undefined || candidate.environmentId === props.environmentId),
   );
-  const provider = project?.repositoryIdentity?.provider;
-  const filterScope = pullRequestFilterScope(
-    project?.id ?? props.projectId,
-    project?.repositoryIdentity,
-  );
+  const identity = props.separateRepository ? null : project?.repositoryIdentity;
+  const provider = identity?.provider;
+  const filterScope = props.separateRepository
+    ? null
+    : pullRequestFilterScope(project?.id ?? props.projectId, identity);
   if (project && isHostPullRequestProvider(provider)) {
     return (
       <HostPullRequestsPanel

@@ -10,13 +10,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Columns2Icon,
   GitForkIcon,
+  GitPullRequestIcon,
   PlusIcon,
   RotateCcw,
   Rows2Icon,
   WrapTextIcon,
 } from "lucide-react";
 import { environmentApi } from "~/connection/environmentApiRegistry";
-import { useActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useAtomValue } from "@effect/atom-react";
+import { visibleThreadPullRequests, threadPullRequestsOf } from "@tabs/shared/threadPullRequests";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { threadsAtom } from "~/state/threads";
+import { taskFolderQueryKey, useTaskFolderRepositories } from "./useTaskFolderRepositories";
 import { useTheme } from "~/hooks/useTheme";
 import { gitBranchReviewQueries, gitDiffQueryOptions } from "~/lib/gitReactQuery";
 import { projectWorkspaceFoldersQueryOptions } from "~/lib/projectReactQuery";
@@ -40,7 +45,6 @@ const views = [
   ["turns", "By agent turn"],
 ] as const;
 const allBranchChanges = "branch-range";
-const taskFolderQueryKey = (scope: string) => ["workspace", "task-folder", scope] as const;
 
 function AddTaskFolderRepository({
   environmentId,
@@ -173,7 +177,15 @@ function AddTaskFolderRepository({
 }
 
 export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | undefined }) {
-  const target = useActiveProjectTarget(threadId);
+  const {
+    target,
+    environmentId,
+    taskTarget,
+    taskScope,
+    taskFolderQuery,
+    taskFolder,
+    repositories,
+  } = useTaskFolderRepositories(threadId);
   const [view, setView] = useState<(typeof views)[number][0]>("working");
   const [repositorySelection, setRepositorySelection] = useState<{
     scope: string;
@@ -186,48 +198,6 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
   const [split, setSplit] = useState(false);
   const { resolvedTheme } = useTheme();
   const [wrap, setWrap] = useState(true);
-  const environmentId = target?.environmentId ?? undefined;
-  const taskTarget =
-    target?.threadId && target.cwd !== target.projectCwd
-      ? { projectId: target.projectId, threadId: target.threadId }
-      : null;
-  const taskScope = JSON.stringify([
-    environmentId,
-    taskTarget?.projectId,
-    taskTarget?.threadId,
-    target?.cwd,
-  ]);
-  const taskFolderQuery = useQuery({
-    queryKey: taskFolderQueryKey(taskScope),
-    queryFn: async () => {
-      if (!taskTarget) return null;
-      const api = await environmentApi(environmentId);
-      return api.workspace.taskFolder(taskTarget);
-    },
-    enabled: taskTarget !== null,
-    retry: false,
-  });
-  const taskFolder = taskFolderQuery.data;
-  const repositories = taskFolder
-    ? [
-        ...(taskFolder.projectIsWorktree
-          ? [
-              {
-                name: target?.projectName ?? "Project",
-                path: taskFolder.projectRoot,
-                cwd: taskFolder.projectPath,
-                baseRef: taskFolder.baseRef,
-              },
-            ]
-          : []),
-        ...taskFolder.repositories.map((repository) => ({
-          name: repository.name,
-          path: repository.repositoryPath,
-          cwd: repository.worktreePath,
-          baseRef: repository.baseRef,
-        })),
-      ]
-    : [];
   const selectedRepository =
     (repositorySelection?.scope === taskScope
       ? repositories.find((repository) => repository.cwd === repositorySelection.cwd)
@@ -237,6 +207,19 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
     : !taskTarget || taskFolder === null
       ? (target?.cwd ?? null)
       : null;
+  const pullRequests = useAtomValue(threadsAtom, (threads) => {
+    const thread = threads.find(
+      (entry) => entry.id === target?.threadId && entry.environmentId === environmentId,
+    );
+    return thread ? visibleThreadPullRequests(threadPullRequestsOf(thread)) : [];
+  });
+  const ownedPullRequests = selectedRepository
+    ? pullRequests.filter(
+        (link) =>
+          link.repositoryPath === selectedRepository.path &&
+          parseChangeRequestUrl(link.url) !== null,
+      )
+    : [];
   const canReview = view !== "turns" && cwd !== null;
   const baseRef = selectedRepository?.baseRef;
   const scope = JSON.stringify([environmentId, cwd, baseRef]);
@@ -430,6 +413,17 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
                     <span className="truncate">{selectedRepository.name}</span>
                   </span>
                 ))}
+              {ownedPullRequests.map((link) => (
+                <a
+                  key={link.url}
+                  href={link.url}
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                  aria-label={`Open pull request ${link.number} for ${selectedRepository?.name}`}
+                  title={link.snapshot?.title ?? link.repository}
+                >
+                  <GitPullRequestIcon aria-hidden="true" className="size-3.5" />#{link.number}
+                </a>
+              ))}
               {canReview && view === "branch" && (
                 <>
                   <Select
