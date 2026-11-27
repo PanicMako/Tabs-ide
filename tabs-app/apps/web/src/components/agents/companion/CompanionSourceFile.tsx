@@ -58,7 +58,10 @@ export function CompanionSourceFile({
       if (
         comment.sectionId === `file:${path}` &&
         comment.endIndex < lineCount &&
-        lines.slice(comment.startIndex, comment.endIndex + 1).join("\n") === comment.diff
+        lines
+          .slice(comment.startIndex, comment.endIndex + 1)
+          .map((line) => line.replace(/\r$/, ""))
+          .join("\n") === comment.diff.replace(/\r(?=\n|$)/g, "")
       ) {
         add("comment", comment);
       }

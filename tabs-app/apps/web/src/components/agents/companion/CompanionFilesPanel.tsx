@@ -42,6 +42,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { StartTruncatedPath } from "~/components/StartTruncatedPath";
 import { CompanionEmpty } from "./CompanionChrome";
 import { CompanionSourceFile } from "./CompanionSourceFile";
+import { CompanionSourceEditor } from "./CompanionSourceEditor";
 import { FontPreview } from "./FontPreview";
 import { MermaidPreview } from "./MermaidPreview";
 import { OfficePreview } from "./OfficePreview";
@@ -570,20 +571,15 @@ function FilePreview({
                   </p>
                 )}
                 {editing ? (
-                  <div className="companion-source">
-                    <textarea
-                      aria-label={`Edit ${path}`}
-                      spellCheck={false}
-                      value={draft}
-                      onChange={(event) => setDraftValue(event.target.value)}
-                      onKeyDown={(event) => {
-                        if ((event.metaKey || event.ctrlKey) && event.key === "s") {
-                          event.preventDefault();
-                          void save();
-                        }
-                      }}
-                    />
-                  </div>
+                  <CompanionSourceEditor
+                    path={path}
+                    contents={draft}
+                    savedContents={file.data.contents}
+                    threadId={target.threadId}
+                    environmentId={target.environmentId}
+                    onChange={setDraftValue}
+                    onSave={() => void save()}
+                  />
                 ) : kind === "markdown" && !sourceMode ? (
                   <div className="companion-content">
                     <ChatMarkdown text={file.data.contents} cwd={target.cwd} />

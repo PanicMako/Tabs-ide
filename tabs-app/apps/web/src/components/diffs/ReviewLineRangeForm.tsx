@@ -5,11 +5,13 @@ import { Input } from "../ui/input";
 
 export function ReviewLineRangeForm({
   sides,
+  defaultRange,
   invalidRangeMessage,
   onSubmit,
   onCancel,
 }: {
   sides?: { additions: boolean; deletions: boolean };
+  defaultRange?: Pick<SelectedLineRange, "start" | "end">;
   invalidRangeMessage: string;
   onSubmit: (range: SelectedLineRange) => boolean;
   onCancel: () => void;
@@ -66,6 +68,7 @@ export function ReviewLineRangeForm({
           name="start"
           type="number"
           min={1}
+          defaultValue={defaultRange?.start}
           required
           autoFocus
           aria-describedby={fieldDescription}
@@ -78,6 +81,7 @@ export function ReviewLineRangeForm({
           name="end"
           type="number"
           min={1}
+          defaultValue={defaultRange?.end}
           aria-describedby={fieldDescription}
           className="h-7 w-20"
         />
