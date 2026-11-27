@@ -45,6 +45,7 @@ import {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
+import { ScopedThreadRef } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   ThreadLinkedPullRequest,
@@ -399,6 +400,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   tags: Schema.optional(StoredThreadTags),
+  delegatedFrom: Schema.optional(Schema.NullOr(ScopedThreadRef)),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -1967,6 +1969,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   tags: Schema.optional(StoredThreadTags),
+  delegatedFrom: OrchestrationV2AppThread.fields.delegatedFrom,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

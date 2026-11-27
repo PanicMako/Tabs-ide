@@ -855,6 +855,8 @@ function mapThreadFromV2Shell(
     projectId: shell.projectId,
     title: shell.title,
     tags: shell.tags ?? [],
+    delegatedFrom:
+      shell.delegatedFrom === undefined ? existing?.delegatedFrom : shell.delegatedFrom,
     modelSelection: {
       ...shell.modelSelection,
       model: resolveModelSlugForProvider(
@@ -1325,7 +1327,11 @@ export function applyThreadProjection(
     codexThreadId: null,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
-    tags: projection.thread.tags ?? [],
+    tags: projection.thread.tags ?? existing?.tags ?? [],
+    delegatedFrom:
+      projection.thread.delegatedFrom === undefined
+        ? existing?.delegatedFrom
+        : projection.thread.delegatedFrom,
     modelSelection: {
       ...projection.thread.modelSelection,
       model: resolveModelSlugForProvider(

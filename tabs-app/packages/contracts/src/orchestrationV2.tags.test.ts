@@ -72,5 +72,8 @@ describe("thread tag contracts", () => {
       deletedAt: null,
     });
     expect(oldShell).not.toHaveProperty("tags");
+    expect(oldShell).not.toHaveProperty("delegatedFrom");
+    const delegatedFrom = { environmentId: "other-environment", threadId: "thread-source" };
+    expect(decodeShell({ ...oldShell, delegatedFrom }).delegatedFrom).toEqual(delegatedFrom);
   });
 });

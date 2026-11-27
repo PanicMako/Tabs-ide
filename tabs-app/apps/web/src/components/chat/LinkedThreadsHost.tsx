@@ -11,6 +11,7 @@ import type {
   RuntimeRequestId,
   ThreadId,
 } from "@tabs/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
@@ -31,6 +32,7 @@ import {
   subscribeToLinkedThreadOpens,
 } from "~/connection/peerLinks";
 import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
+import { threadTagVisibilityAtom } from "~/state/threadVisibility";
 import { cn, newCommandId } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -739,6 +741,7 @@ function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
 function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarget }) {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const visibility = useAtomValue(threadTagVisibilityAtom);
   const directory = useQuery({
     queryKey: ["linked-environment-names", target.viaEnvironmentId],
     queryFn: () => listPeerLinkNames(target.viaEnvironmentId),
@@ -750,6 +753,9 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
     refetchInterval: 12_000,
     retry: 0,
   });
+  const visibleRows = manifest.data?.threads.filter((thread) =>
+    visibility.allowsLinkedRow(thread.threadId, target.environmentId),
+  );
   const previousAction = useRef<{
     readonly fingerprint: string;
     readonly action: PeerThreadAction;
@@ -861,10 +867,10 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
                 </Button>
               </div>
             )}
-            {manifest.data?.threads.length === 0 && (
+            {visibleRows?.length === 0 && (
               <p className="px-2 text-xs text-muted-foreground">No threads available.</p>
             )}
-            {manifest.data?.threads.map((thread) => {
+            {visibleRows?.map((thread) => {
               const selected = !creating && thread.threadId === target.threadId;
               return (
                 <Button

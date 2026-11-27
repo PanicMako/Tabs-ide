@@ -462,6 +462,7 @@ import {
 } from "@tabs/shared/codeChrome";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { useKeybindings } from "../state/settings";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { projectsAtom, threadsAtom, threadsHydratedAtom } from "../state/threads";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
@@ -12189,6 +12190,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   });
   const projects = useAtomValue(projectsAtom);
   const threads = useAtomValue(threadsAtom);
+  const tagVisibleThreads = useAtomValue(tagVisibleThreadsAtom);
   const { handleNewThread } = useHandleNewThread();
   const workspaceState = useWorkspaceShellState();
   const {
@@ -14418,7 +14420,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     <AgentsThreadList
       project={activeProject}
       threads={sortProjectThreads(
-        threads.filter(
+        tagVisibleThreads.filter(
           (thread) =>
             thread.projectId === activeProject.id &&
             thread.environmentId === activeProject.environmentId,

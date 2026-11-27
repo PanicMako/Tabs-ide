@@ -87,7 +87,8 @@ import { parseUnifiedDiff } from "./unifiedDiff";
 import { useAtomValue } from "@effect/atom-react";
 import { serverConfigAtom } from "../../state/settings";
 import { useNavigate } from "@tanstack/react-router";
-import { projectsAtom, threadsAtom } from "../../state/threads";
+import { projectsAtom } from "../../state/threads";
+import { tagVisibleThreadsAtom, threadTagVisibilityAtom } from "../../state/threadVisibility";
 import { usePullRequestSuggestions } from "./usePullRequestSuggestions";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
 import { HostPullRequestsPanel, isHostPullRequestProvider } from "./HostPullRequestsPanel";
@@ -304,7 +305,8 @@ function GitPRsPanel({
   const api = useGitApi();
   // The redesigned side panel lists pull requests as quiet single rows with a compact header.
   const redesigned = compact;
-  const threads = useAtomValue(threadsAtom);
+  const threads = useAtomValue(tagVisibleThreadsAtom);
+  const visibility = useAtomValue(threadTagVisibilityAtom);
   const primaryConfig = useAtomValue(serverConfigAtom);
   const selectedEnvironmentConfig =
     environmentId && environmentId !== primaryConfig?.environment.environmentId
@@ -1466,7 +1468,9 @@ function GitPRsPanel({
                                   }}
                                   reviewThreads={detailQuery.data.pullRequest.reviewThreads ?? []}
                                   threads={threads}
-                                  linked={linkedThreads.data?.threads}
+                                  linked={linkedThreads.data?.threads.filter((thread) =>
+                                    visibility.allowsLinkedRow(thread.id, environmentId),
+                                  )}
                                   environmentId={environmentId}
                                   onOpenThread={(target) => {
                                     if (target.environmentId) {

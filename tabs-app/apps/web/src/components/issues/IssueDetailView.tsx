@@ -10,9 +10,11 @@ import type {
   ThreadId,
 } from "@tabs/contracts";
 import { sameThreadIssue, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
+import { useAtomValue } from "@effect/atom-react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { threadTagVisibilityAtom } from "../../state/threadVisibility";
 import type { Thread } from "../../types";
 import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
 import { openIssueLinkFromEvent } from "../../lib/openIssueLink";
@@ -79,6 +81,7 @@ export function IssueDetailView({
   onBack: () => void;
 }) {
   const client = useQueryClient();
+  const visibility = useAtomValue(threadTagVisibilityAtom);
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState("");
   const [linkPicker, setLinkPicker] = useState(false);
@@ -164,10 +167,11 @@ export function IssueDetailView({
     ...comments.map((item) => ({ kind: "comment" as const, item })),
     ...(issue?.events ?? []).map((item) => ({ kind: "event" as const, item })),
   ].toSorted((left, right) => Date.parse(left.item.createdAt) - Date.parse(right.item.createdAt));
-  const threads = props.threads.filter((thread) => !thread.archivedAt);
+  const visibleThreads = props.threads.filter((thread) => !visibility.isHidden(thread));
+  const threads = visibleThreads.filter((thread) => !thread.archivedAt);
   const included =
-    linked.data?.threads ??
-    props.threads
+    linked.data?.threads.filter((thread) => visibility.allowsLinkedRow(thread.id, queryKey[1])) ??
+    visibleThreads
       .filter((thread) =>
         threadIssueLinksOf(thread).some((link) => sameThreadIssue(link.ref, selected)),
       )

@@ -1007,6 +1007,40 @@ describe("ChatView browser behavior (full app)", () => {
     document.body.innerHTML = "";
   });
 
+  it("hides tagged conversations in the Agents sidebar while their direct routes still work", async () => {
+    const snapshot = addThreadToSnapshot(
+      createEmptyThreadSnapshot(),
+      "visible-untagged-thread" as ThreadId,
+    );
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID ? { ...thread, tags: ["private"] } : thread,
+        ),
+      },
+      configureFixture: (fixture) => {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          settings: {
+            ...fixture.serverConfig.settings,
+            hideTaggedThreads: true,
+            hiddenThreadTags: ["private"],
+          },
+        };
+      },
+    });
+    const inSidebar = (title: string) =>
+      [...mounted.host.querySelectorAll(".agents-tab button")].some((button) =>
+        button.getAttribute("aria-label")?.startsWith(title),
+      );
+    await expect.poll(() => inSidebar("New thread,")).toBe(true);
+    expect(inSidebar("Empty thread,")).toBe(false);
+    await waitForComposerEditor();
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
   it("confirms promotion from the Scratch thread's keyboard-accessible action menu", async () => {
     const base = createEmptyThreadSnapshot();
     await using _mounted = await mountChatView({

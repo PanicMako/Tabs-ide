@@ -1584,6 +1584,9 @@ export function threadShellFromProjection(
     projectId: projection.thread.projectId,
     title: projection.thread.title,
     ...(projection.thread.tags === undefined ? {} : { tags: projection.thread.tags }),
+    ...(projection.thread.delegatedFrom === undefined
+      ? {}
+      : { delegatedFrom: projection.thread.delegatedFrom }),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -1859,6 +1862,9 @@ function shellFromState(input: {
     projectId: input.state.thread.projectId,
     title: input.state.thread.title,
     ...(input.state.thread.tags === undefined ? {} : { tags: input.state.thread.tags }),
+    ...(input.state.thread.delegatedFrom === undefined
+      ? {}
+      : { delegatedFrom: input.state.thread.delegatedFrom }),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,

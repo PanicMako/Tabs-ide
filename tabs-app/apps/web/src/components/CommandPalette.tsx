@@ -69,7 +69,7 @@ import { listManualConnections } from "~/connection/manualConnections";
 import { listPeerLinkNames, openLinkedThread } from "~/connection/peerLinks";
 import { readNativeApi } from "../nativeApi";
 import { readModelStateAtom } from "../state/readModel";
-import { isThreadHiddenByTags, threadTagSettingsForEnvironment } from "../lib/threadVisibility";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { useKeybindings, useServerConfig, useServerSettings } from "../state/settings";
 import { useThreadTerminalState } from "../state/terminal";
 import { cn, newCommandId, newProjectId } from "../lib/utils";
@@ -288,22 +288,12 @@ function OpenCommandPaletteDialog(props: {
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
 
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
-  const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const allThreads = useAtomValue(tagVisibleThreadsAtom);
   const serverSettings = useServerSettings();
   const { addProjectBaseDirectory, ghqCloneLayout } = serverSettings;
   const threads = useMemo(
-    () =>
-      allThreads.filter(
-        (thread) =>
-          !thread.isSideChat &&
-          !thread.isTeammate &&
-          !isThreadHiddenByTags(
-            thread,
-            serverSettings,
-            (environmentId) => threadTagSettingsForEnvironment(environmentId, serverSettings),
-          ),
-      ),
-    [allThreads, serverSettings],
+    () => allThreads.filter((thread) => !thread.isSideChat && !thread.isTeammate),
+    [allThreads],
   );
 
   const { handleNewThread } = useHandleNewThread();

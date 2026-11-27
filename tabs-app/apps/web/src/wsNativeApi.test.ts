@@ -280,6 +280,38 @@ describe("wsNativeApi", () => {
     stopLate();
   });
 
+  it("delivers only the owning API's settings snapshots and updates", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const { DEFAULT_SERVER_SETTINGS } = await import("@tabs/contracts");
+    const onServerSettingsUpdated = vi.fn();
+    createWsNativeApi({ singleton: false, onServerSettingsUpdated });
+    createWsNativeApi({ singleton: false });
+    const subscriptions = (subscribeRpcMock.mock.calls as unknown[][]).filter(
+      (call) => call[0] === WS_METHODS.subscribeServerConfig,
+    );
+    const receive = subscriptions[0]![3] as (event: unknown) => void;
+    const other = subscriptions[1]![3] as (event: unknown) => void;
+    const config = {
+      environment: { environmentId: "first", capabilities: {} },
+      issues: [],
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      hideTaggedThreads: true,
+      hiddenThreadTags: ["private"],
+    };
+    receive({ version: 1, type: "snapshot", config });
+    other({ version: 1, type: "snapshot", config: { ...config, settings } });
+    receive({ version: 1, type: "providerStatuses", payload: { providers: [] } });
+    receive({ version: 1, type: "settingsUpdated", payload: { settings } });
+    expect(onServerSettingsUpdated.mock.calls).toEqual([
+      [DEFAULT_SERVER_SETTINGS, "first"],
+      [settings, "first"],
+    ]);
+  });
+
   it("keeps composer provider updates and late replay owned by their environment API", async () => {
     const { createWsNativeApi, onApiServerProvidersUpdated } = await import("./wsNativeApi");
     const apiA = createWsNativeApi({ singleton: false });

@@ -12,6 +12,7 @@ import type {
   ThreadId,
   ProjectId,
   RunId,
+  ScopedThreadRef,
   TurnId,
   MessageId,
   ProviderKind,
@@ -143,6 +144,7 @@ export interface Thread {
   isTeammate?: boolean;
   /** The thread that delegated this one, when it is a sub-thread. */
   parentThreadId?: ThreadId | null;
+  delegatedFrom?: ScopedThreadRef | null | undefined;
   id: ThreadId;
   environmentId?: EnvironmentId | undefined;
   codexThreadId: string | null;

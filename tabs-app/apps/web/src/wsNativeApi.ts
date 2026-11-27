@@ -283,6 +283,10 @@ export function getWsTransport(): WsTransport | null {
 export function createWsNativeApi(options?: {
   readonly transport?: WsTransport;
   readonly singleton?: boolean;
+  readonly onServerSettingsUpdated?: (
+    settings: NonNullable<ServerConfigUpdatedPayload["settings"]>,
+    environmentId?: string,
+  ) => void;
 }): NativeApi {
   const singleton = options?.singleton !== false;
   if (singleton && instance) return instance.api;
@@ -433,6 +437,7 @@ export function createWsNativeApi(options?: {
   };
 
   let streamConfig: ServerConfigUpdatedPayload | null = null;
+  let streamConfigEnvironmentId: string | undefined;
   let workspaceProviders = singleton ? (latestV2Providers?.providers ?? []) : [];
   transport.subscribeRpc<ServerConfigStreamEvent>(
     WS_METHODS.subscribeServerConfig,
@@ -440,6 +445,7 @@ export function createWsNativeApi(options?: {
     Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
+        streamConfigEnvironmentId = event.config.environment.environmentId;
         terminalObservationSupported =
           event.config.environment.capabilities.terminalObservation === true;
         threadFindStreamingSupported =
@@ -474,6 +480,12 @@ export function createWsNativeApi(options?: {
           streamConfig = { ...streamConfig, usageLimitSources: event.payload.sources };
       }
       if (!streamConfig) return;
+      if (
+        (event.type === "snapshot" || event.type === "settingsUpdated") &&
+        streamConfig.settings
+      ) {
+        options?.onServerSettingsUpdated?.(streamConfig.settings, streamConfigEnvironmentId);
+      }
       if (singleton) latestV2Config = streamConfig;
       // Keybinding reloads are notifications, not settings changes. Keep the
       // complete cached snapshot for replay without suppressing validation toasts.
@@ -501,6 +513,7 @@ export function createWsNativeApi(options?: {
   });
   transport.subscribe(WS_CHANNELS.serverConfigUpdated, (message) => {
     const payload = message.data;
+    if (payload.settings) options?.onServerSettingsUpdated?.(payload.settings);
     for (const listener of activeServerConfigUpdatedListeners) {
       try {
         listener(payload);

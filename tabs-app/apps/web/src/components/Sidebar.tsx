@@ -95,8 +95,7 @@ import { gitRemoveWorktreeMutationOptions, gitStatusQueryOptions } from "../lib/
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { readNativeApi } from "../nativeApi";
 import { environmentApi } from "../connection/environmentApiRegistry";
-import { isThreadHiddenByTags, threadTagSettingsForEnvironment } from "../lib/threadVisibility";
-import { useServerSettings } from "../state/settings";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { composerDraftActions } from "../state/composerDrafts";
 import { projectUiStateKey } from "../state/scopedStateStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -444,24 +443,13 @@ function SortableProjectItem({
 export default function Sidebar() {
   const t = useT();
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
-  const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
-  const serverSettings = useServerSettings();
+  const allThreads = useAtomValue(tagVisibleThreadsAtom);
   // Side chats live in their parent's right panel, never in the sidebar.
   // Teammate home and look-around threads are reached through the Teammates panel instead.
   // The server marks them (`lineage.teammate`), so they stay hidden even with the Labs switch off.
   const threads = useMemo(
-    () =>
-      allThreads.filter(
-        (thread) =>
-          !thread.isSideChat &&
-          !thread.isTeammate &&
-          !isThreadHiddenByTags(
-            thread,
-            serverSettings,
-            (environmentId) => threadTagSettingsForEnvironment(environmentId, serverSettings),
-          ),
-      ),
-    [allThreads, serverSettings],
+    () => allThreads.filter((thread) => !thread.isSideChat && !thread.isTeammate),
+    [allThreads],
   );
   const markThreadUnread = markThreadUnreadInAtoms;
   const toggleProject = toggleProjectInAtoms;
