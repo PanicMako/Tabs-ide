@@ -13,10 +13,14 @@ import {
 import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
 } from "./orchestrationV2.ts";
 import { ProviderUserInputAnswers } from "./providerPolicy.ts";
 
 export const PEER_THREADS_PATH = "/api/links/threads";
+export const PEER_THREAD_STREAM_PATH = "/api/links/thread/stream";
+export const PEER_RECEIVE_THREAD_STREAM_PATH = "/api/links/inbound/thread/stream";
+
 export const PEER_THREAD_PATH = "/api/links/thread";
 export const PEER_THREAD_HISTORY_PATH = "/api/links/thread/history";
 export const PEER_THREAD_ITEM_PATH = "/api/links/thread/item";
@@ -75,6 +79,16 @@ export const PeerThreadSnapshot = Schema.Struct({
   ...OrchestrationV2ThreadBoundedSnapshot.fields,
   canOperate: Schema.Boolean,
 });
+
+export const PeerThreadLiveUpdate = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("heartbeat") }),
+  Schema.Struct({
+    type: Schema.Literal("thread"),
+    canOperate: Schema.Boolean,
+    item: OrchestrationV2ThreadStreamItem,
+  }),
+]);
+export type PeerThreadLiveUpdate = typeof PeerThreadLiveUpdate.Type;
 
 const PeerThreadShareKey = {
   ...PeerThreadIds.fields,

@@ -1,7 +1,9 @@
+import { applyOrchestrationV2ProjectionEvent } from "@tabs/client-runtime/state/orchestrationV2Projection";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
+  PeerThreadSnapshot,
   PeerThreadAction,
   PeerThreadManifest,
   PeerThreadRef,
@@ -11,7 +13,7 @@ import type {
 } from "@tabs/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import {
@@ -24,6 +26,7 @@ import {
   listPeerThreads,
   openLinkedThread,
   readLinkedThreadTarget,
+  streamPeerThread,
   subscribeToLinkedThreadOpens,
 } from "~/connection/peerLinks";
 import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
@@ -325,6 +328,9 @@ function LinkedThreadView({
   readonly actionError: Error | null;
 }) {
   const [draft, setDraft] = useState("");
+  const [live, setLive] = useState<typeof PeerThreadSnapshot.Type | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const { environmentId, threadId, viaEnvironmentId } = target;
   const [previous, setPrevious] = useState<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>([]);
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
   const [historyBusy, setHistoryBusy] = useState(false);
@@ -332,12 +338,73 @@ function LinkedThreadView({
   const snapshot = useQuery({
     queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, target.threadId],
     queryFn: ({ signal }) => getPeerThreadSnapshot(target, signal),
-    refetchInterval: 3_000,
+    refetchInterval: reconnecting ? 4_000 : false,
     retry: 0,
   });
-  const projection = snapshot.data?.projection;
-  const cursor = olderCursor === undefined ? snapshot.data?.historyCursor : olderCursor;
-  const canEdit = canOperate && snapshot.data?.canOperate === true && !snapshot.error;
+
+  const refreshSnapshot = snapshot.refetch;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live updates come from a server stream, with one reconnect timer for the open thread
+  useEffect(() => {
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let backoff = 750;
+    function connect() {
+      void streamPeerThread(
+        { environmentId, threadId, viaEnvironmentId },
+        controller.signal,
+        (update) => {
+          if (controller.signal.aborted || update.type !== "thread") return;
+          const { item } = update;
+          if (item.kind === "snapshot") {
+            backoff = 750;
+            setReconnecting(false);
+            setLive({
+              snapshotSequence: item.snapshotSequence,
+              projection: item.projection,
+              historyCursor: item.historyCursor ?? null,
+              latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null,
+              hasMoreHistory: item.hasMoreHistory ?? false,
+              ...(item.payloadBudgetExceeded === undefined
+                ? {}
+                : { payloadBudgetExceeded: item.payloadBudgetExceeded }),
+              canOperate: update.canOperate,
+            });
+          } else if (item.kind === "event") {
+            setLive((current) => {
+              if (!current || item.sequence <= current.snapshotSequence) return current;
+              const projection = applyOrchestrationV2ProjectionEvent(
+                current.projection,
+                item.event,
+              );
+              return projection
+                ? { ...current, projection, snapshotSequence: item.sequence }
+                : current;
+            });
+          }
+        },
+      )
+        .catch(() => undefined)
+        .finally(() => {
+          if (controller.signal.aborted) return;
+          setLive(null);
+          setReconnecting(true);
+          void refreshSnapshot();
+          retry = setTimeout(connect, backoff);
+          backoff = Math.min(backoff * 2, 15_000);
+        });
+    }
+    connect();
+    return () => {
+      controller.abort();
+      if (retry !== undefined) clearTimeout(retry);
+    };
+  }, [environmentId, threadId, viaEnvironmentId, refreshSnapshot]);
+
+  const current = live ?? snapshot.data;
+  const projection = current?.projection;
+  const cursor = olderCursor === undefined ? current?.historyCursor : olderCursor;
+  const loadingError = live ? null : snapshot.error;
+  const canEdit = canOperate && current?.canOperate === true && !loadingError;
   const pending = new Set(
     canEdit
       ? projection?.runtimeRequests
@@ -362,7 +429,7 @@ function LinkedThreadView({
     <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
-        {snapshot.data && !snapshot.data.canOperate && (
+        {current && !current.canOperate && (
           <span className="text-xs text-muted-foreground">Read only</span>
         )}
         {canEdit && running && (
@@ -377,20 +444,25 @@ function LinkedThreadView({
         )}
       </header>
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
-        {snapshot.isPending && (
+        {reconnecting && !loadingError && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Reconnecting live updates…
+          </p>
+        )}
+        {snapshot.isPending && !current && (
           <p role="status" className="text-sm text-muted-foreground">
             Loading linked thread…
           </p>
         )}
-        {snapshot.error && (
+        {loadingError && (
           <div className="space-y-2 text-sm" role="alert">
-            <p>{failureText(snapshot.error)}</p>
+            <p>{failureText(loadingError)}</p>
             <Button size="sm" variant="outline" onClick={() => void snapshot.refetch()}>
               Retry
             </Button>
           </div>
         )}
-        {!snapshot.error && cursor && (
+        {!loadingError && cursor && (
           <Button
             size="xs"
             variant="outline"
@@ -416,7 +488,7 @@ function LinkedThreadView({
             {historyError}
           </p>
         )}
-        {!snapshot.error &&
+        {!loadingError &&
           rows.map((row) => (
             <LinkedTurnRow
               key={row.id}
@@ -427,7 +499,7 @@ function LinkedThreadView({
               onAct={onAct}
             />
           ))}
-        {!snapshot.error && projection && rows.length === 0 && (
+        {!loadingError && projection && rows.length === 0 && (
           <p className="text-sm text-muted-foreground">No messages yet.</p>
         )}
       </div>

@@ -7,6 +7,7 @@ import {
   PEER_THREAD_HISTORY_PATH,
   PEER_THREAD_ITEM_PATH,
   PEER_THREAD_PATH,
+  PEER_THREAD_STREAM_PATH,
   PEER_THREAD_SHARES_PATH,
   PEER_THREADS_PATH,
   PEER_LINK_INVITE_PATH,
@@ -25,6 +26,7 @@ import {
   PeerThreadError,
   PeerThreadIds,
   PeerThreadManifest,
+  PeerThreadLiveUpdate,
   type PeerThreadRef,
   PeerThreadShares,
   type PeerThreadShareChange,
@@ -214,3 +216,67 @@ export const listPeerThreadShares = (threadId: ThreadId) =>
 
 export const changePeerThreadShare = (input: typeof PeerThreadShareChange.Type) =>
   requestPeerLinkApi(PEER_THREAD_SHARES_PATH, ShareUpdate, input);
+
+const decodeLiveUpdate = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.toCodecJson(PeerThreadLiveUpdate)),
+);
+
+export async function streamPeerThread(
+  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  signal: AbortSignal,
+  onUpdate: (update: PeerThreadLiveUpdate) => void,
+) {
+  const source = await peerSource(viaEnvironmentId);
+  const local = new AbortController();
+  const streamSignal = AbortSignal.any([signal, local.signal]);
+  let timeout = setTimeout(() => local.abort(), 35_000);
+  const resetTimeout = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => local.abort(), 25_000);
+  };
+  try {
+    const response = await fetch(
+      new URL(withQuery(PEER_THREAD_STREAM_PATH, target), source.httpBaseUrl),
+      {
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+        headers: {
+          accept: "application/x-ndjson",
+          ...(source.bearerToken ? { authorization: `Bearer ${source.bearerToken}` } : {}),
+        },
+        signal: streamSignal,
+      },
+    );
+    if (!response.ok || !response.body) {
+      if (response.status === 401 && viaEnvironmentId)
+        invalidateManualConnectionHttpAccess(viaEnvironmentId);
+      throw new Error("Could not open the linked thread stream.");
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      let buffer = "";
+      while (!streamSignal.aborted) {
+        const next = await reader.read();
+        if (next.done) break;
+        resetTimeout();
+        buffer += next.value;
+        let end = buffer.indexOf("\n");
+        while (end !== -1) {
+          const update = decodeLiveUpdate(buffer.slice(0, end));
+          if (Option.isSome(update) && !streamSignal.aborted) onUpdate(update.value);
+          buffer = buffer.slice(end + 1);
+          end = buffer.indexOf("\n");
+        }
+        if (buffer.length > 16 * 1024 * 1024) {
+          throw new Error("The linked thread stream returned an oversized update.");
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}

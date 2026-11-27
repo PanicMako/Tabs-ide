@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   AuthPeerOperateScope,
   AuthPeerReadScope,
+  type AuthEnvironmentScope,
   type AuthSessionId,
   CommandId,
   type EnvironmentId,
@@ -16,10 +17,12 @@ import {
   PEER_RECEIVE_THREAD_HISTORY_PATH,
   PEER_RECEIVE_THREAD_ITEM_PATH,
   PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREAD_STREAM_PATH,
   PEER_RECEIVE_THREADS_PATH,
   PeerThreadAction,
   PeerThreadError,
   PeerThreadIds,
+  PeerThreadLiveUpdate,
   PeerThreadManifest,
   type PeerThreadSummary,
   ThreadId,
@@ -30,7 +33,9 @@ import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpEffect from "effect/unstable/http/HttpEffect";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
@@ -52,6 +57,7 @@ import {
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "../orchestration-v2/WireProjection.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import { PEER_LINK_SUBJECT, PeerLinks } from "./PeerLinks.ts";
 import { requirePeerSession } from "./PeerLinksHttp.ts";
 import { PeerThreadOwnership } from "./PeerThreadOwnership.ts";
@@ -63,12 +69,20 @@ const failed = (message: string) => () => error("failed", message);
 const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
 );
+const STREAM_CONTENT_TYPE = "application/x-ndjson";
+const STREAM_HEADERS = { "cache-control": "no-store, no-transform" };
+const encoder = new TextEncoder();
+const encodeUpdate = Schema.encodeEffect(Schema.toCodecJson(PeerThreadLiveUpdate));
+
+const heartbeat = Stream.fromSchedule(Schedule.spaced("10 seconds")).pipe(
+  Stream.map(() => ({ type: "heartbeat" }) satisfies PeerThreadLiveUpdate),
+);
+
 const allowPeer = Effect.fn("peerThreads.allowPeer")(function* (access: "read" | "operate") {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) {
     return yield* error("denied", "Linked threads accept direct server connections.");
   }
-  yield* noStore;
   return yield* requirePeerSession(access);
 });
 
@@ -261,6 +275,116 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       };
     });
 
+    const checkAccess = (
+      request: HttpServerRequest.HttpServerRequest,
+      sessionId: AuthSessionId,
+      scope: AuthEnvironmentScope,
+    ) =>
+      auth.authenticateHttpRequest(request).pipe(
+        Effect.map((current) => current.sessionId === sessionId && current.scopes.includes(scope)),
+        Effect.orElseSucceed(() => false),
+      );
+
+    // Sessions and explicit shares can end while a stream is idle.
+    const stopWhenDenied = (access: Effect.Effect<boolean>) =>
+      access.pipe(
+        Effect.repeat({ schedule: Schedule.spaced("10 seconds"), until: (allowed) => !allowed }),
+      );
+
+    const receiveStream = Effect.fn("peerThreads.receiveStream")(function* (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+      canOperate: boolean,
+    ) {
+      yield* verifyRead(sessionId, threadId);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const items = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        acceptBoundedSnapshot: true,
+      }).pipe(Effect.mapError(failed("Could not subscribe to the linked thread.")));
+      const hasAccess = checkAccess(request, sessionId, AuthPeerReadScope).pipe(
+        Effect.flatMap((valid) =>
+          valid ? ownership.canRead(sessionId, threadId) : Effect.succeed(false),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      const stream = items.pipe(
+        Stream.map((item) => ({ type: "thread", canOperate, item }) satisfies PeerThreadLiveUpdate),
+        Stream.merge(heartbeat, { haltStrategy: "left" }),
+        Stream.mapEffect((update) =>
+          hasAccess.pipe(
+            Effect.flatMap((allowed) =>
+              allowed
+                ? encodeUpdate(update).pipe(
+                    Effect.mapError(failed("Could not encode linked activity.")),
+                  )
+                : Effect.fail(missing()),
+            ),
+          ),
+        ),
+        Stream.map((update) => encoder.encode(JSON.stringify(update) + "\n")),
+        Stream.interruptWhen(stopWhenDenied(hasAccess)),
+        Stream.catchCause(() => Stream.empty),
+      );
+      return HttpServerResponse.stream(stream, {
+        contentType: STREAM_CONTENT_TYPE,
+        headers: STREAM_HEADERS,
+      });
+    });
+
+    const relayStream = Effect.fn("peerThreads.relayStream")(function* (
+      sessionId: AuthSessionId,
+      query: typeof import("@tabs/contracts").PeerThreadRef.Type,
+    ) {
+      const peer = yield* links.resolve(query.environmentId);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const url = new URL(PEER_RECEIVE_THREAD_STREAM_PATH, peer.origin);
+      url.searchParams.set("threadId", query.threadId);
+      const response = yield* Effect.tryPromise({
+        try: (signal) =>
+          fetchPeer(url, {
+            headers: {
+              authorization: `Bearer ${Redacted.value(peer.token)}`,
+              accept: STREAM_CONTENT_TYPE,
+            },
+            cache: "no-store",
+            redirect: "error",
+            signal,
+          }),
+        catch: () => error("unreachable", `${peer.link.label} did not answer.`),
+      }).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.catchTag("TimeoutError", failed(`${peer.link.label} did not answer.`)),
+      );
+      if (!response.ok || !response.body) {
+        const body = yield* Effect.tryPromise({
+          try: () => response.json() as Promise<unknown>,
+          catch: () => undefined,
+        }).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        const refused = Option.isSome(body)
+          ? Schema.decodeUnknownOption(PeerThreadError)(body.value)
+          : Option.none();
+        return yield* Option.isSome(refused)
+          ? refused.value
+          : error("unreachable", "The peer could not open a linked thread stream.");
+      }
+      const body = response.body;
+      const allowed = checkAccess(request, sessionId, AuthOrchestrationReadScope);
+      return HttpServerResponse.stream(
+        Stream.fromReadableStream({
+          evaluate: () => body,
+          onError: () => error("unreachable", "The linked thread stream closed."),
+        }).pipe(
+          Stream.interruptWhen(stopWhenDenied(allowed)),
+          Stream.catchCause(() => Stream.empty),
+        ),
+        { contentType: STREAM_CONTENT_TYPE, headers: STREAM_HEADERS },
+      );
+    });
+
     const action = Effect.fn("peerThreads.action")(function* (
       sessionId: AuthSessionId,
       input: PeerThreadAction,
@@ -364,6 +488,20 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           return session.scopes.has(AuthOrchestrationOperateScope)
             ? manifest
             : { ...manifest, canOperate: false, projects: [] };
+        }),
+      )
+      .handle("stream", ({ query }) =>
+        requireEnvironmentScope(AuthOrchestrationReadScope).pipe(
+          Effect.flatMap((session) => relayStream(session.sessionId, query)),
+        ),
+      )
+      .handle("receiveStream", ({ query }) =>
+        Effect.gen(function* () {
+          const session = yield* allowPeer("read");
+          const canOperate =
+            session.scopes.has(AuthPeerOperateScope) &&
+            (yield* owns(session.sessionId, query.threadId));
+          return yield* receiveStream(session.sessionId, query.threadId, canOperate);
         }),
       )
       .handle("snapshot", ({ query }) =>
