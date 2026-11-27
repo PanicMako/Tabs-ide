@@ -10,8 +10,8 @@ import { deriveTimelineEntries } from "../../session-logic";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 const api = vi.hoisted(() => ({ createUrl: vi.fn(), environment: vi.fn() }));
-vi.mock(import("../../connection/environmentApiRegistry"), async (original) => ({
-  ...(await original()),
+vi.mock("../../connection/environmentApiRegistry", async (original) => ({
+  ...(await original<typeof import("../../connection/environmentApiRegistry")>()),
   environmentApi: async (id: string) => {
     api.environment(id);
     return { assets: { createUrl: api.createUrl } };
