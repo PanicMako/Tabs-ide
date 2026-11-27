@@ -499,3 +499,95 @@ it("selects a connected environment, clears credential drafts, and confirms acco
     client.clear();
   }
 });
+
+it("saves and reapplies named issue filters after closing the project dialog", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const storageKey = `tabs.issues.savedViews:${JSON.stringify([environmentId, projectId])}`;
+  localStorage.removeItem(storageKey);
+  api.issues.trackers.mockResolvedValue([scope]);
+  api.issues.list.mockResolvedValue({ entries: [issue], errors: [], nextCursor: null });
+
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open issues
+        </button>
+        {open && (
+          <IssuesDialog
+            projectId={projectId}
+            environmentId={environmentId}
+            projectName="Tabs"
+            initialIssue={null}
+            threads={[]}
+            onClose={() => setOpen(false)}
+            onStartAgent={async () => {}}
+            onOpenThread={async () => {}}
+            onLinkThread={async () => {}}
+            onUnlinkThread={async () => {}}
+          />
+        )}
+      </>
+    );
+  }
+
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  const savedViews = page.getByRole("button", { name: "Saved views" });
+  const search = page.getByRole("searchbox", { name: "Search issues" });
+  try {
+    await search.fill("keyboard");
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("combobox", { name: "Filter by status" }).click();
+    await page.getByRole("option", { name: "Closed" }).click();
+    await page.getByRole("combobox", { name: "Sort issues" }).click();
+    await page.getByRole("option", { name: "Newest" }).click();
+    await savedViews.click();
+    await page.getByRole("menuitem", { name: "Save current view…" }).click();
+
+    const name = page.getByRole("textbox", { name: "View name" });
+    await expect.element(name).toHaveFocus();
+    await name.fill("Recent keyboard fixes");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(savedViews).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    await page.getByRole("button", { name: "Open issues" }).click();
+    await expect.element(search).toHaveValue("");
+    await savedViews.click();
+    await page.getByRole("menuitem", { name: "Recent keyboard fixes" }).click();
+    await page.getByRole("menuitem", { name: "Apply view" }).click();
+    await expect.element(search).toHaveValue("keyboard");
+    await expect
+      .poll(() => api.issues.list.mock.lastCall?.[0])
+      .toEqual({
+        projectId,
+        tracker: "github",
+        state: "closed",
+        sort: "created",
+        query: "keyboard",
+      });
+
+    await savedViews.click();
+    await page.getByRole("menuitem", { name: "Recent keyboard fixes" }).click();
+    await page.getByRole("menuitem", { name: "Rename view…" }).click();
+    await name.fill("Keyboard history");
+    await userEvent.keyboard("{Enter}");
+    await savedViews.click();
+    await page.getByRole("menuitem", { name: "Keyboard history" }).click();
+    await page.getByRole("menuitem", { name: "Delete view" }).click();
+    await savedViews.click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Keyboard history" }))
+      .not.toBeInTheDocument();
+  } finally {
+    await view.unmount();
+    client.clear();
+    localStorage.removeItem(storageKey);
+  }
+});

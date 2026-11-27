@@ -19,6 +19,7 @@ import { IssueCandidatePicker } from "./IssueCandidatePicker";
 import { IssueForm, type IssueFields } from "./IssueForm";
 import { Failure, TrackerSelect } from "./IssueControls";
 import { IssueDetailView, type IssueThreadActions } from "./IssueDetailView";
+import { SavedIssueViews, type IssueViewFilters } from "./SavedIssueViews";
 import { ProjectIssueTrackerSettings } from "./ProjectIssueTrackerSettings";
 import { issueTrackerFailureMessage, refreshIssueTrackerSettings } from "./issueTrackerSettings";
 import { issueRef, sameIssue, trackerName } from "./issueLogic";
@@ -265,6 +266,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const [tracker, setTracker] = useState<IssueTrackerKind>(props.initialIssue?.tracker ?? "github");
   const [selected, setSelected] = useState<IssueRef | null>(props.initialIssue);
   const [state, setState] = useState<IssueListState>("open");
+  const [sort, setSort] = useState<IssueViewFilters["sort"]>("updated");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [labels, setLabels] = useState<readonly string[]>([]);
@@ -285,13 +287,14 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   });
   const scope = trackers.data?.find((item) => item.tracker === tracker) ?? trackers.data?.[0];
   const list = useInfiniteQuery({
-    queryKey: [...queryKey, "list", scope, state, query, labels, assignee],
+    queryKey: [...queryKey, "list", scope, state, query, labels, assignee, sort],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       api.issues.list({
         projectId,
         ...(scope ? { tracker: scope.tracker } : {}),
         state,
+        ...(sort === "created" ? { sort } : {}),
         ...(query ? { query } : {}),
         ...(labels.length ? { labels } : {}),
         ...(assignee ? { assignee } : {}),
@@ -546,7 +549,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                 Search
               </Button>
             </form>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <TrackerSelect
                 label="Filter by status"
                 value={state}
@@ -556,6 +559,15 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                   { value: "all", label: "All statuses" },
                 ]}
                 onChange={setState}
+              />
+              <TrackerSelect
+                label="Sort issues"
+                value={sort}
+                options={[
+                  { value: "updated", label: "Recently updated" },
+                  { value: "created", label: "Newest" },
+                ]}
+                onChange={setSort}
               />
               <Button
                 type="button"
@@ -568,33 +580,62 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                 <RotateCwIcon aria-hidden="true" />
               </Button>
             </div>
-            {scope && (
-              <div className="flex flex-wrap items-center gap-2">
-                <IssueCandidatePicker
-                  key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}
-                  api={api.issues}
-                  environmentId={environmentId}
-                  scope={scope}
-                  kind="labels"
-                  label={labels.length ? `Labels (${labels.length})` : "Labels"}
-                  value={labels}
-                  mode="filter"
-                  onChange={setLabels}
-                />
-                <IssueCandidatePicker
-                  key={`assignee:${scope.tracker}:${scope.host}:${scope.scope}`}
-                  api={api.issues}
-                  environmentId={environmentId}
-                  scope={scope}
-                  kind="assignees"
-                  label={assignee ? `Assignee · ${assignee}` : "Assignee"}
-                  value={assignee ? [assignee] : []}
-                  mode="filter"
-                  single
-                  onChange={(values) => setAssignee(values[0])}
-                />
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {scope && (
+                <>
+                  <IssueCandidatePicker
+                    key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}
+                    api={api.issues}
+                    environmentId={environmentId}
+                    scope={scope}
+                    kind="labels"
+                    label={labels.length ? `Labels (${labels.length})` : "Labels"}
+                    value={labels}
+                    mode="filter"
+                    onChange={setLabels}
+                  />
+                  <IssueCandidatePicker
+                    key={`assignee:${scope.tracker}:${scope.host}:${scope.scope}`}
+                    api={api.issues}
+                    environmentId={environmentId}
+                    scope={scope}
+                    kind="assignees"
+                    label={assignee ? `Assignee · ${assignee}` : "Assignee"}
+                    value={assignee ? [assignee] : []}
+                    mode="filter"
+                    single
+                    onChange={(values) => setAssignee(values[0])}
+                  />
+                </>
+              )}
+              <SavedIssueViews
+                storageKey={`tabs.issues.savedViews:${JSON.stringify([environmentId, projectId])}`}
+                filters={
+                  scope
+                    ? {
+                        tracker: scope.tracker,
+                        host: scope.host,
+                        scope: scope.scope,
+                        state,
+                        query,
+                        labels,
+                        ...(assignee ? { assignee } : {}),
+                        sort,
+                      }
+                    : null
+                }
+                scopes={trackers.data ?? []}
+                onApply={(filters) => {
+                  setTracker(filters.tracker);
+                  setState(filters.state);
+                  setQuery(filters.query);
+                  setSearch(filters.query);
+                  setLabels(filters.labels);
+                  setAssignee(filters.assignee);
+                  setSort(filters.sort);
+                }}
+              />
+            </div>
             <Failure error={trackers.error} onRetry={() => void trackers.refetch()} />
             <Failure error={list.error} onRetry={() => void list.refetch()} />
           </div>
@@ -690,7 +731,13 @@ export function IssuesDialog(props: Props) {
             Connecting to the project…
           </p>
         )}
-        {connection.data && <IssueWorkspace props={props} api={connection.data} />}
+        {connection.data && (
+          <IssueWorkspace
+            key={JSON.stringify([props.environmentId, props.projectId])}
+            props={props}
+            api={connection.data}
+          />
+        )}
       </DialogPopup>
     </Dialog>
   );
