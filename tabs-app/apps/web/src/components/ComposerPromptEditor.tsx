@@ -2,6 +2,12 @@ import { LexicalComposer, type InitialConfigType } from "@lexical/react/LexicalC
 import { useSettings } from "~/hooks/useSettings";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
 import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
+import {
+  composerMarkdownMarks,
+  composerMarkdownStyleRuns,
+  MANAGED_MARKDOWN_STYLE,
+  type ComposerMarkdownStyleRun,
+} from "~/lib/composerMarkdownPresentation";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
@@ -29,8 +35,12 @@ import {
   KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   COMMAND_PRIORITY_HIGH,
+  HISTORIC_TAG,
+  HISTORY_MERGE_TAG,
   KEY_BACKSPACE_COMMAND,
   PASTE_COMMAND,
+  SKIP_SCROLL_INTO_VIEW_TAG,
+  SKIP_SELECTION_FOCUS_TAG,
   $getRoot,
   $getNodeByKey,
   DecoratorNode,
@@ -729,6 +739,106 @@ function appendTextNodes(nodes: LexicalNode[], text: string): void {
     if (line) nodes.push($createTextNode(line));
     if (index < lines.length - 1) nodes.push($createLineBreakNode());
   }
+}
+
+const markdownPresentationTag = "composer-markdown-presentation";
+
+function $applyComposerMarkdownStyles(runs: readonly ComposerMarkdownStyleRun[]): void {
+  let offset = 0;
+  let runIndex = 0;
+  const visit = (node: LexicalNode) => {
+    if ($isElementNode(node)) {
+      node.getChildren().forEach(visit);
+      return;
+    }
+    const start = offset;
+    offset += getComposerNodeExpandedTextLength(node);
+    if (!$isTextNode(node) || start === offset) return;
+    const currentStyle = node.getStyle();
+    if (currentStyle && !currentStyle.startsWith(MANAGED_MARKDOWN_STYLE)) return;
+
+    while (runs[runIndex] && runs[runIndex]!.end <= start) runIndex++;
+    const boundaries = new Set<number>();
+    for (let index = runIndex; runs[index] && runs[index]!.start < offset; index++) {
+      const run = runs[index]!;
+      if (run.start > start) boundaries.add(run.start - start);
+      if (run.end < offset) boundaries.add(run.end - start);
+    }
+    const parts = boundaries.size > 0 ? node.splitText(...boundaries) : [node];
+    let partStart = start;
+    for (const part of parts) {
+      while (runs[runIndex] && runs[runIndex]!.end <= partStart) runIndex++;
+      const run = runs[runIndex];
+      const style = run && run.start <= partStart ? run.style : "";
+      if (part.getStyle() !== style) part.setStyle(style);
+      partStart += part.getTextContentSize();
+    }
+  };
+  $getRoot().getChildren().forEach(visit);
+}
+
+function ComposerMarkdownPresentationPlugin() {
+  const [editor] = useLexicalComposerContext();
+  const enabled = useSettings((settings) => settings.composerRichTextEnabled);
+  useEffect(() => {
+    let lastText: string | undefined;
+    let marks: ReturnType<typeof composerMarkdownMarks> = [];
+    let lastRuns: string | undefined;
+    const refresh = (force = false) => {
+      if (editor.isComposing()) return;
+      const root = editor.getRootElement();
+      const focused = Boolean(root?.contains(root.ownerDocument.activeElement));
+      const { text, selection } = editor.getEditorState().read(() => {
+        const text = $getRoot().getTextContent();
+        const range = focused ? $getSelection() : null;
+        if (!$isRangeSelection(range)) return { text, selection: null };
+        const from = getExpandedAbsoluteOffsetForPoint(range.anchor.getNode(), range.anchor.offset);
+        const to = getExpandedAbsoluteOffsetForPoint(range.focus.getNode(), range.focus.offset);
+        return { text, selection: { start: Math.min(from, to), end: Math.max(from, to) } };
+      });
+      const changed = lastText !== text;
+      if (changed) {
+        lastText = text;
+        marks = enabled ? composerMarkdownMarks(text) : [];
+      }
+      const runs = composerMarkdownStyleRuns(marks, selection);
+      const signature = JSON.stringify(runs);
+      if (!force && !changed && signature === lastRuns) return;
+      lastRuns = signature;
+      editor.update(
+        () => {
+          if ($getRoot().getTextContent() === text) $applyComposerMarkdownStyles(runs);
+        },
+        {
+          tag: [
+            markdownPresentationTag,
+            HISTORY_MERGE_TAG,
+            SKIP_SCROLL_INTO_VIEW_TAG,
+            SKIP_SELECTION_FOCUS_TAG,
+          ],
+        },
+      );
+    };
+    const onFocus = () => refresh();
+    const unregisterRoot = editor.registerRootListener((root, previous) => {
+      previous?.removeEventListener("focusin", onFocus);
+      previous?.removeEventListener("focusout", onFocus);
+      root?.addEventListener("focusin", onFocus);
+      root?.addEventListener("focusout", onFocus);
+    });
+    const unregisterUpdate = editor.registerUpdateListener(({ tags }) => {
+      if (!tags.has(markdownPresentationTag)) refresh(tags.has(HISTORIC_TAG));
+    });
+    refresh(true);
+    return () => {
+      const root = editor.getRootElement();
+      root?.removeEventListener("focusin", onFocus);
+      root?.removeEventListener("focusout", onFocus);
+      unregisterRoot();
+      unregisterUpdate();
+    };
+  }, [editor, enabled]);
+  return null;
 }
 
 /**
@@ -1583,6 +1693,7 @@ function ComposerPromptEditorInner({
           <ComposerInlineTokenBackspacePlugin />
           <ComposerInlineTokenPastePlugin />
           <ComposerMarkdownFormatPlugin />
+          <ComposerMarkdownPresentationPlugin />
           <HistoryPlugin />
         </div>
       </ComposerCitationCommentContext.Provider>
