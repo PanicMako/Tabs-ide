@@ -2,6 +2,7 @@ import {
   applyWorkflowRunsUpdate,
   workflowQuestionKey,
   type EnvironmentApi,
+  EnvironmentId,
   type NativeApi,
   type ThreadId,
   type WorkflowDefinitionFiles,
@@ -16,7 +17,8 @@ import { Button } from "~/components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { useConfirm } from "~/hooks/useConfirm";
-import { environmentApi } from "~/connection/environmentApiRegistry";
+import { environmentApi, getPrimaryEnvironmentId } from "~/connection/environmentApiRegistry";
+import { openLinkedThread } from "~/connection/peerLinks";
 import { cn, randomUUID } from "~/lib/utils";
 import { useWorkflowsStore } from "./workflowsStore";
 
@@ -674,8 +676,19 @@ function WorkflowContent({
                             variant="outline"
                             onClick={() => {
                               useWorkflowsStore.setState({ open: false });
-                              const target = step.environmentId ?? environmentId;
                               const threadId = step.threadId as ThreadId;
+                              const viaEnvironmentId = environmentId ?? getPrimaryEnvironmentId();
+                              if (step.environmentId !== null) {
+                                openLinkedThread({
+                                  environmentId: EnvironmentId.make(step.environmentId),
+                                  ...(viaEnvironmentId
+                                    ? { viaEnvironmentId: EnvironmentId.make(viaEnvironmentId) }
+                                    : {}),
+                                  threadId,
+                                });
+                                return;
+                              }
+                              const target = environmentId;
                               void navigate(
                                 target
                                   ? {
