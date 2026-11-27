@@ -666,6 +666,9 @@ export function createWsNativeApi(options?: {
       listFolders: (input) => transport.request(WS_METHODS.workspaceListFolders, input),
       scanFolders: (input) => transport.request(WS_METHODS.workspaceScanFolders, input),
       createTaskFolder: (input) => transport.request(WS_METHODS.workspaceCreateTaskFolder, input),
+      layoutCommands: (input) => transport.request(WS_METHODS.workspaceLayoutCommands, input),
+      approveLayoutCommands: (input) =>
+        transport.request(WS_METHODS.workspaceApproveLayoutCommands, input),
       addTaskFolderRepository: (input) =>
         transport.request(WS_METHODS.workspaceAddTaskFolderRepository, input),
       taskFolder: (input) => transport.request(WS_METHODS.workspaceTaskFolder, input),

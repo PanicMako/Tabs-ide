@@ -1429,7 +1429,41 @@ const layerWsRpc = (
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const { stateDir } = yield* ServerConfig.ServerConfig;
+        const resolveLayoutProject = Effect.fn("workspace.layoutProject")(function* (
+          projectId: ProjectId,
+        ) {
+          const project = yield* projectStore.get(projectId).pipe(
+            Effect.mapError(
+              () =>
+                new TaskFolderError({
+                  operation: "read",
+                  detail: "Could not read the project.",
+                }),
+            ),
+          );
+          if (Option.isNone(project)) {
+            return yield* new TaskFolderError({
+              operation: "read",
+              detail: "Project was not found.",
+            });
+          }
+          return { id: project.value.projectId, workspaceRoot: project.value.workspaceRoot };
+        });
         return WorkspaceFoldersRpcGroup.of({
+          [WS_METHODS.workspaceLayoutCommands]: ({ projectId }) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceLayoutCommands,
+              resolveLayoutProject(projectId).pipe(Effect.flatMap(taskFolders.layoutCommands)),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.workspaceApproveLayoutCommands]: ({ projectId, approvals }) =>
+            observeRpcEffect(
+              WS_METHODS.workspaceApproveLayoutCommands,
+              resolveLayoutProject(projectId).pipe(
+                Effect.flatMap((project) => taskFolders.approveLayoutCommands(project, approvals)),
+              ),
+              { "rpc.aggregate": "workspace" },
+            ),
           [WS_METHODS.filesystemGetMetadata]: (input) =>
             observeRpcEffect(
               WS_METHODS.filesystemGetMetadata,
@@ -1498,6 +1532,7 @@ const layerWsRpc = (
                   threadId: input.threadId,
                   repositoryPaths: input.repositoryPaths,
                   branch: input.branch,
+                  projectCommands: currentSession.scopes.includes(AuthTerminalOperateScope),
                   worktreesDirectory: (yield* taskSettings.getSettings.pipe(
                     Effect.mapError(
                       () =>
@@ -2448,7 +2483,10 @@ const layerWsRpc = (
                 .enqueueCommand(
                   // A retry also restarts the preparation work the launch owns.
                   (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
+                    ? threadLaunch.retryPreparation({
+                        ...command,
+                        projectCommands: currentSession.scopes.includes(AuthTerminalOperateScope),
+                      })
                     : ThreadMessageIntake.dispatchCommand(
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
@@ -2691,6 +2729,7 @@ const layerWsRpc = (
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,
                     workspaceStrategy: input.workspaceStrategy,
+                    projectCommands: currentSession.scopes.includes(AuthTerminalOperateScope),
                     ...(input.initialMessage === undefined
                       ? {}
                       : {

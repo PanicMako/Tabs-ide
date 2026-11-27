@@ -24,6 +24,7 @@ export type WorkspaceListFoldersInput = typeof WorkspaceListFoldersInput.Type;
 
 export const WorkspaceListFoldersResult = Schema.Struct({
   projectIsRepository: Schema.optional(Schema.Boolean),
+  declaresWorktreeLayout: Schema.optional(Schema.Boolean),
   folders: Schema.Array(WorkspaceFolder).check(Schema.isMaxLength(WORKSPACE_FOLDERS_MAX)),
 });
 export type WorkspaceListFoldersResult = typeof WorkspaceListFoldersResult.Type;

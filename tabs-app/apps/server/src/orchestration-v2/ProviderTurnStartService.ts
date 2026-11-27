@@ -522,10 +522,11 @@ export const layer: Layer.Layer<
           });
           const missing = present.some((exists) => !exists);
           if (missing) {
-            const restored = yield* taskFolders.value.restore({
-              projectId: task.projectId,
-              threadId: task.threadId,
-            });
+            const restored = yield* taskFolders.value.restore(
+              { projectId: task.projectId, threadId: task.threadId },
+              projection.thread.runtimeMode === "full-access" &&
+                projection.thread.interactionMode === "default",
+            );
             if (restored === null) {
               return yield* new ProviderTurnStartError({
                 runId,

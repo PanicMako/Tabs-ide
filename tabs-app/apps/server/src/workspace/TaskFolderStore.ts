@@ -1,5 +1,5 @@
 import { TaskFolder, TaskFolderError, TaskFolderRepository } from "@tabs/contracts";
-import type { ProjectId, ThreadId } from "@tabs/contracts";
+import type { ProjectId, ThreadId, WorktreeLayoutCommandKind } from "@tabs/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,6 +27,8 @@ const TaskFolderRecord = Schema.Struct({
   requestedPaths: Schema.Array(Schema.String),
   checkouts: Schema.Array(Checkout),
   pendingAddition: Schema.optional(PendingAddition),
+  layoutStarted: Schema.optional(Schema.Boolean),
+  layoutManaged: Schema.optional(Schema.Boolean),
 });
 export type TaskFolderRecord = typeof TaskFolderRecord.Type;
 
@@ -48,6 +50,16 @@ export interface TaskFolderKey {
   readonly threadId: ThreadId;
 }
 
+interface LayoutApprovalProject {
+  readonly projectId: ProjectId;
+  readonly projectRoot: string;
+}
+
+interface LayoutApproval {
+  readonly kind: WorktreeLayoutCommandKind;
+  readonly hash: string | null;
+}
+
 export class TaskFolderStore extends Context.Service<
   TaskFolderStore,
   {
@@ -60,6 +72,14 @@ export class TaskFolderStore extends Context.Service<
       projectPath: string,
     ) => Effect.Effect<StoredTaskFolder | null, TaskFolderError>;
     readonly reserve: (record: TaskFolderRecord) => Effect.Effect<boolean, TaskFolderError>;
+    readonly layoutApprovalHashes: (
+      project: LayoutApprovalProject,
+    ) => Effect.Effect<ReadonlyMap<WorktreeLayoutCommandKind, string>, TaskFolderError>;
+    readonly setLayoutApprovalHashes: (
+      project: LayoutApprovalProject,
+      approvals: readonly LayoutApproval[],
+    ) => Effect.Effect<void, TaskFolderError>;
+    readonly setLayoutStarted: (key: TaskFolderKey) => Effect.Effect<void, TaskFolderError>;
     readonly saveAddition: (
       record: TaskFolderRecord,
       expectedAdditionId: string | null,
@@ -124,6 +144,42 @@ const make = Effect.gen(function* () {
         storageError("read", "Could not read the saved task folder."),
       ),
     reserve,
+    layoutApprovalHashes: ({ projectId, projectRoot }) =>
+      sql<{ kind: WorktreeLayoutCommandKind; command_hash: string }>`
+        SELECT kind, command_hash FROM layout_command_approvals
+        WHERE project_id = ${projectId} AND project_root = ${projectRoot}
+      `.pipe(
+        Effect.map((rows) => new Map(rows.map(({ kind, command_hash }) => [kind, command_hash]))),
+        storageError("approve", "Could not read the worktree layout command approvals."),
+      ),
+    setLayoutApprovalHashes: ({ projectId, projectRoot }, approvals) =>
+      sql
+        .withTransaction(
+          Effect.forEach(
+            approvals,
+            ({ kind, hash }) =>
+              hash === null
+                ? sql`
+                DELETE FROM layout_command_approvals
+                WHERE project_id = ${projectId} AND project_root = ${projectRoot} AND kind = ${kind}
+              `
+                : sql`
+                INSERT INTO layout_command_approvals (project_id, project_root, kind, command_hash)
+                VALUES (${projectId}, ${projectRoot}, ${kind}, ${hash})
+                ON CONFLICT (project_id, project_root, kind)
+                DO UPDATE SET command_hash = excluded.command_hash
+              `,
+            { discard: true },
+          ),
+        )
+        .pipe(storageError("approve", "Could not save the worktree layout command approvals.")),
+    setLayoutStarted: (key) =>
+      sql`
+        UPDATE task_folders SET record_json = json_set(
+          record_json, '$.layoutStarted', json('true'), '$.layoutManaged', json('true')
+        )
+        WHERE thread_id = ${key.threadId} AND project_id = ${key.projectId}
+      `.pipe(Effect.asVoid, storageError("create", "Could not save the worktree layout status.")),
     saveAddition: (record, expectedAdditionId) =>
       sql`
         UPDATE task_folders SET record_json = ${JSON.stringify(record)}
@@ -138,7 +194,9 @@ const make = Effect.gen(function* () {
       ),
     setState: (key, state) =>
       sql`
-        UPDATE task_folders SET state = ${state}
+        UPDATE task_folders SET state = ${state},
+          record_json = CASE WHEN ${state} = 'removed'
+            THEN json_remove(record_json, '$.layoutStarted') ELSE record_json END
         WHERE thread_id = ${key.threadId} AND project_id = ${key.projectId}
       `.pipe(Effect.asVoid, storageError("create", "Could not save the task folder state.")),
     forget: (key) =>

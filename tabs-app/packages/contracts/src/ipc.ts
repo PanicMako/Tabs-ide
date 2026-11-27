@@ -301,7 +301,12 @@ import type {
   WorkspaceScanFoldersInput,
   WorkspaceScanFoldersResult,
 } from "./workspaceFolders.ts";
-import type { TaskFolder } from "./workspaceTaskFolder.ts";
+import type {
+  TaskFolder,
+  WorkspaceApproveLayoutCommandsInput,
+  WorkspaceLayoutCommandsInput,
+  WorkspaceLayoutCommandsResult,
+} from "./workspaceTaskFolder.ts";
 import type {
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -2126,6 +2131,10 @@ export interface EnvironmentApi {
     listFolders: (input: WorkspaceListFoldersInput) => Promise<WorkspaceListFoldersResult>;
     scanFolders: (input: WorkspaceScanFoldersInput) => Promise<WorkspaceScanFoldersResult>;
     createTaskFolder: (input: WorkspaceCreateTaskFolderInput) => Promise<TaskFolder>;
+    layoutCommands: (input: WorkspaceLayoutCommandsInput) => Promise<WorkspaceLayoutCommandsResult>;
+    approveLayoutCommands: (
+      input: WorkspaceApproveLayoutCommandsInput,
+    ) => Promise<WorkspaceLayoutCommandsResult>;
     addTaskFolderRepository: (input: WorkspaceAddTaskFolderRepositoryInput) => Promise<TaskFolder>;
     taskFolder: (input: WorkspaceTaskFolderInput) => Promise<TaskFolder | null>;
   };

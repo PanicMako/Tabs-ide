@@ -352,6 +352,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workspaceListFolders]: AuthOrchestrationReadScope,
   [WS_METHODS.workspaceScanFolders]: AuthOrchestrationReadScope,
   [WS_METHODS.workspaceCreateTaskFolder]: AuthOrchestrationOperateScope,
+  [WS_METHODS.workspaceLayoutCommands]: AuthOrchestrationReadScope,
+  [WS_METHODS.workspaceApproveLayoutCommands]: AuthTerminalOperateScope,
   [WS_METHODS.workspaceAddTaskFolderRepository]: AuthOrchestrationOperateScope,
   [WS_METHODS.workspaceTaskFolder]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,

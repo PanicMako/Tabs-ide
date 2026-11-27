@@ -174,6 +174,7 @@ export const makeWorkspaceCleanupHandlers = Effect.gen(function* () {
             projectId: folder.projectId,
             threadId: folder.threadId,
             expectedWorktreePaths: worktrees,
+            projectCommands: true,
           });
           if (!removed)
             return yield* Effect.fail(new Error("The task folder changed. Scan again."));

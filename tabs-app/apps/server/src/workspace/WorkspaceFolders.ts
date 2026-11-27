@@ -8,6 +8,7 @@ import {
   TABS_PROJECT_FILE_NAME,
   WORKSPACE_FOLDERS_MAX,
   WorkspaceFoldersError,
+  WorktreeLayout,
   type ProjectTrackedFolder,
   type WorkspaceFolder,
   type WorkspaceListFoldersResult,
@@ -148,11 +149,30 @@ async function readMetadata(root: string, name: string): Promise<string | undefi
   }
 }
 
-export async function workspaceDeclaresWorktreeLayout(root: string): Promise<boolean> {
+async function readWorktreeLayoutMetadata(root: string): Promise<unknown> {
   const contents =
     (await readMetadata(root, TABS_PROJECT_FILE_NAME)) ??
     (await readMetadata(root, T3_PROJECT_FILE_NAME));
-  return Option.getOrUndefined(decodeWorktreeLayout(contents))?.worktreeLayout != null;
+  return Option.getOrUndefined(decodeWorktreeLayout(contents))?.worktreeLayout;
+}
+
+export async function readWorkspaceWorktreeLayout(
+  root: string,
+): Promise<typeof WorktreeLayout.Type | null> {
+  const metadata = await readWorktreeLayoutMetadata(root);
+  if (metadata == null) return null;
+  const layout = Option.getOrUndefined(Schema.decodeUnknownOption(WorktreeLayout)(metadata));
+  if (
+    !layout ||
+    [layout.create, layout.remove].some(
+      (command) => command !== undefined && (!command.trim() || command.includes("\0")),
+    )
+  ) {
+    throw new Error(
+      "worktreeLayout in tabs.json or t3.json requires a create command and accepts an optional remove command.",
+    );
+  }
+  return layout;
 }
 
 function boundedName(name: string, directory: string): string {
@@ -400,6 +420,8 @@ export const listWorkspaceFolders = (
       return {
         folders: [...discovered, ...tracked],
         projectIsRepository: git?.isDirectory() === true || git?.isFile() === true,
+        declaresWorktreeLayout:
+          workspace !== null && (await readWorktreeLayoutMetadata(workspace.root)) != null,
       };
     },
     catch: () =>

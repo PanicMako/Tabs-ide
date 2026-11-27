@@ -475,6 +475,7 @@ export const make = Effect.gen(function* () {
               projectId: task.projectId,
               threadId: task.threadId,
               expectedWorktreePaths: checkouts.map((checkout) => checkout.worktreePath),
+              projectCommands: true,
             });
             if (!removed) return;
           } else {

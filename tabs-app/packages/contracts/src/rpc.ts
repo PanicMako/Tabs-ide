@@ -93,7 +93,13 @@ import {
   WorkspaceScanFoldersInput,
   WorkspaceScanFoldersResult,
 } from "./workspaceFolders.ts";
-import { TaskFolder, TaskFolderError } from "./workspaceTaskFolder.ts";
+import {
+  TaskFolder,
+  TaskFolderError,
+  WorkspaceApproveLayoutCommandsInput,
+  WorkspaceLayoutCommandsInput,
+  WorkspaceLayoutCommandsResult,
+} from "./workspaceTaskFolder.ts";
 import {
   AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
@@ -545,6 +551,8 @@ export const WS_METHODS = {
   workspaceCreateTaskFolder: "workspace.createTaskFolder",
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceTaskFolder: "workspace.taskFolder",
+  workspaceLayoutCommands: "workspace.layoutCommands",
+  workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
   assetsCreateUrl: "assets.createUrl",
@@ -1703,6 +1711,18 @@ const WsWorkspaceAddTaskFolderRepositoryRpc = Rpc.make(
 const WsWorkspaceTaskFolderRpc = Rpc.make(WS_METHODS.workspaceTaskFolder, {
   payload: WorkspaceTaskFolderInput,
   success: Schema.NullOr(TaskFolder),
+  error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkspaceLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceLayoutCommands, {
+  payload: WorkspaceLayoutCommandsInput,
+  success: WorkspaceLayoutCommandsResult,
+  error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApproveLayoutCommands, {
+  payload: WorkspaceApproveLayoutCommandsInput,
+  success: WorkspaceLayoutCommandsResult,
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
@@ -2882,6 +2902,8 @@ export const WorkspaceFoldersRpcGroup = RpcGroup.make(
   WsWorkspaceCreateTaskFolderRpc,
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceTaskFolderRpc,
+  WsWorkspaceLayoutCommandsRpc,
+  WsWorkspaceApproveLayoutCommandsRpc,
 ).middleware(RpcScopeAuthorization);
 export const TestingWsRpcGroup = RpcGroup.make(...TestingRpcs).middleware(RpcScopeAuthorization);
 export const WorkspaceCompatibilityRpcGroup = RpcGroup.make(

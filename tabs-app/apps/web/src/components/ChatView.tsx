@@ -18,6 +18,10 @@ import {
   useCheckpointRewindPending,
   waitForCheckpointRewind,
 } from "./chat/checkpointRewind";
+import {
+  WORKTREE_LAYOUT_CANCELLED,
+  useWorktreeLayoutApproval,
+} from "./chat/WorktreeLayoutApproval";
 import { ComposerUsageReport } from "./chat/ComposerUsageReport";
 import { usePromptSuggestion } from "./chat/usePromptSuggestion";
 import { Kbd } from "./ui/kbd";
@@ -631,6 +635,7 @@ export default function ChatView({
     };
   }, [environmentId]);
   const { confirm, confirmDialog } = useConfirm();
+  const worktreeLayoutApproval = useWorktreeLayoutApproval();
   const threads = useAtomValue(threadsAtom);
   const projects = useAtomValue(projectsAtom);
   const markThreadVisited = markThreadVisitedInAtoms;
@@ -1270,6 +1275,7 @@ export default function ChatView({
           creationForQueue = await prepareQueuedWorktree(creationForQueue);
         } catch (error) {
           persistingDraftRef.current = false;
+          if (error === WORKTREE_LAYOUT_CANCELLED) return;
           toastManager.add({
             type: "error",
             title: "Could not prepare the worktree",
@@ -4013,7 +4019,7 @@ export default function ChatView({
   const startsNewWorktree = envMode === "worktree" && !activeWorktreePath;
 
   const prepareNewWorktree = async (api: NonNullable<typeof threadApi>, project: Project) => {
-    const folders = await queryClient.ensureQueryData(workspaceFoldersOptions);
+    const folders = await queryClient.fetchQuery(workspaceFoldersOptions);
     const rootIsRepository = folders.projectIsRepository ?? projectIsRepository;
     const { selected, needsChoice } = resolveWorktreeRepositories(
       folders.folders,
@@ -4026,7 +4032,20 @@ export default function ChatView({
       throw new Error("Select at least one Git repository before sending in New worktree mode.");
     }
     const baseRef = rootIsRepository ? activeThread?.branch : draftThread?.worktreeBaseRef?.trim();
-    if (selected.length > 0 && (!rootIsRepository || baseRef)) {
+    if ((selected.length > 0 || folders.declaresWorktreeLayout) && (!rootIsRepository || baseRef)) {
+      if (folders.declaresWorktreeLayout) {
+        const { commands } = await api.workspace.layoutCommands({ projectId: project.id });
+        const unapproved = commands.filter((command) => !command.approved);
+        if (unapproved.length > 0) {
+          if (!(await worktreeLayoutApproval.confirm(project.title ?? project.name, unapproved))) {
+            throw WORKTREE_LAYOUT_CANCELLED;
+          }
+          await api.workspace.approveLayoutCommands({
+            projectId: project.id,
+            approvals: unapproved.map(({ kind, command }) => ({ kind, command })),
+          });
+        }
+      }
       const folder = await api.workspace.createTaskFolder({
         projectId: project.id,
         threadId,
@@ -5477,10 +5496,12 @@ export default function ChatView({
           existing.filter((message) => message.id !== messageIdForSend),
         );
       }
-      setThreadError(
-        threadIdForSend,
-        err instanceof Error ? err.message : "Failed to send message.",
-      );
+      if (err !== WORKTREE_LAYOUT_CANCELLED) {
+        setThreadError(
+          threadIdForSend,
+          err instanceof Error ? err.message : "Failed to send message.",
+        );
+      }
     });
     sendInFlightRef.current = false;
     if (!turnStartSucceeded) {
@@ -8363,6 +8384,7 @@ export default function ChatView({
         onConfirm={(restoreFiles) => void onConfirmRewind(restoreFiles)}
       />
       {confirmDialog}
+      {worktreeLayoutApproval.dialog}
     </div>
   );
 }

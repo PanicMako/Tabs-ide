@@ -83,6 +83,7 @@ export interface ThreadLaunchInput {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
+  readonly projectCommands?: boolean;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -105,7 +106,7 @@ export interface ThreadLaunchInput {
 /** What workspace preparation reads from a launch; a retry rebuilds it from the run. */
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage"
+  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "projectCommands"
 > & {
   /**
    * Set when a retry reuses the worktree its failed attempt created and
@@ -117,6 +118,7 @@ type PreparationInput = Pick<
 
 export interface ThreadLaunchRetryInput {
   readonly commandId: CommandId;
+  readonly projectCommands?: boolean;
   readonly threadId: ThreadId;
   readonly runId: RunId;
 }
@@ -345,12 +347,11 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
         }
         const strategy = input.workspaceStrategy;
-        const candidates =
-          Option.isSome(taskFolders) && strategy.repositoryPaths === undefined
-            ? yield* listWorkspaceFolders(project.workspaceRoot, project.trackedFolders).pipe(
-                Effect.mapError(mapError(input, "provision-worktree", threadId)),
-              )
-            : null;
+        const candidates = Option.isSome(taskFolders)
+          ? yield* listWorkspaceFolders(project.workspaceRoot, project.trackedFolders).pipe(
+              Effect.mapError(mapError(input, "provision-worktree", threadId)),
+            )
+          : null;
         const available =
           candidates?.folders.filter(
             (folder) => folder.state === "git" && folder.worktreeEligible !== false,
@@ -361,7 +362,9 @@ const make = Effect.gen(function* () {
             ? available.map((folder) => folder.path)
             : []);
         const usesTaskFolder =
-          repositoryPaths.length > 0 || candidates?.projectIsRepository === false;
+          repositoryPaths.length > 0 ||
+          candidates?.projectIsRepository === false ||
+          candidates?.declaresWorktreeLayout === true;
         if (usesTaskFolder) {
           if (Option.isNone(taskFolders)) {
             return yield* mapError(
@@ -378,6 +381,7 @@ const make = Effect.gen(function* () {
               threadId,
               repositoryPaths,
               branch: branch!,
+              projectCommands: input.projectCommands === true,
               worktreesDirectory: (yield* serverSettings.getSettings).worktreesDirectory,
               ...(strategy.baseRef === "HEAD" ? {} : { baseRef: strategy.baseRef }),
               ...(strategy.startFromOrigin === undefined
@@ -653,6 +657,7 @@ const make = Effect.gen(function* () {
                   threadId,
                   forget: true,
                   discard: true,
+                  projectCommands: input.projectCommands === true,
                 });
               } else {
                 yield* git.removeWorktree({
@@ -1040,6 +1045,7 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: projection.thread.projectId,
+        projectCommands: input.projectCommands === true,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined

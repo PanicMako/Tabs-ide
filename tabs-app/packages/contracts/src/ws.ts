@@ -115,6 +115,10 @@ import {
   WorkspaceScanFoldersInput,
   WorkspaceTaskFolderInput,
 } from "./workspaceFolders.ts";
+import {
+  WorkspaceApproveLayoutCommandsInput,
+  WorkspaceLayoutCommandsInput,
+} from "./workspaceTaskFolder.ts";
 import { OpenInEditorInput } from "./editor.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ProviderConsumeResetCreditInput } from "./providerUsageLimits.ts";
@@ -274,6 +278,8 @@ export const WS_METHODS = {
   workspaceCreateTaskFolder: "workspace.createTaskFolder",
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceTaskFolder: "workspace.taskFolder",
+  workspaceLayoutCommands: "workspace.layoutCommands",
+  workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   assetsCreateUrl: "assets.createUrl",
   gitAbortOperation: "git.abortOperation",
   gitAmendCommit: "git.amendCommit",
@@ -551,6 +557,8 @@ const WebSocketRequestBody = Schema.Union([
     WorkspaceAddTaskFolderRepositoryInput,
   ),
   tagRequestBody(WS_METHODS.workspaceTaskFolder, WorkspaceTaskFolderInput),
+  tagRequestBody(WS_METHODS.workspaceLayoutCommands, WorkspaceLayoutCommandsInput),
+  tagRequestBody(WS_METHODS.workspaceApproveLayoutCommands, WorkspaceApproveLayoutCommandsInput),
 
   // Shell methods
   tagRequestBody(WS_METHODS.shellOpenInEditor, OpenInEditorInput),

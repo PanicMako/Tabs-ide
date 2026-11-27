@@ -25,8 +25,55 @@ export const TaskFolder = Schema.Struct({
 });
 export type TaskFolder = typeof TaskFolder.Type;
 
+export const WorktreeLayoutCommandKind = Schema.Literals(["create", "remove"]);
+export type WorktreeLayoutCommandKind = typeof WorktreeLayoutCommandKind.Type;
+
+const WorktreeLayoutCommandText = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(4096),
+);
+
+export const WorktreeLayout = Schema.Struct({
+  create: WorktreeLayoutCommandText,
+  remove: Schema.optional(WorktreeLayoutCommandText),
+});
+
+export const WorktreeLayoutCommand = Schema.Struct({
+  kind: WorktreeLayoutCommandKind,
+  command: WorktreeLayoutCommandText,
+  approved: Schema.Boolean,
+});
+export type WorktreeLayoutCommand = typeof WorktreeLayoutCommand.Type;
+
+export const WorkspaceLayoutCommandsInput = Schema.Struct({ projectId: ProjectId });
+export type WorkspaceLayoutCommandsInput = typeof WorkspaceLayoutCommandsInput.Type;
+
+export const WorkspaceLayoutCommandsResult = Schema.Struct({
+  commands: Schema.Array(WorktreeLayoutCommand).check(Schema.isMaxLength(2)),
+});
+export type WorkspaceLayoutCommandsResult = typeof WorkspaceLayoutCommandsResult.Type;
+
+export const WorkspaceApproveLayoutCommandsInput = Schema.Struct({
+  projectId: ProjectId,
+  approvals: Schema.Array(
+    Schema.Struct({
+      kind: WorktreeLayoutCommandKind,
+      command: Schema.NullOr(WorktreeLayoutCommandText),
+    }),
+  ).check(Schema.isNonEmpty(), Schema.isMaxLength(2)),
+});
+export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutCommandsInput.Type;
+
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {
-  operation: Schema.Literals(["plan", "create", "add-repository", "read", "restore", "remove"]),
+  operation: Schema.Literals([
+    "plan",
+    "create",
+    "add-repository",
+    "read",
+    "restore",
+    "remove",
+    "approve",
+  ]),
   detail: Schema.String,
 }) {
   override get message(): string {

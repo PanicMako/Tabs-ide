@@ -13,6 +13,7 @@ import { ServerConfig } from "../config.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { layerFromPath } from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 
@@ -90,7 +91,7 @@ describe("task folders", () => {
       Layer.provide(layerFromPath(path.join(directory, "task-folders.sqlite"))),
     );
     return TaskFolders.layer.pipe(
-      Layer.provide(Layer.merge(facade, store)),
+      Layer.provide(Layer.mergeAll(facade, store, VcsProcess.layer)),
       Layer.provide(NodeServices.layer),
     );
   };
@@ -260,7 +261,7 @@ describe("task folders", () => {
     },
   );
 
-  it("rejects paths outside project approvals and never executes a declared layout", async () => {
+  it("rejects paths outside project approvals and leaves unapproved commands unrun", async () => {
     const child = path.join(project, "child");
     const outside = path.join(directory, "outside");
     await initRepository(child);
@@ -277,13 +278,77 @@ describe("task folders", () => {
       }),
     );
     await expect(
-      call((service) => service.create({ ...input, repositoryPaths: [child] })),
-    ).rejects.toThrow("require an approved layout");
+      call((service) =>
+        service.create({ ...input, repositoryPaths: [child], projectCommands: true }),
+      ),
+    ).rejects.toThrow("Review and approve");
     await expect(fs.lstat(path.join(project, "layout-ran"))).rejects.toMatchObject({
       code: "ENOENT",
     });
     expect(runGit(child, "branch", "--list", "task")).toBe("");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "runs only the current approved layout and reruns it on restore",
+    async () => {
+      await initRepository(project);
+      const source = { id: projectId, workspaceRoot: project };
+      const config = path.join(project, "t3.json");
+      const command = [
+        'if git show-ref --verify --quiet "refs/heads/$T3_WORKTREE_BRANCH"; then',
+        'git worktree add "$T3_WORKTREE_PROJECT_PATH" "$T3_WORKTREE_BRANCH";',
+        'else git worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH" "$T3_WORKTREE_BASE"; fi',
+      ].join(" ");
+      const remove = 'printf "%s" "$T3_WORKTREE_BRANCH" > layout-removed';
+      await fs.writeFile(config, JSON.stringify({ worktreeLayout: { create: command, remove } }));
+      const input = {
+        project: source,
+        threadId,
+        branch: "task",
+        baseRef: "main",
+        repositoryPaths: [],
+      };
+
+      expect((await call((service) => service.layoutCommands(source))).commands).toEqual([
+        { kind: "create", command, approved: false },
+        { kind: "remove", command: remove, approved: false },
+      ]);
+      await call((service) =>
+        service.approveLayoutCommands(source, [
+          { kind: "create", command },
+          { kind: "remove", command: remove },
+        ]),
+      );
+      await expect(call((service) => service.create(input))).rejects.toThrow("cannot run");
+      expect(runGit(project, "branch", "--list", "task")).toBe("");
+      await fs.writeFile(
+        config,
+        JSON.stringify({ worktreeLayout: { create: command + " ", remove } }),
+      );
+      await expect(
+        call((service) => service.create({ ...input, projectCommands: true })),
+      ).rejects.toThrow("Review and approve");
+      await expect(
+        call((service) => service.approveLayoutCommands(source, [{ kind: "create", command }])),
+      ).rejects.toThrow("commands changed");
+      await fs.writeFile(config, JSON.stringify({ worktreeLayout: { create: command, remove } }));
+      const folder = await call((service) => service.create({ ...input, projectCommands: true }));
+      expect(runGit(folder.projectPath, "branch", "--show-current")).toBe("task");
+      await call((service) => service.remove({ ...key, projectCommands: true }));
+      expect(await fs.readFile(path.join(project, "layout-removed"), "utf8")).toBe("task");
+      expect(await call((service) => service.restore(key, true))).toEqual(folder);
+      expect(runGit(folder.projectPath, "branch", "--show-current")).toBe("task");
+
+      await call((service) =>
+        service.approveLayoutCommands(source, [{ kind: "remove", command: null }]),
+      );
+      await fs.unlink(path.join(project, "layout-removed"));
+      await call((service) => service.remove({ ...key, projectCommands: true }));
+      await expect(fs.lstat(path.join(project, "layout-removed"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
 
   it("adds discovered and registered repositories on the saved branch without touching existing work", async () => {
     const api = path.join(project, "api");
