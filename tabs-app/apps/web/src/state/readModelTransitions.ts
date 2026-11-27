@@ -854,6 +854,7 @@ function mapThreadFromV2Shell(
     codexThreadId: null,
     projectId: shell.projectId,
     title: shell.title,
+    tags: shell.tags ?? [],
     modelSelection: {
       ...shell.modelSelection,
       model: resolveModelSlugForProvider(
@@ -1324,6 +1325,7 @@ export function applyThreadProjection(
     codexThreadId: null,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
+    tags: projection.thread.tags ?? [],
     modelSelection: {
       ...projection.thread.modelSelection,
       model: resolveModelSlugForProvider(

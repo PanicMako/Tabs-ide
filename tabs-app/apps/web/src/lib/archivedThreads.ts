@@ -1,9 +1,13 @@
+import { isThreadHiddenByTags } from "./threadVisibility";
+import type { ServerSettings } from "@tabs/contracts";
+
 export interface ArchivedThreadInput {
   readonly id: string;
   readonly environmentId?: string | undefined;
   readonly projectId: string;
   readonly title: string;
   readonly archivedAt: string | null;
+  readonly tags?: ReadonlyArray<string> | undefined;
 }
 
 export interface ArchivedProjectInput {
@@ -25,10 +29,18 @@ export interface ArchivedThreadRow {
 export function archivedThreadRows(
   threads: ReadonlyArray<ArchivedThreadInput>,
   projects: ReadonlyArray<ArchivedProjectInput>,
+  settings?: Pick<ServerSettings, "hideTaggedThreads" | "hiddenThreadTags"> | null,
+  settingsForEnvironment?: (
+    environmentId: string,
+  ) => Pick<ServerSettings, "hideTaggedThreads" | "hiddenThreadTags"> | null | undefined,
 ): ReadonlyArray<ArchivedThreadRow> {
   return threads
     .flatMap((thread) => {
-      if (thread.archivedAt === null) return [];
+      if (
+        thread.archivedAt === null ||
+        isThreadHiddenByTags(thread, settings, settingsForEnvironment)
+      )
+        return [];
       const project = projects.find(
         (candidate) =>
           candidate.id === thread.projectId && candidate.environmentId === thread.environmentId,

@@ -73,6 +73,7 @@ function mergeServerSettingsPatch(
   // Arrays replace whole: deepMerge would keep a deleted command's tail.
   if (patch.terminalQuickCommands)
     next = { ...next, terminalQuickCommands: patch.terminalQuickCommands };
+  if (patch.hiddenThreadTags) next = { ...next, hiddenThreadTags: patch.hiddenThreadTags };
 
   if (usageLimitSourcesPatch) {
     const updatedSources = { ...next.usageLimitSources };

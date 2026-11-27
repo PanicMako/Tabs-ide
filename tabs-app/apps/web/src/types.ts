@@ -134,6 +134,8 @@ export interface Project {
 
 export interface Thread {
   goal?: OrchestrationV2ProviderGoal | null;
+  /** Durable shell tags, used only for list visibility. */
+  tags?: readonly string[];
   isSubagent?: boolean;
   /** A side chat: a hidden fork that lives in its parent's right panel, never in thread lists. */
   isSideChat?: boolean;

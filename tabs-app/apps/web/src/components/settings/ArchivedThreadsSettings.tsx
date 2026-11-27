@@ -3,8 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ThreadId } from "@tabs/contracts";
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { archivedAgoLabel, archivedThreadRows } from "~/lib/archivedThreads";
+import { threadTagSettingsForEnvironment } from "~/lib/threadVisibility";
 import { newCommandId } from "~/lib/utils";
 import { projectsAtom, threadsAtom } from "~/state/threads";
+import { useServerSettings } from "~/state/settings";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
@@ -13,7 +15,17 @@ import { SettingsRow, SettingsSection } from "./SettingsLayout";
 export function ArchivedThreadsSettings() {
   const threads = useAtomValue(threadsAtom);
   const projects = useAtomValue(projectsAtom);
-  const rows = useMemo(() => archivedThreadRows(threads, projects), [threads, projects]);
+  const serverSettings = useServerSettings();
+  const rows = useMemo(
+    () =>
+      archivedThreadRows(
+        threads,
+        projects,
+        serverSettings,
+        (environmentId) => threadTagSettingsForEnvironment(environmentId, serverSettings),
+      ),
+    [threads, projects, serverSettings],
+  );
   const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set());
 
   const restore = async (

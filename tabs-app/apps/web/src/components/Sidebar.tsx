@@ -95,6 +95,8 @@ import { gitRemoveWorktreeMutationOptions, gitStatusQueryOptions } from "../lib/
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { readNativeApi } from "../nativeApi";
 import { environmentApi } from "../connection/environmentApiRegistry";
+import { isThreadHiddenByTags, threadTagSettingsForEnvironment } from "../lib/threadVisibility";
+import { useServerSettings } from "../state/settings";
 import { composerDraftActions } from "../state/composerDrafts";
 import { projectUiStateKey } from "../state/scopedStateStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -157,6 +159,15 @@ import {
   sortThreadsForSidebar,
 } from "./Sidebar.logic";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
+import { Input } from "./ui/input";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useConfirm } from "~/hooks/useConfirm";
 import { useT } from "../i18n/I18nProvider";
@@ -434,12 +445,23 @@ export default function Sidebar() {
   const t = useT();
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
   const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const serverSettings = useServerSettings();
   // Side chats live in their parent's right panel, never in the sidebar.
   // Teammate home and look-around threads are reached through the Teammates panel instead.
   // The server marks them (`lineage.teammate`), so they stay hidden even with the Labs switch off.
   const threads = useMemo(
-    () => allThreads.filter((thread) => !thread.isSideChat && !thread.isTeammate),
-    [allThreads],
+    () =>
+      allThreads.filter(
+        (thread) =>
+          !thread.isSideChat &&
+          !thread.isTeammate &&
+          !isThreadHiddenByTags(
+            thread,
+            serverSettings,
+            (environmentId) => threadTagSettingsForEnvironment(environmentId, serverSettings),
+          ),
+      ),
+    [allThreads, serverSettings],
   );
   const markThreadUnread = markThreadUnreadInAtoms;
   const toggleProject = toggleProjectInAtoms;
@@ -478,6 +500,10 @@ export default function Sidebar() {
   const addProjectInputRef = useRef<HTMLInputElement | null>(null);
   const [renamingThreadId, setRenamingThreadId] = useState<ThreadId | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
+  const [tagEditorThread, setTagEditorThread] = useState<Thread | null>(null);
+  const [tagEditorValue, setTagEditorValue] = useState("");
+  const [tagEditorError, setTagEditorError] = useState<string | null>(null);
+  const [isSavingTag, setIsSavingTag] = useState(false);
   // Explicit open/closed choice per parent thread; absent means the default rule.
   const [nestedThreadOverrides, setNestedThreadOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
@@ -1031,6 +1057,14 @@ export default function Sidebar() {
         new Date(),
         environmentConfig?.settings.snoozePresets ?? appSettings.snoozePresets,
       );
+      const knownTags = [
+        ...new Set([
+          ...(thread.tags ?? []),
+          ...threads
+            .filter((candidate) => candidate.environmentId === thread.environmentId)
+            .flatMap((candidate) => candidate.tags ?? []),
+        ]),
+      ].sort((left, right) => left.localeCompare(right));
       const clicked = await api.contextMenu.show(
         [
           ...(thread.branch
@@ -1041,6 +1075,17 @@ export default function Sidebar() {
             id: "regenerate-title",
             label: thread.titleRegeneration ? "Regenerating title…" : "Regenerate title",
             disabled: thread.titleRegeneration !== null && thread.titleRegeneration !== undefined,
+          },
+          {
+            id: "thread-tags",
+            label: "Tags",
+            children: [
+              ...knownTags.map((tag) => ({
+                id: `tag:${encodeURIComponent(tag)}`,
+                label: `${thread.tags?.includes(tag) ? "Remove" : "Add"} “${tag}”`,
+              })),
+              { id: "create-thread-tag", label: "Add tag…" },
+            ],
           },
           { id: "mark-unread", label: "Mark unread" },
           { id: "link-pr", label: "Link pull request…" },
@@ -1102,6 +1147,31 @@ export default function Sidebar() {
         return;
       }
 
+      if (clicked === "create-thread-tag") {
+        setTagEditorThread(thread);
+        setTagEditorValue("");
+        setTagEditorError(null);
+        return;
+      }
+      if (clicked?.startsWith("tag:")) {
+        const tag = decodeURIComponent(clicked.slice("tag:".length));
+        try {
+          await api.orchestration.dispatchCommand({
+            type: "thread.tag.set",
+            commandId: newCommandId(),
+            threadId,
+            tag,
+            tagged: !thread.tags?.includes(tag),
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: "Could not update thread tag",
+            description: error instanceof Error ? error.message : "Try again.",
+          });
+        }
+        return;
+      }
       if (clicked === "mark-unread") {
         markThreadUnread(threadId);
         return;
@@ -2240,8 +2310,88 @@ export default function Sidebar() {
     </div>
   );
 
+  const saveThreadTag = useCallback(async () => {
+    if (!tagEditorThread) return;
+    const tag = tagEditorValue.trim();
+    if (!tag || tag.length > 64 || /[\p{Cc}]/u.test(tag)) {
+      setTagEditorError("Enter a tag of 1–64 characters on a single line.");
+      return;
+    }
+    setIsSavingTag(true);
+    setTagEditorError(null);
+    try {
+      const api = await environmentApi(tagEditorThread.environmentId);
+      await api.orchestration.dispatchCommand({
+        type: "thread.tag.set",
+        commandId: newCommandId(),
+        threadId: tagEditorThread.id,
+        tag,
+        tagged: true,
+      });
+      setTagEditorThread(null);
+    } catch (error) {
+      setTagEditorError(
+        error instanceof Error ? error.message : "Could not update this thread’s tags.",
+      );
+    } finally {
+      setIsSavingTag(false);
+    }
+  }, [tagEditorThread, tagEditorValue]);
+
   return (
     <>
+      <Dialog
+        open={tagEditorThread !== null}
+        onOpenChange={(open) => {
+          if (!open && !isSavingTag) {
+            setTagEditorThread(null);
+            setTagEditorError(null);
+          }
+        }}
+      >
+        <DialogPopup aria-labelledby="thread-tag-title" aria-describedby="thread-tag-description">
+          <DialogHeader>
+            <DialogTitle id="thread-tag-title">Add thread tag</DialogTitle>
+            <DialogDescription id="thread-tag-description">
+              Tags match by spelling and capitalization. Maximum 64 characters.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 px-5">
+            <Input
+              aria-label="Thread tag"
+              aria-invalid={tagEditorError ? true : undefined}
+              aria-describedby={tagEditorError ? "thread-tag-error" : "thread-tag-description"}
+              value={tagEditorValue}
+              onChange={(event) => setTagEditorValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void saveThreadTag();
+                }
+              }}
+              placeholder="e.g. review"
+              autoFocus
+              disabled={isSavingTag}
+            />
+            {tagEditorError ? (
+              <p id="thread-tag-error" className="text-sm text-destructive" role="alert">
+                {tagEditorError}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setTagEditorThread(null)} disabled={isSavingTag}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void saveThreadTag()}
+              disabled={isSavingTag || !tagEditorValue.trim()}
+            >
+              Add tag
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       {isElectron ? (
         <>
           <SidebarHeader

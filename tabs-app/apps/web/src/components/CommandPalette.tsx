@@ -69,7 +69,8 @@ import { listManualConnections } from "~/connection/manualConnections";
 import { listPeerLinkNames, openLinkedThread } from "~/connection/peerLinks";
 import { readNativeApi } from "../nativeApi";
 import { readModelStateAtom } from "../state/readModel";
-import { useKeybindings, useServerConfig } from "../state/settings";
+import { isThreadHiddenByTags, threadTagSettingsForEnvironment } from "../lib/threadVisibility";
+import { useKeybindings, useServerConfig, useServerSettings } from "../state/settings";
 import { useThreadTerminalState } from "../state/terminal";
 import { cn, newCommandId, newProjectId } from "../lib/utils";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -295,9 +296,20 @@ function OpenCommandPaletteDialog(props: {
 
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
   const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const serverSettings = useServerSettings();
   const threads = useMemo(
-    () => allThreads.filter((thread) => !thread.isSideChat && !thread.isTeammate),
-    [allThreads],
+    () =>
+      allThreads.filter(
+        (thread) =>
+          !thread.isSideChat &&
+          !thread.isTeammate &&
+          !isThreadHiddenByTags(
+            thread,
+            serverSettings,
+            (environmentId) => threadTagSettingsForEnvironment(environmentId, serverSettings),
+          ),
+      ),
+    [allThreads, serverSettings],
   );
 
   const { handleNewThread } = useHandleNewThread();

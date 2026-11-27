@@ -321,6 +321,7 @@ export function applyServerSettingsPatch(
     subagentModels: subagentModelsPatch,
     // Replaced whole: a deleted or reordered command must not survive a merge.
     terminalQuickCommands: terminalQuickCommandsPatch,
+    hiddenThreadTags: hiddenThreadTagsPatch,
     // Already translated into `projectSettingsOverrides` above; the legacy
     // maps are derived views and must never be merged directly.
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -372,6 +373,7 @@ export function applyServerSettingsPatch(
     ...(terminalQuickCommandsPatch !== undefined
       ? { terminalQuickCommands: terminalQuickCommandsPatch }
       : {}),
+    ...(hiddenThreadTagsPatch !== undefined ? { hiddenThreadTags: hiddenThreadTagsPatch } : {}),
     ...(defaultThreadEnvModePatch !== undefined
       ? { defaultThreadEnvMode: defaultThreadEnvModePatch ?? "local" }
       : {}),

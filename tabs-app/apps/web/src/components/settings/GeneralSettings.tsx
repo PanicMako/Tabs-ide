@@ -184,6 +184,10 @@ export function GeneralSettings() {
   const activeProjectId = useWorkspaceActiveProjectId();
   const [isReloadingCode, setIsReloadingCode] = useState(false);
   const [isReloadingBrowser, setIsReloadingBrowser] = useState(false);
+  const [hiddenTagsInput, setHiddenTagsInput] = useState("");
+  useEffect(() => {
+    setHiddenTagsInput(settings.hiddenThreadTags.join("\n"));
+  }, [settings.hiddenThreadTags]);
   const serverConfig = useServerConfig();
   const showProjectTabIcons = useWorkspaceAppearanceStore((s) => s.showProjectTabIcons);
   const agentsSidebarMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode);
@@ -942,6 +946,47 @@ export function GeneralSettings() {
       </SettingsSection>
 
       {/* Group 4: Workspace & Confirmations */}
+      <SettingsSection title={t("Thread tags")}>
+        <SettingsRow
+          title={t("Hide tagged threads")}
+          description={t(
+            "Hide matching threads from active lists, archived threads, and thread pickers.",
+          )}
+          control={
+            <Switch
+              checked={settings.hideTaggedThreads}
+              onCheckedChange={(checked) => updateSettings({ hideTaggedThreads: checked })}
+              aria-label={t("Hide tagged threads")}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("Hidden tags")}
+          description={t("Enter one tag per line.")}
+          control={
+            <Textarea
+              aria-label={t("Hidden thread tags")}
+              rows={3}
+              value={hiddenTagsInput}
+              onChange={(event) => setHiddenTagsInput(event.target.value)}
+              onBlur={() =>
+                updateSettings({
+                  hiddenThreadTags: [
+                    ...new Set(
+                      hiddenTagsInput
+                        .split(/\r?\n/)
+                        .map((tag) => tag.trim())
+                        .filter(Boolean),
+                    ),
+                  ],
+                })
+              }
+              className="w-full sm:w-64"
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection title={t("Workspace & Confirmations")}>
         <SettingsRow
           title={t("New threads")}
