@@ -83,6 +83,7 @@ import Migration0065 from "./Migrations/065_LayoutCommandApprovals.ts";
 import Migration0066 from "./Migrations/066_PeerThreadOwnership.ts";
 import Migration0067 from "./Migrations/067_PeerWorkflowTurns.ts";
 import Migration0068 from "./Migrations/068_PeerThreadReaders.ts";
+import Migration0069 from "./Migrations/069_McpAppModelContext.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -163,6 +164,7 @@ export const migrationEntries = [
   [66, "PeerThreadOwnership", Migration0066],
   [67, "PeerWorkflowTurns", Migration0067],
   [68, "PeerThreadReaders", Migration0068],
+  [69, "McpAppModelContext", Migration0069],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

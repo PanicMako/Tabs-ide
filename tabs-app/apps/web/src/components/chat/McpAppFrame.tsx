@@ -209,6 +209,7 @@ export function McpAppFrame({
             hostCapabilities: {
               serverTools: {},
               serverResources: {},
+              updateModelContext: { text: {}, structuredContent: {} },
               sandbox: { ...(app.csp ? { csp: app.csp } : {}) },
             },
             hostContext: {
@@ -256,6 +257,37 @@ export function McpAppFrame({
           const api = (await environmentApi(environmentId)).mcpApps;
           if (!api || disposed) throw new Error("The MCP App is unavailable.");
           return api.readResource({ ...target, uri });
+        });
+      } else if (method === "ui/update-model-context") {
+        const content = params.content;
+        const structured = record(params.structuredContent);
+        if (
+          (content !== undefined && !Array.isArray(content)) ||
+          (params.structuredContent !== undefined && !structured)
+        ) {
+          send({
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32602,
+              message: "Model context needs content blocks or an object of structured content.",
+            },
+          });
+          return;
+        }
+        answer(id, async () => {
+          if (!conversationThreadId) throw new Error("The MCP App has no conversation.");
+          const api = (await environmentApi(environmentId)).mcpApps;
+          if (!api || disposed) throw new Error("The MCP App is unavailable.");
+          await api.updateModelContext({
+            ...target,
+            conversationThreadId,
+            ...(content === undefined ? {} : { content }),
+            ...(structured === null
+              ? {}
+              : { structuredContent: structured as Record<string, Json> }),
+          });
+          return {};
         });
       } else if (method === "ui/request-display-mode") {
         send({ jsonrpc: "2.0", id, result: { mode: "inline" } });

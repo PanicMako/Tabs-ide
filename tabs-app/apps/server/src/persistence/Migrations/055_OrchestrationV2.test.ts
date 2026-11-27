@@ -40,6 +40,7 @@ layer("055_OrchestrationV2", (it) => {
         [66, "PeerThreadOwnership"],
         [67, "PeerWorkflowTurns"],
         [68, "PeerThreadReaders"],
+        [69, "McpAppModelContext"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

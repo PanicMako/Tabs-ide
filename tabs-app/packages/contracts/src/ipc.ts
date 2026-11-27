@@ -7,6 +7,7 @@ import type {
   McpAppReadResourceResult,
   McpAppToolInfo,
   McpAppToolInfoInput,
+  McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import type { ResolvedKeybindingsConfig } from "./keybindings.ts";
 import type {
@@ -2030,6 +2031,7 @@ export interface EnvironmentApi {
     toolInfo: (input: McpAppToolInfoInput) => Promise<McpAppToolInfo>;
     callTool: (input: McpAppCallToolInput) => Promise<McpAppCallToolResult>;
     readResource: (input: McpAppReadResourceInput) => Promise<McpAppReadResourceResult>;
+    updateModelContext: (input: McpAppUpdateModelContextInput) => Promise<void>;
   };
   providerMcpSignIn: {
     start: (input: ProviderMcpSignInStartInput) => Promise<ProviderMcpSignInStartResult>;

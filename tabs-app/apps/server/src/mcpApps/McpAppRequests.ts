@@ -4,6 +4,8 @@ import {
   type McpAppInitialStateInput,
   type McpAppReadResourceInput,
   type McpAppToolInfoInput,
+  type McpAppUpdateModelContextInput,
+  type OrchestrationV2AppThread,
   type ThreadId,
 } from "@tabs/contracts";
 import {
@@ -15,10 +17,14 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as McpAppModelContext from "./McpAppModelContext.ts";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const utf8 = new TextEncoder();
 
 const requestFailure = (threadId: ThreadId, detail: string) =>
   new McpAppRequestError({ threadId, detail });
@@ -26,6 +32,7 @@ const requestFailure = (threadId: ThreadId, detail: string) =>
 export const makeMcpAppRequests = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const modelContext = yield* McpAppModelContext.McpAppModelContext;
   const resolveStoredApp = Effect.fn("McpAppRequests.resolveStoredApp")(function* (
     input: McpAppInitialStateInput,
   ) {
@@ -107,6 +114,27 @@ export const makeMcpAppRequests = Effect.gen(function* () {
     };
   });
 
+  const descendsFrom = Effect.fn("McpAppRequests.descendsFrom")(function* (
+    threadId: ThreadId,
+    ancestorId: ThreadId,
+  ) {
+    const seen = new Set<ThreadId>();
+    let current: ThreadId | null = threadId;
+    while (current !== null && !seen.has(current)) {
+      const records: { readonly thread: OrchestrationV2AppThread } = yield* orchestrator
+        .getThreadRecords(current, [])
+        .pipe(
+          Effect.mapError(() => requestFailure(threadId, "Could not load the app's conversation.")),
+        );
+      if (records.thread.deletedAt !== null) return false;
+      if (current === ancestorId) return true;
+      seen.add(current);
+      const { lineage } = records.thread;
+      current = lineage.relationshipToParent === "fork" ? lineage.parentThreadId : null;
+    }
+    return false;
+  });
+
   return {
     initialState: (input: McpAppInitialStateInput) =>
       resolveStoredApp(input).pipe(
@@ -157,6 +185,51 @@ export const makeMcpAppRequests = Effect.gen(function* () {
             requestFailure(input.threadId, "The app's MCP resource could not be read."),
           ),
         );
+      }),
+    updateModelContext: (input: McpAppUpdateModelContextInput) =>
+      Effect.gen(function* () {
+        const { app } = yield* resolveStoredApp(input);
+        // Context belongs only to the app's thread or its non-deleted fork descendants.
+        if (!(yield* descendsFrom(input.conversationThreadId, input.threadId))) {
+          return yield* requestFailure(input.threadId, "This tool call has no MCP App.");
+        }
+        const texts: Array<string> = [];
+        for (const block of input.content ?? []) {
+          if (
+            !Predicate.isObject(block) ||
+            block.type !== "text" ||
+            typeof block.text !== "string"
+          ) {
+            return yield* requestFailure(
+              input.threadId,
+              "Only text and structured content are supported.",
+            );
+          }
+          texts.push(block.text);
+        }
+        if (input.structuredContent !== undefined) {
+          if (!boundedMcpAppJson(input.structuredContent)) {
+            return yield* requestFailure(input.threadId, "Model context is too large.");
+          }
+          texts.push(encodeJson(input.structuredContent));
+        }
+        const text = texts.join("\n");
+        if (utf8.encode(text).byteLength > McpAppModelContext.MCP_APP_MODEL_CONTEXT_MAX_BYTES) {
+          return yield* requestFailure(input.threadId, "Model context is too large.");
+        }
+        yield* modelContext
+          .set({
+            threadId: input.conversationThreadId,
+            itemId: input.itemId,
+            server: app.server,
+            tool: app.tool,
+            text,
+          })
+          .pipe(
+            Effect.mapError(() =>
+              requestFailure(input.threadId, "Could not save the app's model context."),
+            ),
+          );
       }),
   };
 });

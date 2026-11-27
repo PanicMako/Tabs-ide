@@ -1669,6 +1669,7 @@ const layerWsRpc = (
         [WS_METHODS.mcpAppsToolInfo]: apps.toolInfo,
         [WS_METHODS.mcpAppsCallTool]: apps.callTool,
         [WS_METHODS.mcpAppsReadResource]: apps.readResource,
+        [WS_METHODS.mcpAppsUpdateModelContext]: apps.updateModelContext,
       })),
     ),
     layerIssueRpc,

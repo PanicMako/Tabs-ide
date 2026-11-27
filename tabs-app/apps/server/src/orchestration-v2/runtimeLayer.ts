@@ -1,5 +1,6 @@
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ComposerQueueWorker from "./ComposerQueueWorker.ts";
+import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -161,6 +162,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       layerCheckpointServiceProvided,
       layerEventSinkProvided,
       IdAllocator.layer,
+      McpAppModelContext.layer,
       layerProviderEventIngestorProvided,
     ),
   ),
@@ -187,7 +189,13 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
+  Layer.provide(
+    Layer.mergeAll(
+      McpAppModelContext.layer,
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
@@ -359,6 +367,7 @@ export const layer = Layer.mergeAll(
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   CancellationIntentStore.layer,
+  McpAppModelContext.layer,
 );
 
 export const layerProduction = Layer.mergeAll(

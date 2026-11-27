@@ -51,6 +51,15 @@ export const McpAppInitialState = Schema.Struct({
 });
 export type McpAppInitialState = typeof McpAppInitialState.Type;
 
+/** Replaces prior context; no content clears it. */
+export const McpAppUpdateModelContextInput = Schema.Struct({
+  ...McpAppTarget,
+  conversationThreadId: ThreadId,
+  content: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  structuredContent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export type McpAppUpdateModelContextInput = typeof McpAppUpdateModelContextInput.Type;
+
 export class McpAppRequestError extends Schema.TaggedError<McpAppRequestError>()(
   "McpAppRequestError",
   { threadId: ThreadId, detail: TrimmedNonEmptyString },

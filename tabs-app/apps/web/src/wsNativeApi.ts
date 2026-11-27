@@ -1039,6 +1039,7 @@ export function createWsNativeApi(options?: {
       toolInfo: (input) => transport.request(WS_METHODS.mcpAppsToolInfo, input),
       callTool: (input) => transport.request(WS_METHODS.mcpAppsCallTool, input),
       readResource: (input) => transport.request(WS_METHODS.mcpAppsReadResource, input),
+      updateModelContext: (input) => transport.request(WS_METHODS.mcpAppsUpdateModelContext, input),
     },
     providerMcpSignIn: {
       start: (input) => transport.request(WS_METHODS.providerMcpSignInStart, input),

@@ -7,6 +7,7 @@ import {
   McpAppReadResourceResult,
   McpAppToolInfo,
   McpAppToolInfoInput,
+  McpAppUpdateModelContextInput,
   McpAppRequestError,
 } from "./mcpApps.ts";
 import {
@@ -591,6 +592,7 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsReadResource: "mcpApps.readResource",
+  mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
@@ -3049,6 +3051,11 @@ export const McpAppsRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.mcpAppsReadResource, {
     payload: McpAppReadResourceInput,
     success: McpAppReadResourceResult,
+    error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.mcpAppsUpdateModelContext, {
+    payload: McpAppUpdateModelContextInput,
+    success: Schema.Void,
     error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
   }),
 ).middleware(RpcScopeAuthorization);
