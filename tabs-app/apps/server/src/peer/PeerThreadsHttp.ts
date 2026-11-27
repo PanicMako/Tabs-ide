@@ -195,7 +195,12 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         })
         .pipe(Effect.mapError(failed("Could not load linked thread history.")));
       const { kind: _kind, ...data } = buildBoundedThreadStreamSnapshot(snapshot);
-      return data;
+      return {
+        ...data,
+        historyCursor: data.historyCursor ?? null,
+        latestLocalTurnOrdinal: data.latestLocalTurnOrdinal ?? null,
+        hasMoreHistory: data.hasMoreHistory ?? false,
+      };
     });
 
     const historyPage = Effect.fn("peerThreads.historyPage")(function* (
