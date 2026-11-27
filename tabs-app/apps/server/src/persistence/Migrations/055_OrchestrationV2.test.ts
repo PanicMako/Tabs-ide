@@ -44,6 +44,7 @@ layer("055_OrchestrationV2", (it) => {
         [70, "IdleCompactionCandidateIndex"],
         [71, "IssueTrackerAccounts"],
         [72, "IssueTrackerAdditionalScopes"],
+        [73, "AutomaticAgentFeedbackClaims"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

@@ -106,6 +106,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Uploaded files may accompany question answers. */
   questionAttachments: Schema.optionalKey(Schema.Boolean),
   agentFeedback: Schema.optionalKey(Schema.Boolean),
+  automaticAgentFeedback: Schema.optionalKey(Schema.Boolean),
   /** Missing on servers that only accept image attachments. */
   fileAttachments: Schema.optionalKey(
     Schema.Struct({

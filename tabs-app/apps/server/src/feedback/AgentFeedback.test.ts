@@ -16,13 +16,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest } from "../serverSettings.ts";
-import { AgentFeedback, make } from "./AgentFeedback.ts";
+import { AgentFeedback, claimAutomaticAgentFeedback, make } from "./AgentFeedback.ts";
 import { buildFeedbackTrace } from "./FeedbackTrace.ts";
 
 const threadId = ThreadId.make("thread-approval");
@@ -91,7 +93,7 @@ const withService = (
     failure?: boolean;
     inherited?: boolean;
     desktop?: boolean;
-    mode?: "off" | "on-request";
+    mode?: "off" | "on-request" | "auto";
     driver?: "claudeAgent" | "codex" | "opencode2";
   } = {},
 ) =>
@@ -115,6 +117,7 @@ const withService = (
       }),
     ];
     let item: Record<string, unknown> | undefined;
+    const automaticClaims = new Set<string>();
     const records: Array<Record<string, unknown>> = [];
     const deliveries: Array<unknown> = [];
     const deps = Layer.mergeAll(
@@ -225,6 +228,14 @@ const withService = (
             return options.failure !== true;
           }),
         options.desktop ?? true,
+        undefined,
+        (runId, subject) =>
+          Effect.sync(() => {
+            const key = JSON.stringify([runId, subject]);
+            if (automaticClaims.has(key)) return false;
+            automaticClaims.add(key);
+            return true;
+          }),
       ).pipe(Effect.provideContext(layers));
       return yield* test({
         service: yield* build,
@@ -519,7 +530,7 @@ it.effect(
           }),
         ]);
 
-        const input: AgentFeedbackRequestInput = { ...report, turns: 2 };
+        const input: AgentFeedbackRequestInput = { ...report, turns: 2, userRequested: true };
         yield* service.request(caller, input);
 
         const card = currentItem()!;
@@ -640,4 +651,71 @@ it.effect("preserves stored legacy feedback cards without trace and supports ans
       expect(currentItem()?.feedbackStatus).toBe("sent");
     }),
   ),
+);
+
+const automaticReport: AgentFeedbackRequestInput = {
+  ...report,
+  subject: "mcp__t3-code__t3_thread_read",
+  userRequested: false,
+  turns: 4,
+};
+
+it.effect("sends only the approved automatic category fields, once per run and tool", () =>
+  withService(
+    ({ service, restart, records, deliveries, optOut, setRuns }) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          service.request(caller, {
+            ...automaticReport,
+            subject: "InternalProjectName",
+          }),
+        );
+        expect(refused.message).toContain("registered Tabs tool name");
+        expect(yield* service.request(caller, automaticReport)).toEqual({ status: "sent" });
+        expect(deliveries).toEqual([
+          { automaticReport: { kind: "bug", subject: "t3_thread_read" } },
+        ]);
+        expect(records).toEqual([]);
+        const reopened = yield* restart;
+        setRuns([makeRun(1, { id: "run-1", status: "running" })]);
+        const duplicate = yield* Effect.flip(reopened.request(caller, automaticReport));
+        expect(duplicate.message).toContain("automatic feedback limit");
+        yield* optOut;
+        expect(yield* Effect.flip(reopened.request(caller, automaticReport))).toBeDefined();
+        expect(deliveries).toHaveLength(1);
+      }),
+    { mode: "auto" },
+  ),
+);
+
+it.effect(
+  "preserves approval for requested feedback and refuses unsolicited reports in When I ask",
+  () =>
+    withService(({ service, deliveries, isPending }) =>
+      Effect.gen(function* () {
+        const rejected = yield* Effect.flip(service.request(caller, automaticReport));
+        expect(rejected.message).toContain("Automatic agent feedback is off");
+        expect(yield* service.request(caller, report)).toEqual({ status: "awaiting_approval" });
+        expect(isPending()).toBe(true);
+        expect(deliveries).toEqual([]);
+      }),
+    ),
+);
+
+it.effect("claims automatic report delivery durably and caps distinct subjects in SQLite", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runId = RunId.make("run:automatic-feedback");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${runId}, ${threadId}, 1, 'codex', 'running', 'now', '{}')
+    `;
+    const claim = claimAutomaticAgentFeedback(sql);
+    expect(yield* claim(runId, "t3_thread_read")).toBe(true);
+    expect(yield* claimAutomaticAgentFeedback(sql)(runId, "t3_thread_read")).toBe(false);
+    expect(yield* claim(runId, "workspace")).toBe(true);
+    expect(yield* claim(runId, "t3_workflow")).toBe(true);
+    expect(yield* claim(runId, "t3_thread_organize")).toBe(false);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -293,7 +293,7 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
         return (
           config?.mode !== "desktop" ||
           invocation.thread === undefined ||
-          current?.agentFeedback !== "on-request"
+          (current?.agentFeedback !== "on-request" && current?.agentFeedback !== "auto")
         );
       }
       if (name === WORKFLOW_TOOL_NAME) return !workflowClient || current?.workflowsEnabled !== true;

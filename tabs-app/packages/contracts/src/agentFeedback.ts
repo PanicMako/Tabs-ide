@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { ThreadId, TurnItemId } from "./baseSchemas.ts";
 
-export const AgentFeedbackMode = Schema.Literals(["off", "on-request"]);
+export const AgentFeedbackMode = Schema.Literals(["off", "on-request", "auto"]);
 export const AgentFeedbackKind = Schema.Literals([
   "bug",
   "confusing",
@@ -23,6 +23,10 @@ export type AgentFeedbackReport = typeof AgentFeedbackReport.Type;
 
 export const AgentFeedbackRequestInput = Schema.Struct({
   ...AgentFeedbackReport.fields,
+  userRequested: Schema.Boolean.annotate({
+    description:
+      "True when the user asked to send feedback. Automatic reports send only their category and Tabs tool name.",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   turns: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
     .annotate({
       description: "How many recent turns, counting this one, the problem spans.",

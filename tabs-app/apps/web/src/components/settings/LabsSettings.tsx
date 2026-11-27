@@ -7,6 +7,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { SimpleSelect } from "../ui/simple-select";
 import { SegmentedControl } from "../ui/segmented-control";
 import { SettingsSection, SettingsRow, SettingsSectionHeader } from "./SettingsLayout";
 import { ComputerUseSettingsRow } from "./ComputerUseSettingsRow";
@@ -101,7 +102,9 @@ function SidebarDensitySettings() {
 
 export default function LabsSettings() {
   const t = useT();
-  const supportsAgentFeedback = useServerConfig()?.environment.capabilities.agentFeedback === true;
+  const capabilities = useServerConfig()?.environment.capabilities;
+  const supportsAgentFeedback = capabilities?.agentFeedback === true;
+  const supportsAutomaticFeedback = capabilities?.automaticAgentFeedback === true;
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
   const settingsOnly = useSettingsLabsStore((state) => state.editorialSettingsOnly);
   const setSettingsOnly = useSettingsLabsStore((state) => state.setEditorialSettingsOnly);
@@ -174,16 +177,35 @@ export default function LabsSettings() {
           <SettingsRow
             title={t("Agent feedback")}
             description={t(
-              "Let agents prepare reports about Tabs for your approval. You choose whether to send each report and include its conversation preview.",
+              supportsAutomaticFeedback
+                ? "When I ask shows a report for approval. Automatic also sends the category and Tabs tool name when agents hit a problem. Conversation previews always need your approval."
+                : "Let agents prepare reports about Tabs for your approval. You choose whether to send each report and include its conversation preview.",
             )}
             control={
-              <Switch
-                aria-label={t("Agent feedback")}
-                checked={agentFeedback === "on-request"}
-                onCheckedChange={(enabled) =>
-                  void updateSettings({ agentFeedback: enabled ? "on-request" : "off" })
-                }
-              />
+              supportsAutomaticFeedback ? (
+                <SimpleSelect
+                  aria-label={t("Agent feedback")}
+                  value={agentFeedback}
+                  options={[
+                    { value: "off", label: t("Off") },
+                    { value: "on-request", label: t("When I ask") },
+                    { value: "auto", label: t("Automatic") },
+                  ]}
+                  onValueChange={(mode) => {
+                    if (mode === "off" || mode === "on-request" || mode === "auto") {
+                      void updateSettings({ agentFeedback: mode });
+                    }
+                  }}
+                />
+              ) : (
+                <Switch
+                  aria-label={t("Agent feedback")}
+                  checked={agentFeedback === "on-request"}
+                  onCheckedChange={(enabled) =>
+                    void updateSettings({ agentFeedback: enabled ? "on-request" : "off" })
+                  }
+                />
+              )
             }
           />
         )}
@@ -343,7 +365,9 @@ export default function LabsSettings() {
             <Switch
               aria-label="Suggest next prompt"
               checked={promptSuggestionsEnabled}
-              onCheckedChange={(checked) => void updateSettings({ promptSuggestionsEnabled: checked })}
+              onCheckedChange={(checked) =>
+                void updateSettings({ promptSuggestionsEnabled: checked })
+              }
             />
           }
         />

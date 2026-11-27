@@ -11,9 +11,9 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 export const FeedbackToolkit = Toolkit.make(
   Tool.make(AGENT_FEEDBACK_TOOL_NAME, {
     description:
-      "When the user asks you to report a problem with Tabs, show a feedback report for their approval. Describe Tabs behavior in your own words. Never quote the user, code, files, or secrets. A report opens a card where the user approves it and chooses whether to include the conversation of the `turns` you set, so never paste the conversation into the report.",
+      "When the user asks you to report a problem with Tabs, show a feedback report for their approval. Describe Tabs behavior in your own words. Never quote the user, code, files, or secrets. A report opens a card where the user approves it and chooses whether to include the conversation of the `turns` you set, so never paste the conversation into the report. If the user did not ask, set userRequested to false. It only works when Automatic agent feedback is enabled, and sends only a category and registered Tabs tool name.",
     parameters: AgentFeedbackRequestInput,
-    success: Schema.Struct({ status: Schema.Literal("awaiting_approval") }),
+    success: Schema.Struct({ status: Schema.Literals(["awaiting_approval", "sent"]) }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
     dependencies: [

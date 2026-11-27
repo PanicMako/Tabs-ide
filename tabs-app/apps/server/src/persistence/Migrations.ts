@@ -87,6 +87,7 @@ import Migration0069 from "./Migrations/069_McpAppModelContext.ts";
 import Migration0070 from "./Migrations/070_IdleCompactionCandidateIndex.ts";
 import Migration0071 from "./Migrations/071_IssueTrackerAccounts.ts";
 import Migration0072 from "./Migrations/072_IssueTrackerAdditionalScopes.ts";
+import Migration0073 from "./Migrations/073_AutomaticAgentFeedbackClaims.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -171,6 +172,7 @@ export const migrationEntries = [
   [70, "IdleCompactionCandidateIndex", Migration0070],
   [71, "IssueTrackerAccounts", Migration0071],
   [72, "IssueTrackerAdditionalScopes", Migration0072],
+  [73, "AutomaticAgentFeedbackClaims", Migration0073],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
