@@ -1,15 +1,19 @@
 import { LexicalComposer, type InitialConfigType } from "@lexical/react/LexicalComposer";
 import { useSettings } from "~/hooks/useSettings";
+import { useTheme } from "~/hooks/useTheme";
 import "./composerMarkdownPresentation.css";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
 import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
 import {
   composerMarkdownControls,
+  composerMarkdownCodeBlocks,
   composerMarkdownMarks,
   composerMarkdownStyleRuns,
   MANAGED_MARKDOWN_STYLE,
   type ComposerMarkdownStyleRun,
 } from "~/lib/composerMarkdownPresentation";
+import { createComposerCodeHighlighting } from "~/lib/composerCodeHighlighting";
+import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
@@ -796,10 +800,15 @@ function $applyComposerMarkdownStyles(runs: readonly ComposerMarkdownStyleRun[])
 function ComposerMarkdownPresentationPlugin() {
   const [editor] = useLexicalComposerContext();
   const enabled = useSettings((settings) => settings.composerRichTextEnabled);
+  const { resolvedTheme } = useTheme();
   useEffect(() => {
     let lastText: string | undefined;
     let marks: ReturnType<typeof composerMarkdownMarks> = [];
     let lastRuns: string | undefined;
+    const codeHighlighting = createComposerCodeHighlighting(
+      resolveDiffThemeName(resolvedTheme),
+      () => refresh(),
+    );
     const refresh = (force = false) => {
       if (editor.isComposing()) return;
       const root = editor.getRootElement();
@@ -816,8 +825,9 @@ function ComposerMarkdownPresentationPlugin() {
       if (changed) {
         lastText = text;
         marks = enabled ? composerMarkdownMarks(text) : [];
+        codeHighlighting.update(text, composerMarkdownCodeBlocks(text, marks));
       }
-      const runs = composerMarkdownStyleRuns(marks, selection);
+      const runs = composerMarkdownStyleRuns(marks, selection, codeHighlighting.colors());
       const signature = JSON.stringify(runs);
       if (!force && !changed && signature === lastRuns) return;
       lastRuns = signature;
@@ -852,8 +862,9 @@ function ComposerMarkdownPresentationPlugin() {
       root?.removeEventListener("focusout", onFocus);
       unregisterRoot();
       unregisterUpdate();
+      codeHighlighting.dispose();
     };
-  }, [editor, enabled]);
+  }, [editor, enabled, resolvedTheme]);
   return null;
 }
 

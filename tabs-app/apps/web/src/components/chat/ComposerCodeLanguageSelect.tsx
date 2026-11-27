@@ -1,3 +1,4 @@
+import { normalizeComposerCodeLanguage } from "~/lib/composerMarkdownPresentation";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 const languages = [
@@ -46,27 +47,6 @@ const languages = [
   ["zig", "Zig"],
 ] as const;
 
-const aliases = new Map<string, string>([
-  ["assembly", "asm"],
-  ["cs", "csharp"],
-  ["c++", "cpp"],
-  ["js", "javascript"],
-  ["md", "markdown"],
-  ["plaintext", ""],
-  ["py", "python"],
-  ["rb", "ruby"],
-  ["rs", "rust"],
-  ["s", "asm"],
-  ["sh", "bash"],
-  ["shell", "bash"],
-  ["sv", "systemverilog"],
-  ["system-verilog", "systemverilog"],
-  ["text", ""],
-  ["ts", "typescript"],
-  ["txt", ""],
-  ["yml", "yaml"],
-]);
-
 export function ComposerCodeLanguageSelect({
   info,
   onChange,
@@ -75,7 +55,7 @@ export function ComposerCodeLanguageSelect({
   onChange: (nextInfo: string) => void;
 }) {
   const [leading = "", raw = "", rest = ""] = /^(\s*)(\S*)(.*)$/.exec(info)?.slice(1) ?? [];
-  const current = aliases.get(raw.toLowerCase()) ?? raw.toLowerCase();
+  const current = normalizeComposerCodeLanguage(raw);
   const known = languages.find(([id]) => id === current);
   return (
     <Select

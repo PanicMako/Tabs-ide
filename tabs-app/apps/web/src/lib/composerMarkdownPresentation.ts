@@ -17,6 +17,31 @@ type BlockMarker = { range: Range; marker: Range; kind: BlockMarkerKind };
 type Mark = TextMark | BlockMarker;
 export type ComposerMarkdownStyleRun = Range & { style: string };
 export const MANAGED_MARKDOWN_STYLE = "--tabs-composer-markdown:1;";
+const languageAliases = new Map<string, string>([
+  ["assembly", "asm"],
+  ["cs", "csharp"],
+  ["c++", "cpp"],
+  ["js", "javascript"],
+  ["md", "markdown"],
+  ["plaintext", ""],
+  ["py", "python"],
+  ["rb", "ruby"],
+  ["rs", "rust"],
+  ["s", "asm"],
+  ["sh", "bash"],
+  ["shell", "bash"],
+  ["sv", "systemverilog"],
+  ["system-verilog", "systemverilog"],
+  ["text", ""],
+  ["ts", "typescript"],
+  ["txt", ""],
+  ["yml", "yaml"],
+]);
+
+export function normalizeComposerCodeLanguage(language: string): string {
+  const normalized = language.toLowerCase();
+  return languageAliases.get(normalized) ?? normalized;
+}
 
 const markdown = unified().use(remarkParse).use(remarkGfm).freeze();
 const codeStyle =
@@ -162,6 +187,7 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
 export function composerMarkdownStyleRuns(
   marks: readonly Mark[],
   selection: Range | null,
+  syntax: readonly ComposerMarkdownStyleRun[] = [],
 ): ComposerMarkdownStyleRun[] {
   const spans: ComposerMarkdownStyleRun[] = [];
   for (const mark of marks) {
@@ -195,7 +221,7 @@ export function composerMarkdownStyleRuns(
       spans.push({ start: content.end, end: range.end, style: hiddenMarkerStyle });
     }
   }
-  const edges = spans
+  const edges = [...spans, ...syntax]
     .flatMap((span) => [
       { offset: span.start, span, opening: true },
       { offset: span.end, span, opening: false },
@@ -211,7 +237,10 @@ export function composerMarkdownStyleRuns(
       const style =
         MANAGED_MARKDOWN_STYLE +
         (blockMarker ??
-          (styles.includes(hiddenMarkerStyle) ? hiddenMarkerStyle : [...new Set(styles)].join("")));
+          (styles.includes(hiddenMarkerStyle)
+            ? hiddenMarkerStyle
+            : [...new Set(styles.filter((style) => !style.startsWith("color:")))].join("") +
+              (styles.findLast((style) => style.startsWith("color:")) ?? "")));
       const previous = runs.at(-1);
       if (previous?.end === from && previous.style === style) previous.end = offset;
       else runs.push({ start: from, end: offset, style });
@@ -221,6 +250,16 @@ export function composerMarkdownStyleRuns(
     from = offset;
   }
   return runs;
+}
+
+export function composerMarkdownCodeBlocks(source: string, marks: readonly Mark[]) {
+  return marks.flatMap((mark) => {
+    if (!("fenceInfo" in mark) || !mark.fenceInfo || mark.content.end <= mark.content.start)
+      return [];
+    const info = source.slice(mark.fenceInfo.start, mark.fenceInfo.end);
+    const language = normalizeComposerCodeLanguage(info.trim().split(/\s+/, 1)[0] ?? "");
+    return language ? [{ language, ...mark.content }] : [];
+  });
 }
 
 export function composerMarkdownControls(source: string) {
