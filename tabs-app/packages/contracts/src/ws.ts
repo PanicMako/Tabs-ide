@@ -1,4 +1,4 @@
-import { OtlpEndpointCheckInput } from "./server.ts";
+import { ListTextGeneratorModelsInput, OtlpEndpointCheckInput } from "./server.ts";
 import { ProviderMcpSignInCompleteInput, ProviderMcpSignInStartInput } from "./provider.ts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -389,6 +389,7 @@ export const WS_METHODS = {
   serverGetBackgroundPolicy: "server.getBackgroundPolicy",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateSettings: "server.updateSettings",
+  serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverBatchUpsertKeybindings: "server.batchUpsertKeybindings",
@@ -660,6 +661,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverBatchRemoveKeybindings, ServerBatchRemoveKeybindingsInput),
   tagRequestBody(WS_METHODS.serverRemoveKeybinding, KeybindingRule),
   tagRequestBody(WS_METHODS.serverGetSettings, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.serverListTextGeneratorModels, ListTextGeneratorModelsInput),
   tagRequestBody(WS_METHODS.serverCheckOtlpEndpoint, OtlpEndpointCheckInput),
   tagRequestBody(WS_METHODS.serverUpdateSettings, Schema.Struct({ patch: ServerSettingsPatch })),
   tagRequestBody(WS_METHODS.serverDiscoverSourceControl, Schema.Struct({})),

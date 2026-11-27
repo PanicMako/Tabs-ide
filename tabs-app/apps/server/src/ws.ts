@@ -1,3 +1,4 @@
+import { listLocalCommitModels } from "./textGeneration/LocalCommitDraft.ts";
 import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
@@ -27,6 +28,7 @@ import {
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
+  TextGeneratorCatalogRpcGroup,
   TeammatesRpcGroup,
   WorkflowRequestError,
   WorkflowsRpcGroup,
@@ -1609,6 +1611,13 @@ const layerWsRpc = (
             { "rpc.aggregate": "orchestration" },
           ),
       })),
+    ),
+    TextGeneratorCatalogRpcGroup.toLayer(
+      Effect.succeed(
+        TextGeneratorCatalogRpcGroup.of({
+          [WS_METHODS.serverListTextGeneratorModels]: () => listLocalCommitModels,
+        }),
+      ),
     ),
     ObservabilityRpcGroup.toLayer(
       Effect.succeed(

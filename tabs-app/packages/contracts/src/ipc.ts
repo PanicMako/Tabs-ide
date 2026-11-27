@@ -326,7 +326,9 @@ import type {
 import type { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import type {
   OtlpEndpointCheckInput,
+  ListTextGeneratorModelsInput,
   OtlpEndpointCheckResult,
+  ListTextGeneratorModelsResult,
   ServerConfig,
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
@@ -1950,6 +1952,9 @@ export interface LocalApi {
     removeKeybinding: (input: ServerRemoveKeybindingInput) => Promise<ServerRemoveKeybindingResult>;
     getSettings: () => Promise<ServerSettings>;
     updateSettings: (patch: ServerSettingsPatch) => Promise<ServerSettings>;
+    listTextGeneratorModels: (
+      input: ListTextGeneratorModelsInput,
+    ) => Promise<ListTextGeneratorModelsResult>;
     checkOtlpEndpoint: (input: OtlpEndpointCheckInput) => Promise<OtlpEndpointCheckResult>;
     /** Creates, replaces or removes one `providerInstances` entry atomically. */
     mutateProviderInstance: (mutation: ProviderInstanceMutation) => Promise<ServerSettings>;

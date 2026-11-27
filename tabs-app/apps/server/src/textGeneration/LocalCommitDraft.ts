@@ -22,11 +22,40 @@ type LocalFetch = (
   options?: RequestInit,
 ) => Promise<Pick<Response, "ok" | "status" | "json">>;
 
+const isLocalModelName = (model: string) =>
+  /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model) && !/cloud/i.test(model);
+
 function validateLocalModel(model: string): void {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model) || /cloud/i.test(model))
+  if (!isLocalModelName(model))
     throw new Error(
       "Choose a downloaded local Ollama model, such as qwen3:1.7b, in Settings > Source Control.",
     );
+}
+
+async function readLocalCommitModels(signal: AbortSignal, fetchImpl: LocalFetch) {
+  try {
+    const response = await fetchImpl(`${LOCAL_OLLAMA}/api/tags`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1_500)]),
+      redirect: "error",
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      models?: ({ name?: string; remote_host?: string } | null)[];
+    };
+    if (!Array.isArray(payload.models)) return null;
+    return [
+      ...new Set(
+        payload.models.flatMap((entry) =>
+          typeof entry?.name === "string" && !entry.remote_host && isLocalModelName(entry.name)
+            ? [entry.name]
+            : [],
+        ),
+      ),
+    ].sort();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return null;
+  }
 }
 
 export async function isLocalCommitModelReady(
@@ -35,20 +64,17 @@ export async function isLocalCommitModelReady(
   fetchImpl: LocalFetch = fetch,
 ): Promise<boolean> {
   validateLocalModel(model);
-  try {
-    const response = await fetchImpl(`${LOCAL_OLLAMA}/api/tags`, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(1_500)]),
-    });
-    if (!response.ok) return false;
-    const payload = (await response.json()) as {
-      models?: { name?: string; remote_host?: string }[];
-    };
-    return payload.models?.some((item) => item.name === model && !item.remote_host) === true;
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return false;
-  }
+  return (await readLocalCommitModels(signal, fetchImpl))?.includes(model) === true;
 }
+
+export const listLocalCommitModels = Effect.promise(async (signal) => {
+  const names = await readLocalCommitModels(signal, fetch);
+  return {
+    available: names !== null,
+    models: (names ?? []).slice(0, 250).map((name) => ({ id: name, name })),
+    truncated: (names?.length ?? 0) > 250,
+  };
+});
 
 export async function generateLocalCommitMessage(
   input: CommitMessageGenerationInput,

@@ -909,6 +909,8 @@ export function createWsNativeApi(options?: {
       removeKeybinding: (input) => transport.request(WS_METHODS.serverRemoveKeybinding, input),
       getSettings: () => transport.request(WS_METHODS.serverGetSettings),
       updateSettings: (patch) => transport.request(WS_METHODS.serverUpdateSettings, { patch }),
+      listTextGeneratorModels: (input) =>
+        transport.request(WS_METHODS.serverListTextGeneratorModels, input),
       checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
       mutateProviderInstance: (providerInstanceMutation) =>
         transport.request(WS_METHODS.serverUpdateSettings, {

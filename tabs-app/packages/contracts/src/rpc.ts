@@ -347,7 +347,9 @@ import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
+  ListTextGeneratorModelsInput,
   OtlpEndpointCheckResult,
+  ListTextGeneratorModelsResult,
   ServerConfig,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
@@ -648,6 +650,7 @@ export const WS_METHODS = {
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   serverUpdateSettings: "server.updateSettings",
+  serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -999,6 +1002,11 @@ const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
+const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
+  payload: ListTextGeneratorModelsInput,
+  success: ListTextGeneratorModelsResult,
+  error: EnvironmentAuthorizationError,
+});
 const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint, {
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
@@ -2957,6 +2965,10 @@ export const PromptSuggestionRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 ).middleware(RpcScopeAuthorization);
 
+export const TextGeneratorCatalogRpcGroup = RpcGroup.make(
+  WsServerListTextGeneratorModelsRpc,
+).middleware(RpcScopeAuthorization);
+
 export const ObservabilityRpcGroup = RpcGroup.make(WsServerCheckOtlpEndpointRpc).middleware(
   RpcScopeAuthorization,
 );
@@ -2989,6 +3001,7 @@ export const WsRpcGroup = CoreWsRpcGroup.merge(
   PreviewControlsRpcGroup,
   PullRequestReviewRpcGroup,
   ObservabilityRpcGroup,
+  TextGeneratorCatalogRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ProviderMcpSignInRpcGroup,

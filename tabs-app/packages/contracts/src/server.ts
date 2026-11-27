@@ -26,15 +26,22 @@ import { ServerSettings } from "./settings.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
 
+export const ListTextGeneratorModelsInput = Schema.Struct({ id: Schema.Literal("ollama") });
+export type ListTextGeneratorModelsInput = typeof ListTextGeneratorModelsInput.Type;
+
+export const ListTextGeneratorModelsResult = Schema.Struct({
+  available: Schema.Boolean,
+  models: Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, name: TrimmedNonEmptyString })),
+  truncated: Schema.Boolean,
+});
+export type ListTextGeneratorModelsResult = typeof ListTextGeneratorModelsResult.Type;
+
 export const OtlpSignal = Schema.Literals(["traces", "metrics", "logs"]);
 export type OtlpSignal = typeof OtlpSignal.Type;
 
 export const OtlpEndpointCheckInput = Schema.Struct({
   signal: OtlpSignal,
-  url: TrimmedNonEmptyString.check(
-    Schema.isMaxLength(2048),
-    Schema.isPattern(/^https?:\/\/./i),
-  ),
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048), Schema.isPattern(/^https?:\/\/./i)),
 });
 export type OtlpEndpointCheckInput = typeof OtlpEndpointCheckInput.Type;
 
