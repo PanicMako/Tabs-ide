@@ -9,6 +9,7 @@ import {
   type ResolvedServerSettings,
   type ServerSettings,
   type T3ProjectFile,
+  textGeneratorForSelection,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@tabs/contracts";
@@ -175,10 +176,14 @@ function resolveProjectOverrides(
     // A model on a disabled provider falls back to the environment, like the
     // environment-level guards do for these keys.
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
-      value !== undefined &&
+      (key === "textGenerationModelSelection" ||
+        key === "defaultModelSelection" ||
+        key === "reviewGuideModelSelection") &&
       value !== null &&
-      !isModelSelectionProviderEnabled(settings, value as ModelSelection)
+      (!isModelSelectionProviderEnabled(settings, value as ModelSelection) ||
+        // Review guides need a coding provider.
+        (key === "reviewGuideModelSelection" &&
+          textGeneratorForSelection(settings, (value as ModelSelection).instanceId) !== undefined))
     ) {
       continue;
     }

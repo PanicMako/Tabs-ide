@@ -32,6 +32,7 @@ import { makeAppModelSelection, normalizeCustomModelSlugs } from "~/modelSelecti
 import { Predicate, Schema, Struct } from "effect";
 import { DeepMutable } from "effect/Types";
 import { deepMerge } from "@tabs/shared/Struct";
+import { applyServerSettingsPatch } from "@tabs/shared/serverSettings";
 import {
   clientSettingsAtom,
   patchServerSettings,
@@ -65,6 +66,7 @@ function mergeServerSettingsPatch(
     usageLimitSources: usageLimitSourcesPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelFilter: usageModelFilterPatch,
+    projectSettingsOverrides: projectSettingsOverridesPatch,
     ...restPatch
   } = patch;
   let next = deepMerge(current, restPatch as any);
@@ -77,6 +79,23 @@ function mergeServerSettingsPatch(
   if (patch.hiddenThreadTags) next = { ...next, hiddenThreadTags: patch.hiddenThreadTags };
   if (usageModelFilterPatch !== undefined)
     next = { ...next, usageModelFilter: usageModelFilterPatch };
+
+  if (projectSettingsOverridesPatch) {
+    // Project override entries replace the whole entry, including when clearing one key.
+    const {
+      projectSettingsOverrides,
+      projectAgentBrowserAccessOverrides,
+      projectAutoPullOverrides,
+      projectScriptOverrides,
+    } = applyServerSettingsPatch(current, patch);
+    next = {
+      ...next,
+      projectSettingsOverrides,
+      projectAgentBrowserAccessOverrides,
+      projectAutoPullOverrides,
+      projectScriptOverrides,
+    };
+  }
 
   if (usageLimitSourcesPatch) {
     const updatedSources = { ...next.usageLimitSources };

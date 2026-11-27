@@ -1,12 +1,20 @@
-import type {
-  EnvironmentId,
-  ManagedPolicySummary,
-  ProjectId,
-  ServerSettings,
-  ServerSettingsPatch,
+import {
+  isProviderTextGenerationCapable,
+  type EnvironmentId,
+  type ManagedPolicySummary,
+  type ProjectId,
+  type ProjectSettingsOverrides,
+  type ServerProvider,
+  type ServerSettings,
+  type ServerSettingsPatch,
 } from "@tabs/contracts";
+import { createModelSelection } from "@tabs/shared/model";
+import {
+  clearProjectSettingsOverrides,
+  resolveProjectSettings,
+} from "@tabs/shared/projectSettings";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   environmentApi,
   environmentConfig,
@@ -14,10 +22,20 @@ import {
   onEnvironmentApiRegistryEvent,
 } from "~/connection/environmentApiRegistry";
 import { serverConfigQueryOptions, serverQueryKeys } from "~/lib/serverReactQuery";
+import { useT } from "~/i18n/I18nProvider";
+import { getAppModelOptions } from "~/modelSelection";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  sortProviderInstanceEntries,
+} from "~/providerInstances";
 import { policyForLockedSetting } from "~/state/managedPolicy";
-import { useServerConfig } from "~/state/settings";
+import { useServerConfig, useSettingsPersistence } from "~/state/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Textarea } from "../ui/textarea";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 import {
   OVERRIDE_CHOICES,
@@ -26,6 +44,8 @@ import {
   overridePatchValue,
   type OverrideChoice,
 } from "./projectOverrides.logic";
+
+const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
 function OverrideSelect({
   label,
@@ -77,18 +97,21 @@ export function ProjectOverrideSettings({
       />
     );
   }
-  return <PrimaryProjectOverrideSettings projectId={projectId} />;
+  return <PrimaryProjectOverrideSettings key={projectId} projectId={projectId} />;
 }
 
 function PrimaryProjectOverrideSettings({ projectId }: { projectId: ProjectId }) {
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
-  const policy = useServerConfig()?.managedPolicy;
+  const config = useServerConfig();
+  const { status } = useSettingsPersistence();
   return (
     <OverrideRows
       projectId={projectId}
       settings={settings}
-      policy={policy}
+      policy={config?.managedPolicy}
+      providers={config?.providers ?? NO_PROVIDERS}
+      pending={status === "saving"}
       update={updateSettings}
     />
   );
@@ -148,6 +171,7 @@ function RemoteProjectOverrideSettings({
         projectId={projectId}
         settings={config.data.settings}
         policy={connection ? connection.managedPolicy : config.data.managedPolicy}
+        providers={connection?.providers ?? config.data.providers ?? NO_PROVIDERS}
         pending={save.isPending}
         update={save.mutate}
       />
@@ -164,17 +188,13 @@ function OverrideRows({
   projectId,
   settings,
   policy,
+  providers,
   pending = false,
   update,
 }: {
   projectId: ProjectId;
-  settings: Pick<
-    ServerSettings,
-    | "defaultAutoPull"
-    | "enableAgentBrowserAccess"
-    | "projectAutoPullOverrides"
-    | "projectAgentBrowserAccessOverrides"
-  >;
+  settings: ServerSettings;
+  providers: ReadonlyArray<ServerProvider>;
   policy: ManagedPolicySummary | undefined;
   pending?: boolean;
   update: (patch: ServerSettingsPatch) => void;
@@ -230,6 +250,202 @@ function OverrideRows({
           />
         }
       />
+      {settings.reviewGuidesEnabled ? (
+        <ProjectReviewGuideSettings
+          projectId={projectId}
+          settings={settings}
+          providers={providers}
+          pending={pending}
+          update={update}
+        />
+      ) : null}
     </SettingsSection>
+  );
+}
+
+function ProjectReviewGuideSettings({
+  projectId,
+  settings,
+  providers,
+  pending,
+  update,
+}: {
+  projectId: ProjectId;
+  settings: ServerSettings;
+  providers: ReadonlyArray<ServerProvider>;
+  pending: boolean;
+  update: (patch: ServerSettingsPatch) => void;
+}) {
+  const t = useT();
+  const appSettings = useSettings();
+  const { settings: effective, sources, overrides } = resolveProjectSettings(settings, projectId);
+  const selection = effective.reviewGuideModelSelection ?? effective.textGenerationModelSelection;
+  const entries = sortProviderInstanceEntries(
+    applyProviderInstanceSettings(
+      deriveProviderInstanceEntries(
+        providers.filter(
+          (provider) =>
+            isProviderTextGenerationCapable(provider) &&
+            !Object.hasOwn(settings.textGenerators, provider.instanceId),
+        ),
+      ),
+      settings,
+    ),
+  );
+  const modelSettings = { ...appSettings, ...settings };
+  const modelOptions = new Map(
+    entries.map(({ instanceId }) => [
+      instanceId,
+      getAppModelOptions(
+        modelSettings,
+        providers,
+        instanceId,
+        selection?.instanceId === instanceId ? selection.model : undefined,
+      ),
+    ]),
+  );
+  const firstSelectableEntry = entries.find(
+    (entry) =>
+      entry.enabled && entry.isAvailable && (modelOptions.get(entry.instanceId)?.length ?? 0) > 0,
+  );
+  const activeInstanceId = selection?.instanceId ?? firstSelectableEntry?.instanceId;
+
+  const [instructions, setInstructions] = useState(effective.reviewGuideInstructions);
+  useEffect(() => {
+    setInstructions(effective.reviewGuideInstructions);
+  }, [effective.reviewGuideInstructions, overrides.reviewGuideInstructions]);
+
+  const saveOverrides = (entry: ProjectSettingsOverrides | null) =>
+    update({ projectSettingsOverrides: { [projectId]: entry } });
+  const trimmedInstructions = instructions.trim();
+  const modelLabel = t("Review guide model");
+  const instructionsLabel = t("Review guide instructions");
+
+  return (
+    <>
+      <SettingsRow
+        title={modelLabel}
+        description={
+          sources.reviewGuideModelSelection === "environment"
+            ? t("Follows the environment's review guide model.")
+            : effective.reviewGuideModelSelection === null
+              ? t("Uses this project's text generation model.")
+              : t("Uses a dedicated model for this project.")
+        }
+        control={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {activeInstanceId !== undefined ? (
+              <SettingsProviderModelPicker
+                activeInstanceId={activeInstanceId}
+                model={selection?.model ?? ""}
+                instanceEntries={entries}
+                modelOptionsByInstance={modelOptions}
+                disabled={pending || firstSelectableEntry === undefined}
+                triggerAriaLabel={
+                  selection
+                    ? t("Review guide model, {model}", { model: selection.model })
+                    : modelLabel
+                }
+                {...(selection ? {} : { triggerLabel: t("Choose a model") })}
+                onInstanceModelChange={(instanceId, model) =>
+                  saveOverrides({
+                    ...overrides,
+                    reviewGuideModelSelection: createModelSelection(
+                      instanceId,
+                      model,
+                      selection?.instanceId === instanceId && selection.model === model
+                        ? selection.options
+                        : undefined,
+                    ),
+                  })
+                }
+              />
+            ) : null}
+            {overrides.reviewGuideModelSelection !== null ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => saveOverrides({ ...overrides, reviewGuideModelSelection: null })}
+              >
+                {t("Use text generation model")}
+              </Button>
+            ) : null}
+            {overrides.reviewGuideModelSelection !== undefined ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() =>
+                  saveOverrides(
+                    clearProjectSettingsOverrides(settings, projectId, [
+                      "reviewGuideModelSelection",
+                    ]),
+                  )
+                }
+              >
+                {t("Use environment model")}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+      <SettingsRow
+        title={instructionsLabel}
+        description={
+          overrides.reviewGuideInstructions === undefined
+            ? t("Follows the environment's review guide instructions.")
+            : overrides.reviewGuideInstructions === ""
+              ? t("Review guides for this project use no additional instructions.")
+              : t("Applies these instructions to review guides for this project.")
+        }
+      >
+        <div className="mt-3 max-w-xl space-y-2">
+          <Textarea
+            rows={3}
+            aria-label={instructionsLabel}
+            value={instructions}
+            disabled={pending}
+            onChange={(event) => setInstructions(event.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || trimmedInstructions === effective.reviewGuideInstructions}
+              onClick={() =>
+                saveOverrides({ ...overrides, reviewGuideInstructions: trimmedInstructions })
+              }
+            >
+              {t("Save instructions")}
+            </Button>
+            {overrides.reviewGuideInstructions !== "" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() => saveOverrides({ ...overrides, reviewGuideInstructions: "" })}
+              >
+                {t("Use no instructions")}
+              </Button>
+            ) : null}
+            {overrides.reviewGuideInstructions !== undefined ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() =>
+                  saveOverrides(
+                    clearProjectSettingsOverrides(settings, projectId, ["reviewGuideInstructions"]),
+                  )
+                }
+              >
+                {t("Use environment instructions")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </SettingsRow>
+    </>
   );
 }

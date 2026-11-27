@@ -152,10 +152,10 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const effectiveSettings = resolveProjectSettings(settings, input.projectId).settings;
-    if (!effectiveSettings.reviewGuidesEnabled) {
+    if (!settings.reviewGuidesEnabled) {
       return yield* fail("generateReviewGuide", "Review guides are turned off in Settings.");
     }
+    const effectiveSettings = resolveProjectSettings(settings, input.projectId).settings;
     const modelSelection =
       effectiveSettings.reviewGuideModelSelection ?? effectiveSettings.textGenerationModelSelection;
     if (modelSelection === null || modelSelection === undefined) {
