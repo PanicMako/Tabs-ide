@@ -34,6 +34,11 @@ function describe(policy: Effect.Success<typeof load>) {
     ...(document.limits?.maxRuntimeMode === undefined
       ? []
       : [`limits.maxRuntimeMode = ${JSON.stringify(document.limits.maxRuntimeMode)}`]),
+    ...(document.limits?.providers?.allowedDrivers === undefined
+      ? []
+      : [
+          `limits.providers.allowedDrivers = ${JSON.stringify(document.limits.providers.allowedDrivers)}`,
+        ]),
   ].join("\n");
 }
 

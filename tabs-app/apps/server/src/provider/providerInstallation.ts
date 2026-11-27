@@ -56,6 +56,10 @@ export const makeProviderInstallation = Effect.fn("makeProviderInstallation")(fu
     operation: string,
     managedOnly = false,
   ) {
+    const reason = yield* instances.policyDenial?.(instanceId) ?? Effect.succeed(undefined);
+    if (reason !== undefined) {
+      return yield* new ProviderSetupError({ instanceId, operation, detail: reason });
+    }
     const instance = yield* instances.getInstance(instanceId);
     const isCodex = instance?.driverKind === ProviderDriverKind.make("codex");
     if (instance?.driverKind !== ANTIGRAVITY && !isCodex) {

@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProjectId, ProviderInstanceId } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { Effect, FileSystem, Layer, Option, Result, Stream } from "effect";
 import { vi } from "vitest";
@@ -132,6 +137,66 @@ it.layer(NodeServices.layer)("managed server settings", (it) => {
         assert.isTrue(reloaded.projectSettingsOverrides[projectId]?.enableAgentBrowserAccess);
         assert.isNull(reloaded.storageCleanup.logsAfterDays);
       }).pipe(Effect.provide(configLayer())),
+  );
+
+  it.effect("keeps saved provider settings and rejects newly enabled denied instances", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const service = yield* ServerSettingsService;
+      const savedId = ProviderInstanceId.make("saved-account");
+      const denied = ProviderDriverKind.make("claudeAgent");
+      const saved = {
+        driver: denied,
+        enabled: true,
+        config: { binaryPath: "/saved/claude", customModels: ["saved-model"] },
+      };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          providerInstances: { [savedId]: saved },
+          textGenerationModelSelection: { instanceId: savedId, model: "saved-model" },
+        }),
+      );
+      const effective = yield* service.getSettings;
+      assert.deepEqual(effective.providerInstances[savedId], saved);
+      assert.equal(effective.textGenerationModelSelection?.instanceId, "codex");
+      const before = yield* fs.readFileString(settingsPath);
+      const deniedWrite = yield* service
+        .updateProviderInstance({
+          operation: "create",
+          instanceId: ProviderInstanceId.make("new-denied"),
+          instance: { driver: denied },
+        })
+        .pipe(Effect.flip);
+      assert.include(deniedWrite.message, "Example Corp");
+      assert.equal(yield* fs.readFileString(settingsPath), before);
+      const allowedId = ProviderInstanceId.make("new-allowed");
+      const next = yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: allowedId,
+        instance: { driver: ProviderDriverKind.make("codex") },
+      });
+      assert.equal(next.providerInstances[allowedId]?.driver, "codex");
+      const stored = JSON.parse(yield* fs.readFileString(settingsPath));
+      assert.deepEqual(stored.providerInstances[savedId], saved);
+      assert.equal(stored.textGenerationModelSelection.instanceId, savedId);
+    }).pipe(
+      Effect.provide(
+        settingsLayer.pipe(
+          Layer.provide(
+            Layer.effect(
+              MachinePolicy.ManagedPolicy,
+              MachinePolicy.fromDocument("/test/policy.json", {
+                ...document,
+                limits: { providers: { allowedDrivers: ["codex"] } },
+              }),
+            ),
+          ),
+        ),
+      ),
+      Effect.provide(configLayer()),
+    ),
   );
 
   it.effect(

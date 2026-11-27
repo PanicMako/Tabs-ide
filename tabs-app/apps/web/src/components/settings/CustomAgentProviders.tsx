@@ -114,6 +114,7 @@ async function mutate(
 }
 
 export function CustomAgentProviders(props: {
+  readonly managedPolicy?: import("@tabs/contracts").ManagedPolicySummary | undefined;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly serverProviders: ReadonlyArray<ServerProvider>;
   /** Runs a sign-in command in a terminal, as the provider cards do. */
@@ -175,7 +176,9 @@ export function CustomAgentProviders(props: {
               (provider) => provider.instanceId === instanceId,
             );
             const config = acpConfig(instance);
-            const enabled = instance.enabled !== false;
+            const allowed = props.managedPolicy?.limits?.providers?.allowedDrivers;
+            const denied = allowed !== undefined && !allowed.includes(instance.driver);
+            const enabled = !denied && instance.enabled !== false;
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
             const loginCommand =
               instance.driver !== "antigravity" &&
@@ -188,7 +191,9 @@ export function CustomAgentProviders(props: {
                 key={instanceId}
                 title={instance.displayName ?? preset?.name ?? instanceId}
                 description={
-                  live?.message ??
+                  (denied
+                    ? `${props.managedPolicy?.organization} has disabled this provider driver.`
+                    : live?.message) ??
                   [config.commandPath, ...(config.commandArgs ?? [])].filter(Boolean).join(" ")
                 }
                 status={
@@ -259,6 +264,7 @@ export function CustomAgentProviders(props: {
                     <Switch
                       aria-label={`Enable ${instance.displayName ?? instanceId}`}
                       checked={enabled}
+                      disabled={denied}
                       onCheckedChange={(checked) =>
                         void run(
                           () =>
@@ -302,6 +308,7 @@ export function CustomAgentProviders(props: {
       ) : null}
       <AddProviderDialog
         open={dialogOpen}
+        managedPolicy={props.managedPolicy}
         onOpenChange={setDialogOpen}
         instances={props.instances}
         labelsByDriver={labelsByDriver}

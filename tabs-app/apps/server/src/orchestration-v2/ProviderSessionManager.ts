@@ -1549,7 +1549,11 @@ export const layerWithOptions = (
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
         const authorize = (threadId: ThreadId | null | undefined, runtimePolicy = openedPolicy) => {
-          if (maxRuntimeMode === undefined) return Effect.void;
+          if (
+            maxRuntimeMode === undefined &&
+            managedPolicy?.limits?.providers?.allowedDrivers === undefined
+          )
+            return Effect.void;
           const denied = (detail: string, cause?: unknown) =>
             new ProviderAdapterProtocolError({ driver: runtime.driver, detail, cause });
           return Effect.gen(function* () {

@@ -239,9 +239,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                     />
                     <span className="flex min-w-0 flex-col gap-0.5">
                       <span>{option.label}</span>
-                      {isUnauthenticated && liveProvider.message ? (
+                      {liveProvider.unavailableReason ||
+                      (isUnauthenticated && liveProvider.message) ? (
                         <span className="max-w-80 whitespace-normal text-[11px] leading-snug text-muted-foreground/80">
-                          {liveProvider.message}
+                          {liveProvider.unavailableReason ?? liveProvider.message}
                         </span>
                       ) : null}
                     </span>

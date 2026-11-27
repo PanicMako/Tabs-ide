@@ -120,6 +120,11 @@ export const layerFromProjectStore: Layer.Layer<
         const reason = runtimeModeLimitReason(managedPolicy, input.thread.runtimeMode);
         if (reason !== undefined) return yield* blocked(reason);
 
+        const denied = yield* (
+          providerInstances.policyDenial?.(input.modelSelection.instanceId) ??
+            Effect.succeed(undefined)
+        );
+        if (denied !== undefined) return yield* blocked(denied);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const supportedRuntimeModes =
           instance === undefined

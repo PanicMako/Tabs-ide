@@ -258,6 +258,7 @@ import {
 } from "./observability/RpcInstrumentation.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import { disallowedDriverReason } from "./policy/managedProviders.ts";
 import * as AcpRegistrySupport from "./provider/acp/AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./provider/acp/AcpRegistryRuntimeCoordinator.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -2417,9 +2418,27 @@ const layerWsRpc = (
           });
         });
 
+        const withAcpPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+          const reason = disallowedDriverReason(serverSettings.managedPolicy, "acpRegistry");
+          return reason === undefined
+            ? effect
+            : Effect.fail(
+                new AcpRegistryOperationError({ reason: "provider_disabled", message: reason }),
+              );
+        };
+
         const acpSessionManager = Effect.fn("ws.acpRegistry.sessionManager")(function* (
           instanceId: ProviderInstanceId,
         ) {
+          const denied = yield* (
+            providerInstances.policyDenial?.(instanceId) ?? Effect.succeed(undefined)
+          );
+          if (denied !== undefined) {
+            return yield* new AcpRegistryOperationError({
+              reason: "provider_disabled",
+              message: denied,
+            });
+          }
           const instance = yield* providerInstances.getInstance(instanceId);
           if (instance === undefined) {
             return yield* new AcpRegistryOperationError({
@@ -3207,7 +3226,7 @@ const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        message: cause.policyReason ?? "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>
@@ -3392,17 +3411,21 @@ const layerWsRpc = (
           [WS_METHODS.serverSearchAcpRegistry]: (input) =>
             observeRpcEffect(
               WS_METHODS.serverSearchAcpRegistry,
-              acpRegistryCatalog
-                .search(input)
-                .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+              withAcpPolicy(
+                acpRegistryCatalog
+                  .search(input)
+                  .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+              ),
               { "rpc.aggregate": "server" },
             ),
           [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
             observeRpcEffect(
               WS_METHODS.serverPrepareAcpRegistryAgent,
-              acpRegistryCatalog
-                .prepare(input)
-                .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+              withAcpPolicy(
+                acpRegistryCatalog
+                  .prepare(input)
+                  .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+              ),
               {
                 "rpc.aggregate": "server",
                 "acp_registry.agent_id": input.agentId,
@@ -3422,9 +3445,15 @@ const layerWsRpc = (
           [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: (input) =>
             observeRpcEffect(
               WS_METHODS.serverAcceptAcpRegistryUrlAuth,
-              acpRegistryRuntimeCoordinator
-                .acceptUrlAuthentication(input)
-                .pipe(Effect.map((accepted) => ({ accepted }))),
+              Effect.gen(function* () {
+                const reason = yield* (
+                  providerInstances.policyDenial?.(input.instanceId) ?? Effect.succeed(undefined)
+                );
+                if (reason !== undefined) return { accepted: false };
+                const accepted =
+                  yield* acpRegistryRuntimeCoordinator.acceptUrlAuthentication(input);
+                return { accepted };
+              }),
               {
                 "rpc.aggregate": "server",
                 "provider.instance_id": input.instanceId,
@@ -3679,6 +3708,16 @@ const layerWsRpc = (
             observeRpcEffect(
               WS_METHODS.serverRunProviderMaintenance,
               Effect.gen(function* () {
+                const reason = yield* (
+                  providerInstances.policyDenial?.(input.instanceId) ?? Effect.succeed(undefined)
+                );
+                if (reason !== undefined) {
+                  return yield* new ProviderSetupError({
+                    instanceId: input.instanceId,
+                    operation: "maintenance",
+                    detail: reason,
+                  });
+                }
                 const instance = yield* providerInstances.getInstance(input.instanceId);
                 if (!instance) {
                   return yield* new ProviderSetupError({

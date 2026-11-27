@@ -57,6 +57,11 @@ const generatorLabel = (config: TextGeneratorConfig) => {
 /** @public */
 export const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const policy = settingsService.managedPolicy;
+  const policyDenial =
+    !policy || policy.limits?.providers?.allowedDrivers === undefined
+      ? undefined
+      : `${policy.organization} restricts text generation to allowed provider drivers.`;
   const secrets = yield* SecretResolver.SecretResolver;
   const http = yield* HttpClient.HttpClient;
   const modelCache = yield* Ref.make(new Map<ProviderInstanceId, CachedModels>());
@@ -104,6 +109,15 @@ export const make = Effect.gen(function* () {
   const runner = Effect.fn("TextGenerators.runner")(function* (id: ProviderInstanceId) {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
     if (config === undefined) return undefined;
+    if (policyDenial !== undefined) {
+      return ((request) =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: request.operation,
+            detail: policyDenial,
+          }),
+        )) satisfies TextGenerationOperations.Runner;
+    }
     const label = generatorLabel(config);
     if (!config.enabled) {
       return ((request) =>
@@ -119,6 +133,9 @@ export const make = Effect.gen(function* () {
 
   const listModels = Effect.fn("TextGenerators.listModels")(
     function* (input: ListTextGeneratorModelsInput) {
+      if (policyDenial !== undefined) {
+        return yield* new TextGeneratorRequestError({ detail: policyDenial });
+      }
       const saved = yield* readConfig(input.id);
       const config =
         input.config === undefined

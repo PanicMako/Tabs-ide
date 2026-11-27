@@ -5,6 +5,7 @@ import {
   type ServerSettings,
 } from "@tabs/contracts";
 import { runtimeModeExceeds } from "@tabs/shared/serverSettings";
+import { disallowedDriverReason } from "./managedProviders.ts";
 
 export function runtimeModeLimitReason(
   policy: ManagedPolicySummary | undefined,
@@ -36,7 +37,8 @@ export function providerRuntimeModeLimitReason(
     readonly sandboxPolicy?: unknown;
   },
 ): string | undefined {
-  if (!hasRestrictedRuntimeMode(policy)) return undefined;
+  const denied = disallowedDriverReason(policy, driver);
+  if (denied !== undefined || !hasRestrictedRuntimeMode(policy)) return denied;
   return (
     runtimeModeLimitReason(policy, runtime.runtimeMode) ??
     (!supportsRestrictedRuntimeMode(driver)

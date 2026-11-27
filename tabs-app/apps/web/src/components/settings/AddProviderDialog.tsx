@@ -1,4 +1,8 @@
-import type { AcpRegistrySearchAgent, ProviderInstanceConfig } from "@tabs/contracts";
+import type {
+  AcpRegistrySearchAgent,
+  ManagedPolicySummary,
+  ProviderInstanceConfig,
+} from "@tabs/contracts";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -90,6 +94,7 @@ function RegistryIcon(props: { readonly url: string | null; readonly className?:
  */
 export function AddProviderDialog(props: {
   readonly open: boolean;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly takenIds: ReadonlySet<string>;
@@ -112,6 +117,8 @@ export function AddProviderDialog(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const allowedDrivers = props.managedPolicy?.limits?.providers?.allowedDrivers;
+  const acpAllowed = allowedDrivers?.some((driver) => driver === "acpRegistry") ?? true;
   const added = useMemo(() => configuredRegistryAgentIds(props.instances), [props.instances]);
 
   const reset = () => {
@@ -128,7 +135,7 @@ export function AddProviderDialog(props: {
 
   // Searches the registry as the user types; an empty box lists what is available.
   useEffect(() => {
-    if (!props.open || choice !== null) return;
+    if (!props.open || choice !== null || !acpAllowed) return;
     let cancelled = false;
     setSearching(true);
     const timer = window.setTimeout(() => {
@@ -152,12 +159,17 @@ export function AddProviderDialog(props: {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [props.open, choice, query]);
+  }, [props.open, choice, query, acpAllowed]);
 
   const needle = query.trim().toLowerCase();
-  const builtIns = BUILT_IN_CHOICES.filter((entry) => entry.label.toLowerCase().includes(needle));
+  const builtIns = BUILT_IN_CHOICES.filter(
+    (entry) =>
+      (allowedDrivers?.some((driver) => driver === entry.driver) ?? true) &&
+      entry.label.toLowerCase().includes(needle),
+  );
   const showLocal =
-    needle === "" || "local command acp custom".split(" ").some((word) => word.includes(needle));
+    acpAllowed &&
+    (needle === "" || "local command acp custom".split(" ").some((word) => word.includes(needle)));
 
   const startBuiltIn = (entry: BuiltInChoice) => {
     const existing = props.labelsByDriver[entry.driver] ?? [];
@@ -239,7 +251,9 @@ export function AddProviderDialog(props: {
           </DialogTitle>
           <DialogDescription>
             {choice === null
-              ? "Pick a provider, add another account, or find any agent in the ACP registry."
+              ? allowedDrivers === undefined
+                ? "Pick a provider, add another account, or find any agent in the ACP registry."
+                : `${props.managedPolicy?.organization} limits which providers you can add.`
               : "Choose a name. You can change or remove it later."}
           </DialogDescription>
         </DialogHeader>
@@ -288,7 +302,7 @@ export function AddProviderDialog(props: {
                   </div>
                 </section>
               ) : null}
-              <section className="space-y-2">
+              <section hidden={!acpAllowed} className="space-y-2">
                 <h3 className="text-xs font-medium text-muted-foreground">
                   ACP registry
                   {searching ? (

@@ -28,6 +28,9 @@ import { enrichProviderSnapshotWithVersionAdvisory } from "./providerMaintenance
 import type { ProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
 import { AntigravityInstallation } from "./AntigravityInstallation.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { disallowedDriverReason } from "../policy/managedProviders.ts";
+
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 
 const UPDATE_TIMEOUT_MS = 5 * 60_000;
@@ -251,6 +254,7 @@ function makeUpdateState(input: {
 
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry;
+  const { summary: policy } = yield* ManagedPolicy;
   const antigravityInstallation = yield* Effect.serviceOption(AntigravityInstallation);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -350,6 +354,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       typeof target === "string"
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
+    const reason = disallowedDriverReason(policy, provider);
+    if (reason !== undefined) return yield* new ServerProviderUpdateError({ provider, reason });
     const targetKey = `instance:${instanceId}`;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
@@ -488,6 +494,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       typeof target === "string"
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
+    const reason = disallowedDriverReason(policy, provider);
+    if (reason !== undefined) return yield* new ServerProviderUpdateError({ provider, reason });
     const managedAntigravity = (provider as unknown as string) === "antigravity";
     const command = resolveInstallCommand(provider);
     if (!managedAntigravity && !command) {

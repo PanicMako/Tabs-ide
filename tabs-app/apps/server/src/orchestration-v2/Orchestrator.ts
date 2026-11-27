@@ -897,6 +897,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
           Effect.flatMap((thread) => requireRuntimeMode(command, thread.runtimeMode)),
         );
+  const requireProviderDriver = (
+    command: OrchestrationV2ServerCommand,
+    instanceId: ProviderInstanceId,
+  ) =>
+    (providerAdapters.policyDenial?.(instanceId) ?? Effect.succeed(undefined)).pipe(
+      Effect.flatMap((detail) =>
+        detail === undefined
+          ? Effect.void
+          : new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              detail,
+            }),
+      ),
+    );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
 
@@ -1383,6 +1398,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (selected)
           return yield* cannotStart(selected.commandId, "This message is no longer in the queue.");
         return;
+      }
+      const providerDenial = yield* (
+        providerAdapters.policyDenial?.(scheduled.providerInstanceId) ?? Effect.succeed(undefined)
+      );
+      if (providerDenial !== undefined) {
+        if (selected === undefined) return;
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: selected.commandId,
+          commandType: selected.type,
+          detail: providerDenial,
+        });
       }
       if (selected) {
         if (
@@ -5125,6 +5151,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* getProjectionWithPendingEvents(command.threadId, events);
       }
       const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+      yield* requireProviderDriver(command, modelSelection.instanceId);
       const goal =
         freshContext ||
         command.scheduledFor != null ||
@@ -8698,6 +8725,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} is not awaiting workspace preparation.`,
         });
       }
+      yield* requireProviderDriver(command, state.run.providerInstanceId);
       const now = yield* DateTime.now;
       const resolvedRuntimePolicy = yield* runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
@@ -8901,6 +8929,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} has no failed workspace preparation to retry.`,
         });
       }
+      yield* requireProviderDriver(command, state.run.providerInstanceId);
       if (projection.runs.some((run) => run.id !== state.run.id && isBlockingRun(run))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -11210,8 +11239,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         break;
       case "queued-run.start": {
-        const plan = yield* mapDispatchError(command)(
-          planQueuedRunStart(command.threadId, { selected: command }),
+        const plan = yield* planQueuedRunStart(command.threadId, { selected: command }).pipe(
+          Effect.mapError((cause) =>
+            cause instanceof OrchestratorCommandRejectedError
+              ? cause
+              : new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
+          ),
         );
         if (!plan) {
           return yield* new OrchestratorDispatchError({

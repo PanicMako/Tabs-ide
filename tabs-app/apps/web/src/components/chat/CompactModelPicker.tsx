@@ -47,7 +47,7 @@ interface ModelRow {
 /** Plain text of the unavailable state of a provider, or null when it is usable. */
 function unavailableReason(provider: ServerProvider | undefined): string | null {
   if (!provider || provider.status === "ready") return null;
-  if (!provider.enabled) return "Disabled";
+  if (!provider.enabled) return provider.unavailableReason ?? "Disabled";
   if (!provider.installed) return "Not installed";
   return provider.auth.status === "unauthenticated" ? "Sign in" : "Unavailable";
 }

@@ -72,6 +72,7 @@ import {
 } from "@tabs/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
+import { disallowedDriverReason, disallowedSelectionReason } from "./policy/managedProviders.ts";
 import { applyManagedProviderLaunchSettings } from "./policy/runtimeModeLimit.ts";
 
 export { resolveSourceControlWriterModelSelection } from "@tabs/shared/serverSettings";
@@ -548,28 +549,49 @@ function selectionSupportsTextGeneration(
   return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
 }
 
-function resolveTextGenerationProvider(settings: ServerSettings): ServerSettings {
+function resolveTextGenerationProvider(
+  settings: ServerSettings,
+  policy?: ManagedPolicySummary,
+): ServerSettings {
   if (settings.textGenerationModelSelection === null) {
     return settings;
   }
   return settings.textGenerationModelSelection &&
     isModelSelectionProviderEnabled(settings, settings.textGenerationModelSelection) &&
-    selectionSupportsTextGeneration(settings, settings.textGenerationModelSelection)
+    selectionSupportsTextGeneration(settings, settings.textGenerationModelSelection) &&
+    (policy?.limits?.providers?.allowedDrivers === undefined ||
+      (textGeneratorForSelection(settings, settings.textGenerationModelSelection.instanceId) ===
+        undefined &&
+        disallowedSelectionReason(
+          policy,
+          settings,
+          settings.textGenerationModelSelection.instanceId,
+        ) === undefined))
     ? settings
-    : fallbackTextGenerationProvider(settings);
+    : fallbackTextGenerationProvider(settings, policy);
 }
 
-function fallbackTextGenerationProvider(settings: ServerSettings): ServerSettings {
+function fallbackTextGenerationProvider(
+  settings: ServerSettings,
+  policy?: ManagedPolicySummary,
+): ServerSettings {
   // Same precedence as isModelSelectionProviderEnabled: an explicit provider
   // instance wins over the legacy providers map, which decodes to defaults
   // (codex enabled) when the Providers UI has only written providerInstances.
   const fallbackEntry = Object.entries(settings.providers).find(([driver, provider]) => {
     const instance = settings.providerInstances[ProviderInstanceId.make(driver)];
-    return instance === undefined ? provider.enabled : resolveProviderInstanceEnabled(instance);
+    return (
+      (policy?.limits?.providers?.allowedDrivers === undefined ||
+        instance?.driver !== ACP_REGISTRY_DRIVER) &&
+      disallowedDriverReason(policy, instance?.driver ?? driver) === undefined &&
+      (instance === undefined ? provider.enabled : resolveProviderInstanceEnabled(instance))
+    );
   });
   const fallback = fallbackEntry ? ProviderDriverKind.make(fallbackEntry[0]) : undefined;
   if (!fallback) {
-    return settings;
+    return policy?.limits?.providers?.allowedDrivers === undefined
+      ? settings
+      : { ...settings, textGenerationModelSelection: null };
   }
 
   return {
@@ -743,6 +765,7 @@ const make = Effect.gen(function* () {
         managed.effective(materialized, stored.choices),
         managedPolicy,
       ),
+      managedPolicy,
     );
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -1445,6 +1468,39 @@ const make = Effect.gen(function* () {
             });
           }
           updated = vetted.settings;
+        }
+        if (managedPolicy?.limits?.providers?.allowedDrivers !== undefined) {
+          for (const [id, instance] of Object.entries(updated.providerInstances)) {
+            if (disallowedDriverReason(managedPolicy, instance.driver) === undefined) continue;
+            const previous = current.providerInstances[ProviderInstanceId.make(id)];
+            if (
+              resolveProviderInstanceEnabled(instance) &&
+              (previous?.driver !== instance.driver || !resolveProviderInstanceEnabled(previous))
+            ) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: `providerInstances.${id}.enabled`,
+                managedBy: managedPolicy.organization,
+              });
+            }
+          }
+          for (const driver of Object.keys(updated.providers) as Array<
+            keyof ServerSettings["providers"]
+          >) {
+            if (
+              updated.providers[driver].enabled &&
+              !current.providers[driver].enabled &&
+              disallowedDriverReason(managedPolicy, driver) !== undefined
+            ) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: `providers.${driver}.enabled`,
+                managedBy: managedPolicy.organization,
+              });
+            }
+          }
         }
         const choices = managed.recordChoices(stored.choices, patch);
         const persisted = yield* persistProviderEnvironmentSecrets(current, updated);

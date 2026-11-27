@@ -1,5 +1,11 @@
 import { it } from "@effect/vitest";
-import { ProviderInstanceId, SecretProviderId, type TextGeneratorConfig } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  type TextGeneratorConfig,
+} from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -12,7 +18,7 @@ import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
 
-const readJsonBody = (body: BodyInit | null | undefined) =>
+const readJsonBody = (body: RequestInit["body"]) =>
   JSON.parse(
     typeof body === "string"
       ? body
@@ -45,6 +51,40 @@ const request = {
   modelSelection: { instanceId: ID, model: "some/model" },
 } as const;
 
+it.effect("blocks saved and one-off standalone generators under a driver allowlist", () =>
+  Effect.gen(function* () {
+    const config = {
+      kind: "openaiCompatible",
+      baseUrl: "https://api.test/v1",
+      enabled: true,
+      apiKey: "secret",
+    } satisfies TextGeneratorConfig;
+    const generators = yield* TextGenerators.make.pipe(
+      Effect.provide(
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { providers: { allowedDrivers: [ProviderDriverKind.make("codex")] } },
+          },
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            textGenerators: { [ID]: config },
+          }),
+        }),
+      ),
+      Effect.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+      Effect.provide(FetchHttpClient.layer),
+    );
+    const run = yield* generators.runner(ID);
+    expect(run).toBeDefined();
+    expect((yield* run!(request).pipe(Effect.flip)).detail).toContain("Example Corp");
+    expect(
+      (yield* generators.listModels({ id: ID, config, test: true }).pipe(Effect.flip)).detail,
+    ).toContain("Example Corp");
+  }),
+);
+
 it.effect.each([
   {
     kind: "openaiCompatible",
@@ -60,7 +100,7 @@ it.effect.each([
   },
 ] as const)("$kind generates structured text with its API's request shape", (api) =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       expect(new URL(String(url)).pathname).toBe(api.path);
       expect(init?.redirect).toBe("error");
       expect(new Headers(init?.headers).get(api.auth[0])).toBe(api.auth[1]);
@@ -92,7 +132,7 @@ it.effect.each([
 
 it.effect("Ollama OpenAI-compatible endpoint works without an API key", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       const parsed = new URL(String(url));
       expect(parsed.origin).toBe("http://localhost:11434");
       expect(init?.redirect).toBe("error");
@@ -140,7 +180,7 @@ it.effect("a turned-off text generator fails instead of calling its API", () =>
 
 it.effect("lists models once per config, following Anthropic pagination, until refreshed", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url) => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (url) => {
       const parsed = new URL(String(url));
       expect(parsed.pathname).toBe("/v1/models");
       return parsed.searchParams.get("after_id") === "claude-b"
@@ -189,7 +229,7 @@ it.effect("lists models once per config, following Anthropic pagination, until r
 it.effect("checks unsaved settings, keeping the saved key behind a redaction marker", () =>
   Effect.gen(function* () {
     const seen: Array<{ url: string; auth: string | null }> = [];
-    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
       return String(url).endsWith("/chat/completions")
         ? Response.json({
@@ -245,7 +285,7 @@ it.effect("resolves secret references for API keys and fails clearly when unread
       provider: SecretProviderId.make("onepass"),
       reference: "op://Personal/OpenAI/credential",
     };
-    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer resolved-from-1p");
       return Response.json({ data: [{ id: "gpt-4o-mini" }] });
     });

@@ -411,6 +411,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
   const serverConfig = useServerConfig();
+  const policy = serverConfig?.managedPolicy;
+  const allowedDrivers = policy?.limits?.providers?.allowedDrivers;
   const serverProviders =
     props.serverProviders ?? serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>();
@@ -617,7 +619,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   );
 
   const providerCards = useMemo(() => {
-    return PROVIDER_SETTINGS.map((providerSettings) => {
+    return PROVIDER_SETTINGS.filter(
+      ({ provider }) => allowedDrivers?.some((driver) => driver === provider) ?? true,
+    ).map((providerSettings) => {
       const liveProvider = serverProviders.find(
         (candidate: ServerProvider) => candidate.instanceId === providerSettings.provider,
       );
@@ -708,7 +712,13 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             ?.command ?? null,
       };
     });
-  }, [draftModelOrders, serverProviders, providerModelPreferences, settings.providers]);
+  }, [
+    allowedDrivers,
+    draftModelOrders,
+    serverProviders,
+    providerModelPreferences,
+    settings.providers,
+  ]);
 
   // The user's arrangement of the directory; providers it does not list keep
   // their built-in place after the arranged ones.
@@ -729,7 +739,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const selectedProvider =
     orderedProviderCards.find((card) => openProviderDetails[card.provider])?.provider ??
     orderedProviderCards.find((card) => card.providerConfig.enabled)?.provider ??
-    orderedProviderCards[0]!.provider;
+    orderedProviderCards[0]?.provider;
 
   const selectedCards = providerCards.filter((card) => card.provider === selectedProvider);
 
@@ -739,6 +749,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         <div className="flex items-start justify-between">
           <div className="space-y-1.5">
             <SettingsPageTitle className="mb-2">Providers</SettingsPageTitle>
+            {allowedDrivers !== undefined ? (
+              <p className="text-sm text-muted-foreground">
+                {policy?.organization} limits which providers this environment can use.
+              </p>
+            ) : null}
             <p className="text-sm text-muted-foreground">
               Connect your agents. Choose a provider to manage access and models.
             </p>
@@ -888,7 +903,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
               modelCount: card.models.length,
             };
           })}
-          selectedId={selectedProvider}
+          selectedId={selectedProvider ?? ""}
           onSelect={(id) => setOpenProviderDetails(() => ({ [id]: true }))}
           onReorder={(orderedIds) => updateSettings({ providerDirectoryOrder: orderedIds })}
           isCustomOrder={providerOrderIsCustom}
@@ -2040,11 +2055,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         })()}
       </div>
       <CustomAgentProviders
+        managedPolicy={policy}
         instances={settings.providerInstances ?? {}}
         serverProviders={serverProviders}
         startProviderAction={startProviderAction}
       />
-      <TextGeneratorsSettings providers={serverProviders} />
+      {allowedDrivers === undefined ? <TextGeneratorsSettings providers={serverProviders} /> : null}
       <SecretProvidersSettings />
     </div>
   );

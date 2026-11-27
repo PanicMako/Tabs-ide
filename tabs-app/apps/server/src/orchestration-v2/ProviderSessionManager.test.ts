@@ -977,6 +977,46 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
 );
 
 it.effect(
+  "rejects a denied driver before opening a V2 adapter without a runtime-mode ceiling",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-denied-driver");
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const failure = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.equal(failure._tag, "ProviderSessionOpenError");
+        assert.include(String("cause" in failure ? failure.cause : failure), "Example");
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000 }).pipe(
+            Layer.provide(
+              Layer.succeed(ManagedPolicy, {
+                settings: unmanagedSettings,
+                summary: {
+                  organization: "Example",
+                  lockedSettings: [],
+                  limits: {
+                    providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] },
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "managed access checks stored thread state and rejects stale runtime inputs on a live session",
   () =>
     Effect.gen(function* () {

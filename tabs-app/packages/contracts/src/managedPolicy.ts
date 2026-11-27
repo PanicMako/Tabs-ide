@@ -1,9 +1,15 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
 const ManagedPolicyLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
+  providers: Schema.optionalKey(
+    Schema.Struct({
+      allowedDrivers: Schema.optionalKey(Schema.NonEmptyArray(ProviderDriverKind)),
+    }),
+  ),
 });
 
 export const ManagedPolicySetting = Schema.Struct({

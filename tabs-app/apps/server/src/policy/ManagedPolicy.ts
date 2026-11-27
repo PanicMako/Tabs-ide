@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { ManagedPolicyDocument, type ManagedPolicySummary } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ManagedPolicyDocument,
+  type ManagedPolicySummary,
+} from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { stableStringify } from "@tabs/shared/relaySigning";
 import { formatSchemaError } from "@tabs/shared/schemaJson";
@@ -71,6 +75,15 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
     ),
   );
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
+  const allowedDrivers = document.limits?.providers?.allowedDrivers;
+  for (const driver of allowedDrivers ?? []) {
+    if (driver !== "acpRegistry" && !Object.hasOwn(DEFAULT_SERVER_SETTINGS.providers, driver)) {
+      return yield* new ManagedPolicyError({
+        source,
+        reason: `"${driver}" in allowedDrivers is not a known provider driver`,
+      });
+    }
+  }
   const compiled = compileSettings(document.settings ?? {}, maxRuntimeMode);
   if ("error" in compiled) {
     return yield* new ManagedPolicyError({ source, reason: compiled.error });
@@ -86,7 +99,14 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
       lockedSettings: compiled.settings.lockedPaths,
-      ...(maxRuntimeMode === undefined ? {} : { limits: { maxRuntimeMode } }),
+      ...(maxRuntimeMode === undefined && allowedDrivers === undefined
+        ? {}
+        : {
+            limits: {
+              ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+              ...(allowedDrivers === undefined ? {} : { providers: { allowedDrivers } }),
+            },
+          }),
     },
   } satisfies Policy;
 });

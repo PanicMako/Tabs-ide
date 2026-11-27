@@ -111,12 +111,20 @@ const providerInstance = {
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
 
+const deniedInstanceId = ProviderInstanceId.make("old-denied-account");
+
 const layerTestProviderInstanceRegistry = Layer.succeed(
   ProviderInstanceRegistry.ProviderInstanceRegistry,
   {
     getInstance: (instanceId) =>
       Effect.succeed(instanceId === modelSelection.instanceId ? providerInstance : undefined),
     listInstances: Effect.succeed([providerInstance]),
+    policyDenial: (instanceId) =>
+      Effect.succeed(
+        instanceId === deniedInstanceId
+          ? "Example Corp does not allow this provider driver."
+          : undefined,
+      ),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.never,
@@ -231,6 +239,85 @@ it.layer(managedWorkflow)("managed durable workflow execution", (it) => {
 });
 
 it.layer(layerQueueTest)("ComposerQueueWorker durability and migration", (it) => {
+  it.effect("keeps a persisted scheduled entry queued when its driver is denied", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("denied-scheduled-thread");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("denied-scheduled-create"),
+        threadId,
+        projectId: ProjectId.make("denied-scheduled-project"),
+        title: "Scheduled thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = {
+        type: "message.dispatch" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        commandId: CommandId.make("denied-scheduled-send"),
+        threadId,
+        messageId: MessageId.make("denied-scheduled-message"),
+        text: "Send later",
+        attachments: [],
+        modelSelection,
+        scheduledFor: DateTime.addDuration(now, "1 hour"),
+        dispatchMode: { type: "queue_after_active" as const },
+      };
+      const deniedSelection = { ...modelSelection, instanceId: deniedInstanceId };
+      const rejected = yield* orchestrator
+        .dispatch({
+          ...send,
+          commandId: CommandId.make("new-denied-message"),
+          modelSelection: deniedSelection,
+        })
+        .pipe(Effect.flip);
+      assert.include(rejected.message, "Example Corp");
+      yield* orchestrator.dispatch(send);
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("persisted-denied-scheduled-run"),
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            providerInstanceId: deniedInstanceId,
+            occurredAt: now,
+            payload: {
+              ...queued,
+              providerInstanceId: deniedInstanceId,
+              modelSelection: deniedSelection,
+            },
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 hour");
+      yield* orchestrator.resumeQueuedRuns;
+      const rejection = yield* orchestrator
+        .dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("send-denied-run-now"),
+          threadId,
+          runId: queued.id,
+        })
+        .pipe(Effect.flip);
+      assert.include(rejection.message, "Example Corp");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.runs[0]?.status, "queued");
+      assert.equal(after.runs[0]?.providerInstanceId, deniedInstanceId);
+      assert.deepEqual(after.runs[0]?.scheduledFor, queued.scheduledFor);
+    }),
+  );
+
   it.effect("duplicate acknowledgements are idempotent and preserve queue order", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

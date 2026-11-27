@@ -125,6 +125,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     operation: string,
   ) {
+    const denied = yield* registry.policyDenial?.(instanceId) ?? Effect.succeed(undefined);
+    if (denied !== undefined) {
+      return yield* new ProviderSetupError({ instanceId, operation, detail: denied });
+    }
     const instance = yield* registry.getInstance(instanceId);
     if (!instance?.auth) {
       return yield* new ProviderSetupError({

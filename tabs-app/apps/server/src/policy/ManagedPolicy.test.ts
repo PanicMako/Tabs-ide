@@ -11,6 +11,7 @@ import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { Effect, FileSystem, Layer, PlatformError, Result } from "effect";
 import { ProcessRunner, type ProcessRunOutput } from "../processRunner.ts";
 import {
+  fromDocument,
   load,
   macPreferencesPath,
   managedPolicyPath,
@@ -75,6 +76,35 @@ it.effect("loads the system file on Linux and treats only a missing policy as un
     const invalid = yield* read("linux", { [path]: "{" }).pipe(Effect.result);
     assert.isTrue(Result.isFailure(invalid));
     if (Result.isFailure(invalid)) assert.strictEqual(invalid.failure.source, path);
+  }),
+);
+
+it.effect("loads provider driver allowlists alongside the runtime ceiling", () =>
+  Effect.gen(function* () {
+    const policy = yield* fromDocument("test", {
+      ...document,
+      limits: {
+        maxRuntimeMode: "full-access",
+        providers: { allowedDrivers: ["codex", "acpRegistry"] },
+      },
+    });
+    assert.deepEqual(policy.summary.limits, {
+      maxRuntimeMode: "full-access",
+      providers: {
+        allowedDrivers: [ProviderDriverKind.make("codex"), ProviderDriverKind.make("acpRegistry")],
+      },
+    });
+    for (const providers of [
+      { allowedDrivers: [] },
+      { allowedDrivers: ["unknown"] },
+      { allowedDrivers: ["codex"], instances: {} },
+    ]) {
+      const result = yield* fromDocument("test", {
+        ...document,
+        limits: { providers },
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result));
+    }
   }),
 );
 

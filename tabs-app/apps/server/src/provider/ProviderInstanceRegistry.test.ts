@@ -238,6 +238,57 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     Layer.provideMerge(layerBase),
   );
 
+  it.live("keeps saved and newly reconciled denied drivers out of runtime", () =>
+    Effect.gen(function* () {
+      const allowed = ProviderDriverKind.make("codex");
+      const denied = ProviderDriverKind.make("claudeAgent");
+      // Use a misleading instance id to verify that the envelope driver wins.
+      const savedId = ProviderInstanceId.make("codex");
+      const newId = ProviderInstanceId.make("other_account");
+      const allowedId = ProviderInstanceId.make("codex_account");
+      const saved = {
+        driver: denied,
+        displayName: "Work Claude",
+        config: { binaryPath: "/saved" },
+      };
+      const configMap = { [savedId]: saved };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [
+          CodexDriver,
+          {
+            ...ClaudeDriver,
+            create: () => Effect.die("A denied driver must never be constructed"),
+          },
+        ],
+        configMap,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { providers: { allowedDrivers: [allowed] } },
+        },
+      });
+      expect(yield* registry.getInstance(savedId)).toBeUndefined();
+      expect(yield* registry.listUnavailable).toMatchObject([
+        {
+          driver: denied,
+          displayName: "Work Claude",
+          enabled: false,
+          unavailableReason: expect.stringContaining("Example Corp"),
+        },
+      ]);
+      const updated = {
+        ...configMap,
+        [newId]: { driver: denied },
+        [allowedId]: { driver: allowed, enabled: false },
+      };
+      yield* mutator.reconcile(updated);
+      expect(yield* registry.getInstance(newId)).toBeUndefined();
+      expect(yield* registry.policyDenial!(newId)).toContain("Example Corp");
+      expect(yield* registry.getInstance(allowedId)).toMatchObject({ driverKind: allowed });
+      expect(updated[savedId]).toEqual(saved);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live(
     "boots two independent codex instances from a ProviderInstanceConfigMap",
     () =>

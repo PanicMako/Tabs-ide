@@ -42,6 +42,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { disallowedSelectionReason } from "../policy/managedProviders.ts";
 import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -149,10 +150,11 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
     projectId: ProjectId,
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
+    policyReason: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return `Thread launch ${this.commandId} failed during ${this.operation}.`;
+    return this.policyReason ?? `Thread launch ${this.commandId} failed during ${this.operation}.`;
   }
 }
 
@@ -807,6 +809,16 @@ const make = Effect.gen(function* () {
           input,
           "update-thread",
         )("Reusing an existing thread requires a thread id.");
+      }
+
+      const policy = serverSettings.managedPolicy;
+      if (policy?.limits?.providers?.allowedDrivers !== undefined) {
+        const denied = mapError(input, "create-thread", input.threadId);
+        const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(denied));
+        const reason = disallowedSelectionReason(policy, settings, input.modelSelection.instanceId);
+        if (reason !== undefined) {
+          return yield* new ThreadLaunchError({ ...denied(reason), policyReason: reason });
+        }
       }
 
       const launchReceipt = yield* readReceipt(input, input.commandId);
