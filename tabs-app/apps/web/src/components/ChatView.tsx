@@ -4,6 +4,7 @@ import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
+  resolveUsageFallback,
   USAGE_LIMITS_COMMAND,
 } from "@tabs/shared/usageLimits";
 import type { UsageLimitsReport } from "@tabs/contracts";
@@ -1789,9 +1790,28 @@ export default function ChatView({
   }, [threadApi, queryClient, environmentId]);
   // For new threads, default to the provider the user configured in Settings.
   const settingsDefaultProvider = settings.textGenerationModelSelection?.instanceId ?? "codex";
+  const environmentSettings = serverConfigQuery.data?.settings;
+  const draftDefaultSelection =
+    activeProject?.defaultModelSelection ??
+    environmentSettings?.defaultModelSelection ??
+    activeThread?.modelSelection ??
+    null;
+  const usageFallback =
+    isLocalDraftThread && !hasThreadStarted && selectedProviderByThreadId === null
+      ? resolveUsageFallback({
+          defaultSelection: draftDefaultSelection,
+          fallbackSelection:
+            (environmentSettings ?? settings).fallbackModelSelection ?? null,
+          providers: providerStatuses,
+          now: nowTick,
+        })
+      : null;
   const unlockedSelectedProvider = resolveSelectableProvider(
     providerStatuses,
-    selectedProviderByThreadId ?? threadProvider ?? settingsDefaultProvider,
+    selectedProviderByThreadId ??
+      usageFallback?.instanceId ??
+      (isLocalDraftThread ? draftDefaultSelection?.instanceId : threadProvider) ??
+      settingsDefaultProvider,
   );
   const selectedProvider: ProviderKind = (lockedProvider ??
     unlockedSelectedProvider) as ProviderKind;
@@ -1799,7 +1819,8 @@ export default function ChatView({
     threadId: environmentId ? scopedComposerThreadId(environmentId, threadId) : threadId,
     providers: providerStatuses,
     selectedProvider,
-    threadModelSelection: activeThread?.modelSelection,
+    threadModelSelection:
+      usageFallback ?? (isLocalDraftThread ? draftDefaultSelection : activeThread?.modelSelection),
     projectModelSelection: activeProject?.defaultModelSelection,
     isNewThread: !hasThreadStarted,
     settings,
@@ -8060,6 +8081,11 @@ export default function ChatView({
               />
             )}
 
+            {usageFallback && (
+              <div role="status" className="px-4 py-2 text-sm text-muted-foreground">
+                Default model usage limit reached. Using {usageFallback.model} for this conversation.
+              </div>
+            )}
             {isRevertingCheckpoint && (
               <div role="status" className="px-4 py-2 text-sm text-muted-foreground">
                 Rewinding conversation…

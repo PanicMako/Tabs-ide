@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@tabs/contracts";
 import { subagentResultForRun } from "../orchestration-v2/SubagentProjection.ts";
+import { resolveUsageFallback } from "@tabs/shared/usageLimits";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { createHash } from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -20,6 +21,7 @@ import * as Option from "effect/Option";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -50,6 +52,7 @@ const make = Effect.gen(function* () {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providers = yield* ProviderRegistry;
   const forge = yield* WorkflowForge;
   // A tracker that is down must not cost the step its agent.
   const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
@@ -163,7 +166,14 @@ ${JSON.stringify(input.outputSchema)}`;
       const defaults = yield* projectDefaults(projectId);
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
-          ? (defaults.defaultModelSelection ?? undefined)
+          ? (
+              resolveUsageFallback({
+                defaultSelection: defaults.defaultModelSelection,
+                fallbackSelection: defaults.fallbackModelSelection,
+                providers: defaults.fallbackModelSelection ? yield* providers.getProviders : [],
+                now: yield* Clock.currentTimeMillis,
+              }) ?? defaults.defaultModelSelection ?? undefined
+            )
           : {
               instanceId: ProviderInstanceId.make(input.model.instanceId),
               model: input.model.model,

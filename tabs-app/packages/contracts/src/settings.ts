@@ -2129,6 +2129,9 @@ export const ServerSettings = Schema.Struct({
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   gitAi: GitAiSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
@@ -2684,6 +2687,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   teammatesEnabled: Schema.optionalKey(Schema.Boolean),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   gitAi: Schema.optionalKey(GitAiSettingsPatch),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),

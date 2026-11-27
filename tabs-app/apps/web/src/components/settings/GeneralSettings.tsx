@@ -227,6 +227,10 @@ export function GeneralSettings() {
     [gitModelInstanceEntries, textGenInstanceId],
   );
   const textGenProvider = textGenInstanceEntry?.driverKind ?? "codex";
+  const fallbackSelection = settings.fallbackModelSelection;
+  const fallbackEntry = gitModelInstanceEntries.find(
+    (entry) => entry.instanceId === fallbackSelection?.instanceId,
+  );
   const gitModelOptionsByInstance = useMemo(
     () =>
       getCustomModelOptionsByInstance(settings, serverProviders, textGenInstanceId, textGenModel),
@@ -259,6 +263,7 @@ export function GeneralSettings() {
                     enableAssistantStreaming: DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
                     responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
                     defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
+                    fallbackModelSelection: null,
                     confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
                     confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
                     confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -743,6 +748,57 @@ export function GeneralSettings() {
                   });
                 }}
               />
+            </div>
+          }
+        />
+        <SettingsRow
+          title="Fallback model"
+          description="Use this model for new conversations when the default model reaches its usage limit."
+          resetAction={
+            fallbackSelection ? (
+              <SettingResetButton
+                label="fallback model"
+                onClick={() => updateSettings({ fallbackModelSelection: null })}
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full flex-wrap items-center justify-end gap-2">
+              <SettingsProviderModelPicker
+                activeInstanceId={fallbackSelection?.instanceId ?? textGenInstanceId}
+                model={fallbackSelection?.model ?? textGenModel}
+                instanceEntries={gitModelInstanceEntries}
+                modelOptionsByInstance={gitModelOptionsByInstance}
+                triggerVariant="outline"
+                triggerClassName="min-w-0 max-w-none shrink-0"
+                triggerAriaLabel="Fallback model"
+                {...(fallbackSelection === null ? { triggerLabel: "None" } : {})}
+                onInstanceModelChange={(instanceId, model) => {
+                  updateSettings({ fallbackModelSelection: createModelSelection(instanceId, model) });
+                }}
+              />
+              {fallbackSelection &&
+                fallbackEntry &&
+                (fallbackEntry.driverKind === "codex" ||
+                  fallbackEntry.driverKind === "claudeAgent") && (
+                <TraitsPicker
+                  provider={fallbackEntry.driverKind === "codex" ? "codex" : "claudeAgent"}
+                  models={fallbackEntry.models}
+                  model={fallbackSelection.model}
+                  modelOptions={fallbackSelection.options ?? []}
+                  allowPromptInjectedEffort={false}
+                  triggerVariant="outline"
+                  onModelOptionsChange={(options) =>
+                    updateSettings({
+                      fallbackModelSelection: createModelSelection(
+                        fallbackSelection.instanceId,
+                        fallbackSelection.model,
+                        options,
+                      ),
+                    })
+                  }
+                />
+              )}
             </div>
           }
         />
