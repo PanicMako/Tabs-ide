@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@tabs/shared/preview";
 import {
   BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
@@ -116,6 +118,10 @@ function slugifyProfileId(input: string): string {
 export function BrowserProfilesSettings() {
   const t = useT();
   const settings = useSettings();
+  const browserPolicy = policyForLockedSetting(
+    useServerConfig()?.managedPolicy,
+    "enableAgentBrowserAccess",
+  );
   const linkTarget = effectiveBrowserLinkTarget(settings);
   const { updateSettings } = useUpdateSettings();
   const { confirm, confirmDialog } = useConfirm();
@@ -747,9 +753,11 @@ export function BrowserProfilesSettings() {
 
         <SettingsRow
           title="Let agents use the browser"
+          managedPolicy={browserPolicy}
           description="Allow agents to open pages, click and read results in a Tabs browser tab. Turn this off to keep agents out of your browser entirely."
           control={
             <Switch
+              disabled={Boolean(browserPolicy)}
               checked={settings.enableAgentBrowserAccess}
               onCheckedChange={(checked) =>
                 updateSettings({ enableAgentBrowserAccess: Boolean(checked) })

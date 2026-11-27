@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -9,6 +11,7 @@ import { autoSettleChoices, autoSettleLabel } from "./flowSettings.logic";
 /** When threads carry on by themselves and when they tidy themselves away. */
 export function ThreadFlowSettings() {
   const settings = useSettings();
+  const policy = useServerConfig()?.managedPolicy;
   const { updateSettings } = useUpdateSettings();
   const toggle = (
     key:
@@ -21,6 +24,7 @@ export function ThreadFlowSettings() {
     label: string,
   ) => (
     <Switch
+      disabled={Boolean(policyForLockedSetting(policy, key))}
       checked={settings[key]}
       onCheckedChange={(checked) => updateSettings({ [key]: Boolean(checked) })}
       aria-label={label}
@@ -68,12 +72,14 @@ export function ThreadFlowSettings() {
       />
       <SettingsRow
         title="Carry on after Tabs updates"
+        managedPolicy={policyForLockedSetting(policy, "continueThreadsAfterServerUpdate")}
         description="After Tabs restarts to update, pick interrupted threads back up where they stopped."
         resetAction={reset("continueThreadsAfterServerUpdate", "carry on after updates")}
         control={toggle("continueThreadsAfterServerUpdate", "Continue threads after an update")}
       />
       <SettingsRow
         title="Keep awake while agents work"
+        managedPolicy={policyForLockedSetting(policy, "keepAwakeWhileAgentsWork")}
         description="Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep."
         resetAction={reset("keepAwakeWhileAgentsWork", "keep awake while agents work")}
         control={toggle("keepAwakeWhileAgentsWork", "Keep awake while agents work")}

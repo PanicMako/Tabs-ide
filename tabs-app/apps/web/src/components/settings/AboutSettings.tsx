@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useCallback, useEffect, useState } from "react";
 import type { DesktopBuildInfo, DesktopCodeHostState, DesktopUpdateState } from "@tabs/contracts";
 import {
@@ -151,6 +153,10 @@ function DesktopUpdateControl({
 export function AboutSettings() {
   const t = useT();
   const settings = useSettings();
+  const updatesPolicy = policyForLockedSetting(
+    useServerConfig()?.managedPolicy,
+    "enableProviderUpdateChecks",
+  );
   const { updateSettings } = useUpdateSettings();
   const [showBuildDetails, setShowBuildDetails] = useState(false);
   const [buildInfo, setBuildInfo] = useState<DesktopBuildInfo | null>(null);
@@ -406,9 +412,11 @@ export function AboutSettings() {
 
         <SettingsRow
           title="Check for provider updates"
+          managedPolicy={updatesPolicy}
           description="Look for newer versions of your agent providers in the background and tell you when one is out."
           control={
             <Switch
+              disabled={Boolean(updatesPolicy)}
               checked={settings.enableProviderUpdateChecks}
               onCheckedChange={(checked) =>
                 updateSettings({ enableProviderUpdateChecks: Boolean(checked) })

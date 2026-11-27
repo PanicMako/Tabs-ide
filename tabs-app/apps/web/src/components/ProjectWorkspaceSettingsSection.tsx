@@ -1235,7 +1235,10 @@ export function ProjectWorkspaceSettingsSection({
           </SettingsSection>
         )}
 
-        <ProjectOverrideSettings projectId={activeProject.id} />
+        <ProjectOverrideSettings
+          projectId={activeProject.id}
+          environmentId={activeProject.environmentId}
+        />
 
         <div className="space-y-3">
           <SettingsSubheading

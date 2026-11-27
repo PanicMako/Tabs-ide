@@ -23,6 +23,7 @@ import { useZoomFactor } from "../../state/zoom";
 import { useWorkspaceActiveProjectId } from "../../state/workspaceShell";
 import { useWorkspaceAppearanceStore } from "../../stores/workspaceAppearanceStore";
 import { useServerConfig } from "../../state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { isElectron } from "../../env";
 import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
@@ -197,6 +198,14 @@ export function GeneralSettings() {
     setHiddenTagsInput(settings.hiddenThreadTags.join("\n"));
   }, [settings.hiddenThreadTags]);
   const serverConfig = useServerConfig();
+  const streamingPolicy = policyForLockedSetting(
+    serverConfig?.managedPolicy,
+    "responseStreamingMode",
+  );
+  const workspaceModePolicy = policyForLockedSetting(
+    serverConfig?.managedPolicy,
+    "defaultThreadEnvMode",
+  );
   const showProjectTabIcons = useWorkspaceAppearanceStore((s) => s.showProjectTabIcons);
   const agentsSidebarMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode);
   const setAgentsSidebarMode = useWorkspaceAppearanceStore((s) => s.setAgentsSidebarMode);
@@ -278,9 +287,13 @@ export function GeneralSettings() {
               className="no-drag cursor-pointer"
               onClick={async () => {
                 const confirmed = await confirm(
-                  t(
-                    "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Reasoning effort display, Assistant output, New threads, and Confirmations.",
-                  ),
+                  streamingPolicy || workspaceModePolicy
+                    ? t(
+                        "Restore default settings?\n\nManaged settings will keep their current values.",
+                      )
+                    : t(
+                        "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Reasoning effort display, Assistant output, New threads, and Confirmations.",
+                      ),
                 );
                 if (confirmed) {
                   setTheme("system");
@@ -290,9 +303,16 @@ export function GeneralSettings() {
                     mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
                     diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
                     effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
-                    enableAssistantStreaming: DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
-                    responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-                    defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
+                    ...(streamingPolicy
+                      ? {}
+                      : {
+                          enableAssistantStreaming:
+                            DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
+                          responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
+                        }),
+                    ...(workspaceModePolicy
+                      ? {}
+                      : { defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode }),
                     fallbackModelSelection: null,
                     confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
                     confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
@@ -740,6 +760,7 @@ export function GeneralSettings() {
 
         <SettingsRow
           title="Assistant output"
+          managedPolicy={streamingPolicy}
           description="Show the first response text immediately. Turn off to wait for the complete response."
           resetAction={
             settings.responseStreamingMode !== DEFAULT_UNIFIED_SETTINGS.responseStreamingMode ? (
@@ -756,6 +777,7 @@ export function GeneralSettings() {
           }
           control={
             <Switch
+              disabled={Boolean(streamingPolicy)}
               checked={settings.responseStreamingMode === "token"}
               onCheckedChange={(checked) =>
                 updateSettings({
@@ -1034,6 +1056,7 @@ export function GeneralSettings() {
       <SettingsSection title={t("Workspace & Confirmations")}>
         <SettingsRow
           title={t("New threads")}
+          managedPolicy={workspaceModePolicy}
           description={t("Pick the default workspace mode for newly created draft threads.")}
           resetAction={
             settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode ? (
@@ -1049,6 +1072,7 @@ export function GeneralSettings() {
           }
           control={
             <Select
+              disabled={Boolean(workspaceModePolicy)}
               value={settings.defaultThreadEnvMode}
               onValueChange={(value) => {
                 if (value !== "local" && value !== "worktree") return;

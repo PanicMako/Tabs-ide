@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useEffect, useState } from "react";
 import type { BranchNamingMode } from "@tabs/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
@@ -19,6 +21,10 @@ import {
 /** How new worktrees start and what their branches are called. */
 export function NewWorktreeSettings() {
   const settings = useSettings();
+  const originPolicy = policyForLockedSetting(
+    useServerConfig()?.managedPolicy,
+    "newWorktreesStartFromOrigin",
+  );
   const { updateSettings } = useUpdateSettings();
   const fields = branchNamingFields(settings.branchNamingMode);
   const [prefix, setPrefix] = useState(settings.branchNamePrefix);
@@ -38,6 +44,7 @@ export function NewWorktreeSettings() {
     >
       <SettingsRow
         title="Start from the latest remote"
+        managedPolicy={originPolicy}
         description="Fetch the remote first, so a new worktree begins at the newest commit instead of your last local one."
         resetAction={
           settings.newWorktreesStartFromOrigin !==
@@ -54,6 +61,7 @@ export function NewWorktreeSettings() {
         }
         control={
           <Switch
+            disabled={Boolean(originPolicy)}
             checked={settings.newWorktreesStartFromOrigin}
             onCheckedChange={(checked) =>
               updateSettings({ newWorktreesStartFromOrigin: Boolean(checked) })

@@ -10,6 +10,10 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { ServerVersionStatus } from "./ServerVersionStatus";
+import {
+  ConnectedEnvironmentManagedPolicy,
+  PrimaryEnvironmentManagedPolicy,
+} from "./EnvironmentManagedPolicy";
 import { toastManager } from "~/components/ui/toast";
 import { useConfirm } from "~/hooks/useConfirm";
 import {
@@ -320,6 +324,7 @@ export function ConnectionsSettings() {
       <SettingsSection title="This Environment">
         <div className="px-4 py-4 sm:px-5">
           <ServerVersionStatus />
+          <PrimaryEnvironmentManagedPolicy />
         </div>
         {/* Tailscale Row */}
         <div className="border-t border-border/60 px-4 py-4 first:border-t-0 sm:px-5">
@@ -492,6 +497,7 @@ export function ConnectionsSettings() {
                         {connection.kind.toUpperCase()} · {connection.environmentId}
                       </div>
                       <ServerVersionStatus environmentId={connection.environmentId} />
+                      <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
                     </div>
                     <Button
                       size="sm"

@@ -1,4 +1,6 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { ManagedPolicySummary } from "@tabs/contracts";
+import { ManagedPolicyNotice } from "./ManagedPolicyNotice";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
 import { useTheme } from "../../hooks/useTheme";
@@ -127,6 +129,7 @@ export function SettingsRow({
   title,
   description,
   status,
+  managedPolicy,
   resetAction,
   titleAccessory,
   control,
@@ -135,21 +138,28 @@ export function SettingsRow({
   title: string;
   description: string;
   status?: ReactNode;
+  managedPolicy?: ManagedPolicySummary | undefined;
   resetAction?: ReactNode;
   /** A small live preview that sits on the title line, after the reset button. */
   titleAccessory?: ReactNode;
   control?: ReactNode;
   children?: ReactNode;
 }) {
+  const titleId = useId();
+  const policyId = useId();
   return (
     <div
       className="border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
+      role={managedPolicy ? "group" : undefined}
+      aria-labelledby={managedPolicy ? titleId : undefined}
+      aria-describedby={managedPolicy ? policyId : undefined}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3
+              id={managedPolicy ? titleId : undefined}
               className="text-[14.5px] font-medium text-foreground flex items-center gap-2 tracking-[0.035em]"
               style={{
                 fontFamily: "var(--font-row, var(--font-sans))",
@@ -160,7 +170,7 @@ export function SettingsRow({
               {title}
             </h3>
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-              {resetAction}
+              {managedPolicy ? null : resetAction}
             </span>
             {titleAccessory ? (
               <span className="ml-1 inline-flex items-center">{titleAccessory}</span>
@@ -175,6 +185,7 @@ export function SettingsRow({
           >
             {description}
           </p>
+          {managedPolicy ? <ManagedPolicyNotice id={policyId} policy={managedPolicy} /> : null}
           {status ? (
             <div
               className="pt-1 text-[11px] text-muted-foreground/80 font-normal"

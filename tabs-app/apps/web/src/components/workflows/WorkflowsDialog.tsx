@@ -4,6 +4,7 @@ import {
   type EnvironmentApi,
   EnvironmentId,
   type NativeApi,
+  type ManagedPolicySummary,
   type ThreadId,
   type WorkflowDefinitionFiles,
   type WorkflowQuestion,
@@ -14,6 +15,8 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
+import { ManagedPolicyNotice } from "~/components/settings/ManagedPolicyNotice";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { useConfirm } from "~/hooks/useConfirm";
@@ -300,10 +303,12 @@ function WorkflowContent({
   api,
   environmentId,
   onDisable,
+  policy,
 }: {
   api: WorkflowsApi;
   environmentId: string | null;
   onDisable: () => Promise<void>;
+  policy: ManagedPolicySummary | undefined;
 }) {
   const navigate = useNavigate();
   const { confirm, confirmDialog } = useConfirm();
@@ -402,10 +407,11 @@ function WorkflowContent({
           Definitions
         </Button>
         <div className="grow" />
+        {policy ? <ManagedPolicyNotice policy={policy} /> : null}
         <Button
           size="sm"
           variant="ghost"
-          disabled={busy}
+          disabled={busy || Boolean(policy)}
           onClick={() =>
             act(async () => {
               if (
@@ -727,6 +733,7 @@ function WorkflowContent({
 function EnvironmentWorkflows({ environmentId }: { environmentId: string | null }) {
   const [api, setApi] = useState<NativeApi>();
   const [enabled, setEnabled] = useState(false);
+  const [policy, setPolicy] = useState<ManagedPolicySummary>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -735,9 +742,10 @@ function EnvironmentWorkflows({ environmentId }: { environmentId: string | null 
       .then(async (connected) => {
         if (!connected.workflows)
           throw new Error("This environment does not support durable workflows.");
-        const settings = await connected.server.getSettings();
+        const config = await connected.server.getConfig();
         if (active) {
-          setEnabled(settings.workflowsEnabled);
+          setEnabled(config.settings.workflowsEnabled);
+          setPolicy(policyForLockedSetting(config.managedPolicy, "workflowsEnabled"));
           setApi(connected);
         }
       })
@@ -760,6 +768,7 @@ function EnvironmentWorkflows({ environmentId }: { environmentId: string | null 
         api={api.workflows}
         environmentId={environmentId}
         onDisable={() => setEnabledOnServer(api, false)}
+        policy={policy}
       />
     );
   }
@@ -781,9 +790,10 @@ function EnvironmentWorkflows({ environmentId }: { environmentId: string | null 
           <p className="text-muted-foreground">
             Workflow definition files run as code with the server’s permissions.
           </p>
+          {policy ? <ManagedPolicyNotice policy={policy} /> : null}
           <Button
             size="sm"
-            disabled={working}
+            disabled={working || Boolean(policy)}
             onClick={() => {
               setWorking(true);
               setError(undefined);

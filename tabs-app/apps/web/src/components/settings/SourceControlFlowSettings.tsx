@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { Duration } from "effect";
 import type { PullRequestMergeMethod } from "@tabs/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
@@ -17,6 +19,7 @@ import {
 /** How Tabs keeps branches current and how it merges pull requests. */
 export function SourceControlFlowSettings() {
   const settings = useSettings();
+  const pullPolicy = policyForLockedSetting(useServerConfig()?.managedPolicy, "defaultAutoPull");
   const { updateSettings } = useUpdateSettings();
   const intervalMs = Duration.toMillis(settings.automaticGitFetchInterval);
 
@@ -27,6 +30,7 @@ export function SourceControlFlowSettings() {
     >
       <SettingsRow
         title="Pull automatically"
+        managedPolicy={pullPolicy}
         description="When a branch has new commits on the remote and nothing local in the way, bring them in for you."
         resetAction={
           settings.defaultAutoPull !== DEFAULT_UNIFIED_SETTINGS.defaultAutoPull ? (
@@ -40,6 +44,7 @@ export function SourceControlFlowSettings() {
         }
         control={
           <Switch
+            disabled={Boolean(pullPolicy)}
             checked={settings.defaultAutoPull}
             onCheckedChange={(checked) => updateSettings({ defaultAutoPull: Boolean(checked) })}
             aria-label="Pull automatically"

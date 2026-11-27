@@ -13,6 +13,7 @@ import { connectEnvironmentApi } from "~/connection/environmentApiRegistry";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { ServerVersionStatus } from "./ServerVersionStatus";
+import { ConnectedEnvironmentManagedPolicy } from "./EnvironmentManagedPolicy";
 
 interface CloudRow {
   readonly environment: RelayClientEnvironmentRecord;
@@ -119,6 +120,7 @@ export function ManagedCloudConnections() {
               · {environment.endpoint.providerKind.replaceAll("_", " ")}
             </p>
             <ServerVersionStatus environmentId={environment.environmentId} />
+            <ConnectedEnvironmentManagedPolicy environmentId={environment.environmentId} />
           </div>
           <div className="flex items-center gap-2">
             <Button

@@ -74,14 +74,39 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       `Environment identity mismatch: expected ${environmentId}, received ${config.environment.environmentId}.`,
     );
   }
-  entries.set(environmentId, { api, transport, config });
+  const entry = { api, transport, config };
+  entries.set(environmentId, entry);
+  let stillRegistering = true;
   transport.onOpen(() => {
+    if (!stillRegistering) {
+      // Policy is loaded at server startup. Refresh the entry if this transport reconnects
+      // to a restarted server, and ignore results from a superseded connection.
+      void api.server
+        .getConfig()
+        .then((refreshed) => {
+          if (
+            entries.get(environmentId) !== entry ||
+            refreshed.environment.environmentId !== environmentId
+          ) {
+            return;
+          }
+          entry.config = refreshed;
+          emit({
+            type: "connected",
+            environmentId: refreshed.environment.environmentId,
+            api,
+            primary: false,
+          });
+        })
+        .catch((error) => console.warn("Could not refresh environment configuration", error));
+    }
     void import("../stores/messageQueueStore")
       .then(({ reconcileAllPendingCancellations }) =>
         reconcileAllPendingCancellations(api, undefined, environmentId),
       )
       .catch((error) => console.error("Environment queue cancellation recovery failed", error));
   });
+  stillRegistering = false;
   emit({ type: "connected", environmentId: environmentId as EnvironmentId, api, primary: false });
   return api;
 }

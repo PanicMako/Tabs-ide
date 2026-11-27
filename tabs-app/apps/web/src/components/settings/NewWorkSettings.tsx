@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useEffect, useState } from "react";
 import type { RuntimeMode } from "@tabs/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
@@ -11,6 +13,10 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./SettingsLayo
 /** What a new thread may do before it asks you, and where adding a project starts looking. */
 export function NewWorkSettings() {
   const settings = useSettings();
+  const runtimePolicy = policyForLockedSetting(
+    useServerConfig()?.managedPolicy,
+    "defaultRuntimeMode",
+  );
   const { updateSettings } = useUpdateSettings();
   const [folder, setFolder] = useState(settings.addProjectBaseDirectory);
   useEffect(() => setFolder(settings.addProjectBaseDirectory), [settings.addProjectBaseDirectory]);
@@ -22,6 +28,7 @@ export function NewWorkSettings() {
     >
       <SettingsRow
         title="New threads can"
+        managedPolicy={runtimePolicy}
         description={runtimeModeConfig[settings.defaultRuntimeMode].description}
         resetAction={
           settings.defaultRuntimeMode !== DEFAULT_UNIFIED_SETTINGS.defaultRuntimeMode ? (
@@ -35,6 +42,7 @@ export function NewWorkSettings() {
         }
         control={
           <Select
+            disabled={Boolean(runtimePolicy)}
             value={settings.defaultRuntimeMode}
             onValueChange={(value) => updateSettings({ defaultRuntimeMode: value as RuntimeMode })}
           >

@@ -1,3 +1,5 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useEffect, useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_MODEL, type ManagedWorktree, type StorageInventory } from "@tabs/contracts";
@@ -39,6 +41,10 @@ export default function WorkspaceMaintenanceSettings() {
   const { handleNewThread } = useHandleNewThread();
   const navigate = useNavigate();
   const cleanup = useSettings((s) => s.storageCleanup);
+  const retentionPolicy = policyForLockedSetting(
+    useServerConfig()?.managedPolicy,
+    "storageCleanup.logsAfterDays",
+  );
   const { updateSettings: update } = useUpdateSettings();
   const generation = useRef(0);
   const operationGeneration = useRef(0);
@@ -205,6 +211,7 @@ export default function WorkspaceMaintenanceSettings() {
           })
         }
         retentionDays={cleanup.logsAfterDays}
+        retentionPolicy={retentionPolicy}
         onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
       />
       <StorageCleanupSettings onComplete={() => void perform(async () => {})} />
