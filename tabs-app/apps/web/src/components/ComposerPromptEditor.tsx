@@ -4,6 +4,7 @@ import "./composerMarkdownPresentation.css";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
 import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
 import {
+  composerMarkdownControls,
   composerMarkdownMarks,
   composerMarkdownStyleRuns,
   MANAGED_MARKDOWN_STYLE,
@@ -19,6 +20,7 @@ import {
   $applyNodeReplacement,
   $createRangeSelection,
   $getSelection,
+  $getNearestNodeFromDOMNode,
   $setSelection,
   $isElementNode,
   $isLineBreakNode,
@@ -99,6 +101,8 @@ import {
 import { FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 import { MessageCircleIcon, MessageSquareIcon } from "lucide-react";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
+import { ComposerCodeLanguageSelect } from "./chat/ComposerCodeLanguageSelect";
+import { Button } from "./ui/button";
 import {
   buildComposerPromptHistoryEntries,
   stepComposerPromptHistory,
@@ -698,6 +702,17 @@ function $setComposerSelection(start: number, end: number): void {
   $setSelection(selection);
 }
 
+function $replaceComposerSource(source: string, start: number, end: number, text: string): void {
+  $setComposerSelection(
+    collapseExpandedComposerCursor(source, start),
+    collapseExpandedComposerCursor(source, end),
+  );
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  if (text) selection.insertRawText(text);
+  else selection.removeText();
+}
+
 function $readSelectionOffsetFromEditorState(fallback: number): number {
   const selection = $getSelection();
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
@@ -1103,15 +1118,7 @@ function ComposerCommandKeyPlugin(props: {
             event.preventDefault();
             event.stopPropagation();
             for (const edit of blockEdit.edits) {
-              $setComposerSelection(
-                collapseExpandedComposerCursor(text, edit.start),
-                collapseExpandedComposerCursor(text, edit.end),
-              );
-              const editSelection = $getSelection();
-              if ($isRangeSelection(editSelection)) {
-                if (edit.text) editSelection.insertRawText(edit.text);
-                else editSelection.removeText();
-              }
+              $replaceComposerSource(text, edit.start, edit.end, edit.text);
             }
             const updated = $getRoot().getTextContent();
             const start = collapseExpandedComposerCursor(updated, blockEdit.selectionStart);
@@ -1409,6 +1416,13 @@ function ComposerPromptEditorInner({
   editorRef,
 }: ComposerPromptEditorInnerProps) {
   const [editor] = useLexicalComposerContext();
+  const richText = useSettings((settings) => settings.composerRichTextEnabled);
+  const markdownControls = useMemo(
+    () => (richText && !disabled ? composerMarkdownControls(value) : null),
+    [disabled, richText, value],
+  );
+  const markdownControl = markdownControls?.(expandCollapsedComposerCursor(value, cursor));
+  const markdownControlsRef = useRef<HTMLDivElement>(null);
   const onChangeRef = useRef(onChange);
   const initialCursor = clampCollapsedComposerCursor(value, cursor);
   const terminalContextsSignature = terminalContextSignature(terminalContexts);
@@ -1650,9 +1664,63 @@ function ComposerPromptEditorInner({
     });
   }, []);
 
+  const changeMarkdownControl = (start: number, end: number, replacement: string) => {
+    const current = readSnapshot();
+    if (current.value !== value) return;
+    editor.update(() => {
+      $replaceComposerSource(value, start, end, replacement);
+      const previousCaret = current.expandedCursor;
+      const caret =
+        previousCaret < start
+          ? previousCaret
+          : previousCaret >= end
+            ? previousCaret + replacement.length - (end - start)
+            : start + replacement.length;
+      $setSelectionAtComposerOffset(
+        collapseExpandedComposerCursor($getRoot().getTextContent(), caret),
+      );
+    });
+    window.requestAnimationFrame(() => editor.focus());
+  };
+  const taskMarker = (target: EventTarget) =>
+    target instanceof Element ? target.closest('[style*="--tabs-composer-md-task-"]') : null;
+
   return (
     <ComposerTerminalContextActionsContext.Provider value={terminalContextActions}>
       <ComposerCitationCommentContext.Provider value={citationCommentActions}>
+        {markdownControl && (
+          <div
+            ref={markdownControlsRef}
+            className="mb-1 flex items-center justify-end"
+            role="group"
+            aria-label="Markdown controls"
+          >
+            {markdownControl.kind === "language" ? (
+              <ComposerCodeLanguageSelect
+                info={value.slice(markdownControl.start, markdownControl.end)}
+                onChange={(next) =>
+                  changeMarkdownControl(markdownControl.start, markdownControl.end, next)
+                }
+              />
+            ) : (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-pressed={markdownControl.checked}
+                onClick={() =>
+                  changeMarkdownControl(
+                    markdownControl.offset,
+                    markdownControl.offset + 1,
+                    markdownControl.checked ? " " : "x",
+                  )
+                }
+              >
+                Checklist item
+              </Button>
+            )}
+          </div>
+        )}
         <div className="relative">
           <PlainTextPlugin
             contentEditable={
@@ -1667,8 +1735,47 @@ function ComposerPromptEditorInner({
                 aria-autocomplete="list"
                 aria-controls={suggestions?.listId}
                 aria-activedescendant={suggestions?.activeOptionId}
+                aria-keyshortcuts={markdownControl ? "Alt+F10" : undefined}
                 placeholder={<span />}
                 onPaste={onPaste}
+                onKeyDown={(event) => {
+                  if (event.key !== "F10" || !event.altKey || event.ctrlKey || event.metaKey)
+                    return;
+                  const button = markdownControlsRef.current?.querySelector("button");
+                  if (!button) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  button.focus();
+                }}
+                onMouseDown={(event) => {
+                  if (richText && !disabled && event.button === 0 && taskMarker(event.target)) {
+                    event.preventDefault();
+                  }
+                }}
+                onClick={(event) => {
+                  if (!richText || disabled) return;
+                  const marker = taskMarker(event.target);
+                  if (!marker) return;
+                  event.preventDefault();
+                  editor.update(() => {
+                    const node = $getNearestNodeFromDOMNode(marker);
+                    if (!$isTextNode(node)) return;
+                    const source = $getRoot().getTextContent();
+                    const controls =
+                      source === value ? markdownControls : composerMarkdownControls(source);
+                    const control = controls?.(getExpandedAbsoluteOffsetForPoint(node, 0));
+                    if (control?.kind === "checkbox") {
+                      const caret = $readSelectionOffsetFromEditorState(cursor);
+                      $replaceComposerSource(
+                        source,
+                        control.offset,
+                        control.offset + 1,
+                        control.checked ? " " : "x",
+                      );
+                      $setSelectionAtComposerOffset(caret);
+                    }
+                  });
+                }}
               />
             }
             placeholder={

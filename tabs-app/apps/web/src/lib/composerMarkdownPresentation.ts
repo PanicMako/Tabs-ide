@@ -11,7 +11,7 @@ type MarkdownNode = {
   depth?: number | undefined;
   checked?: boolean | null | undefined;
 };
-type TextMark = { range: Range; content: Range; style: string; codeBlock?: true };
+type TextMark = { range: Range; content: Range; style: string; fenceInfo?: Range };
 type BlockMarkerKind = "bullet" | "task-open" | "task-check" | "quote" | "rule" | "number";
 type BlockMarker = { range: Range; marker: Range; kind: BlockMarkerKind };
 type Mark = TextMark | BlockMarker;
@@ -126,9 +126,15 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
       } else if (node.type === "thematicBreak") {
         marks.push({ range, marker: range, kind: "rule" });
       } else if (node.type === "code") {
-        const opening = /^[ \t]*(?:`{3,}|~{3,})[^\n]*\n/.exec(text.slice(range.start, range.end));
-        if (opening) {
+        const opening = /^([ \t]*(?:`{3,}|~{3,}))[^\r\n]*(\r?\n|$)/.exec(
+          text.slice(range.start, range.end),
+        );
+        if (opening?.[1] !== undefined && opening[2] !== undefined) {
           const bodyStart = range.start + opening[0].length;
+          const fenceInfo = {
+            start: range.start + opening[1].length,
+            end: bodyStart - opening[2].length,
+          };
           const lastLine = text.lastIndexOf("\n", range.end - 1) + 1;
           const bodyEnd = /^[ \t]*(?:`{3,}|~{3,})[ \t]*$/.test(text.slice(lastLine, range.end))
             ? lastLine
@@ -138,7 +144,7 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
               range,
               content: { start: bodyStart, end: bodyEnd },
               style: codeStyle,
-              codeBlock: true,
+              fenceInfo,
             });
           }
         }
@@ -179,8 +185,8 @@ export function composerMarkdownStyleRuns(
       }
       continue;
     }
-    const { content, style, codeBlock } = mark;
-    if (intersects && !codeBlock) continue;
+    const { content, style, fenceInfo } = mark;
+    if (intersects && !fenceInfo) continue;
     if (range.start < content.start && !(intersects && selection!.start < content.start)) {
       spans.push({ start: range.start, end: content.start, style: hiddenMarkerStyle });
     }
@@ -215,4 +221,30 @@ export function composerMarkdownStyleRuns(
     from = offset;
   }
   return runs;
+}
+
+export function composerMarkdownControls(source: string) {
+  if (!/(?:`{3,}|~{3,}|\[[ xX]\])/.test(source)) return null;
+  const controls = composerMarkdownMarks(source).map((mark) => {
+    if ("fenceInfo" in mark && mark.fenceInfo) {
+      return { range: mark.range, kind: "language" as const, ...mark.fenceInfo };
+    }
+    if ("kind" in mark && (mark.kind === "task-open" || mark.kind === "task-check")) {
+      const marker = source.slice(mark.marker.start, mark.marker.end);
+      const checkbox = /\[[ xX]\]/.exec(marker);
+      if (checkbox) {
+        return {
+          range: mark.range,
+          kind: "checkbox" as const,
+          offset: mark.marker.start + checkbox.index + 1,
+          checked: mark.kind === "task-check",
+        };
+      }
+    }
+    return null;
+  });
+  return (cursor: number) =>
+    controls.find(
+      (control) => control && cursor >= control.range.start && cursor <= control.range.end,
+    ) ?? null;
 }

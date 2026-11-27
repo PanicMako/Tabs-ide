@@ -19,6 +19,10 @@
   content: "☑";
 }
 
+[data-composer-editable] span[style*="--tabs-composer-md-task-"]::before {
+  cursor: pointer;
+}
+
 [data-composer-editable] span[style*="--tabs-composer-md-quote"]::before {
   content: "";
   display: inline-block;
