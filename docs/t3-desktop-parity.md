@@ -94,7 +94,7 @@ Focused test counts supplied for these integration slices: rewind client (3) and
 - **RPC typing, model mentions, and configurable generation (`c8d66e741`, `60d80acd8`, `53b34a220`, `4b76658cb`).** Split desktop RPC handler layers to restore TypeScript inference. The composer’s `@` menu inserts references to configured provider instances. Configurable text generators support discovery, connection tests, title regeneration, writing actions, and dedicated voice transcript cleanup.
 - **MCP App context and host lifecycle (`c4d76b2de`, `5f6ae1d5d`, `c2ce54a06`):** Persisted MCP App model context is delivered to Codex turns. The desktop host can stay awake during active agent runs. Windows can Stop only terminal-owned preview servers; T3 provides no Windows Stop action.
 - **Find, output, appearance, and localization (`e065e5927`, `67808ef03`, `2a80923d2`, `23e910858`, `d3baf8007`):** Find includes rendered Markdown/Mermaid text; inline skill live wiring and artifact action matching remain open. Cursor and ACP command output stream into the work log. Light/dark palettes persist per device, appearance is independently set per environment through the CLI, and desktop navigation/core settings have localization coverage.
-- **Review guides and thread tags (`16875a920`, `efa705311`, `da1f5fa91`).** Pull request guide generation honors the selected environment’s enablement, model, and instructions. Thread tag commands persist through the server and client projections. Desktop tag editing and hidden-tag list filtering still need integration.
+- **Review guides and thread tags (`16875a920`, `efa705311`, `da1f5fa91`, `8afd29077`).** Pull request guide generation honors the selected environment’s enablement, model, and instructions. Desktop thread menus can add and remove persisted tags. Hidden tags filter the sidebar, command palette, and archive list.
 
 Focused source-backed coverage for these changes includes RPC typing, mention selection, text generator driver/settings, MCP App model-context delivery, keep-awake behavior, Windows preview port handling, rendered Find text, Cursor/ACP output, per-device theme state, CLI appearance, and localization fixtures. The Code OSS git hook could not run because the checkout lacks the `event-stream` dependency; changes were recorded with hook bypass after focused whitespace validation. No broad checks or app launches were performed for this documentation refresh.
 
@@ -104,7 +104,7 @@ Focused source-backed coverage for these changes includes RPC typing, mention se
 - Machine-wide managed policy, configurable usage history, and broader server maintenance are still open.
 - **Remaining desktop/web/server gaps:**
   - *Peer & remote transport:* Tabs uses `EnvironmentHttpApi` HTTP peer routes rather than T3’s `peerLinks.*` WebSocket RPCs (`peerLinks.pairClient`, `peerLinks.answerRequest`, `peerLinks.link`/`list`/`names`/`pairLink`/`subscribeThread`/`threadHistoryPage`/`threadItem`/`unlink`) and `linkedEnvironmentsEnabled` setting.
-  - *Orchestration and history.* Individual subagent Stop, desktop tag editing and visibility settings, agent feedback requests, workflow stop from the thread, thread link metadata, title and worktree lookups, generated math, inline skills, artifact actions, file chips for inline code and images, live command output beyond Codex V2, Cursor and ACP, and Zen and restart edge cases.
+  - *Orchestration and history.* Individual subagent Stop, hidden-tag inheritance for child and linked threads, live remote tag-setting updates, agent feedback requests, workflow stop from the thread, thread link metadata, title and worktree lookups, generated math, inline skills, artifact actions, file chips for inline code and images, live command output beyond Codex V2, Cursor and ACP, and Zen and restart edge cases.
   - *Issues, PRs, and workflows.* Tracker connection and project bindings, additional issue hosts and attachments, offered provider and host settings, in-app pull request link preference, line-count breakdown, project-specific review guide overrides, and triage.
   - *Projects, server, storage, and preview.* Create Project from Thread, cross-machine project transfer with ignored-file selection, fast worktree checkout, ghq clone layout, idle compaction, broader storage cleanup and release information, and the reference WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* `boringSidebarEnabled`, `boringSidebarMultilineRows`, `htmlPreviewWidth`, `threadDetailsItems`, `threadDetailsUsageEnabled`, `voiceMicrophone` (legacy fallback only in T3), `favorites`, `providerModelPreferences`, `usageHistoryRetentionDays`, `usageModelFilter`, `cloudSpeechCredentials`, shared default differences (`followUpBehavior`, `mathRenderingEnabled`, `sidebarWorkingShelfEnabled`, `continueThreadsAfterServerUpdate`), and literal shortcut rule differences.
@@ -123,6 +123,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Check that locale selection survives restart, changes desktop menus, and falls back to English for untranslated strings. Switch system appearance and confirm Tabs and Code OSS use the correct saved device palettes.
 - On Windows, confirm only terminal-owned preview listeners offer Stop. Exercise keep-awake on an active and then idle agent run, and review live output in Codex, Cursor, and ACP.
 - Enable review guides, set a model and instructions, and generate a guide in a live PR. Disable the setting with the Guide tab open.
+- Add and remove tags with the keyboard. Hide a tagged thread in the sidebar, command palette, and archive, then open its direct link and clear the hidden tags.
 
 ## How to check the contract comparison
 
@@ -168,9 +169,9 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Top-level server settings
 
-90 T3 · 85 Tabs · 69 shared · 21 T3-only
+90 T3 · 87 Tabs · 71 shared · 19 T3-only
 
-`agentFeedback`, `cloudSpeechCredentials`, `compactIdleThreads`, `easDeviceHosts`, `enablePreviewTunnel`, `fastWorktreeCheckout`, `favorites`, `ghqCloneLayout`, `guestSharingEnabled`, `hiddenThreadTags`, `hideTaggedThreads`, `idleCompaction`, `linkedEnvironmentsEnabled`, `offeredSourceControlProviders`, `providerModelPreferences`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`, `sourceControlHosts`, `usageHistoryRetentionDays`, `usageModelFilter`
+`agentFeedback`, `cloudSpeechCredentials`, `compactIdleThreads`, `easDeviceHosts`, `enablePreviewTunnel`, `fastWorktreeCheckout`, `favorites`, `ghqCloneLayout`, `guestSharingEnabled`, `idleCompaction`, `linkedEnvironmentsEnabled`, `offeredSourceControlProviders`, `providerModelPreferences`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`, `sourceControlHosts`, `usageHistoryRetentionDays`, `usageModelFilter`
 
 ### Different literal defaults on shared settings
 
