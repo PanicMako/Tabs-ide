@@ -52,7 +52,7 @@ import {
 import { PullRequestEditDialog } from "./PullRequestEditDialog";
 import { PullRequestThreadIntegration } from "./PullRequestThreadIntegration";
 import { PullRequestStackView } from "./PullRequestStackView";
-import { environmentApi } from "../../connection/environmentApiRegistry";
+import { environmentApi, environmentConfig } from "../../connection/environmentApiRegistry";
 import { newCommandId } from "../../lib/utils";
 
 import {
@@ -85,6 +85,7 @@ import { useGitApi, useGitScopeKey } from "./gitApiContext";
 import ChatMarkdown from "../ChatMarkdown";
 import { parseUnifiedDiff } from "./unifiedDiff";
 import { useAtomValue } from "@effect/atom-react";
+import { serverConfigAtom } from "../../state/settings";
 import { useNavigate } from "@tanstack/react-router";
 import { projectsAtom, threadsAtom } from "../../state/threads";
 import { usePullRequestSuggestions } from "./usePullRequestSuggestions";
@@ -303,6 +304,12 @@ function GitPRsPanel({
   // The redesigned side panel lists pull requests as quiet single rows with a compact header.
   const redesigned = compact;
   const threads = useAtomValue(threadsAtom);
+  const primaryConfig = useAtomValue(serverConfigAtom);
+  const selectedEnvironmentConfig =
+    environmentId && environmentId !== primaryConfig?.environment.environmentId
+      ? environmentConfig(environmentId)
+      : primaryConfig;
+  const reviewGuidesEnabled = selectedEnvironmentConfig?.settings.reviewGuidesEnabled === true;
   const navigate = useNavigate();
   const [gitState, setGitState] = useProjectGitState(useGitScopeKey());
   const viewMode = gitState.prViewMode;
@@ -355,6 +362,9 @@ function GitPRsPanel({
   const [detailTab, setDetailTab] = useState<
     "summary" | "code" | "guide" | "checks" | "commits" | "activity"
   >("summary");
+  useEffect(() => {
+    if (!reviewGuidesEnabled && detailTab === "guide") setDetailTab("summary");
+  }, [detailTab, reviewGuidesEnabled]);
   const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [actionBody, setActionBody] = useState("");
@@ -543,7 +553,7 @@ function GitPRsPanel({
   const reviewGuide = useReviewGuide({
     api,
     reference: reactionRef,
-    enabled: detailTab === "guide",
+    enabled: reviewGuidesEnabled && detailTab === "guide",
   });
   // "Viewed" ticks live with the host, per pull request, so they follow the reader across
   // devices; only the open pull request's Code tab asks for them.
@@ -1025,7 +1035,6 @@ function GitPRsPanel({
                     onValueChange={setSearchInput}
                     onSelect={submitSearch}
                     placeholder="Search title, author:, label:, or #number"
-                    className="min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus-blur-glow"
                   />
                   <Button type="submit" size="sm">
                     Search
@@ -1340,7 +1349,8 @@ function GitPRsPanel({
                                   (id !== "code" ||
                                     detailQuery.data?.capabilities?.diff !== false) &&
                                   // A guide is written from a project's host-backed diff.
-                                  (id !== "guide" || reactionRef !== null),
+                                  (id !== "guide" || reactionRef !== null) &&
+                                  (id !== "guide" || reviewGuidesEnabled),
                               )
                               .map(([id, label, Icon]) => (
                                 <button
