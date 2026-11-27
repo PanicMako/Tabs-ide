@@ -3,6 +3,7 @@ import {
   effectiveBrowserLinkTarget,
   type BrowserLinkTarget,
 } from "@tabs/contracts/settings";
+import { openIssueLinkFromEvent } from "./lib/openIssueLink";
 import { readNativeApi } from "./nativeApi";
 import { appAtomRegistry } from "./state/atomRegistry";
 import { clientSettingsAtom } from "./state/settings";
@@ -100,12 +101,22 @@ export async function openLink(
 /** Fire-and-forget variant for click handlers; failures surface in the console. */
 export function openLinkFromEvent(
   url: string,
-  event?: { metaKey?: boolean; ctrlKey?: boolean } | null,
+  event?: Parameters<typeof openIssueLinkFromEvent>[1],
 ): void {
-  void openLink(url, {
-    metaKey: event?.metaKey ?? false,
-    ctrlKey: event?.ctrlKey ?? false,
-  }).catch((error: unknown) => console.error("Could not open link", error));
+  const fallback = () =>
+    openLink(url, {
+      metaKey: event?.metaKey ?? false,
+      ctrlKey: event?.ctrlKey ?? false,
+    });
+  const issue = openIssueLinkFromEvent(url, event);
+  const opening = issue
+    ? issue
+        .catch(() => false)
+        .then(async (handled) => {
+          if (!handled) await fallback();
+        })
+    : fallback();
+  void opening.catch((error: unknown) => console.error("Could not open link", error));
 }
 
 /** Anchors (or their ancestors) can opt out with `data-link-target="system"`. */

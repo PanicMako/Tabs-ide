@@ -88,6 +88,7 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   environmentId?: string | undefined;
   isStreaming?: boolean;
+  renderImage?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
    * show a card on hover. Return the link itself, or a wrapper around it; null leaves it alone.
@@ -604,12 +605,18 @@ function ChatMarkdown({
   cwd,
   environmentId,
   isStreaming = false,
+  renderImage = true,
   decorateLink,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const markdownComponents = useMemo<Components>(
     () => ({
+      ...(!renderImage
+        ? {
+            img: ({ alt }: { alt?: string | undefined }) => (alt ? <span>{alt}</span> : null),
+          }
+        : {}),
       blockquote({ node: _node, children, ...props }) {
         const alertType = String(
           (props as Record<string, unknown>)["data-alert"] ??
@@ -728,7 +735,7 @@ function ChatMarkdown({
         );
       },
     }),
-    [cwd, decorateLink, diffThemeName, environmentId, isStreaming, resolvedTheme],
+    [cwd, decorateLink, diffThemeName, environmentId, isStreaming, renderImage, resolvedTheme],
   );
 
   const incrementalParsing = isStreaming === true && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);

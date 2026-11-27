@@ -15,6 +15,8 @@ import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Thread } from "../../types";
 import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
+import { openIssueLinkFromEvent } from "../../lib/openIssueLink";
+import ChatMarkdown from "../ChatMarkdown";
 import { ReactionBar } from "../git/PullRequestReactionBar";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -184,7 +186,12 @@ export function IssueDetailView({
   );
 
   return (
-    <section aria-label="Issue details" className="min-w-0 overflow-y-auto p-5">
+    <section
+      aria-label="Issue details"
+      data-issue-environment={queryKey[1]}
+      data-issue-project={selected.projectId}
+      className="min-w-0 overflow-y-auto p-5"
+    >
       <Button
         ref={backButton}
         type="button"
@@ -278,9 +285,7 @@ export function IssueDetailView({
               onSave={(fields) => saveEdits(issue, fields)}
             />
           ) : (
-            <p className="whitespace-pre-wrap break-words text-sm">
-              {issue.body || <span className="text-muted-foreground">No description</span>}
-            </p>
+            <IssueMarkdown text={issue.body} empty="No description" />
           )}
           {issue.reactions && (
             <ReactionBar
@@ -474,7 +479,7 @@ export function IssueDetailView({
                             <strong>{item.author || "Unknown author"}</strong>
                             {timestamp}
                           </div>
-                          <p className="whitespace-pre-wrap break-words">{item.body}</p>
+                          <IssueMarkdown text={item.body} />
                           {item.reactions && (
                             <ReactionBar
                               reactions={item.reactions}
@@ -505,7 +510,13 @@ export function IssueDetailView({
                               variant="link"
                               className="inline h-auto whitespace-normal px-0 align-baseline underline"
                               disabled={action.isPending}
-                              onClick={() => action.mutate(() => api.shell.openExternal(eventUrl))}
+                              onClick={(event) => {
+                                const navigation = openIssueLinkFromEvent(eventUrl, event);
+                                action.mutate(async () => {
+                                  if (!(await navigation?.catch(() => false)))
+                                    await api.shell.openExternal(eventUrl);
+                                });
+                              }}
                             >
                               {event.detail}
                             </Button>
@@ -561,4 +572,12 @@ export function IssueDetailView({
       )}
     </section>
   );
+}
+
+function IssueMarkdown({ text, empty }: { text: string; empty?: string }) {
+  return text ? (
+    <ChatMarkdown text={text} cwd={undefined} renderImage={false} />
+  ) : empty ? (
+    <p className="text-sm text-muted-foreground">{empty}</p>
+  ) : null;
 }

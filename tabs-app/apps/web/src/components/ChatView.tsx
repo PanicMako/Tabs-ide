@@ -7910,6 +7910,8 @@ export default function ChatView({
       onPointerDownCapture={onActivatePane}
       onFocusCapture={onActivatePane}
       data-chat-pane="true"
+      data-issue-environment={environmentId ?? undefined}
+      data-issue-project={activeProject?.id}
       className="chat-workspace-root relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       {/* Top bar — hidden in the compact side-chat embed (the Code tab provides

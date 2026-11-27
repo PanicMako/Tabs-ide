@@ -146,7 +146,8 @@ import { IssuesDialog } from "./issues/IssuesDialog";
 import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
 import { issueAgentPrompt, issueLinkLabel, issueRef } from "./issues/issueLogic";
 import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
-import type { IssueDetail, IssueRef } from "@tabs/contracts";
+import { matchesIssueTracker, registerIssueLinkHost, resolveIssueLink } from "../lib/openIssueLink";
+import type { IssueDetail, IssueRef, IssueScopeRef } from "@tabs/contracts";
 
 import {
   ArrowDownIcon,
@@ -14346,6 +14347,52 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     project: Project & { environmentId: EnvironmentId };
     initialIssue: IssueRef | null;
   } | null>(null);
+  const issueQueryClient = useQueryClient();
+  const issueLinkProjects = useRef(projects);
+  issueLinkProjects.current = projects;
+  useEffect(() => {
+    let request = 0;
+    let mounted = true;
+    const trackerKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+      ["issues", environmentId, projectId, "trackers"] as const;
+    const unregister = registerIssueLinkHost(async (target, origin) => {
+      const current = ++request;
+      const result = await resolveIssueLink(
+        target,
+        origin,
+        issueLinkProjects.current,
+        async (project, candidate) => {
+          if (!mounted || current !== request) return null;
+          try {
+            const api = await environmentApi(project.environmentId);
+            const trackers = await issueQueryClient.fetchQuery({
+              queryKey: trackerKey(project.environmentId, project.id),
+              queryFn: () => api.issues.trackers({ projectId: project.id }),
+              staleTime: 30_000,
+              retry: false,
+            });
+            if (!trackers.some((tracker) => matchesIssueTracker(tracker, candidate))) return null;
+            return await api.issues.resolveUrl({ projectId: project.id, url: candidate.url });
+          } catch {
+            // The original hyperlink remains usable if its tracker cannot be resolved here.
+            return null;
+          }
+        },
+        (project) =>
+          issueQueryClient.getQueryData<readonly IssueScopeRef[]>(
+            trackerKey(project.environmentId, project.id),
+          ) ?? [],
+      );
+      if (!mounted || current !== request) return true;
+      if (!result) return false;
+      setIssueProject({ project: result.project, initialIssue: result.issue });
+      return true;
+    });
+    return () => {
+      mounted = false;
+      unregister();
+    };
+  }, [issueQueryClient]);
   const [toolToKeep, setToolToKeep] = useState<WorkspaceToolActionTarget | null>(null);
   const requestKeepTool = (id: string) =>
     setToolToKeep(availableTools.find((tool) => tool.id === id) ?? null);
@@ -14656,6 +14703,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         <TemporaryClipboard open={clipboardOpen} onOpenChange={setClipboardOpen} />
         {issueProject && (
           <IssuesDialog
+            key={JSON.stringify([
+              issueProject.project.environmentId,
+              issueProject.project.id,
+              issueProject.initialIssue ? threadIssueIdentity(issueProject.initialIssue) : null,
+            ])}
             projectId={issueProject.project.id}
             environmentId={issueProject.project.environmentId}
             projectName={issueProject.project.name}
