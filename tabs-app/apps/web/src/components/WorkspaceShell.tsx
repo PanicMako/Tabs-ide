@@ -1,3 +1,4 @@
+import { useVcsBranch } from "../hooks/useVcsBranch";
 import { resolveToolbarStyle } from "../lib/toolbarStyles";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
@@ -665,6 +666,94 @@ type EmbeddedWorkspaceMode = {
   workspaceRoot: string | null;
   tool: "agents" | "server" | "browser" | "code" | "git";
 };
+
+function WorkspaceThreadCheckout({
+  cwd,
+  environmentId,
+  worktree,
+  taskBranch,
+  cachedBranch,
+}: {
+  cwd: string;
+  environmentId: string | undefined;
+  worktree: boolean;
+  taskBranch: string | null | undefined;
+  cachedBranch: string | null | undefined;
+}) {
+  const live = useVcsBranch(cwd, environmentId);
+  const checkedOut = live === null ? cachedBranch : live.isRepo ? live.refName : null;
+  const unavailable = live?.isRepo === false && worktree;
+  const detached = live?.isRepo === true && live.refName === null;
+  if (!checkedOut || !taskBranch) {
+    const label = unavailable
+      ? "Worktree unavailable"
+      : detached
+        ? "Detached HEAD"
+        : checkedOut
+          ? `Checked out: ${checkedOut}`
+          : null;
+    return label ? (
+      <p className="flex items-center gap-2 text-muted-foreground">
+        <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="truncate">{label}</span>
+      </p>
+    ) : null;
+  }
+  const isBranchMatch = taskBranch === checkedOut;
+  return (
+    <div
+      className={cn(
+        "rounded-[calc(var(--radius-surface)-12px)] border px-3.5 py-2.5 text-xs transition-colors",
+        isBranchMatch
+          ? "border-emerald-500/25 bg-emerald-500/[0.08] dark:border-emerald-500/20 dark:bg-emerald-500/10"
+          : "border-amber-500/25 bg-amber-500/[0.08] dark:border-amber-500/20 dark:bg-amber-500/10",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-center gap-1.5 font-semibold leading-none",
+          isBranchMatch
+            ? "text-emerald-700 dark:text-emerald-400"
+            : "text-amber-700 dark:text-amber-400",
+        )}
+      >
+        {isBranchMatch ? (
+          <CircleCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        ) : (
+          <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        )}
+        <span>{isBranchMatch ? "On task branch" : "Different branch checked out"}</span>
+      </div>
+      <div className="mt-2 space-y-1 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 text-muted-foreground">Checked out:</span>
+          <code
+            title={checkedOut}
+            className={cn(
+              "max-w-[150px] truncate rounded px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
+              isBranchMatch
+                ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+            )}
+          >
+            {checkedOut}
+          </code>
+        </div>
+        {!isBranchMatch && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="shrink-0 text-muted-foreground">Task branch:</span>
+            <code
+              title={taskBranch}
+              className="max-w-[150px] truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight text-foreground/80"
+            >
+              {taskBranch}
+            </code>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function resolveEmbeddedWorkspaceMode(): EmbeddedWorkspaceMode {
   if (typeof window === "undefined") {
@@ -2701,66 +2790,15 @@ function AgentsThreadList(props: {
                       {accessibleState}
                     </span>
                   </div>
-                  {thread.branch &&
-                    projectGitStatusQuery.data?.branch &&
-                    (() => {
-                      const isBranchMatch = thread.branch === projectGitStatusQuery.data.branch;
-                      return (
-                        <div
-                          className={cn(
-                            "rounded-[calc(var(--radius-surface)-12px)] border px-3.5 py-2.5 text-xs transition-colors",
-                            isBranchMatch
-                              ? "border-emerald-500/25 bg-emerald-500/[0.08] dark:border-emerald-500/20 dark:bg-emerald-500/10"
-                              : "border-amber-500/25 bg-amber-500/[0.08] dark:border-amber-500/20 dark:bg-amber-500/10",
-                          )}
-                        >
-                          <div
-                            className={cn(
-                              "flex items-center gap-1.5 font-semibold leading-none",
-                              isBranchMatch
-                                ? "text-emerald-700 dark:text-emerald-400"
-                                : "text-amber-700 dark:text-amber-400",
-                            )}
-                          >
-                            {isBranchMatch ? (
-                              <CircleCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                            ) : (
-                              <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                            )}
-                            <span>
-                              {isBranchMatch ? "On task branch" : "Different branch checked out"}
-                            </span>
-                          </div>
-                          <div className="mt-2 space-y-1 text-[11px]">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="shrink-0 text-muted-foreground">Checked out:</span>
-                              <code
-                                title={projectGitStatusQuery.data.branch}
-                                className={cn(
-                                  "max-w-[150px] truncate rounded px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
-                                  isBranchMatch
-                                    ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                                    : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-                                )}
-                              >
-                                {projectGitStatusQuery.data.branch}
-                              </code>
-                            </div>
-                            {!isBranchMatch && (
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="shrink-0 text-muted-foreground">Task branch:</span>
-                                <code
-                                  title={thread.branch}
-                                  className="max-w-[150px] truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight text-foreground/80"
-                                >
-                                  {thread.branch}
-                                </code>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                  <WorkspaceThreadCheckout
+                    cwd={thread.worktreePath ?? props.project.cwd}
+                    environmentId={thread.environmentId ?? props.project.environmentId}
+                    worktree={thread.worktreePath !== null}
+                    taskBranch={thread.branch}
+                    cachedBranch={
+                      thread.worktreePath ? thread.branch : projectGitStatusQuery.data?.branch
+                    }
+                  />
                   <p className="flex items-center gap-2 text-muted-foreground">
                     <FolderSearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="truncate">{props.project.name}</span>
@@ -2773,14 +2811,6 @@ function AgentsThreadList(props: {
                     <p className="flex items-center gap-2 text-muted-foreground">
                       <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
                       <span className="truncate">Thread branch: {thread.branch}</span>
-                    </p>
-                  )}
-                  {projectGitStatusQuery.data?.branch && (
-                    <p className="flex items-center gap-2 text-muted-foreground">
-                      <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="truncate">
-                        Checked out: {projectGitStatusQuery.data.branch}
-                      </span>
                     </p>
                   )}
                   <p className="flex items-center gap-2 text-muted-foreground">

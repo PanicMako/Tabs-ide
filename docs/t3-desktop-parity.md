@@ -71,7 +71,7 @@ The collector connection check, issue reactions, PR change breakdown, test-file 
 
 ## Remaining product work
 
-- PR review still differs in some host capabilities. Repository sign-in, app access, starred repositories, and exact branch refresh behavior also remain open.
+- PR review still differs in some host capabilities. The composer branch selector and sidebar checkout details now read a lightweight live branch stream for the effective checkout, including detached or unavailable worktrees. Existing full status continues to supply counts and PR information. Repository sign-in, app access, and starred repositories remain open.
 - Preview now applies tab appearance and zoom, supports hard reload and selective cache or cookie clearing, and reports profile choices per connection. Full profile clearing uses local Electron IPC. Stop is available for listening processes owned by a Tabs terminal on macOS or Linux. Windows and external servers remain open. The Dock now uses a read-only terminal stream with bounded buffering and snapshot resync. Older servers use the existing attach route with restart disabled. Live command-output subscriptions are still separate work.
 
 - Direct peer-environment linking remains open, along with machine-wide policy enforcement for settings and provider limits.
@@ -95,7 +95,7 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 ## Contract inventory during implementation
 ### Named WebSocket methods
 
-259 T3 · 387 Tabs · 213 shared · 46 T3-only
+259 T3 · 389 Tabs · 215 shared · 44 T3-only
 
 - `agentFeedback.answerRequest`
 - `device.easAccount`, `device.simlockIdentity`
@@ -109,8 +109,6 @@ At the starting revision both catalogs declared 171 common WebSocket method name
 - `provider.auth.removeMethod`
 - `server.getNpmRelease`, `server.getStorageCleanupReport`, `server.listTextGeneratorModels`, `server.prepareTriage`, `server.runStorageCleanup`
 - `sourceControl.appAccess`, `sourceControl.signInCancel`, `sourceControl.signInStart`, `sourceControl.signInWait`, `sourceControl.star`, `sourceControl.starred`
-- `subscribeVcsBranch`
-- `vcs.refreshBranch`
 - `workspace.approveLayoutCommands`, `workspace.layoutCommands`
 
 ### Static keyboard commands

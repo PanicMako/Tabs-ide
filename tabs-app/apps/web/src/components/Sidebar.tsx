@@ -1795,6 +1795,14 @@ export default function Sidebar() {
                       title={overmindDisplayTitle(thread.title)}
                       statusLabel={threadStatus?.label}
                       branch={thread.branch}
+                      checkoutCwd={
+                        thread.worktreePath ??
+                        (thread.branch
+                          ? projectCwdById.get(`${thread.environmentId}:${thread.projectId}`)
+                          : null)
+                      }
+                      environmentId={thread.environmentId}
+                      inWorktree={thread.worktreePath !== null && thread.worktreePath !== undefined}
                       updatedAt={thread.updatedAt ?? thread.createdAt}
                       pinned={Boolean(lifecycleEntry.pinnedAt)}
                       snoozed={isSnoozed(lifecycleEntry)}

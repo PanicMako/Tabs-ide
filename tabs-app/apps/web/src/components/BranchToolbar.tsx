@@ -1,4 +1,5 @@
 import { useCheckoutPullRequest } from "../hooks/useCheckoutPullRequest";
+import { useVcsBranch } from "../hooks/useVcsBranch";
 import { useQuery } from "@tanstack/react-query";
 import { gitStatusQueryOptions } from "../lib/gitReactQuery";
 import { useCompanionSurfaceStore } from "../stores/companionSurfaceStore";
@@ -66,12 +67,16 @@ export default function BranchToolbar({
   const status = useQuery(
     gitStatusQueryOptions(showGitControls ? branchCwd : null, activeProject?.environmentId),
   );
+  const liveBranch = useVcsBranch(showGitControls ? branchCwd : null, activeProject?.environmentId);
+  const checkoutBranch = liveBranch === null ? (status.data?.branch ?? null) : liveBranch.refName;
   const pullRequest = useCheckoutPullRequest(
     showGitControls ? branchCwd : null,
-    status.data?.branch ?? null,
+    checkoutBranch,
     activeProject?.environmentId,
   );
-  const checkoutPr = pullRequest.data?.pullRequest ?? status.data?.pr;
+  const checkoutPr =
+    pullRequest.data?.pullRequest ??
+    (status.data?.branch === checkoutBranch ? status.data?.pr : undefined);
   if (!activeThreadId || !activeProject) return null;
 
   if (!showGitControls && !showWorkspaceMode)

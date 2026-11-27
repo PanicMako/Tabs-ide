@@ -182,6 +182,7 @@ import type {
   GitListWorkflowRunsInput,
   GitListWorkflowRunsResult,
   VcsStatusInput,
+  VcsBranchStatus,
   VcsStatusResult,
 } from "./git.ts";
 import type {
@@ -2173,6 +2174,12 @@ export interface EnvironmentApi {
     init: (input: VcsInitInput) => Promise<void>;
     pull: (input: VcsPullInput) => Promise<VcsPullResult>;
     refreshStatus: (input: VcsStatusInput) => Promise<VcsStatusResult>;
+    refreshBranch: (input: VcsStatusInput) => Promise<void>;
+    onBranch: (
+      input: VcsStatusInput,
+      callback: (status: VcsBranchStatus) => void,
+      onError?: (error: Error) => void,
+    ) => () => void;
     onStatus: (
       input: VcsStatusInput,
       callback: (status: VcsStatusResult) => void,

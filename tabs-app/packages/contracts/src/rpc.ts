@@ -171,6 +171,7 @@ import {
   GitSubmitFindingFeedbackResult,
   GitGetReviewHistoryInput,
   GitGetReviewHistoryResult,
+  VcsBranchStatus,
   VcsStatusInput,
   VcsStatusResult,
   VcsStatusStreamEvent,
@@ -571,6 +572,7 @@ export const WS_METHODS = {
   // VCS methods
   vcsPull: "vcs.pull",
   vcsRefreshStatus: "vcs.refreshStatus",
+  vcsRefreshBranch: "vcs.refreshBranch",
   vcsListRefs: "vcs.listRefs",
   vcsCreateWorktree: "vcs.createWorktree",
   vcsRemoveWorktree: "vcs.removeWorktree",
@@ -794,6 +796,7 @@ export const WS_METHODS = {
 
   // Streaming subscriptions
   subscribeVcsStatus: "subscribeVcsStatus",
+  subscribeVcsBranch: "subscribeVcsBranch",
   subscribeWorktreeSetup: "subscribeWorktreeSetup",
   worktreeSetupCancel: "worktreeSetup.cancel",
   subscribeTerminalEvents: "subscribeTerminalEvents",
@@ -1762,6 +1765,19 @@ const WsGitListTagsCompatibilityRpc = Rpc.make("git.listTags", {
   payload: GitListTagsInput,
   success: GitListTagsResult,
   error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
+  payload: VcsStatusInput,
+  success: VcsBranchStatus,
+  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsVcsRefreshBranchRpc = Rpc.make(WS_METHODS.vcsRefreshBranch, {
+  payload: VcsStatusInput,
+  success: Schema.Void,
+  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
 });
 
 const WsSubscribeVcsStatusRpc = Rpc.make(WS_METHODS.subscribeVcsStatus, {
@@ -2950,7 +2966,13 @@ export const PreviewControlsRpcGroup = RpcGroup.make(
   WsPreviewStopLocalServerRpc,
 ).middleware(RpcScopeAuthorization);
 
+export const VcsBranchRpcGroup = RpcGroup.make(
+  WsSubscribeVcsBranchRpc,
+  WsVcsRefreshBranchRpc,
+).middleware(RpcScopeAuthorization);
+
 export const WsRpcGroup = CoreWsRpcGroup.merge(
+  VcsBranchRpcGroup,
   TerminalObservationRpcGroup,
   PreviewControlsRpcGroup,
   PullRequestReviewRpcGroup,

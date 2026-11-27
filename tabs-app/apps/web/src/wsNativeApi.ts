@@ -1,3 +1,4 @@
+import { VcsBranchStatus, type VcsStatusInput } from "@tabs/contracts";
 import { mergeProviderWorkspaceSnapshots } from "@tabs/shared/providerWorkspaceSnapshots";
 import {
   hasOmittedBodies,
@@ -365,6 +366,18 @@ export function createWsNativeApi(options?: {
     });
   }
 
+  let branchStatusSupported: boolean | undefined;
+  let branchCapabilityRequest: Promise<boolean> | undefined;
+  const supportsBranchStatus = () => {
+    if (branchStatusSupported !== undefined) return Promise.resolve(branchStatusSupported);
+    return (branchCapabilityRequest ??= api.server
+      .getConfig()
+      .then((config) => config.environment.capabilities.vcsBranchStatus === true)
+      .finally(() => {
+        branchCapabilityRequest = undefined;
+      }));
+  };
+
   const linkedThreadRefreshListeners = new Set<() => void>();
   let linkedThreadRefreshesSupported: boolean | undefined;
   let stopLinkedThreadRefreshes: (() => void) | undefined;
@@ -388,6 +401,7 @@ export function createWsNativeApi(options?: {
     }
   };
   const configureLinkedThreadRefreshes = (config: ServerConfig) => {
+    branchStatusSupported = config.environment.capabilities.vcsBranchStatus === true;
     const supported = config.environment.capabilities.linkedThreadRefreshes === true;
     if (linkedThreadRefreshesSupported === supported) return;
     linkedThreadRefreshesSupported = supported;
@@ -1465,6 +1479,36 @@ export function createWsNativeApi(options?: {
       pull: async () => ({ success: true }),
       refreshStatus: async () => ({ clean: true, changes: [] }),
       onStatus: () => () => {},
+      refreshBranch: async (input: VcsStatusInput) => {
+        if (await supportsBranchStatus())
+          await transport.request(WS_METHODS.vcsRefreshBranch, input);
+      },
+      onBranch: (
+        input: VcsStatusInput,
+        callback: (status: VcsBranchStatus) => void,
+        onError: (error: Error) => void = () => undefined,
+      ) => {
+        let canceled = false;
+        let unsubscribe: (() => void) | undefined;
+        void supportsBranchStatus()
+          .then((supported) => {
+            if (canceled || !supported) return;
+            unsubscribe = transport.subscribeRpc(
+              WS_METHODS.subscribeVcsBranch,
+              () => input,
+              Schema.decodeUnknownSync(VcsBranchStatus),
+              callback,
+              onError,
+            );
+          })
+          .catch((error) => {
+            if (!canceled) onError(error instanceof Error ? error : new Error(String(error)));
+          });
+        return () => {
+          canceled = true;
+          unsubscribe?.();
+        };
+      },
     } as any,
     review: {
       getDiffPreview: (input) => transport.request(WS_METHODS.reviewGetDiffPreview, input),

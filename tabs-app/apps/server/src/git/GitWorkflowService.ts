@@ -22,6 +22,7 @@ import {
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type VcsBranchStatus,
   type VcsStatusInput,
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
@@ -63,6 +64,8 @@ export class GitWorkflowService extends Context.Service<
       input: VcsStatusInput,
       options?: GitManager.GitRemoteStatusOptions,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
+    readonly branchStatus: (cwd: string) => Effect.Effect<VcsBranchStatus, GitManagerServiceError>;
+    readonly headPath: (cwd: string) => Effect.Effect<string | null>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -355,6 +358,31 @@ export const make = Effect.gen(function* () {
           isGitRepository ? gitManager.remoteStatus(input, options) : Effect.succeed(null),
         ),
       ),
+    branchStatus: Effect.fn("GitWorkflowService.branchStatus")(function* (cwd) {
+      const result = yield* git.execute({
+        operation: "GitWorkflowService.branchStatus",
+        cwd,
+        args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        allowNonZeroExit: true,
+      });
+      const refName = result.exitCode === 0 ? result.stdout.trim() || null : null;
+      const isRepo =
+        refName !== null ||
+        (yield* detectGitRepositoryForStatus("GitWorkflowService.branchStatus", cwd));
+      return { refName, isRepo };
+    }),
+    headPath: (cwd) =>
+      git
+        .execute({
+          operation: "GitWorkflowService.headPath",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+          Effect.orElseSucceed(() => null),
+        ),
     invalidateLocalStatus: gitManager.invalidateLocalStatus,
     invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
     invalidateStatus: gitManager.invalidateStatus,

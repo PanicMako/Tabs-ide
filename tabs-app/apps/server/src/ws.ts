@@ -23,6 +23,7 @@ import {
   PullRequestReviewRpcGroup,
   PreviewControlsRpcGroup,
   TerminalObservationRpcGroup,
+  VcsBranchRpcGroup,
   ThreadForceStopRpcGroup,
   PromptSuggestionRpcGroup,
   ObservabilityRpcGroup,
@@ -1696,6 +1697,24 @@ const layerWsRpc = (
                   terminalManager.observeStream(input, listener, registerCleanup, true),
               ),
               { "rpc.aggregate": "terminal" },
+            ),
+        }),
+      ),
+    ),
+    VcsBranchRpcGroup.toLayer(
+      Effect.map(VcsStatusBroadcaster.VcsStatusBroadcaster, (vcsStatusBroadcaster) =>
+        VcsBranchRpcGroup.of({
+          [WS_METHODS.subscribeVcsBranch]: (input) =>
+            observeRpcStream(
+              WS_METHODS.subscribeVcsBranch,
+              vcsStatusBroadcaster.streamBranchStatus(input),
+              { "rpc.aggregate": "vcs" },
+            ),
+          [WS_METHODS.vcsRefreshBranch]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.vcsRefreshBranch,
+              vcsStatusBroadcaster.refreshBranchStatus(input),
+              { "rpc.aggregate": "vcs" },
             ),
         }),
       ),
