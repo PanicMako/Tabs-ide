@@ -1,30 +1,55 @@
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@tabs/contracts";
-import { IDLE_COMPACTION_TEXT } from "@tabs/contracts";
-import { derivePendingBackgroundWork } from "@tabs/shared/orchestrationV2PendingBackgroundWork";
+import {
+  IDLE_COMPACTION_TEXT,
+  isListedThreadLineage,
+  resolveClaudeIdleCompaction,
+  resolveProviderInstanceEnabled,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ServerSettings,
+} from "@tabs/contracts";
+import { modelSelectionsEqual } from "@tabs/shared/model";
 import * as DateTime from "effect/DateTime";
 
-/**
- * Below this a cold re-read is cheap, so compacting would mostly lose context
- * for little saving.
- */
-export const IDLE_COMPACTION_MIN_CONTEXT_TOKENS = 100_000;
 /**
  * Start this long before the cache expires: enough for the session to resume
  * and send the compaction while the cache is still warm.
  */
 export const IDLE_COMPACTION_LEAD_MS = 2 * 60_000;
 
-export type IdleCompactionRecords = Pick<
-  OrchestrationV2ThreadProjection,
-  | "thread"
-  | "runs"
-  | "messages"
-  | "providerThreads"
-  | "providerTurns"
-  | "runtimeRequests"
-  | "turnItems"
-  | "contextTransfers"
->;
+// Claude Code uses this threshold for its resume compaction suggestion.
+const IDLE_COMPACTION_MIN_CONTEXT_TOKENS = 200_000;
+
+export interface IdleCompactionCandidate {
+  readonly thread: OrchestrationV2ThreadProjection["thread"];
+  readonly run: OrchestrationV2Run;
+  readonly message: OrchestrationV2ThreadProjection["messages"][number];
+  readonly providerThread: OrchestrationV2ThreadProjection["providerThreads"][number];
+  readonly usage: OrchestrationV2ProviderTurnTokenUsage;
+}
+
+export const allowsWarmIdleCompaction = (
+  settings: ServerSettings,
+  instanceId: IdleCompactionCandidate["thread"]["providerInstanceId"],
+) => {
+  if (resolveClaudeIdleCompaction(settings, instanceId) !== "beforeCacheExpires") return false;
+  const instance = Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId]
+    : undefined;
+  return instance === undefined
+    ? settings.providers.claudeAgent.enabled
+    : resolveProviderInstanceEnabled(instance);
+};
+
+export const latestIdleCompactionRun = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+  runs.reduce<OrchestrationV2Run | null>(
+    (latest, run) =>
+      (run.status !== "cancelled" || run.startedAt !== null) &&
+      (latest === null || run.ordinal > latest.ordinal)
+        ? run
+        : latest,
+    null,
+  );
 
 export interface IdleCompactionWindow {
   readonly runId: OrchestrationV2ThreadProjection["runs"][number]["id"];
@@ -38,16 +63,7 @@ export interface IdleCompactionWindow {
  * after that pays a full uncached read.
  */
 export function idleCompactionWindow(
-  {
-    thread,
-    runs,
-    messages,
-    providerThreads,
-    providerTurns,
-    runtimeRequests,
-    turnItems,
-    contextTransfers,
-  }: IdleCompactionRecords,
+  { thread, run, message, providerThread, usage }: IdleCompactionCandidate,
   nowMs: number,
 ): IdleCompactionWindow | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
@@ -55,66 +71,40 @@ export function idleCompactionWindow(
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
   if (!isListedThreadLineage(thread.lineage)) return null;
-
-  // A removed or steered queued message leaves a cancelled run that never started.
-  const latestRun = runs
-    .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
-    .reduce<(typeof runs)[number] | null>(
-      (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
-      null,
-    );
-  if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
+  if (run.status !== "completed" || run.completedAt === null) return null;
 
   // Never compact a compaction, so one idle spell compacts at most once.
-  const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
-  if (message === undefined || message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT) {
-    return null;
-  }
-
-  if (
-    runtimeRequests.some((request) => request.status === "pending") ||
-    // A pending merge-back belongs to the user's next message.
-    contextTransfers.some(
-      (transfer) =>
-        transfer.type === "merge_back" &&
-        transfer.targetThreadId === thread.id &&
-        transfer.status === "pending",
-    ) ||
-    // Background work reports into the next turn; compaction would swallow it.
-    derivePendingBackgroundWork({
-      latestRun,
-      runs,
-      providerThreads,
-      turnItems,
-      activeProviderThreadId: thread.activeProviderThreadId,
-    }).length > 0
-  ) {
-    return null;
-  }
+  if (message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT) return null;
+  if (providerThread.pendingBackgroundTasks?.some((task) => task.taskId.length > 0)) return null;
 
   // The thread's current selection receives the /compact, so it must still be this Claude session.
-  const providerThread = providerThreads.find(
-    (candidate) => candidate.id === thread.activeProviderThreadId,
-  );
   if (
-    providerThread?.driver !== "claudeAgent" ||
-    providerThread.id !== latestRun.providerThreadId ||
+    providerThread.driver !== "claudeAgent" ||
+    providerThread.id !== thread.activeProviderThreadId ||
+    providerThread.id !== run.providerThreadId ||
+    !providerThread.nativeThreadRef?.nativeId ||
+    providerThread.status === "archived" ||
+    providerThread.status === "closed" ||
+    providerThread.status === "error" ||
+    run.activeAttemptId === null ||
+    providerThread.appThreadId !== thread.id ||
+    providerThread.ownerNodeId !== null ||
+    providerThread.contextStartRunId !== thread.contextStartRunId ||
+    run.contextStartRunId !== thread.contextStartRunId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
-    latestRun.providerInstanceId !== thread.providerInstanceId
+    run.providerInstanceId !== thread.providerInstanceId ||
+    thread.modelSelection.instanceId !== thread.providerInstanceId ||
+    !modelSelectionsEqual(thread.modelSelection, run.modelSelection)
   ) {
     return null;
   }
 
-  const latestUsage = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  if ((latestUsage?.usedTokens ?? 0) < IDLE_COMPACTION_MIN_CONTEXT_TOKENS) return null;
+  if (usage.usedTokens < IDLE_COMPACTION_MIN_CONTEXT_TOKENS) return null;
 
   // A request served fully from cache reports no lifetime, so the expiry is unknown: skip.
-  const endMs = latestUsage?.promptCacheExpiresAt
-    ? Date.parse(latestUsage.promptCacheExpiresAt)
-    : Number.NaN;
-  if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
-  return { runId: latestRun.id, startMs: endMs - IDLE_COMPACTION_LEAD_MS, endMs };
+  const endMs = usage.promptCacheExpiresAt ? Date.parse(usage.promptCacheExpiresAt) : Number.NaN;
+  // Claude reports five-minute and one-hour caches. Reject an invalid deadline
+  // before it can occupy a worker slot far beyond the lifetime of a real cache.
+  if (!Number.isFinite(endMs) || nowMs >= endMs || endMs - nowMs > 60 * 60_000) return null;
+  return { runId: run.id, startMs: endMs - IDLE_COMPACTION_LEAD_MS, endMs };
 }

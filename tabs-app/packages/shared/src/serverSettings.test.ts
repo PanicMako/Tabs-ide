@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -825,4 +826,21 @@ describe("worktreesDirectory", () => {
     const back = applyServerSettingsPatch(reset, { worktreesDirectory: "/a" });
     expect(back.previousWorktreesDirectories).toEqual(["/b"]);
   });
+});
+
+it("keeps legacy idle compaction writes compatible with the environment mode", () => {
+  const warm = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { compactIdleThreads: true });
+  expect(warm.compactIdleThreads).toBe(true);
+  expect(globalIdleCompaction(warm)).toBe("beforeCacheExpires");
+  const onReturn = applyServerSettingsPatch(warm, { compactIdleThreads: false });
+  expect(globalIdleCompaction(onReturn)).toBe("onReturn");
+  const off = applyServerSettingsPatch(onReturn, {
+    compactIdleThreads: true,
+    idleCompaction: "off",
+  });
+  expect(off.compactIdleThreads).toBe(false);
+  expect(globalIdleCompaction(off)).toBe("off");
+  expect(globalIdleCompaction(applyServerSettingsPatch(off, { compactIdleThreads: false }))).toBe(
+    "off",
+  );
 });

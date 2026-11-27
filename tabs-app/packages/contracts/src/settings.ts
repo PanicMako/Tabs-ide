@@ -1107,9 +1107,19 @@ export type CodexSettings = typeof CodexSettings.Type;
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
 
 /** What to do with a Claude thread that has gone quiet. */
-export const CLAUDE_IDLE_COMPACTION_MODES = [
+export const IDLE_COMPACTION_MODES = [
+  { value: "onReturn", label: "When you return" },
+  { value: "beforeCacheExpires", label: "Before the cache expires (beta)" },
   { value: "off", label: "Never" },
-  { value: "beforeCacheExpires", label: "Just before its prompt cache expires (beta)" },
+] as const;
+export const IdleCompactionMode = Schema.Literals(IDLE_COMPACTION_MODES.map((mode) => mode.value));
+export type IdleCompactionMode = typeof IdleCompactionMode.Type;
+
+const LegacyCompactIdleThreads = Schema.Union([Schema.Boolean, IdleCompactionMode]);
+
+export const CLAUDE_IDLE_COMPACTION_MODES = [
+  { value: "default", label: "Use environment setting" },
+  ...IDLE_COMPACTION_MODES,
 ] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
 export const ClaudeIdleCompaction = Schema.Literals(
   CLAUDE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
@@ -1168,11 +1178,11 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       }),
     ),
     idleCompaction: ClaudeIdleCompaction.pipe(
-      Schema.withDecodingDefault(Effect.succeed("off" as const)),
+      Schema.withDecodingDefault(Effect.succeed("default" as const)),
       Schema.annotateKey({
         title: "Compact idle threads",
         description:
-          "Compact a thread over 100,000 tokens once it has gone quiet, shortly before Claude's prompt cache expires, so the next message does not pay to re-read it all. Sends a visible /compact turn.",
+          "Choose when Claude compacts a long idle conversation. This can override the environment setting in Worktrees & Storage.",
         providerSettingsForm: {
           control: "select",
           options: CLAUDE_IDLE_COMPACTION_MODES,
@@ -2270,6 +2280,10 @@ export const ServerSettings = Schema.Struct({
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
+  compactIdleThreads: LegacyCompactIdleThreads.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2491,28 +2505,46 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
   return typeof enabled === "boolean" ? enabled : undefined;
 };
 
-/**
- * Whether a Claude instance compacts its idle threads. A configured instance
- * reads its own setting; the built-in `claudeAgent` instance reads the
- * legacy `providers.claudeAgent` block. Anything else, and anything unreadable,
- * means never.
- */
+type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
+
+export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>
+  settings.idleCompaction ??
+  (typeof settings.compactIdleThreads === "string"
+    ? settings.compactIdleThreads
+    : settings.compactIdleThreads === true
+      ? "beforeCacheExpires"
+      : "onReturn");
+
+export const withIdleCompaction = <Settings extends IdleCompactionSettings>(
+  settings: Settings,
+  mode: IdleCompactionMode,
+): Settings => ({
+  ...settings,
+  idleCompaction: mode,
+  compactIdleThreads: mode === "beforeCacheExpires",
+});
+
+/** Resolve the environment default and overrides, including the legacy built-in provider block. */
 export const resolveClaudeIdleCompaction = (
-  settings: Pick<ServerSettings, "providers" | "providerInstances">,
+  settings: IdleCompactionSettings & Pick<ServerSettings, "providers" | "providerInstances">,
   instanceId: string,
-): ClaudeIdleCompaction => {
+): IdleCompactionMode => {
   const instances: Readonly<Record<string, ProviderInstanceConfig | undefined>> =
     settings.providerInstances;
   const configured = Object.hasOwn(instances, instanceId) ? instances[instanceId] : undefined;
-  const raw =
+  if (
+    configured !== undefined ? configured.driver !== "claudeAgent" : instanceId !== "claudeAgent"
+  ) {
+    return "off";
+  }
+  const override =
     configured !== undefined
-      ? configured.driver === "claudeAgent"
-        ? (configured.config as { readonly idleCompaction?: unknown } | undefined)?.idleCompaction
-        : undefined
-      : instanceId === "claudeAgent"
-        ? settings.providers.claudeAgent.idleCompaction
-        : undefined;
-  return raw === "beforeCacheExpires" ? "beforeCacheExpires" : "off";
+      ? (configured.config as { readonly idleCompaction?: unknown } | undefined)?.idleCompaction
+      : settings.providers.claudeAgent.idleCompaction;
+  if (override === "onReturn" || override === "beforeCacheExpires" || override === "off") {
+    return override;
+  }
+  return globalIdleCompaction(settings);
 };
 
 /**
@@ -2655,6 +2687,7 @@ const CodexSettingsPatch = Schema.Struct({
 
 const ClaudeSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
+  idleCompaction: Schema.optionalKey(ClaudeIdleCompaction),
   binaryPath: Schema.optionalKey(TrimmedString),
   homePath: Schema.optionalKey(TrimmedString),
   customModels: Schema.optionalKey(Schema.Array(CustomModelSetting)),
@@ -2806,6 +2839,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   // Server settings
+  compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
+  idleCompaction: Schema.optionalKey(IdleCompactionMode),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),

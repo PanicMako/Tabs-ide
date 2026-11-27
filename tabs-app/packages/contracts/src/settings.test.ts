@@ -8,6 +8,8 @@ import {
   ClientSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  resolveClaudeIdleCompaction,
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
@@ -1242,5 +1244,45 @@ describe("ClientSettings.language", () => {
     expect(decodeClientSettings({ language: "pt-BR" }).language).toBe("pt-BR");
     expect(decodeClientSettings({ language: "future-xx" }).language).toBe("future-xx");
     expect(decodeClientSettingsPatch({ language: "ja" }).language).toBe("ja");
+  });
+});
+
+describe("Claude idle compaction settings", () => {
+  it("honors a Claude instance override and falls back to the environment", () => {
+    const settings = decodeServerSettings({
+      idleCompaction: "beforeCacheExpires",
+      providerInstances: {
+        work: { driver: "claudeAgent", config: { idleCompaction: "off" } },
+        personal: { driver: "claudeAgent", config: {} },
+        codexWork: { driver: "codex" },
+      },
+    });
+    expect(resolveClaudeIdleCompaction(settings, "work")).toBe("off");
+    expect(resolveClaudeIdleCompaction(settings, "personal")).toBe("beforeCacheExpires");
+    expect(resolveClaudeIdleCompaction(settings, "claudeAgent")).toBe("beforeCacheExpires");
+    expect(resolveClaudeIdleCompaction(settings, "codexWork")).toBe("off");
+  });
+
+  it("decodes legacy settings and accepts a built-in Claude override patch", () => {
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: true }))).toBe(
+      "beforeCacheExpires",
+    );
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: false }))).toBe(
+      "onReturn",
+    );
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: "off" }))).toBe("off");
+    expect(
+      resolveClaudeIdleCompaction(
+        decodeServerSettings({
+          providers: { claudeAgent: { idleCompaction: "off" } },
+        }),
+        "claudeAgent",
+      ),
+    ).toBe("off");
+    expect(
+      decodeServerSettingsPatch({
+        providers: { claudeAgent: { idleCompaction: "default" } },
+      }),
+    ).toEqual({ providers: { claudeAgent: { idleCompaction: "default" } } });
   });
 });

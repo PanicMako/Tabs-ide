@@ -1216,9 +1216,11 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           prefix: "t3-claude-resume-",
         });
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+        let askOnReturn = true;
         const adapter = ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CLAUDE_SETTINGS,
+          idleCompactionMode: Effect.sync(() => (askOnReturn ? "onReturn" : "off")),
           environment: {},
           attachmentsDir,
           fileSystem,
@@ -1418,6 +1420,20 @@ describe("ClaudeAdapterV2 resume compaction", () => {
             ),
           ),
           { behavior: "cancelled" },
+        );
+
+        askOnReturn = false;
+        assert.deepEqual(
+          yield* Effect.promise(() =>
+            callback!(
+              {
+                dialogKind: "resume_return",
+                payload: { sessionAgeMinutes: 90, estimatedTokens: 120000 },
+              },
+              { signal: new AbortController().signal, requestId: "dialog-resume-off" },
+            ),
+          ),
+          { behavior: "completed", result: "continue" },
         );
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),

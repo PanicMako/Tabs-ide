@@ -40,7 +40,11 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-6" };
 
-function fixtureEvents(now: DateTime.Utc): ReadonlyArray<OrchestrationV2DomainEvent> {
+function fixtureEvents(
+  now: DateTime.Utc,
+  selectedProvider = { providerInstanceId, driver, modelSelection },
+): ReadonlyArray<OrchestrationV2DomainEvent> {
+  const { providerInstanceId, driver, modelSelection } = selectedProvider;
   const common = { threadId, occurredAt: now };
   return [
     {
@@ -352,4 +356,110 @@ it.effect.each(storageCases)(
         ),
       );
     }).pipe(Effect.provide(Layer.merge(storeLayer, SqlitePersistence.layerMemory))),
+);
+
+it.effect.each(storageCases)(
+  "$storage: finds just the current Claude compaction cohort and rejects held work",
+  ({ storage, storeLayer }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const claude = ProviderInstanceId.make("claude-work");
+      const events = fixtureEvents(now, {
+        providerInstanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        modelSelection: { instanceId: claude, model: "claude-sonnet" },
+      });
+      const originalRun = events.find((event) => event.type === "run.created")!;
+      const originalTurn = events.find((event) => event.type === "provider-turn.updated")!;
+      yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
+      const completed = {
+        ...originalRun,
+        type: "run.updated" as const,
+        id: EventId.make("control:idle-completed"),
+        payload: { ...originalRun.payload, status: "completed" as const, completedAt: now },
+      };
+      const usage = {
+        usedTokens: 250_000,
+        updatedAt: DateTime.formatIso(now),
+        promptCacheExpiresAt: new Date(DateTime.toEpochMillis(now) + 300_000).toISOString(),
+      };
+      yield* store.apply(completed);
+      yield* store.apply({
+        ...originalTurn,
+        id: EventId.make("control:current-turn"),
+        payload: {
+          ...originalTurn.payload,
+          status: "completed",
+          completedAt: now,
+          tokenUsage: usage,
+        },
+      });
+      yield* store.apply({
+        ...originalTurn,
+        id: EventId.make("control:other-attempt-turn"),
+        payload: {
+          ...originalTurn.payload,
+          id: ProviderTurnId.make("turn:other-attempt"),
+          runAttemptId: RunAttemptId.make("attempt:other"),
+          ordinal: 2,
+          tokenUsage: { ...usage, usedTokens: 1, updatedAt: usage.promptCacheExpiresAt },
+        },
+      });
+      yield* store.apply({
+        ...originalRun,
+        id: EventId.make("control:cancelled-placeholder"),
+        payload: {
+          ...originalRun.payload,
+          id: RunId.make("run:cancelled-placeholder"),
+          ordinal: 3,
+          startedAt: null,
+          status: "cancelled",
+        },
+      });
+
+      if (storage === "sqlite") {
+        const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+        if (Option.isNone(sql)) throw new Error("SQLite service unavailable");
+        yield* sql.value`
+          INSERT INTO orchestration_v2_projection_messages
+            (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+          VALUES ('unrelated-history', ${threadId}, NULL, NULL, 'assistant', 0,
+            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')
+        `;
+      }
+      const candidate = yield* store.getIdleCompactionCandidate(threadId);
+      assert.equal(candidate?.run.id, runId);
+      assert.equal(candidate?.message.id, messageId);
+      assert.deepEqual(candidate?.usage, usage);
+
+      const request = events.find((event) => event.type === "runtime-request.updated")!;
+      yield* store.apply({
+        ...request,
+        id: EventId.make("control:pending-request"),
+        payload: { ...request.payload, status: "pending", resolvedAt: null },
+      });
+      assert.isNull(yield* store.getIdleCompactionCandidate(threadId));
+      yield* store.apply({ ...request, id: EventId.make("control:resolved-request") });
+
+      // Scheduled or held work can have a lower ordinal than the completed run.
+      yield* store.apply({
+        ...completed,
+        id: EventId.make("control:completed-ordinal"),
+        payload: { ...completed.payload, ordinal: 2 },
+      });
+      yield* store.apply({
+        ...originalRun,
+        id: EventId.make("control:held-queue"),
+        payload: {
+          ...originalRun.payload,
+          id: RunId.make("run:held-queue"),
+          ordinal: 1,
+          status: "queued",
+          startedAt: null,
+          queueHeld: true,
+        },
+      });
+      assert.isNull(yield* store.getIdleCompactionCandidate(threadId));
+    }).pipe(Effect.provide(storeLayer)),
 );

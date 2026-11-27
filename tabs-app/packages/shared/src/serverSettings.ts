@@ -1,5 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  withIdleCompaction,
   isProviderDriverKind,
   isProviderAvailable,
   resolveProviderInstanceEnabled,
@@ -342,6 +344,8 @@ export function applyServerSettingsPatch(
     projectAutoPullOverrides: _legacyAutoPull,
     // Handle defaultThreadEnvMode explicitly to prevent null leaking into deepMerge
     defaultThreadEnvMode: defaultThreadEnvModePatch,
+    idleCompaction,
+    compactIdleThreads,
     ...patchForMerge
   } = patch;
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
@@ -498,6 +502,16 @@ export function applyServerSettingsPatch(
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };
+  const currentCompaction = globalIdleCompaction(current);
+  const nextCompaction =
+    idleCompaction ??
+    (typeof compactIdleThreads === "string"
+      ? compactIdleThreads
+      : compactIdleThreads === true
+        ? "beforeCacheExpires"
+        : compactIdleThreads === false && currentCompaction === "beforeCacheExpires"
+          ? "onReturn"
+          : undefined);
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
   );
@@ -505,7 +519,9 @@ export function applyServerSettingsPatch(
     normalizedBackgroundActivity,
   );
   const nextWithReplacements = {
-    ...nextWithReplacementsBase,
+    ...(nextCompaction === undefined
+      ? nextWithReplacementsBase
+      : withIdleCompaction(nextWithReplacementsBase, nextCompaction)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,

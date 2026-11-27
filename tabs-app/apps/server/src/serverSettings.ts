@@ -16,6 +16,8 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  withIdleCompaction,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -125,12 +127,18 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+const normalizeIdleCompaction = (settings: ServerSettings): ServerSettings =>
+  settings.idleCompaction !== undefined || settings.compactIdleThreads !== false
+    ? withIdleCompaction(settings, globalIdleCompaction(settings))
+    : settings;
+
 const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
     Effect.map(foldProviderInstanceEnabledFlags),
+    Effect.map(normalizeIdleCompaction),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
       (cause) =>
@@ -900,8 +908,8 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = foldProviderInstanceEnabledFlags(
-      restoreUsedProviders(settings, persisted, providerHistory),
+    const loaded = normalizeIdleCompaction(
+      foldProviderInstanceEnabledFlags(restoreUsedProviders(settings, persisted, providerHistory)),
     );
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)

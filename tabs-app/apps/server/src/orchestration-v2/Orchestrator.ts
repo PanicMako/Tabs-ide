@@ -305,6 +305,11 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /** Revalidate immediately before dispatch, under the same lock as user commands. */
+  readonly dispatchIdleCompaction: <E>(
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    isStillIdle: Effect.Effect<boolean, E>,
+  ) => Effect.Effect<void, OrchestratorV2Error | E>;
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
@@ -12083,6 +12088,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     delegatedTaskResultPending,
     dispatch: dispatchWithReceipt,
+    dispatchIdleCompaction: (command, isStillIdle) =>
+      threadDispatch.withLock(
+        command.threadId,
+        Effect.gen(function* () {
+          if (yield* isStillIdle) yield* dispatchWithReceiptEffect(command);
+        }),
+      ),
     forceStopThread,
     searchThread: (input) =>
       projectionStore
@@ -12252,6 +12264,7 @@ const layerUnavailable: Layer.Layer<OrchestratorV2> = Layer.succeed(
     recoverDelegatedTasks: Effect.void,
     recoverDelegatedTask: () => Effect.void,
     delegatedTaskResultPending: () => Effect.succeed(false),
+    dispatchIdleCompaction: () => Effect.void,
     dispatch: (command) =>
       Effect.fail(
         new OrchestratorDispatchError({
