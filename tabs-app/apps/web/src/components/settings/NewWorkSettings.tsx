@@ -5,6 +5,7 @@ import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./SettingsLayout";
 
 /** What a new thread may do before it asks you, and where adding a project starts looking. */
@@ -52,7 +53,7 @@ export function NewWorkSettings() {
       />
       <SettingsRow
         title="Add projects from"
-        description="The folder the project picker opens in. Leave it empty to start wherever your system does."
+        description="Choose where the project picker opens and where clones go by default."
         control={
           <Input
             className="w-80"
@@ -65,6 +66,27 @@ export function NewWorkSettings() {
                 updateSettings({ addProjectBaseDirectory: folder.trim() });
               }
             }}
+          />
+        }
+      />
+      <SettingsRow
+        title="Clone into host folders"
+        description="Suggest a destination such as github.com/owner/repo under the parent folder."
+        resetAction={
+          settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout ? (
+            <SettingResetButton
+              label="Clone into host folders"
+              onClick={() =>
+                updateSettings({ ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            aria-label="Clone into host folders"
+            checked={settings.ghqCloneLayout}
+            onCheckedChange={(checked) => updateSettings({ ghqCloneLayout: checked })}
           />
         }
       />

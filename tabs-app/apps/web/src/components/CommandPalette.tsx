@@ -107,7 +107,11 @@ import {
   type ThemePreference,
 } from "../lib/themes";
 import { CommandPaletteResults } from "./CommandPaletteResults";
-import { validateCloneSource } from "./cloneRepositoryValidation";
+import {
+  defaultCloneParent,
+  suggestCloneDestination,
+  validateCloneSource,
+} from "./cloneRepositoryValidation";
 import "./project-source-picker.css";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
@@ -120,17 +124,6 @@ import {
   CommandPanel,
   CommandFooter,
 } from "./ui/command";
-
-function getCloneFolderName(remote: string): string {
-  let path = remote;
-  if (URL.canParse(remote) && remote.includes("://")) path = new URL(remote).pathname;
-  const name = path
-    .replace(/[/\\]+$/, "")
-    .split(/[/\\:]/)
-    .at(-1)
-    ?.replace(/\.git$/, "");
-  return name && name !== "." && name !== ".." ? name : "cloned-repo";
-}
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reduceCommandPaletteUiState, {
@@ -297,6 +290,7 @@ function OpenCommandPaletteDialog(props: {
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
   const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
   const serverSettings = useServerSettings();
+  const { addProjectBaseDirectory, ghqCloneLayout } = serverSettings;
   const threads = useMemo(
     () =>
       allThreads.filter(
@@ -651,15 +645,19 @@ function OpenCommandPaletteDialog(props: {
         setLookupError(validationError);
         return;
       }
-      const repoName = getCloneFolderName(trimmedQuery);
-
       setAddProjectCloneFlow({
         step: "confirm",
         provider: "git-url",
         repositoryInput: trimmedQuery,
         remoteUrl: trimmedQuery,
       });
-      setQuery(`~/projects/${repoName}`);
+      setQuery(
+        suggestCloneDestination(
+          defaultCloneParent(addProjectBaseDirectory),
+          trimmedQuery,
+          ghqCloneLayout,
+        ),
+      );
       setLookupError(null);
       return;
     }
@@ -676,18 +674,22 @@ function OpenCommandPaletteDialog(props: {
       });
       setIsRemoteProjectLookingUp(false);
 
-      let repoName = "cloned-repo";
-      const parts = result.nameWithOwner.split("/");
-      repoName = parts.pop() || "cloned-repo";
-
+      const remoteUrl = result.sshUrl || result.url;
       setAddProjectCloneFlow({
         step: "confirm",
         provider: addProjectCloneFlow.provider,
         repositoryInput: trimmedQuery,
-        remoteUrl: result.sshUrl || result.url,
+        remoteUrl,
         repository: result,
       });
-      setQuery(`~/projects/${repoName}`);
+      setQuery(
+        suggestCloneDestination(
+          defaultCloneParent(addProjectBaseDirectory),
+          remoteUrl,
+          ghqCloneLayout,
+          result.nameWithOwner,
+        ),
+      );
     } catch (err: any) {
       setIsRemoteProjectLookingUp(false);
       setLookupError(
@@ -695,7 +697,13 @@ function OpenCommandPaletteDialog(props: {
           "Repository lookup failed. Make sure the repository exists and you are authenticated.",
       );
     }
-  }, [addProjectCloneFlow, query]);
+  }, [
+    addProjectBaseDirectory,
+    addProjectCloneFlow,
+    ghqCloneLayout,
+    isRemoteProjectLookingUp,
+    query,
+  ]);
 
   const triggerClone = useCallback(
     async (
@@ -1513,9 +1521,14 @@ function OpenCommandPaletteDialog(props: {
                   ?.dialogs.pickFolder()
                   .then((folder) => {
                     if (!folder) return;
-                    const name = getCloneFolderName(addProjectCloneFlow.remoteUrl ?? "");
-                    const separator = folder.includes("\\") ? "\\" : "/";
-                    setQuery(folder.replace(/[/\\]+$/, "") + separator + name);
+                    setQuery(
+                      suggestCloneDestination(
+                        folder,
+                        addProjectCloneFlow.remoteUrl ?? "",
+                        ghqCloneLayout,
+                        addProjectCloneFlow.repository?.nameWithOwner,
+                      ),
+                    );
                     setLookupError(null);
                   })
                   .catch(() =>

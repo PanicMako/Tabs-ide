@@ -69,6 +69,8 @@ describe("new work defaults", () => {
     const settings = decodeServerSettings({});
     expect(settings.defaultRuntimeMode).toBe("full-access");
     expect(settings.addProjectBaseDirectory).toBe("");
+    expect(settings.ghqCloneLayout).toBe(false);
+    expect(decodeServerSettingsPatch({ ghqCloneLayout: true }).ghqCloneLayout).toBe(true);
   });
 });
 
