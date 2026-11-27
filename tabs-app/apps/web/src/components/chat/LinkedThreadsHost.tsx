@@ -337,7 +337,7 @@ function LinkedThreadView({
   });
   const projection = snapshot.data?.projection;
   const cursor = olderCursor === undefined ? snapshot.data?.historyCursor : olderCursor;
-  const canEdit = canOperate && !snapshot.error;
+  const canEdit = canOperate && snapshot.data?.canOperate === true && !snapshot.error;
   const pending = new Set(
     canEdit
       ? projection?.runtimeRequests
@@ -362,6 +362,9 @@ function LinkedThreadView({
     <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
+        {snapshot.data && !snapshot.data.canOperate && (
+          <span className="text-xs text-muted-foreground">Read only</span>
+        )}
         {canEdit && running && (
           <Button
             size="xs"

@@ -39,6 +39,7 @@ layer("055_OrchestrationV2", (it) => {
         [65, "LayoutCommandApprovals"],
         [66, "PeerThreadOwnership"],
         [67, "PeerWorkflowTurns"],
+        [68, "PeerThreadReaders"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

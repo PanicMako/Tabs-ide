@@ -82,6 +82,7 @@ import {
   PEER_THREAD_HISTORY_PATH,
   PEER_THREAD_ITEM_PATH,
   PEER_THREAD_PATH,
+  PEER_THREAD_SHARES_PATH,
   PEER_THREADS_PATH,
   PeerThreadAction,
   PeerThreadActionInput,
@@ -94,6 +95,9 @@ import {
   PeerThreadItemRef,
   PeerThreadManifest,
   PeerThreadRef,
+  PeerThreadShares,
+  PeerThreadShareChange,
+  PeerThreadSnapshot,
 } from "./peerThread.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -672,7 +676,7 @@ export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThread
   HttpApiEndpoint.get("snapshot", PEER_THREAD_PATH, {
     headers: OptionalBearerHeaders,
     query: PeerThreadRef,
-    success: OrchestrationV2ThreadBoundedSnapshot,
+    success: PeerThreadSnapshot,
     error: PeerThreadOperationErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
   HttpApiEndpoint.get("history", PEER_THREAD_HISTORY_PATH, {
@@ -693,6 +697,18 @@ export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThread
     success: PeerThreadIds,
     error: PeerThreadOperationErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("shares", PEER_THREAD_SHARES_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadIds,
+    success: PeerThreadShares,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("changeShare", PEER_THREAD_SHARES_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadShareChange,
+    success: Schema.Struct({ updated: Schema.Boolean }),
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
   HttpApiEndpoint.get("receiveList", PEER_RECEIVE_THREADS_PATH, {
     headers: OptionalBearerHeaders,
     success: PeerThreadManifest,
@@ -701,7 +717,7 @@ export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThread
   HttpApiEndpoint.get("receiveSnapshot", PEER_RECEIVE_THREAD_PATH, {
     headers: OptionalBearerHeaders,
     query: PeerThreadIds,
-    success: OrchestrationV2ThreadBoundedSnapshot,
+    success: PeerThreadSnapshot,
     error: PeerThreadOperationErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
   HttpApiEndpoint.get("receiveHistory", PEER_RECEIVE_THREAD_HISTORY_PATH, {

@@ -1,12 +1,13 @@
 import {
   type EnvironmentId,
   OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadBoundedSnapshot,
+  PeerThreadSnapshot,
   OrchestrationV2ThreadHistoryPage,
   PEER_THREAD_ACTION_PATH,
   PEER_THREAD_HISTORY_PATH,
   PEER_THREAD_ITEM_PATH,
   PEER_THREAD_PATH,
+  PEER_THREAD_SHARES_PATH,
   PEER_THREADS_PATH,
   PEER_LINK_INVITE_PATH,
   PEER_LINK_NAMES_PATH,
@@ -25,6 +26,8 @@ import {
   PeerThreadIds,
   PeerThreadManifest,
   type PeerThreadRef,
+  PeerThreadShares,
+  type PeerThreadShareChange,
   type ThreadId,
   type TurnItemId,
 } from "@tabs/contracts";
@@ -144,7 +147,7 @@ export const getPeerThreadSnapshot = (
 ) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_PATH, { ...target }),
-    OrchestrationV2ThreadBoundedSnapshot,
+    PeerThreadSnapshot,
     undefined,
     signal,
     viaEnvironmentId,
@@ -203,3 +206,11 @@ export function subscribeToLinkedThreadOpens(listener: () => void) {
     linkedThreadListeners.delete(listener);
   };
 }
+
+const ShareUpdate = Schema.Struct({ updated: Schema.Boolean });
+
+export const listPeerThreadShares = (threadId: ThreadId) =>
+  requestPeerLinkApi(withQuery(PEER_THREAD_SHARES_PATH, { threadId }), PeerThreadShares);
+
+export const changePeerThreadShare = (input: typeof PeerThreadShareChange.Type) =>
+  requestPeerLinkApi(PEER_THREAD_SHARES_PATH, ShareUpdate, input);

@@ -144,6 +144,7 @@ import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
 import { IssuesDialog } from "./issues/IssuesDialog";
 import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
+import { PeerThreadShareDialog } from "./chat/PeerThreadShareDialog";
 import { issueAgentPrompt, issueLinkLabel, issueRef } from "./issues/issueLogic";
 import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
 import { matchesIssueTracker, registerIssueLinkHost, resolveIssueLink } from "../lib/openIssueLink";
@@ -1823,6 +1824,10 @@ function AgentsThreadList(props: {
     shortcutLabelForCommand(useKeybindings(), "chat.new") ??
     shortcutLabelForCommand(useKeybindings(), "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
+  const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
+  const peerLinkSharingAvailable =
+    useServerConfig()?.environment.capabilities.peerLinks === true &&
+    isPrimaryEnvironment(props.project.environmentId);
   const [lifecycleNow, setLifecycleNow] = useState(() => Date.now());
   const [showSettledView, setShowSettledView] = useState(false);
   const [showSnoozedView, setShowSnoozedView] = useState(false);
@@ -3446,6 +3451,11 @@ function AgentsThreadList(props: {
                                   Archive thread
                                 </MenuItem>
                               )}
+                              {peerLinkSharingAvailable && (
+                                <MenuItem onClick={() => setThreadToShare(thread)}>
+                                  Share with linked environments…
+                                </MenuItem>
+                              )}
                               <MenuItem
                                 variant="destructive"
                                 onClick={() => setThreadPendingDelete(thread)}
@@ -3553,6 +3563,13 @@ function AgentsThreadList(props: {
         </AgentBackground>
       </div>
 
+      {threadToShare && (
+        <PeerThreadShareDialog
+          threadId={threadToShare.id}
+          title={threadToShare.title}
+          onClose={() => setThreadToShare(null)}
+        />
+      )}
       {/* ── Delete confirmation dialog ── */}
       <AlertDialog
         open={threadPendingDelete !== null}

@@ -23,6 +23,15 @@ export class PeerThreadOwnership extends Context.Service<
       sessionId: AuthSessionId,
       threadId: ThreadId,
     ) => Effect.Effect<boolean, PeerThreadOwnershipError>;
+    readonly canRead: (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean, PeerThreadOwnershipError>;
+    readonly share: (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+      enabled: boolean,
+    ) => Effect.Effect<void, PeerThreadOwnershipError>;
     readonly list: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<ReadonlyArray<ThreadId>, PeerThreadOwnershipError>;
@@ -40,33 +49,66 @@ export const layer = Layer.effect(
         SELECT 1 AS granted
         FROM peer_thread_ownership
         WHERE session_id = ${sessionId} AND thread_id = ${threadId}
-      `.pipe(Effect.map((rows) => rows.length === 1), Effect.mapError(storageError));
+      `.pipe(
+        Effect.map((rows) => rows.length === 1),
+        Effect.mapError(storageError),
+      );
 
     const grant = (sessionId: AuthSessionId, threadId: ThreadId) =>
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
             INSERT INTO peer_thread_ownership (thread_id, session_id)
             VALUES (${threadId}, ${sessionId})
             ON CONFLICT(thread_id) DO NOTHING
           `.pipe(Effect.mapError(storageError));
-          if (!(yield* allows(sessionId, threadId))) {
-            return yield* new PeerThreadOwnershipError({ reason: "owned" });
-          }
-        }),
-      ).pipe(Effect.catchTag("SqlError", () => storageError()));
+            if (!(yield* allows(sessionId, threadId))) {
+              return yield* new PeerThreadOwnershipError({ reason: "owned" });
+            }
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", () => storageError()));
+
+    const canRead = (sessionId: AuthSessionId, threadId: ThreadId) =>
+      sql<{ readonly granted: number }>`
+        SELECT 1 AS granted FROM peer_thread_ownership
+        WHERE session_id = ${sessionId} AND thread_id = ${threadId}
+        UNION
+        SELECT 1 AS granted FROM peer_thread_readers
+        WHERE session_id = ${sessionId} AND thread_id = ${threadId}
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(storageError),
+      );
+
+    const share = (sessionId: AuthSessionId, threadId: ThreadId, enabled: boolean) =>
+      (enabled
+        ? sql`
+        INSERT INTO peer_thread_readers (session_id, thread_id)
+        VALUES (${sessionId}, ${threadId})
+        ON CONFLICT(session_id, thread_id) DO NOTHING
+      `
+        : sql`
+        DELETE FROM peer_thread_readers
+        WHERE session_id = ${sessionId} AND thread_id = ${threadId}
+      `
+      ).pipe(Effect.asVoid, Effect.mapError(storageError));
 
     const list = (sessionId: AuthSessionId) =>
       sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM peer_thread_ownership
         WHERE session_id = ${sessionId}
-        ORDER BY rowid DESC
+        UNION
+        SELECT thread_id
+        FROM peer_thread_readers
+        WHERE session_id = ${sessionId}
       `.pipe(
         Effect.map((rows) => rows.map(({ thread_id }) => ThreadId.makeUnsafe(thread_id))),
         Effect.mapError(storageError),
       );
 
-    return PeerThreadOwnership.of({ allows, grant, list });
+    return PeerThreadOwnership.of({ allows, canRead, grant, share, list });
   }),
 );

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  AuthSessionId,
   CommandId,
   EnvironmentId,
   ProjectId,
@@ -9,7 +10,10 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { OrchestrationV2ThreadShell } from "./orchestrationV2.ts";
+import {
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadShell,
+} from "./orchestrationV2.ts";
 import { ProviderUserInputAnswers } from "./providerPolicy.ts";
 
 export const PEER_THREADS_PATH = "/api/links/threads";
@@ -17,6 +21,7 @@ export const PEER_THREAD_PATH = "/api/links/thread";
 export const PEER_THREAD_HISTORY_PATH = "/api/links/thread/history";
 export const PEER_THREAD_ITEM_PATH = "/api/links/thread/item";
 export const PEER_THREAD_ACTION_PATH = "/api/links/thread/action";
+export const PEER_THREAD_SHARES_PATH = "/api/links/thread/shares";
 
 export const PEER_RECEIVE_THREADS_PATH = "/api/links/inbound/threads";
 export const PEER_RECEIVE_THREAD_PATH = "/api/links/inbound/thread";
@@ -65,6 +70,31 @@ export const PeerThreadManifest = Schema.Struct({
   canOperate: Schema.Boolean,
 });
 export type PeerThreadManifest = typeof PeerThreadManifest.Type;
+
+export const PeerThreadSnapshot = Schema.Struct({
+  ...OrchestrationV2ThreadBoundedSnapshot.fields,
+  canOperate: Schema.Boolean,
+});
+
+const PeerThreadShareKey = {
+  ...PeerThreadIds.fields,
+  sessionId: AuthSessionId,
+};
+
+export const PeerThreadShares = Schema.Array(
+  Schema.Struct({
+    sessionId: AuthSessionId,
+    label: TrimmedNonEmptyString,
+    expiresAt: Schema.DateTimeUtc,
+    canRead: Schema.Boolean,
+    owned: Schema.Boolean,
+  }),
+);
+
+export const PeerThreadShareChange = Schema.Struct({
+  ...PeerThreadShareKey,
+  enabled: Schema.Boolean,
+});
 
 const actionIdentity = { commandId: CommandId };
 const threadActionIdentity = { ...actionIdentity, ...PeerThreadIds.fields };

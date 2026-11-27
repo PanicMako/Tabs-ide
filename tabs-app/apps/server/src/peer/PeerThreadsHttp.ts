@@ -1,14 +1,16 @@
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPeerOperateScope,
+  AuthPeerReadScope,
   type AuthSessionId,
   CommandId,
   type EnvironmentId,
   EnvironmentHttpApi,
   MessageId,
   OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadBoundedSnapshot,
+  PeerThreadSnapshot,
   OrchestrationV2ThreadHistoryPage,
   PEER_RECEIVE_THREAD_ACTION_PATH,
   PEER_RECEIVE_THREAD_HISTORY_PATH,
@@ -35,6 +37,7 @@ import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
 import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { requireEnvironmentScope } from "../auth/http.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -49,7 +52,7 @@ import {
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "../orchestration-v2/WireProjection.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { PeerLinks } from "./PeerLinks.ts";
+import { PEER_LINK_SUBJECT, PeerLinks } from "./PeerLinks.ts";
 import { requirePeerSession } from "./PeerLinksHttp.ts";
 import { PeerThreadOwnership } from "./PeerThreadOwnership.ts";
 
@@ -72,6 +75,7 @@ const allowPeer = Effect.fn("peerThreads.allowPeer")(function* (access: "read" |
 export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (handlers) =>
   Effect.gen(function* () {
     const links = yield* PeerLinks;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const ownership = yield* PeerThreadOwnership;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -133,20 +137,38 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         );
       });
 
-    const own = Effect.fn("peerThreads.own")(function* (
-      sessionId: AuthSessionId,
-      threadId: ThreadId,
-    ) {
-      const granted = yield* ownership
-        .allows(sessionId, threadId)
-        .pipe(Effect.mapError(failed("Could not verify linked thread access.")));
-      if (!granted) return yield* missing();
+    const loadThread = Effect.fn("peerThreads.loadThread")(function* (threadId: ThreadId) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not load the linked thread.")));
       if (thread === null || thread.deletedAt !== null) return yield* missing();
       return thread;
     });
+
+    const owns = (sessionId: AuthSessionId, threadId: ThreadId) =>
+      ownership
+        .allows(sessionId, threadId)
+        .pipe(Effect.mapError(failed("Could not verify linked thread access.")));
+
+    const verifyRead = Effect.fn("peerThreads.verifyRead")(function* (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+    ) {
+      const granted = yield* ownership
+        .canRead(sessionId, threadId)
+        .pipe(Effect.mapError(failed("Could not verify linked thread access.")));
+      if (!granted) return yield* missing();
+      yield* loadThread(threadId);
+    });
+
+    const pairedReaders = Effect.map(auth.listSessions(), (sessions) =>
+      sessions.filter(
+        (session) =>
+          session.subject === PEER_LINK_SUBJECT &&
+          session.method === "bearer-access-token" &&
+          session.scopes.includes(AuthPeerReadScope),
+      ),
+    ).pipe(Effect.mapError(failed("Could not load paired clients.")));
 
     const list = Effect.fn("peerThreads.list")(function* (
       sessionId: AuthSessionId,
@@ -285,7 +307,8 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       }
 
       const { threadId } = input;
-      const shell = yield* own(sessionId, threadId);
+      if (!(yield* owns(sessionId, threadId))) return yield* missing();
+      const shell = yield* loadThread(threadId);
       if (input.type === "stop") {
         yield* threads
           .interruptThread({ projectId: shell.projectId, commandId, threadId })
@@ -344,19 +367,21 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         }),
       )
       .handle("snapshot", ({ query }) =>
-        requireEnvironmentScope(AuthOrchestrationReadScope).pipe(
-          Effect.andThen(noStore),
-          Effect.andThen(
-            relay(
-              query.environmentId,
-              PEER_RECEIVE_THREAD_PATH,
-              OrchestrationV2ThreadBoundedSnapshot,
-              {
-                query: { threadId: query.threadId },
-              },
-            ),
-          ),
-        ),
+        Effect.gen(function* () {
+          const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          yield* noStore;
+          const snapshot = yield* relay(
+            query.environmentId,
+            PEER_RECEIVE_THREAD_PATH,
+            PeerThreadSnapshot,
+            {
+              query: { threadId: query.threadId },
+            },
+          );
+          return session.scopes.has(AuthOrchestrationOperateScope)
+            ? snapshot
+            : { ...snapshot, canOperate: false };
+        }),
       )
       .handle("history", ({ query }) =>
         requireEnvironmentScope(AuthOrchestrationReadScope).pipe(
@@ -398,6 +423,48 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           ),
         ),
       )
+      .handle("shares", ({ query }) =>
+        Effect.gen(function* () {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          yield* noStore;
+          yield* loadThread(query.threadId);
+          const sessions = yield* pairedReaders;
+          return yield* Effect.forEach(sessions, (session) =>
+            Effect.gen(function* () {
+              const [owned, canRead] = yield* Effect.all([
+                owns(session.sessionId, query.threadId),
+                ownership
+                  .canRead(session.sessionId, query.threadId)
+                  .pipe(Effect.mapError(failed("Could not read thread shares."))),
+              ]);
+              return {
+                sessionId: session.sessionId,
+                label: session.client.label ?? "Linked environment",
+                expiresAt: session.expiresAt,
+                owned,
+                canRead,
+              };
+            }),
+          );
+        }),
+      )
+      .handle("changeShare", ({ payload }) =>
+        Effect.gen(function* () {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          yield* noStore;
+          yield* loadThread(payload.threadId);
+          const sessions = yield* pairedReaders;
+          if (!sessions.some((session) => session.sessionId === payload.sessionId)) {
+            return yield* error("missing", "This peer session has ended.");
+          }
+          yield* ownership
+            .share(payload.sessionId, payload.threadId, payload.enabled)
+            .pipe(Effect.mapError(failed("Could not save linked thread access.")));
+          return { updated: true };
+        }),
+      )
       .handle("receiveList", () =>
         allowPeer("read").pipe(
           Effect.flatMap((session) =>
@@ -406,20 +473,25 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         ),
       )
       .handle("receiveSnapshot", ({ query }) =>
-        allowPeer("read").pipe(
-          Effect.flatMap((session) => own(session.sessionId, query.threadId)),
-          Effect.andThen(bounded(query.threadId)),
-        ),
+        Effect.gen(function* () {
+          const session = yield* allowPeer("read");
+          yield* verifyRead(session.sessionId, query.threadId);
+          const snapshot = yield* bounded(query.threadId);
+          const canOperate =
+            session.scopes.has(AuthPeerOperateScope) &&
+            (yield* owns(session.sessionId, query.threadId));
+          return { ...snapshot, canOperate };
+        }),
       )
       .handle("receiveHistory", ({ query }) =>
         allowPeer("read").pipe(
-          Effect.flatMap((session) => own(session.sessionId, query.threadId)),
+          Effect.flatMap((session) => verifyRead(session.sessionId, query.threadId)),
           Effect.andThen(historyPage(query.threadId, query.cursor)),
         ),
       )
       .handle("receiveItem", ({ query }) =>
         allowPeer("read").pipe(
-          Effect.flatMap((session) => own(session.sessionId, query.threadId)),
+          Effect.flatMap((session) => verifyRead(session.sessionId, query.threadId)),
           Effect.andThen(
             threads
               .getTurnItem(query)
