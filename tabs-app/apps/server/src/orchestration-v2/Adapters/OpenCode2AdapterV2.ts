@@ -77,7 +77,7 @@ import {
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
 import { t3OrchestrationSystemPrompt } from "../../provider/T3OrchestrationInstructions.ts";
-import { SKILL_MENTION_PATTERN } from "@tabs/shared/composerInlineTokens";
+import { matchComposerSkillMentions } from "@tabs/shared/composerInlineTokens";
 import * as KeyedLock from "@tabs/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@tabs/shared/model";
 import { causeErrorTag } from "@tabs/shared/observability";
@@ -793,16 +793,9 @@ const commandOf = (text: string) => {
   return match === null ? undefined : { name: match[1]!, text: match[2] ?? "" };
 };
 
-/** Whether a prompt names any skill at all, before the directory's skills are read. */
-const SKILL_MENTION = new RegExp(SKILL_MENTION_PATTERN.source, "u");
-
 /** The workspace skills a prompt names with the composer's `$skill` tokens. */
-const skillsNamed = (text: string, known: ReadonlySet<string>) => [
-  ...new Set(
-    [...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) =>
-      known.has(match[2] ?? "") ? [match[2]!] : [],
-    ),
-  ),
+const skillsNamed = (mentions: readonly RegExpMatchArray[], known: ReadonlySet<string>) => [
+  ...new Set(mentions.flatMap((match) => (known.has(match[2] ?? "") ? [match[2]!] : []))),
 ];
 
 /**
@@ -3694,16 +3687,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         }
       }
-      const skills = SKILL_MENTION.test(text)
-        ? skillsNamed(
-            text,
-            yield* client.skill.list({ location }).pipe(
-              Effect.timeout(INVENTORY_TIMEOUT),
-              Effect.map((list) => new Set(list.data.map((skill) => skill.id))),
-              Effect.orElseSucceed(() => new Set<string>()),
-            ),
-          )
-        : [];
+      const skillMentions = matchComposerSkillMentions(text);
+      const skills =
+        skillMentions.length > 0
+          ? skillsNamed(
+              skillMentions,
+              yield* client.skill.list({ location }).pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
+                Effect.map((list) => new Set(list.data.map((skill) => skill.id))),
+                Effect.orElseSucceed(() => new Set<string>()),
+              ),
+            )
+          : [];
       if (!sending()) return;
       return yield* client.session
         .prompt({

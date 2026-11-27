@@ -24,6 +24,8 @@
  * @module provider/Drivers/ClaudeSkillDispatch
  */
 
+import { matchComposerSkillMentions } from "@tabs/shared/composerInlineTokens";
+
 /**
  * Same token shape the composer and timeline chips recognise
  * (`packages/shared/src/composerInlineTokens.ts`), so a rendered chip and a
@@ -50,7 +52,7 @@ export function planClaudeSkillDispatch(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+  const mentions = matchComposerSkillMentions(prompt, SKILL_MENTION_PATTERN).flatMap((match) => {
     const name = match[2] ?? "";
     if (!skillNames.has(name)) return [];
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);

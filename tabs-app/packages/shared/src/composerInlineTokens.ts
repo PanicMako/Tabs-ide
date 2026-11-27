@@ -1,3 +1,5 @@
+import { markdownCodeContains, markdownCodeRanges } from "./markdownCodeRanges.ts";
+
 export type ComposerInlineToken =
   | {
       readonly type: "mention";
@@ -30,6 +32,34 @@ const SKILL_MENTION_SOURCE =
     .source;
 const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
 export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
+export function matchComposerSkillMentions(
+  text: string,
+  pattern: RegExp = SKILL_MENTION_PATTERN,
+): RegExpMatchArray[] {
+  const matches = [...text.matchAll(pattern)];
+  if (matches.length === 0) return matches;
+  const code = markdownCodeRanges(text);
+  return matches.filter(
+    (match) => !markdownCodeContains(code, (match.index ?? 0) + (match[1]?.length ?? 0)),
+  );
+}
+
+export function replaceComposerSkillMentions(
+  text: string,
+  rewrite: (name: string, literal: string) => string,
+  pattern: RegExp = SKILL_MENTION_PATTERN,
+): string {
+  let from = 0;
+  const parts: string[] = [];
+  for (const match of matchComposerSkillMentions(text, pattern)) {
+    const offset = match.index ?? 0;
+    const start = offset + (match[1]?.length ?? 0);
+    const end = offset + match[0].length;
+    parts.push(text.slice(from, start), rewrite(match[2] ?? "", text.slice(start, end)));
+    from = end;
+  }
+  return from === 0 ? text : [...parts, text.slice(from)].join("");
+}
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 /**
  * The label body is bounded rather than `*`. Unbounded, every whitespace in

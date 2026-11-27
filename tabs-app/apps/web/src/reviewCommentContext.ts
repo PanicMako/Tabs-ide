@@ -1,5 +1,6 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
+import { markdownCodeContains, markdownCodeRanges } from "@tabs/shared/markdownCodeRanges";
 import * as Schema from "effect/Schema";
 
 export type PullRequestReviewPosition =
@@ -80,9 +81,11 @@ export function* inlineReviewComments(text: string) {
 }
 
 export function projectInlineReviewComments(text: string): string {
+  const code = markdownCodeRanges(text);
   let from = 0;
   const parts: string[] = [];
   for (const match of inlineReviewComments(text)) {
+    if (markdownCodeContains(code, match.start)) continue;
     parts.push(
       text.slice(from, match.start),
       "\n\n",

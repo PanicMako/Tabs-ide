@@ -93,6 +93,7 @@ import {
   type TerminalContextDraft,
 } from "~/lib/terminalContext";
 import { serializeComposerFileLink } from "@tabs/shared/composerTrigger";
+import { isMarkdownCodeCaret } from "@tabs/shared/markdownCodeRanges";
 import { cn } from "~/lib/utils";
 import { basenameOfPath } from "~/vscode-icons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -917,17 +918,17 @@ function ComposerInlineTokenPastePlugin() {
           }
           const clipboardData = event.clipboardData;
           if (!clipboardData || clipboardData.files.length > 0) return false;
+          const selection = $getSelection();
+          if (!$isRangeSelection(selection)) return false;
+          const start = selection.isBackward() ? selection.focus : selection.anchor;
+          const offset = getExpandedAbsoluteOffsetForPoint(start.getNode(), start.offset);
+          if (isMarkdownCodeCaret($getRoot().getTextContent(), offset)) return false;
           const text = clipboardData.getData("text/plain");
           const segments = splitPastedPromptIntoComposerSegments(text);
           if (!segments.some((segment) => "source" in segment)) return false;
-          const selection = $getSelection();
-          if (!$isRangeSelection(selection)) return false;
-
           const nodes: LexicalNode[] = [];
           const first = segments[0];
           if (first && "source" in first) {
-            const start = selection.isBackward() ? selection.focus : selection.anchor;
-            const offset = getExpandedAbsoluteOffsetForPoint(start.getNode(), start.offset);
             const preceding = $getRoot()
               .getTextContent()
               .slice(offset - 1, offset);

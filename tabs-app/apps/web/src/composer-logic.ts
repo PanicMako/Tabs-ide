@@ -10,6 +10,11 @@ import {
 import { splitClaudeUltrathinkPrefix } from "@tabs/shared/model";
 import { buildOvermindStartMessage } from "@tabs/shared/overmind";
 import {
+  isMarkdownCodeCaret,
+  markdownCodeContains,
+  markdownCodeRanges,
+} from "@tabs/shared/markdownCodeRanges";
+import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
 } from "./composer-editor-mentions";
@@ -209,7 +214,16 @@ export function isCollapsedCursorAdjacentToInlineToken(
 export const isCollapsedCursorAdjacentToMention = isCollapsedCursorAdjacentToInlineToken;
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
-  return detectSharedComposerTrigger(text, cursorInput, isWhitespace);
+  const trigger = detectSharedComposerTrigger(text, cursorInput, isWhitespace);
+  if (!trigger) return null;
+  const cursor = clampCursor(text, cursorInput);
+  if (
+    isMarkdownCodeCaret(text, cursor) ||
+    markdownCodeContains(markdownCodeRanges(text), trigger.rangeStart)
+  ) {
+    return null;
+  }
+  return trigger;
 }
 
 /**

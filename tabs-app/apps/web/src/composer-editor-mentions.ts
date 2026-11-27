@@ -8,6 +8,7 @@ import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
 } from "@tabs/shared/composerInlineTokens";
+import { markdownCodeContains, markdownCodeRanges } from "@tabs/shared/markdownCodeRanges";
 import { composerThreadReferences } from "./lib/composerThreadReference";
 import { inlineReviewComments } from "./reviewCommentContext";
 
@@ -125,8 +126,11 @@ function forEachMentionMatch(
     promptOffset: number,
   ) => boolean | void,
 ): boolean {
+  const code = markdownCodeRanges(prompt);
   return forEachPromptTextSlice(prompt, (text, promptOffset) => {
-    for (const match of collectComposerPromptInlineTokens(text)) {
+    for (const match of collectComposerPromptInlineTokens(text, (offset) =>
+      markdownCodeContains(code, promptOffset + offset),
+    )) {
       if (match.type !== "mention") {
         continue;
       }
@@ -138,9 +142,14 @@ function forEachMentionMatch(
   });
 }
 
-export function collectComposerPromptInlineTokens(text: string) {
-  const tokens = collectComposerInlineTokens(text);
-  const citations = collectAssistantCitations(text);
+export function collectComposerPromptInlineTokens(
+  text: string,
+  isLiteral?: (offset: number) => boolean,
+) {
+  const code = isLiteral ? [] : markdownCodeRanges(text);
+  const literal = isLiteral ?? ((offset: number) => markdownCodeContains(code, offset));
+  const tokens = collectComposerInlineTokens(text).filter((token) => !literal(token.start));
+  const citations = collectAssistantCitations(text).filter((match) => !literal(match.start));
   const contexts = [
     ...Array.from(composerThreadReferences(text), (reference) => ({
       ...reference,
@@ -152,6 +161,7 @@ export function collectComposerPromptInlineTokens(text: string) {
     })),
   ].filter(
     (reference) =>
+      !literal(reference.start) &&
       !citations.some(
         (citation) => reference.start < citation.end && reference.end > citation.start,
       ),
@@ -175,13 +185,14 @@ export function collectComposerPromptInlineTokens(text: string) {
 function splitPromptTextIntoComposerSegments(
   text: string,
   preserveSkillText = false,
+  isLiteral?: (offset: number) => boolean,
 ): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
   }
 
-  const tokenMatches = collectComposerPromptInlineTokens(text);
+  const tokenMatches = collectComposerPromptInlineTokens(text, isLiteral);
   let cursor = 0;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
@@ -272,10 +283,15 @@ export function splitPromptIntoComposerSegments(
   }
 
   const segments: ComposerPromptSegment[] = [];
+  const code = markdownCodeRanges(prompt);
   let terminalContextIndex = 0;
   forEachPromptSegmentSlice(prompt, (slice) => {
     if (slice.type === "text") {
-      segments.push(...splitPromptTextIntoComposerSegments(slice.text));
+      segments.push(
+        ...splitPromptTextIntoComposerSegments(slice.text, false, (offset) =>
+          markdownCodeContains(code, slice.promptOffset + offset),
+        ),
+      );
       return false;
     }
 

@@ -32,7 +32,7 @@ import {
   ProviderDriverKind,
   type ProviderSetupError,
 } from "@tabs/contracts";
-import { SKILL_MENTION_PATTERN } from "@tabs/shared/composerInlineTokens";
+import { replaceComposerSkillMentions } from "@tabs/shared/composerInlineTokens";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { dynamicToolTitle } from "@tabs/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@tabs/shared/model";
@@ -425,7 +425,7 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
  * runs; currency amounts like `€20` do not match and stay prose.
  */
 export function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+  return replaceComposerSkillMentions(text, (name) => `$${name}`);
 }
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
