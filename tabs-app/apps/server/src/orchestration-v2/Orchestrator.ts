@@ -9575,6 +9575,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["providerThreads", "checkpoints", "checkpointScopes", "runs", "providerTurns", "attempts"],
         { turnItemTypes: [], messageRoles: ["user"] },
       );
+      if (projection.thread.rollbackPending === true) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A rewind is already in progress on this thread.",
+        });
+      }
       if (hasPendingCheckpointRuns(projection.runs)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -9631,7 +9638,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} was not found.`,
         });
       }
-      if (targetCheckpoint.status !== "ready") {
+      if (
+        targetCheckpoint.status === "stale" ||
+        (command.restoreFiles !== false && targetCheckpoint.status !== "ready")
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -9714,6 +9724,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...projection.thread,
           rollbackRequestId: command.commandId,
+          rollbackPending: true,
           rollbackFailure: null,
           updatedAt: now,
         },
@@ -9781,6 +9792,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...thread,
+          rollbackPending: false,
           rollbackFailure: { requestId: command.requestId, message: command.message },
           updatedAt: now,
         },

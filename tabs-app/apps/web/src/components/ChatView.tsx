@@ -7,6 +7,17 @@ import {
   USAGE_LIMITS_COMMAND,
 } from "@tabs/shared/usageLimits";
 import type { UsageLimitsReport } from "@tabs/contracts";
+import { deriveDisplayedUserMessageState } from "@tabs/shared/userPromptText";
+import { CheckpointRewindDialog } from "./chat/CheckpointRewindDialog";
+import {
+  beginCheckpointRewind,
+  canRestoreCheckpointFiles,
+  checkpointRewindTargets,
+  finishCheckpointRewind,
+  loadRewindAttachments,
+  useCheckpointRewindPending,
+  waitForCheckpointRewind,
+} from "./chat/checkpointRewind";
 import { ComposerUsageReport } from "./chat/ComposerUsageReport";
 import { usePromptSuggestion } from "./chat/usePromptSuggestion";
 import { Kbd } from "./ui/kbd";
@@ -738,7 +749,14 @@ export default function ChatView({
   );
   const [sendStartedAt, setSendStartedAt] = useState<string | null>(null);
   const [isConnecting, _setIsConnecting] = useState(false);
-  const [isRevertingCheckpoint, setIsRevertingCheckpoint] = useState(false);
+  const rewindKey = JSON.stringify([environmentId, threadId]);
+  const localRewindPending = useCheckpointRewindPending((pending) => pending.has(rewindKey));
+  const [rewindSelection, setRewindSelection] = useState<{
+    key: string;
+    messageId: MessageId;
+    checkpoint: OrchestrationV2ThreadProjection["checkpoints"][number];
+    fileRestore: "files" | "repositories" | null;
+  } | null>(null);
   const [respondingRequestIds, setRespondingRequestIds] = useState<ApprovalRequestId[]>([]);
   const [respondingUserInputRequestIds, setRespondingUserInputRequestIds] = useState<
     ApprovalRequestId[]
@@ -1191,7 +1209,14 @@ export default function ChatView({
 
   const onQueueMessage = useCallback(
     async (scheduledFor?: string | null, steer?: boolean) => {
-      if (!threadId || persistingDraftRef.current || sendInFlightRef.current) return;
+      if (
+        !threadId ||
+        persistingDraftRef.current ||
+        sendInFlightRef.current ||
+        useCheckpointRewindPending.getState().has(rewindKey) ||
+        projectionRef.current?.thread.rollbackPending === true
+      )
+        return;
       const scopeForQueue = composerScopeRef.current;
       const modelForQueue = queueModelSelectionRef.current;
       let creationForQueue = queueThreadCreationRef.current;
@@ -1360,6 +1385,7 @@ export default function ChatView({
       enqueueMessage,
       environmentId,
       freshSessionKey,
+      rewindKey,
       setPrompt,
       threadId,
     ],
@@ -1497,6 +1523,7 @@ export default function ChatView({
   );
   const projectionKey = JSON.stringify([environmentId, activeThreadId]);
   const [loadedProjectionKey, setLoadedProjectionKey] = useState<string | null>(null);
+  const [rewindTargets, setRewindTargets] = useState(() => checkpointRewindTargets(null));
   const [runtimeRequests, setRuntimeRequests] = useState<
     OrchestrationV2ThreadProjection["runtimeRequests"]
   >([]);
@@ -1505,6 +1532,7 @@ export default function ChatView({
   useEffect(() => {
     if (!threadApi || !activeThreadId || !isServerThread) {
       projectionRef.current = null;
+      setRewindTargets(checkpointRewindTargets(null));
       setProjectionContextWindow(null);
       setWorkspaceAgentContext(null);
       return;
@@ -1516,6 +1544,7 @@ export default function ChatView({
         if (disposed) return;
         if ("kind" in item && item.kind === "snapshot") {
           projectionRef.current = item.projection;
+          setRewindTargets(checkpointRewindTargets(item.projection));
           setProjectionContextWindow(deriveProjectionContextWindowSnapshot(item.projection));
           setWorkspaceAgentContext({
             thread: item.projection.thread,
@@ -1532,6 +1561,17 @@ export default function ChatView({
             const next = applyOrchestrationV2ProjectionEvent(current, item.event);
             projectionRef.current = next;
             if (next) {
+              if (
+                next.checkpoints !== current.checkpoints ||
+                next.checkpointScopes !== current.checkpointScopes ||
+                next.runs !== current.runs ||
+                next.providerTurns !== current.providerTurns ||
+                next.providerThreads !== current.providerThreads ||
+                next.providerSessions !== current.providerSessions ||
+                next.attempts !== current.attempts ||
+                next.thread !== current.thread
+              )
+                setRewindTargets(checkpointRewindTargets(next));
               if (next.runtimeRequests !== current.runtimeRequests) {
                 setRuntimeRequests(next.runtimeRequests);
               }
@@ -1567,6 +1607,9 @@ export default function ChatView({
   }, [activeThreadId, environmentId, threadApi, isServerThread, projectionKey]);
   const activeLatestTurn = activeThread?.latestTurn ?? null;
   const loadedActiveProjection = loadedProjectionKey === projectionKey;
+  const isRevertingCheckpoint =
+    localRewindPending ||
+    (loadedActiveProjection && workspaceAgentContext?.thread.rollbackPending === true);
   const currentContextStartRunId = loadedActiveProjection
     ? workspaceAgentContext?.thread.contextStartRunId
     : undefined;
@@ -2455,8 +2498,7 @@ export default function ChatView({
     hasConversationHistory,
     phase,
   });
-  const { turnDiffSummaries, inferredCheckpointTurnCountByTurnId } =
-    useTurnDiffSummaries(activeThread);
+  const { turnDiffSummaries } = useTurnDiffSummaries(activeThread);
   const turnDiffSummaryByAssistantMessageId = useMemo(() => {
     const byMessageId = new Map<MessageId, TurnDiffSummary>();
     for (const summary of turnDiffSummaries) {
@@ -2466,37 +2508,14 @@ export default function ChatView({
     return byMessageId;
   }, [turnDiffSummaries]);
   const revertTurnCountByUserMessageId = useMemo(() => {
-    const byUserMessageId = new Map<MessageId, number>();
-    for (let index = 0; index < timelineEntries.length; index += 1) {
-      const entry = timelineEntries[index];
-      if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
-        continue;
-      }
-
-      for (let nextIndex = index + 1; nextIndex < timelineEntries.length; nextIndex += 1) {
-        const nextEntry = timelineEntries[nextIndex];
-        if (!nextEntry || nextEntry.kind !== "message") {
-          continue;
-        }
-        if (nextEntry.message.role === "user") {
-          break;
-        }
-        const summary = turnDiffSummaryByAssistantMessageId.get(nextEntry.message.id);
-        if (!summary) {
-          continue;
-        }
-        const turnCount =
-          summary.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[summary.turnId];
-        if (typeof turnCount !== "number") {
-          break;
-        }
-        byUserMessageId.set(entry.message.id, Math.max(0, turnCount - 1));
-        break;
+    const byMessage = new Map<MessageId, number>();
+    if (loadedActiveProjection) {
+      for (const [messageId, target] of rewindTargets) {
+        byMessage.set(messageId, target.checkpoint.appRunOrdinal ?? 0);
       }
     }
-
-    return byUserMessageId;
-  }, [inferredCheckpointTurnCountByTurnId, timelineEntries, turnDiffSummaryByAssistantMessageId]);
+    return byMessage;
+  }, [loadedActiveProjection, rewindTargets]);
 
   const completionSummary = useMemo(() => {
     if (!latestTurnSettled) return null;
@@ -2680,6 +2699,7 @@ export default function ChatView({
     !activeProject ||
     !isServerThread ||
     !manualCompactionProviderAvailable ||
+    isRevertingCheckpoint ||
     phase === "running" ||
     isSendBusy ||
     isConnecting ||
@@ -3834,10 +3854,6 @@ export default function ChatView({
   }, [composerMenuItems, composerMenuOpen]);
 
   useEffect(() => {
-    setIsRevertingCheckpoint(false);
-  }, [activeThread?.id]);
-
-  useEffect(() => {
     if (!activeThread?.id || terminalState.terminalOpen || !isActivePane) return;
     const frame = window.requestAnimationFrame(() => {
       focusComposer();
@@ -4741,55 +4757,99 @@ export default function ChatView({
     focusComposer();
   };
 
-  const onRevertToTurnCount = useCallback(
-    async (turnCount: number) => {
-      const api = threadApi;
-      if (!api || !activeThread || isRevertingCheckpoint) return;
+  const onConfirmRewind = async (restoreFiles: boolean) => {
+    const selection = rewindSelection?.key === rewindKey ? rewindSelection : null;
+    const api = threadApi;
+    const projection = projectionRef.current;
+    setRewindSelection(null);
+    if (!selection || !api || !activeThread || !projection || isRevertingCheckpoint) return;
+    const threadId = activeThread.id;
+    const currentTarget = checkpointRewindTargets(projection).get(selection.messageId);
+    const message = activeThread.messages.find((item) => item.id === selection.messageId);
+    if (
+      !currentTarget ||
+      currentTarget.checkpoint.id !== selection.checkpoint.id ||
+      !message ||
+      message.role !== "user" ||
+      (restoreFiles && !canRestoreCheckpointFiles(currentTarget.checkpoint, projection))
+    ) {
+      setThreadError(threadId, "The thread has changed. Select a message to rewind again.");
+      return;
+    }
+    if (
+      phase === "running" ||
+      phase === "connecting" ||
+      isConnecting ||
+      sendInFlightRef.current ||
+      persistingDraftRef.current ||
+      projection.runs.some((run) =>
+        ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
+      )
+    ) {
+      setThreadError(threadId, "Stop the current run and clear the message queue before rewinding.");
+      return;
+    }
+    if (!beginCheckpointRewind(rewindKey)) return;
 
-      if (phase === "running" || isSendBusy || isConnecting) {
-        setThreadError(activeThread.id, "Interrupt the current turn before reverting checkpoints.");
-        return;
+    const scope = composerScopeRef.current;
+    const draftKey = environmentId ? scopedComposerThreadId(environmentId, threadId) : threadId;
+    const readDraft = () => useComposerDraftStore.getState().draftsByThreadId[draftKey];
+    setThreadError(threadId, null);
+    try {
+      const attachments = await loadRewindAttachments(api.assets, message.attachments ?? []);
+      const draft = readDraft();
+      if (
+        (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + attachments.length >
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ) {
+        throw new Error("Make room for this message’s attachments in the composer before rewinding.");
       }
-      const confirmed = await confirm(
-        [
-          `Revert this thread to checkpoint ${turnCount}?`,
-          "This will discard newer messages and turn diffs in this thread.",
-          "This action cannot be undone.",
-        ].join("\n"),
+      await waitForCheckpointRewind({
+        api: api.orchestration,
+        threadId,
+        target: currentTarget,
+        requestId: newCommandId(),
+        restoreFiles,
+      });
+
+      const priorPrompt = readDraft()?.prompt ?? "";
+      const restoredPrompt = deriveDisplayedUserMessageState(message.text).copyText;
+      const nextPrompt = [priorPrompt, restoredPrompt].filter(Boolean).join("\n\n");
+      setComposerDraftPrompt(threadId, nextPrompt);
+      addComposerDraftImages(
+        threadId,
+        attachments.flatMap((attachment) =>
+          attachment.type === "image"
+            ? [
+                {
+                  ...attachment,
+                  id: crypto.randomUUID(),
+                  previewUrl: URL.createObjectURL(attachment.file),
+                },
+              ]
+            : [],
+        ),
       );
-      if (!confirmed) {
-        return;
+      addComposerDraftFiles(
+        threadId,
+        attachments.flatMap((attachment) =>
+          attachment.type === "file" ? [{ ...attachment, id: crypto.randomUUID() }] : [],
+        ),
+      );
+      if (composerScopeRef.current === scope) {
+        promptRef.current = nextPrompt;
+        scheduleComposerFocus();
       }
-
-      setIsRevertingCheckpoint(true);
-      setThreadError(activeThread.id, null);
-      try {
-        await api.orchestration.dispatchCommand({
-          type: "thread.checkpoint.revert",
-          commandId: newCommandId(),
-          threadId: activeThread.id,
-          turnCount,
-          createdAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        setThreadError(
-          activeThread.id,
-          err instanceof Error ? err.message : "Failed to revert thread state.",
-        );
-      }
-      setIsRevertingCheckpoint(false);
-    },
-    [
-      activeThread,
-      confirm,
-      isConnecting,
-      isRevertingCheckpoint,
-      isSendBusy,
-      phase,
-      setThreadError,
-      threadApi,
-    ],
-  );
+      toastManager.add({ type: "success", title: "Conversation rewound" });
+    } catch (error) {
+      setThreadError(
+        threadId,
+        error instanceof Error ? error.message : "Could not rewind the conversation.",
+      );
+    } finally {
+      finishCheckpointRewind(rewindKey);
+    }
+  };
 
   const onCompactContext = useCallback(async () => {
     if (compactDisabled || !activeThread || sendInFlightRef.current) {
@@ -4893,7 +4953,15 @@ export default function ChatView({
       });
       return false;
     }
-    if (isSendBusy || isConnecting || sendInFlightRef.current || persistingDraftRef.current) return;
+    if (
+      isSendBusy ||
+      isConnecting ||
+      isRevertingCheckpoint ||
+      useCheckpointRewindPending.getState().has(rewindKey) ||
+      sendInFlightRef.current ||
+      persistingDraftRef.current
+    )
+      return;
     if (activePendingProgress) {
       onAdvanceActivePendingUserInput();
       return;
@@ -6854,11 +6922,19 @@ export default function ChatView({
     [compact, environmentId, navigate, threadId],
   );
   const onRevertUserMessage = (messageId: MessageId) => {
-    const targetTurnCount = revertTurnCountByUserMessageId.get(messageId);
-    if (typeof targetTurnCount !== "number") {
-      return;
-    }
-    void onRevertToTurnCount(targetTurnCount);
+    const projection = projectionRef.current;
+    const target = rewindTargets.get(messageId);
+    if (!projection || !loadedActiveProjection || !target || isRevertingCheckpoint) return;
+    setRewindSelection({
+      key: rewindKey,
+      messageId,
+      checkpoint: target.checkpoint,
+      fileRestore: canRestoreCheckpointFiles(target.checkpoint, projection)
+        ? target.checkpoint.repositories?.length
+          ? "repositories"
+          : "files"
+        : null,
+    });
   };
 
   // Empty state: no active thread
@@ -7951,6 +8027,11 @@ export default function ChatView({
               />
             )}
 
+            {isRevertingCheckpoint && (
+              <div role="status" className="px-4 py-2 text-sm text-muted-foreground">
+                Rewinding conversation…
+              </div>
+            )}
             {/* Error banner */}
             <ProviderStatusBanner
               status={visibleProviderStatus}
@@ -8270,6 +8351,12 @@ export default function ChatView({
           />
         </DialogPopup>
       </Dialog>
+      <CheckpointRewindDialog
+        open={rewindSelection?.key === rewindKey}
+        fileRestore={rewindSelection?.fileRestore ?? null}
+        onClose={() => setRewindSelection(null)}
+        onConfirm={(restoreFiles) => void onConfirmRewind(restoreFiles)}
+      />
       {confirmDialog}
     </div>
   );

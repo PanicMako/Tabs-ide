@@ -133,7 +133,9 @@ export const layer: Layer.Layer<
       ]);
       if (
         projection.thread.deletedAt !== null ||
-        (input.requestId !== undefined && projection.thread.rollbackRequestId !== input.requestId)
+        (input.requestId !== undefined &&
+          (projection.thread.rollbackRequestId !== input.requestId ||
+            projection.thread.rollbackPending === false))
       )
         return;
       if (hasPendingCheckpointRuns(projection.runs)) {
@@ -157,7 +159,8 @@ export const layer: Layer.Layer<
         checkpoint === undefined ||
         scope === undefined ||
         checkpoint.scopeId !== scope.id ||
-        checkpoint.status !== "ready"
+        checkpoint.status === "stale" ||
+        (input.restoreFiles !== false && checkpoint.status !== "ready")
       ) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
@@ -384,6 +387,17 @@ export const layer: Layer.Layer<
             }),
           );
         }
+      }
+      if (input.requestId !== undefined) {
+        events.push(
+          yield* makeEvent({
+            type: "thread.metadata-updated",
+            threadId: input.threadId,
+            providerInstanceId: projection.thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...projection.thread, rollbackPending: false, updatedAt: now },
+          }),
+        );
       }
       yield* eventSink.write({ events });
     });

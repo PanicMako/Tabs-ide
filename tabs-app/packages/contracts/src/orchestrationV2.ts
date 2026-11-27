@@ -445,8 +445,9 @@ export const OrchestrationV2AppThread = Schema.Struct({
       }),
     ),
   ),
-  /** Latest accepted rollback. Only its failure is recorded in `rollbackFailure`. */
+  /** Latest accepted rollback and whether its durable effect is still running. */
   rollbackRequestId: Schema.optional(CommandId),
+  rollbackPending: Schema.optional(Schema.Boolean),
   /** Latest rollback that failed after every retry; cleared when the next rollback starts. */
   rollbackFailure: Schema.optional(
     Schema.NullOr(
