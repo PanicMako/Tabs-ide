@@ -132,6 +132,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Legacy microphone preference.** Older saved microphone IDs seed the device order when it is empty. A disconnected device falls back to System default. Twenty-two focused settings and hydration tests passed.
 
+- **Conversation traversal shortcuts.** The Agents view opens the next or previous visible conversation using `mod+alt+pagedown` and `mod+alt+pageup`. Tabs already uses the reference’s bracket shortcuts for project tabs. Sixty focused shortcut, settings and thread-tree tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -178,6 +180,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Check that locale selection survives restart, changes desktop menus, and falls back to English for untranslated strings. Switch system appearance and confirm Tabs and Code OSS use the correct saved device palettes.
 - On Windows, confirm only terminal-owned preview listeners offer Stop. Exercise keep-awake on an active and then idle agent run, and review live output in Codex, Cursor, and ACP.
 - Enable review guides, set a model and instructions, and generate a guide in a live PR. Disable the setting with the Guide tab open.
+- In Agents, use the next and previous conversation shortcuts through pinned rows and a nested thread. Verify the selection follows the visible list and that focused terminals keep their keys.
 - Start two subagents in one conversation. Stop one with the keyboard and verify its sibling and parent can continue. Exercise managed children and live Claude, Codex, and OpenCode 2 sessions. Confirm Stop is hidden for read-only connections.
 - Add and remove tags with the keyboard. Hide a tagged thread in the sidebar, command palette, and archive, then open its direct link and clear the hidden tags.
 
@@ -270,8 +273,8 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `theme.select` | `mod+alt+a when !terminalFocus` | `mod+alt+y` |
 | `themeEditor.toggle` | `mod+alt+shift+t` | `mod+alt+e` |
 | `thread.editQueuedMessage` | `alt+arrowup when composerFocus` | `mod+alt+q when !terminalFocus` |
-| `thread.next` | `mod+shift+]` | — |
-| `thread.previous` | `mod+shift+[` | — |
+| `thread.next` | `mod+shift+]` | `mod+alt+pagedown when !terminalFocus` |
+| `thread.previous` | `mod+shift+[` | `mod+alt+pageup when !terminalFocus` |
 | `thread.steerQueuedMessage` | `mod+shift+enter when !terminalFocus` | `mod+alt+shift+q when !terminalFocus` |
 | `thread.undo` | `mod+z when !terminalFocus && !editableFocus` | `mod+z when !terminalFocus` |
 | `threadPanel.toggle` | `mod+shift+b when !terminalFocus` | `mod+alt+d when !terminalFocus` |

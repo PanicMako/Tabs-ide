@@ -4,7 +4,12 @@ import { TeammateDock } from "./teammates/TeammateDock";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
 import { resolveThreadCurrentPullRequestLink } from "@tabs/shared/threadPullRequests";
 import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
-import { buildThreadTree, markActiveThreadPath, splitSidebarHelpers } from "../lib/threadTree";
+import {
+  buildThreadTree,
+  markActiveThreadPath,
+  resolveAdjacentThreadId,
+  splitSidebarHelpers,
+} from "../lib/threadTree";
 import {
   WorkspaceToolActions,
   KeepWorkspaceToolDialog,
@@ -72,6 +77,7 @@ import { BrowserFindBar } from "./agents/companion/BrowserFindBar";
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { BrowserViewPanel } from "./browser/BrowserViewPanel";
 import { showCustomConfirm } from "../lib/customConfirm";
+import { isEditableTarget } from "../lib/editContextMenu";
 import { useOpenExtensionToolRequests } from "../extensionToolRequests";
 import { PageErrorsChip, pageErrorAnnotation } from "./browser/PageErrorsChip";
 import {
@@ -323,7 +329,7 @@ import { useServerConfig } from "../state/settings";
 import { Badge } from "./ui/badge";
 import { initializeZoom, resetZoom, zoomIn, zoomOut } from "../state/zoom";
 import { Button } from "./ui/button";
-import { useOpenAddProjectCommandPalette } from "../commandPaletteContext";
+import { isCommandPaletteOpen, useOpenAddProjectCommandPalette } from "../commandPaletteContext";
 import { WorkspaceWelcomeScreen } from "./WorkspaceWelcomeScreen";
 import { WorkspaceTour } from "./WorkspaceTour";
 import { readTourProjectTool, useGuidedTourStore } from "../stores/guidedTourStore";
@@ -460,7 +466,12 @@ import {
   type CodeChromeState,
   type CodeRailPresentation,
 } from "@tabs/shared/codeChrome";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  threadJumpIndexFromCommand,
+  threadTraversalDirectionFromCommand,
+} from "../keybindings";
 import { useKeybindings } from "../state/settings";
 import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { projectsAtom, threadsAtom, threadsHydratedAtom } from "../state/threads";
@@ -1847,6 +1858,7 @@ function AgentsSidebarDisclosure(props: {
 }
 
 function AgentsThreadList(props: {
+  active: boolean;
   project: Project;
   threads: ReadonlyArray<Thread>;
   activeThreadId: ThreadId | null;
@@ -1858,9 +1870,10 @@ function AgentsThreadList(props: {
   onUnarchiveThread: (thread: Thread) => void | Promise<void>;
   children: ReactNode;
 }) {
+  const keybindings = useKeybindings();
   const newThreadShortcutLabel =
-    shortcutLabelForCommand(useKeybindings(), "chat.new") ??
-    shortcutLabelForCommand(useKeybindings(), "chat.newLocal");
+    shortcutLabelForCommand(keybindings, "chat.new") ??
+    shortcutLabelForCommand(keybindings, "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
@@ -2399,6 +2412,41 @@ function AgentsThreadList(props: {
         );
       })
     : visibleThreads;
+
+  const { active, activeThreadId, onSelectThread } = props;
+  useEffect(() => {
+    if (!active) return;
+    const threadIds = sidebarItems.flatMap((item) =>
+      item.kind === "thread" ? [item.thread.id] : [],
+    );
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[aria-modal="true"]')) return;
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: {
+          editableFocus: isEditableTarget(target),
+          shellChromeFocus: document.hasFocus(),
+          terminalFocus: isTerminalFocused(),
+        },
+      });
+      const direction = threadTraversalDirectionFromCommand(command);
+      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
+      const threadId = direction
+        ? resolveAdjacentThreadId(threadIds, activeThreadId, direction)
+        : jumpIndex === null
+          ? null
+          : threadIds[jumpIndex];
+      if (!threadId || threadId === activeThreadId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onSelectThread(threadId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, activeThreadId, keybindings, onSelectThread, sidebarItems]);
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1">
@@ -14418,6 +14466,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const agentsTool = activeProject ? (
     <AgentsThreadList
+      active={activeTool?.kind === "agents" && !isSettingsShown}
       project={activeProject}
       threads={sortProjectThreads(
         tagVisibleThreads.filter(
@@ -14426,7 +14475,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             thread.environmentId === activeProject.environmentId,
         ),
       )}
-      activeThreadId={routeThreadId}
+      activeThreadId={routeEnvironmentId === activeProject.environmentId ? routeThreadId : null}
       onSelectThread={(threadId) => {
         if (!activeProject.environmentId) return;
         const pKey = projectUiStateKey(activeProject.environmentId, activeProject.id);

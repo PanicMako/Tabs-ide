@@ -681,3 +681,28 @@ describe("model picker keys only apply while the picker is open", () => {
     );
   });
 });
+
+it("resolves conversation traversal separately from project tabs and leaves focused terminals alone", () => {
+  const options = { platform: "MacIntel", context: { terminalFocus: false } };
+  const previous = event({ key: "PageUp", metaKey: true, altKey: true });
+  const next = event({ key: "PageDown", metaKey: true, altKey: true });
+  const nextTab = event({ key: "]", metaKey: true, shiftKey: true });
+  assert.strictEqual(
+    resolveShortcutCommand(previous, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "thread.previous",
+  );
+  assert.strictEqual(
+    resolveShortcutCommand(next, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "thread.next",
+  );
+  assert.strictEqual(
+    resolveShortcutCommand(nextTab, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "tab.next",
+  );
+  assert.isNull(
+    resolveShortcutCommand(next, DEFAULT_RESOLVED_KEYBINDINGS, {
+      ...options,
+      context: { terminalFocus: true },
+    }),
+  );
+});

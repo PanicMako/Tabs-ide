@@ -61,6 +61,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "shift+f6", command: "workspace.focusPrevious" },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
+  { key: "mod+alt+pageup", command: "thread.previous", when: "!terminalFocus" },
+  { key: "mod+alt+pagedown", command: "thread.next", when: "!terminalFocus" },
   { key: "mod+alt+t", command: "appearance.cycle" },
   { key: "mod+alt+y", command: "theme.select" },
   { key: "mod+alt+e", command: "themeEditor.toggle" },
