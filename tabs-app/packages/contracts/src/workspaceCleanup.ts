@@ -104,6 +104,7 @@ export const WorkspaceCleanupItem = Schema.Struct({
   path: Schema.String,
   branch: Schema.NullOr(Schema.String),
   head: Schema.String,
+  taskFolderRepositories: Schema.optional(Schema.Array(Schema.String)),
   verdict: WorkspaceCleanupVerdict,
   reasons: Schema.Array(WorkspaceCleanupReason),
   evidence: WorkspaceCleanupEvidence,

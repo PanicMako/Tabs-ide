@@ -461,6 +461,11 @@ export function WorkspaceCleanupSection({ cwd }: { cwd: string | null }) {
                       >
                         {evidenceLine(item, scannedAt)}
                       </p>
+                      {item.taskFolderRepositories && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Task folder · {item.taskFolderRepositories.length} checkouts
+                        </p>
+                      )}
                       {(why.length > 0 || risks.length > 0 || kept.length > 0) && (
                         <dl
                           className="space-y-0.5 text-xs"

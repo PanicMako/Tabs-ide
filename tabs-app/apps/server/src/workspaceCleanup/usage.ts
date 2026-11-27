@@ -8,6 +8,7 @@ export interface WorkspaceUsageIndex {
   readonly sessionCwds: ReadonlyArray<string>;
   readonly terminals: ReadonlyArray<{
     readonly cwd: string;
+    readonly worktreePath?: string;
     readonly running: boolean;
     readonly updatedAt: number | null;
   }>;
@@ -42,7 +43,11 @@ const maxOrNull = (values: ReadonlyArray<number | null>) => {
 /** Paths in `index` must already be canonical, with `/` separators on every platform. */
 export function usageFor(index: WorkspaceUsageIndex, root: string): WorkspaceUsage {
   const threads = index.threads.filter((thread) => isInside(root, thread.path));
-  const terminals = index.terminals.filter((terminal) => isInside(root, terminal.cwd));
+  const terminals = index.terminals.filter(
+    (terminal) =>
+      isInside(root, terminal.cwd) ||
+      (terminal.worktreePath !== undefined && isInside(root, terminal.worktreePath)),
+  );
   return {
     openThreads: threads.filter((thread) => !thread.settled).length,
     settledThreads: threads.filter((thread) => thread.settled).length,
