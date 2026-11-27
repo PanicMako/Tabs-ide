@@ -195,7 +195,7 @@ export const getCloudSpeechModels = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.voice.cloudModels({ headers }),
   });
 
-/** Stores the key on the environment's keychain; null removes it. The key never comes back. */
+/** Saves a credential on the connected environment. Null clears the credential. */
 export const setCloudSpeechKey = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,

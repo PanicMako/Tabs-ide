@@ -12,11 +12,15 @@
  */
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
+  CLOUD_SPEECH_CREDENTIAL_STORED,
+  type CloudSpeechKeyInput,
+  type CloudSpeechProvider,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
+  isSecretReference,
   withIdleCompaction,
   ModelSelection,
   ProjectId,
@@ -38,7 +42,6 @@ import {
   textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Cache from "effect/Cache";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -50,6 +53,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -178,6 +182,26 @@ const BITBUCKET_SECRET_NAMES = {
 } as const;
 const BITBUCKET_SECRET_FIELDS = ["accessToken", "apiToken"] as const;
 const GITCAFE_SECRET_NAME = "gitcafe-token";
+
+export const cloudSpeechSecretName = (provider: CloudSpeechProvider) => `cloud-speech-${provider}`;
+
+interface CloudSpeechKeyUpdate extends CloudSpeechKeyInput {
+  readonly provider: CloudSpeechProvider;
+}
+
+function withCloudSpeechKey(
+  settings: ServerSettings,
+  update: CloudSpeechKeyUpdate,
+): ServerSettings {
+  const { provider, key } = update;
+  return {
+    ...settings,
+    cloudSpeechCredentials: {
+      ...settings.cloudSpeechCredentials,
+      [provider]: Redacted.isRedacted(key) ? CLOUD_SPEECH_CREDENTIAL_STORED : (key ?? ""),
+    },
+  };
+}
 
 const redactSecret = (value: string) => (value.length > 0 ? SECRET_REDACTED : "");
 
@@ -341,9 +365,10 @@ export class ServerSettingsService extends Context.Service<
     /** Read the current settings. */
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Patch settings and persist. Returns the new full settings object. */
+    /** Patch settings and persist. Cloud speech keys enter through the dedicated HTTP handler. */
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      cloudSpeechKey?: CloudSpeechKeyUpdate,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** Apply a patch and one provider-instance mutation against the same latest settings snapshot. */
@@ -406,10 +431,11 @@ const makeTest = (overrides: DeepPartial<ServerSettings> = {}) =>
       start: Effect.void,
       ready: Effect.void,
       getSettings,
-      updateSettings: (patch) =>
-        updateTestSettings((currentSettings) =>
-          Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
-        ),
+      updateSettings: (patch, cloudSpeechKey) =>
+        updateTestSettings((currentSettings) => {
+          const next = applyServerSettingsPatch(currentSettings, patch);
+          return Effect.succeed(cloudSpeechKey ? withCloudSpeechKey(next, cloudSpeechKey) : next);
+        }),
       updateProviderInstance: (mutation, patch = {}) =>
         updateTestSettings((currentSettings) =>
           Effect.gen(function* () {
@@ -844,15 +870,11 @@ const make = Effect.gen(function* () {
         persisted = persistedSettings.value;
       }
       if (decoded._tag === "Failure" || persistedSettings._tag === "Failure") {
-        const failure = decoded._tag === "Failure" ? decoded : persistedSettings;
         settingsFileTrusted = false;
-        if (failure._tag === "Failure") {
-          yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-            path: settingsPath,
-            issues: Cause.pretty(failure.cause),
-            cause: failure.cause,
-          });
-        }
+        // Parse errors can contain settings values, including pasted credentials.
+        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+          path: settingsPath,
+        });
       } else {
         settings = decoded.value;
         if (managedPolicy !== undefined) {
@@ -1378,6 +1400,7 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    cloudSpeechKey?: CloudSpeechKeyUpdate,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1395,6 +1418,22 @@ const make = Effect.gen(function* () {
         }
 
         let updated = yield* update(current);
+        if (cloudSpeechKey !== undefined) {
+          const { key } = cloudSpeechKey;
+          if (isSecretReference(key)) {
+            const providers = effectiveSettings(stored).secretProviders;
+            const config = Object.hasOwn(providers, key.provider)
+              ? providers[key.provider]
+              : undefined;
+            if (
+              !config ||
+              !secretProviderDefinitions.find(config.kind)?.isReference(key.reference)
+            ) {
+              return yield* new ServerSettingsError({ settingsPath, operation: "write-secret" });
+            }
+          }
+          updated = withCloudSpeechKey(updated, cloudSpeechKey);
+        }
         if (managed.lockedPaths.length > 0) {
           const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
           if ("locked" in vetted) {
@@ -1410,7 +1449,18 @@ const make = Effect.gen(function* () {
         const choices = managed.recordChoices(stored.choices, patch);
         const persisted = yield* persistProviderEnvironmentSecrets(current, updated);
         const next = yield* normalizeServerSettings(persisted.settings);
-        const materialized = yield* Effect.uninterruptibleMask(() =>
+        if (cloudSpeechKey !== undefined) {
+          const { provider, key } = cloudSpeechKey;
+          // An empty slot clears the literal and prevents a legacy read if settings are lost.
+          persisted.changes.push({
+            kind: "write",
+            secretName: cloudSpeechSecretName(provider),
+            value: Redacted.isRedacted(key)
+              ? textEncoder.encode(Redacted.value(key))
+              : new Uint8Array(),
+          });
+        }
+        return yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             const rollbackSecretChanges = yield* applyProviderEnvironmentSecretChanges(
               persisted.changes,
@@ -1427,13 +1477,12 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
-            return materializedExit.value;
+            const nextStored: StoredSettings = { settings: next, choices, trusted: true };
+            yield* Cache.set(settingsCache, cacheKey, nextStored);
+            yield* emitChange(nextStored);
+            return effectiveSettings(nextStored, materializedExit.value);
           }),
         );
-        const nextStored: StoredSettings = { settings: next, choices, trusted: true };
-        yield* Cache.set(settingsCache, cacheKey, nextStored);
-        yield* emitChange(nextStored);
-        return effectiveSettings(nextStored, materialized);
       }),
     );
 
@@ -1553,11 +1602,14 @@ const make = Effect.gen(function* () {
     ready: Deferred.await(startedDeferred),
     ...(managedPolicy === undefined ? {} : { managedPolicy }),
     getSettings: getSettingsFromCache.pipe(Effect.flatMap(materializeEffectiveSettings)),
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, cloudSpeechKey) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        cloudSpeechKey,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>

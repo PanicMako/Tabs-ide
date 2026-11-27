@@ -4,6 +4,7 @@ import { it as effectIt } from "@effect/vitest";
 import { expect, vi } from "vitest";
 import {
   AuthSessionId,
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   type AuthEnvironmentScope,
   SPEECH_MAX_OPTIONS_BYTES,
@@ -13,6 +14,7 @@ import {
 } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/unstable/http/HttpRouter";
 import * as HttpServer from "effect/unstable/http/HttpServer";
@@ -21,6 +23,7 @@ import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerSettings from "../serverSettings.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { speechHttpApiLayer } from "./http.ts";
@@ -48,6 +51,7 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
       Layer.provide(speechHttpApiLayer),
       Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({})),
       Layer.provide(Layer.mock(TextGeneration.TextGeneration)({})),
+      Layer.provide(Layer.mock(ProviderRegistry)({})),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(NodeServices.layer),
       Layer.provide(principal(AuthOrchestrationOperateScope)),
@@ -100,4 +104,64 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
       expect(transcribe).not.toHaveBeenCalled();
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
   }),
+);
+
+const submitCloudKey = (body: string) =>
+  new Request("http://test/api/voice/cloud/openai/key", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+effectIt.effect(
+  "keeps cloud credentials write-only and requires environment access management",
+  () =>
+    Effect.promise(async () => {
+      const save = vi.fn();
+      const cloud = Layer.mock(CloudSpeech.CloudSpeech)({
+        configured: Effect.succeed({ openai: true, xai: false, openrouter: false }),
+        setKey: (provider, key) =>
+          Effect.sync(() => {
+            save(provider, key);
+          }),
+      });
+      const makeHandler = (...scopes: AuthEnvironmentScope[]) =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
+            Layer.provide(speechHttpApiLayer),
+            Layer.provide(cloud),
+            Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+            Layer.provide(Layer.mock(TextGeneration.TextGeneration)({})),
+            Layer.provide(Layer.mock(ProviderRegistry)({})),
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(NodeHttpServer.layerHttpServices),
+            Layer.provide(principal(...scopes)),
+          ),
+          { disableLogger: true },
+        );
+      const admin = makeHandler(AuthOrchestrationOperateScope, AuthAccessWriteScope);
+      const operator = makeHandler(AuthOrchestrationOperateScope);
+      try {
+        const status = await operator.handler(new Request("http://test/api/voice/cloud/keys"));
+        expect(await status.json()).toEqual({ openai: true, xai: false, openrouter: false });
+        expect((await operator.handler(submitCloudKey('{"key":"fixture"}'))).status).toBe(403);
+        for (const invalid of [
+          '{"key":"fixture-private secret"}',
+          '{"key":"fixture-private',
+          '{"key":[]}',
+          "{}",
+        ]) {
+          const response = await admin.handler(submitCloudKey(invalid));
+          expect(response.status).toBe(400);
+          expect(await response.text()).not.toContain("fixture-private");
+        }
+        expect(save).not.toHaveBeenCalled();
+        expect((await admin.handler(submitCloudKey('{"key":"fixture"}'))).status).toBe(204);
+        expect(save).toHaveBeenCalledWith("openai", Redacted.make("fixture"));
+        expect((await admin.handler(submitCloudKey('{"key":null}'))).status).toBe(204);
+        expect(save).toHaveBeenLastCalledWith("openai", null);
+      } finally {
+        await Promise.all([admin.dispose(), operator.dispose()]);
+      }
+    }),
 );

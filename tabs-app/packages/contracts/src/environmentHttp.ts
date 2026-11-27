@@ -106,9 +106,8 @@ import {
   PeerThreadShareChange,
   PeerThreadSnapshot,
 } from "./peerThread.ts";
-import { SecretReference } from "./secretReference.ts";
 import {
-  CloudSpeechApiKey,
+  CloudSpeechKeyInput,
   CloudSpeechError,
   CloudSpeechKeys,
   CloudSpeechModelId,
@@ -958,13 +957,9 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       params: Schema.Struct({ provider: CloudSpeechProvider }),
       // A reference names a secret held by a secret provider, such as a 1Password item, rather than
       // handing the server the key itself.
-      payload: Schema.Struct({
-        key: Schema.NullOr(
-          Schema.Union([Schema.RedactedFromValue(CloudSpeechApiKey), SecretReference]),
-        ),
-      }),
+      payload: CloudSpeechKeyInput,
       success: HttpApiSchema.NoContent,
-      error: EnvironmentScopedOperationErrors,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

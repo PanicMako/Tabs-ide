@@ -2,6 +2,7 @@ import { decodeSpeechPcmRequest } from "@tabs/shared/speech";
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
+  CloudSpeechKeyInput,
   type AuthEnvironmentScope,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
@@ -13,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as HttpIncomingMessage from "effect/unstable/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
@@ -29,6 +31,8 @@ import * as SpeechService from "./SpeechService.ts";
 
 const MAX_TRANSCRIBE_BODY_BYTES = SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4;
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
+const decodeCloudKey = Schema.decodeUnknownOption(CloudSpeechKeyInput);
+const MAX_CLOUD_KEY_BODY_BYTES = FileSystem.Size(32 * 1024);
 
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
   Effect.gen(function* () {
@@ -92,16 +96,37 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.name);
-          return yield* cloud.configured;
+          return yield* cloud.configured.pipe(
+            Effect.catch(() => failEnvironmentInternal("internal_error")),
+          );
         }),
       )
-      .handle(
+      .handleRaw(
         "setCloudKey",
         Effect.fn("environment.voice.setCloudKey")(function* (args) {
           yield* guard(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const contentType = request.headers["content-type"]
+            ?.split(";", 1)[0]
+            ?.trim()
+            .toLowerCase();
+          if (
+            (contentType !== undefined && contentType !== "application/json") ||
+            Number(request.headers["content-length"]) > Number(MAX_CLOUD_KEY_BODY_BYTES)
+          )
+            return yield* failEnvironmentInvalidRequest("invalid_command");
+          // Schema diagnostics and malformed JSON can contain the credential submitted here.
+          const payload = yield* request.json.pipe(
+            Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_CLOUD_KEY_BODY_BYTES),
+            Effect.map(decodeCloudKey),
+            Effect.catch(() => Effect.succeed(Option.none())),
+          );
+          if (Option.isNone(payload))
+            return yield* failEnvironmentInvalidRequest("invalid_command");
           yield* cloud
-            .setKey(args.params.provider, args.payload.key)
-            .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
+            .setKey(args.params.provider, payload.value.key)
+            .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
         }),
       )
       .handle(
@@ -127,6 +152,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             .pipe(
               Effect.catchTags({
                 SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+                ServerSettingsError: () => failEnvironmentInternal("internal_error"),
               }),
             );
           return { text };

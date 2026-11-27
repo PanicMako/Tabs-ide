@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SecretReference } from "./secretReference.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -20,6 +21,22 @@ export const CLOUD_SPEECH_PROVIDER_NAMES = {
   xai: "xAI",
   openrouter: "OpenRouter",
 } as const;
+export const CloudSpeechKeyInput = Schema.Struct({
+  key: Schema.NullOr(Schema.Union([Schema.RedactedFromValue(CloudSpeechApiKey), SecretReference])),
+});
+export type CloudSpeechKeyInput = typeof CloudSpeechKeyInput.Type;
+
+export const CLOUD_SPEECH_CREDENTIAL_STORED = "stored";
+const CloudSpeechCredential = Schema.optionalKey(
+  Schema.Union([Schema.Literals(["", CLOUD_SPEECH_CREDENTIAL_STORED]), SecretReference]),
+);
+/** A missing entry can use the legacy keychain. An empty string records an explicit removal. */
+export const CloudSpeechCredentials = Schema.Struct({
+  openai: CloudSpeechCredential,
+  xai: CloudSpeechCredential,
+  openrouter: CloudSpeechCredential,
+});
+
 /** Servers that predate OpenRouter report only the first two providers. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,
