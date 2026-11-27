@@ -61,6 +61,16 @@ import {
   PeerLinkRemoveResult,
   PeerLinkSession,
 } from "./peerLink.ts";
+import {
+  PEER_WORKFLOW_INTERRUPT_PATH,
+  PEER_WORKFLOW_RESULT_PATH,
+  PEER_WORKFLOW_START_PATH,
+  PeerWorkflowError,
+  PeerWorkflowInterruptResult,
+  PeerWorkflowResult,
+  PeerWorkflowStartInput,
+  PeerWorkflowTurn,
+} from "./peerWorkflow.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   CloudSpeechApiKey,
@@ -598,6 +608,34 @@ export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const PeerWorkflowOperationErrors = [
+  ...EnvironmentScopedOperationErrors,
+  EnvironmentResourceNotFoundError,
+  PeerWorkflowError,
+] as const;
+
+export class EnvironmentPeerWorkflowsHttpApi extends HttpApiGroup.make("peerWorkflows")
+  .add(
+    HttpApiEndpoint.post("start", PEER_WORKFLOW_START_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowStartInput,
+      success: PeerWorkflowTurn,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("result", PEER_WORKFLOW_RESULT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowTurn,
+      success: PeerWorkflowResult,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("interrupt", PEER_WORKFLOW_INTERRUPT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowTurn,
+      success: PeerWorkflowInterruptResult,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
   threadId: ThreadId,
 });
@@ -919,6 +957,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentPeerLinksHttpApi)
+  .add(EnvironmentPeerWorkflowsHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)

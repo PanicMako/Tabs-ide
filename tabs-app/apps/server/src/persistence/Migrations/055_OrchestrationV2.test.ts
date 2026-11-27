@@ -37,6 +37,8 @@ layer("055_OrchestrationV2", (it) => {
         [63, "ProjectionProjectsTrackedFolders"],
         [64, "TaskFolders"],
         [65, "LayoutCommandApprovals"],
+        [66, "PeerThreadOwnership"],
+        [67, "PeerWorkflowTurns"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

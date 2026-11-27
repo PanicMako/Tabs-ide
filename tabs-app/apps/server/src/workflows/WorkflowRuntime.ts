@@ -34,7 +34,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
-import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
@@ -955,6 +955,7 @@ export const layer = Layer.effectContext(
     const override = yield* definitionsOverride;
     const config = yield* ServerConfig.ServerConfig;
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
+    const agents = Layer.succeed(WorkflowAgents, yield* WorkflowAgents);
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => path.join(config.baseDir, "workflows"));
@@ -966,7 +967,7 @@ export const layer = Layer.effectContext(
           (engine) => (definitions) =>
             engine
               .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+              .pipe(Layer.provide(agents), Layer.provide(forge)),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

@@ -137,6 +137,8 @@ import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowAgentThreads from "./workflows/WorkflowAgentThreads.ts";
+import * as PeerWorkflowsHttp from "./workflows/PeerWorkflowsHttp.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
@@ -715,11 +717,10 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 
 const layerRuntimeDependencies = Layer.mergeAll(
   TestingRuntime.layer,
-  WorkflowRuntime.layer.pipe(
-    Layer.provide(WorkflowForge.layer),
-    Layer.provide(layerPullRequestService),
-  ),
+  WorkflowRuntime.layer,
 ).pipe(
+  Layer.provideMerge(WorkflowAgentThreads.layer),
+  Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
   Layer.provideMerge(IssueService.layer),
   Layer.provideMerge(PeerLinks.layer),
   Layer.provideMerge(PeerThreadOwnership.layer),
@@ -750,6 +751,7 @@ const layerMakeRoutes = Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(PeerLinksHttp.layer),
+      Layer.provide(PeerWorkflowsHttp.layer),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),

@@ -28,6 +28,7 @@ import {
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
+import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 
@@ -39,7 +40,12 @@ const failed = (reason: string) => (cause: unknown) =>
     reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
 
+// Thread, message and command ids derive from the same durable step key.
+export const workflowAgentId = (key: string) =>
+  `workflow:${createHash("sha256").update(key).digest("hex")}`;
+
 const make = Effect.gen(function* () {
+  const linked = yield* WorkflowAgentLinks.make;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
@@ -77,10 +83,6 @@ const make = Effect.gen(function* () {
   const elsewhere = (environment: string | undefined) =>
     environment === here ? undefined : environment;
 
-  // Thread, message and command ids all derive from the step's key, so a start that is asked for
-  // again after a crash finds the turn it already started.
-  const idOf = (key: string) => `workflow:${createHash("sha256").update(key).digest("hex")}`;
-
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
     projectId: ProjectId,
   ) {
@@ -111,12 +113,9 @@ const make = Effect.gen(function* () {
 
   return WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
-      const id = idOf(input.key);
+      const id = workflowAgentId(input.key);
       const environment = elsewhere(input.environment);
-      if (environment !== undefined)
-        return yield* new WorkflowAgentError({
-          reason: "This server can only run workflow agents on its own environment.",
-        });
+      if (environment !== undefined) return yield* linked.start(input, environment);
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const text =
@@ -203,10 +202,7 @@ ${JSON.stringify(input.outputSchema)}`;
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn) {
       const environment = elsewhere(turn.environment);
-      if (environment !== undefined)
-        return yield* new WorkflowAgentError({
-          reason: "This server can only inspect its own workflow agents.",
-        });
+      if (environment !== undefined) return yield* linked.result(turn, environment);
       const threadId = ThreadId.make(turn.threadId);
       const shell = yield* threads
         .getThreadShell(threadId)
@@ -253,7 +249,7 @@ ${JSON.stringify(input.outputSchema)}`;
     }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
       const environment = elsewhere(target.environment);
-      if (environment !== undefined) return "ended" as const;
+      if (environment !== undefined) return yield* linked.interrupt(target, environment);
       const thread = target.threadId;
       const threadId = ThreadId.make(thread);
       const shell = yield* threads

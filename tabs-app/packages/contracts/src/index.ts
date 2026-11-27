@@ -5,6 +5,7 @@ export * from "./background.ts";
 export * from "./environment.ts";
 export * from "./environmentHttp.ts";
 export * from "./peerLink.ts";
+export * from "./peerWorkflow.ts";
 export * from "./relayClient.ts";
 export * from "./relay.ts";
 export * from "./desktopBootstrap.ts";

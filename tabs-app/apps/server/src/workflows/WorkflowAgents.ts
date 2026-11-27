@@ -1,3 +1,4 @@
+import { PeerWorkflowAgentResult } from "@tabs/contracts";
 import type {
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -48,17 +49,7 @@ export const AgentTurn = Schema.Struct({
 });
 export type AgentTurn = typeof AgentTurn.Type;
 
-export const AgentResult = Schema.Struct({
-  /**
-   * How the turn ended. `stopped` is someone ending it on purpose, which is not a reason to try
-   * again; `failed` is the turn dying underneath the agent.
-   */
-  ending: Schema.Literals(["completed", "failed", "stopped"]),
-  detail: Schema.String,
-  reply: Schema.String,
-  /** What the agent submitted against the output schema, when it did. */
-  output: Schema.optional(Schema.Json),
-});
+export const AgentResult = PeerWorkflowAgentResult;
 export type AgentResult = typeof AgentResult.Type;
 
 /** What a continued thread says to options that only shape a new one. */
