@@ -15,6 +15,7 @@ import * as NodePath from "node:path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Base64Url from "@tabs/shared/encoding/Base64Url";
 import * as KeyedLock from "@tabs/shared/KeyedLock";
 import * as Layer from "effect/Layer";
@@ -156,6 +157,13 @@ export interface CheckpointServiceV2Shape {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoint: OrchestrationV2Checkpoint;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
+  readonly restoreTask: <A, E, V>(input: {
+    readonly scope: OrchestrationV2CheckpointScope;
+    readonly checkpoint: OrchestrationV2Checkpoint;
+    readonly projectId: TaskFolder["projectId"];
+    readonly validate: (folder: TaskFolder) => Effect.Effect<void, V>;
+    readonly rewind: Effect.Effect<A, E>;
+  }) => Effect.Effect<A, CheckpointRestoreError | E | V>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -197,6 +205,18 @@ function taskCheckouts(folder: TaskFolder) {
     checkoutPath: worktreePath,
     pathPrefix: NodePath.relative(folder.projectPath, worktreePath).split(NodePath.sep).join("/"),
   }));
+}
+
+function nestedCheckoutPaths(cwd: string, checkouts: ReadonlyArray<{ checkoutPath: string }>) {
+  return checkouts.flatMap((checkout) => {
+    const relative = NodePath.relative(cwd, checkout.checkoutPath);
+    return relative &&
+      relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative)
+      ? [relative.split(NodePath.sep).join("/")]
+      : [];
+  });
 }
 
 function taskCheckpointRef(scopeId: CheckpointScopeId, repositoryPath: string, ordinal: number) {
@@ -322,15 +342,7 @@ export const layer: Layer.Layer<
             const exists = yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: ref });
             if (mode === "lookup" && !exists) return null;
             if (mode === "capture" || (mode === "baseline" && !exists)) {
-              const excludedPaths = checkouts.flatMap((other) => {
-                const relative = NodePath.relative(cwd, other.checkoutPath);
-                return relative &&
-                  relative !== ".." &&
-                  !relative.startsWith(`..${NodePath.sep}`) &&
-                  !NodePath.isAbsolute(relative)
-                  ? [relative.split(NodePath.sep).join("/")]
-                  : [];
-              });
+              const excludedPaths = nestedCheckoutPaths(cwd, checkouts);
               yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: ref, excludedPaths });
             }
             const previous = taskCheckpointRef(
@@ -701,6 +713,148 @@ export const layer: Layer.Layer<
         ),
       );
 
+    const restoreTask: CheckpointServiceV2Shape["restoreTask"] = (input) => {
+      const failure = (cause: unknown) =>
+        new CheckpointRestoreError({
+          scopeId: input.scope.id,
+          checkpointId: input.checkpoint.id,
+          cause,
+        });
+      if (taskFolders._tag === "None") return Effect.fail(failure("Task folders are unavailable."));
+      const key = { projectId: input.projectId, threadId: input.scope.threadId };
+      return taskFolders.value
+        .withRestoredFolder(key, (folder) =>
+          withWorkspaceLock(
+            input.scope.cwd,
+            Effect.gen(function* () {
+              if (input.scope.cwd !== folder.projectPath || input.checkpoint.status !== "ready") {
+                return yield* failure(
+                  "The checkpoint does not belong to the thread's task folder.",
+                );
+              }
+              yield* input.validate(folder);
+              const checkouts = taskCheckouts(folder);
+              const targets = yield* Effect.forEach(
+                input.checkpoint.repositories ?? [],
+                (repository) =>
+                  Effect.gen(function* () {
+                    const checkout = checkouts.find(
+                      (entry) =>
+                        entry.repositoryPath === repository.repositoryPath &&
+                        entry.checkoutPath === repository.checkoutPath,
+                    );
+                    if (
+                      !checkout ||
+                      repository.ref !==
+                        taskCheckpointRef(
+                          input.scope.id,
+                          checkout.repositoryPath,
+                          input.checkpoint.ordinalWithinScope,
+                        )
+                    ) {
+                      return yield* failure("The checkpoint does not match a registered checkout.");
+                    }
+                    const target = {
+                      cwd: checkout.checkoutPath,
+                      checkpointRef: repository.ref,
+                      excludedPaths: nestedCheckoutPaths(checkout.checkoutPath, checkouts),
+                    };
+                    if (
+                      !(yield* checkpointStore
+                        .hasCheckpointRef(target)
+                        .pipe(Effect.mapError(failure)))
+                    ) {
+                      return yield* failure(`The checkpoint for ${checkout.name} is unavailable.`);
+                    }
+                    return target;
+                  }),
+              );
+              if (
+                targets.length === 0 ||
+                new Set(targets.map(({ cwd }) => cwd)).size !== targets.length
+              ) {
+                return yield* failure(
+                  "The task checkpoint does not contain distinct repository snapshots.",
+                );
+              }
+
+              const backups: CheckpointStore.RestoreCheckpointInput[] = [];
+              const changed: CheckpointStore.RestoreCheckpointInput[] = [];
+              return yield* Effect.gen(function* () {
+                for (const target of targets) {
+                  const backup = {
+                    ...target,
+                    checkpointRef: CheckpointRef.make(
+                      target.checkpointRef.replace("/ordinal/", "/pre-rewind/"),
+                    ),
+                  };
+                  if (
+                    yield* checkpointStore.hasCheckpointRef(backup).pipe(Effect.mapError(failure))
+                  ) {
+                    return yield* failure(
+                      `An earlier rewind left a recovery snapshot at ${backup.checkpointRef}.`,
+                    );
+                  }
+                  yield* checkpointStore.captureCheckpoint(backup).pipe(Effect.mapError(failure));
+                  backups.push(backup);
+                }
+                yield* Effect.forEach(targets, (target, index) =>
+                  Effect.gen(function* () {
+                    changed.push(backups[index]!);
+                    if (
+                      !(yield* checkpointStore
+                        .restoreCheckpoint(target)
+                        .pipe(Effect.mapError(failure)))
+                    ) {
+                      return yield* failure(`The checkpoint at ${target.cwd} is unavailable.`);
+                    }
+                  }),
+                ).pipe(Effect.uninterruptible);
+                return yield* input.rewind;
+              }).pipe(
+                Effect.onExit((exit) =>
+                  Effect.gen(function* () {
+                    const retained = new Set<CheckpointRef>();
+                    if (Exit.isFailure(exit)) {
+                      for (const backup of changed.toReversed()) {
+                        const recovery = yield* Effect.exit(
+                          checkpointStore.restoreCheckpoint(backup),
+                        );
+                        if (Exit.isFailure(recovery) || !recovery.value) {
+                          retained.add(backup.checkpointRef);
+                          yield* Effect.logWarning(
+                            "Task checkpoint rewind could not restore the recovery snapshot",
+                            {
+                              cwd: backup.cwd,
+                              recoveryRef: backup.checkpointRef,
+                            },
+                          );
+                        }
+                      }
+                    }
+                    for (const backup of backups) {
+                      if (!retained.has(backup.checkpointRef)) {
+                        yield* checkpointStore
+                          .deleteCheckpointRefs({
+                            cwd: backup.cwd,
+                            checkpointRefs: [backup.checkpointRef],
+                          })
+                          .pipe(Effect.ignore);
+                      }
+                    }
+                  }),
+                ),
+              );
+            }),
+          ),
+        )
+        .pipe(
+          Effect.catchTags({
+            TaskFolderError: (cause) => Effect.fail(failure(cause)),
+          }),
+        );
+    };
+
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
@@ -748,6 +902,7 @@ export const layer: Layer.Layer<
       materializeBaselineCheckpoint,
       capture,
       restore,
+      restoreTask,
       deleteStaleRefs,
     } satisfies CheckpointServiceV2Shape);
   }),

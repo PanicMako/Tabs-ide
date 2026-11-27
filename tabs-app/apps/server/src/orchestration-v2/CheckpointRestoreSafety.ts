@@ -20,6 +20,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projections: ProjectionStoreV2["Service"];
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
+      readonly taskRoot?: string;
     },
   ) {
     const { fileSystem, projections, projects, path } = dependencies;
@@ -37,6 +38,11 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       const worktreeCwd = yield* fileSystem.realPath(worktreePath);
       shared = cwd !== worktreeCwd;
       if (!shared) {
+        const boundary =
+          dependencies.taskRoot === undefined
+            ? cwd
+            : yield* fileSystem.realPath(dependencies.taskRoot);
+        if (!contains(boundary, cwd)) return false;
         const shell = yield* projections.getShellSnapshot();
         const checkedPaths = new Set<string>();
         for (const otherThread of [...shell.threads, ...shell.archivedThreads]) {
@@ -87,7 +93,10 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
                   error.reason._tag === "NotFound" ? Effect.succeed(null) : Effect.fail(error),
                 ),
               );
-            if (otherCwd !== null && (contains(cwd, otherCwd) || contains(otherCwd, cwd))) {
+            if (
+              otherCwd !== null &&
+              (contains(boundary, otherCwd) || contains(otherCwd, boundary))
+            ) {
               shared = true;
               break;
             }

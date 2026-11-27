@@ -31,6 +31,7 @@ export interface CaptureCheckpointInput {
 export interface RestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
   readonly fallbackToHead?: boolean;
 }
 

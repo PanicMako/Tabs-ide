@@ -39,7 +39,6 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
-      "task-folder-restore-unavailable",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -57,8 +56,6 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
-      case "task-folder-restore-unavailable":
-        return "Restoring files across a task folder is currently unavailable. Conversation-only rewind is available.";
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -146,14 +143,8 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
-      if (input.restoreFiles !== false && checkpoint.repositories?.length) {
-        return yield* new CheckpointRollbackExecutionError({
-          reason: "task-folder-restore-unavailable",
-          threadId: input.threadId,
-          providerThreadId: input.providerThreadId,
-          checkpointId: input.checkpointId,
-        });
-      }
+      const restoreFiles = input.restoreFiles !== false;
+      const restoreTask = restoreFiles && Boolean(checkpoint.repositories?.length);
       if (
         providerThread.id !== projection.thread.activeProviderThreadId ||
         providerThread.providerInstanceId !== projection.thread.modelSelection.instanceId
@@ -166,22 +157,26 @@ export const layer: Layer.Layer<
         });
       }
 
-      if (
-        input.restoreFiles !== false &&
-        !(yield* isCheckpointRestoreIsolated(projection.thread, scope, {
-          fileSystem,
-          projections,
-          projects,
-          path,
-        }))
-      ) {
-        return yield* new CheckpointRollbackExecutionError({
-          reason: "shared-workspace",
-          threadId: input.threadId,
-          providerThreadId: input.providerThreadId,
-          checkpointId: input.checkpointId,
+      const validateIsolation = (taskRoot?: string) =>
+        Effect.gen(function* () {
+          if (
+            yield* isCheckpointRestoreIsolated(projection.thread, scope, {
+              fileSystem,
+              projections,
+              projects,
+              path,
+              ...(taskRoot === undefined ? {} : { taskRoot }),
+            })
+          )
+            return;
+          return yield* new CheckpointRollbackExecutionError({
+            reason: "shared-workspace",
+            threadId: input.threadId,
+            providerThreadId: input.providerThreadId,
+            checkpointId: input.checkpointId,
+          });
         });
-      }
+      if (restoreFiles && !restoreTask) yield* validateIsolation();
 
       const modelSelection = projection.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
@@ -191,7 +186,7 @@ export const layer: Layer.Layer<
       const existingSession = projection.providerSessions.find(
         (candidate) => candidate.id === providerThread.providerSessionId,
       );
-      const session = yield* sessions.open({
+      const openSession = sessions.open({
         threadId: input.threadId,
         providerSessionId: providerThread.providerSessionId,
         modelSelection,
@@ -265,15 +260,28 @@ export const layer: Layer.Layer<
               };
             });
 
-      const snapshot =
+      const rewind =
         runsToRollback.length === 0
-          ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
-      if (input.restoreFiles !== false) yield* checkpoints.restore({ scope, checkpoint });
+          ? Effect.succeed({ providerThread })
+          : openSession.pipe(
+              Effect.flatMap((session) =>
+                session.rollbackThread({
+                  providerThread,
+                  target: rollbackTarget,
+                  providerThreadTurns,
+                }),
+              ),
+            );
+      const snapshot = restoreTask
+        ? yield* checkpoints.restoreTask({
+            scope,
+            checkpoint,
+            projectId: projection.thread.projectId,
+            validate: (folder) => validateIsolation(folder.root),
+            rewind,
+          })
+        : yield* rewind;
+      if (restoreFiles && !restoreTask) yield* checkpoints.restore({ scope, checkpoint });
       const staleCheckpoints = projection.checkpoints.filter(
         (candidate) =>
           candidate.scopeId === scope.id &&

@@ -1095,17 +1095,57 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return false;
       }
 
+      // A file at an ancestor of an excluded checkout could still replace its parent directory.
+      const ancestors = new Set<string>();
+      for (const excluded of input.excludedPaths ?? []) {
+        const segments = excluded.split("/");
+        for (let count = 1; count < segments.length; count++) {
+          ancestors.add(segments.slice(0, count).join("/"));
+        }
+      }
+      if (ancestors.size > 0) {
+        const files = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "ls-files",
+            "--cached",
+            `--with-tree=${commitOid}`,
+            "-z",
+            "--",
+            ...[...ancestors].map((entry) => `:(literal)${entry}`),
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+        });
+        if (
+          files.stdoutTruncated ||
+          splitNullSeparatedGitStdoutPaths(files).some((entry) => ancestors.has(entry))
+        ) {
+          return yield* new VcsProcessExitError({
+            operation,
+            command: "git restore",
+            cwd: input.cwd,
+            exitCode: 0,
+            detail: "A tracked file may overlap a nested checkout.",
+          });
+        }
+      }
+
+      const scope = [
+        ".",
+        ...(input.excludedPaths ?? []).map((entry) => `:(exclude,literal)${entry}`),
+      ];
       const tracked = yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", "."],
+        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
       });
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", "."],
+          args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", ...scope],
         });
       }
       // Restoring away the last tracked file can remove a nested workspace directory.
@@ -1124,7 +1164,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const cleaned = yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["clean", "-fd", "--", "."],
+        args: ["clean", "-fd", "--", ...scope],
         allowNonZeroExit: true,
       });
       if (cleaned.exitCode !== 0) {
@@ -1151,7 +1191,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: ["reset", "--quiet", "--", "."],
+          args: ["reset", "--quiet", "--", ...scope],
         });
       }
 

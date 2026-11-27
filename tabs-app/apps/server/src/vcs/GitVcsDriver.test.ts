@@ -1015,6 +1015,36 @@ it.effect.each(["missing", "invalid"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("rewinds an outer checkout while preserving excluded nested files", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "tabs-nested-rewind-" });
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const parentFile = path.join(cwd, "file.txt");
+    const nested = path.join(cwd, "members", "child");
+    const nestedFile = path.join(nested, "keep.txt");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* fileSystem.writeFileString(parentFile, "after checkpoint");
+    yield* fileSystem.makeDirectory(nested, { recursive: true });
+    yield* fileSystem.writeFileString(nestedFile, "nested work");
+    const scratch = path.join(cwd, "after.txt");
+    yield* fileSystem.writeFileString(scratch, "remove me");
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({
+        cwd,
+        checkpointRef,
+        excludedPaths: ["members/child"],
+      }),
+    );
+    assert.strictEqual(yield* fileSystem.readFileString(parentFile), "unstaged\n");
+    assert.strictEqual(yield* fileSystem.readFileString(nestedFile), "nested work");
+    assert.isFalse(yield* fileSystem.exists(scratch));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

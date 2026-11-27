@@ -23,6 +23,7 @@ export interface VcsCaptureCheckpointInput {
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
   readonly fallbackToHead?: boolean;
 }
 

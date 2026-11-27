@@ -9646,7 +9646,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} belongs to scope ${targetScope.id}, not ${command.scopeId}.`,
         });
       }
-      if (command.restoreFiles !== false) {
+      // A task folder may be on disk only after the rollback service rehydrates its checkouts.
+      if (command.restoreFiles !== false && !targetCheckpoint.repositories?.length) {
         const isolated = yield* isCheckpointRestoreIsolated(projection.thread, targetScope, {
           projects,
           path,

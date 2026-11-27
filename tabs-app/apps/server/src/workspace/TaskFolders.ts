@@ -85,6 +85,10 @@ export class TaskFolders extends Context.Service<
       projectPath: string,
     ) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly restore: (key: TaskFolderKey) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    readonly withRestoredFolder: <A, E>(
+      key: TaskFolderKey,
+      use: (folder: TaskFolder) => Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | TaskFolderError>;
     readonly remove: (
       input: TaskFolderKey & {
         readonly forget?: boolean;
@@ -835,20 +839,33 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const restoreSavedFolder = Effect.fn("TaskFolders.restoreSavedFolder")(function* (
+    key: TaskFolderKey,
+  ) {
+    const existing = yield* store.get(key);
+    if (existing === null) return null;
+    if (existing.state === "creating") {
+      return yield* failure(
+        "restore",
+        "The previous task folder creation must finish before restore.",
+      );
+    }
+    const record = yield* recoverAddition(existing.record);
+    return yield* layOut(record);
+  });
+
   const restore: TaskFolders["Service"]["restore"] = (key) =>
+    threadLease(key, restoreSavedFolder(key));
+
+  const withRestoredFolder: TaskFolders["Service"]["withRestoredFolder"] = (key, use) =>
     threadLease(
       key,
       Effect.gen(function* () {
-        const existing = yield* store.get(key);
-        if (existing === null) return null;
-        if (existing.state === "creating") {
-          return yield* failure(
-            "restore",
-            "The previous task folder creation must finish before restore.",
-          );
+        const folder = yield* restoreSavedFolder(key);
+        if (folder === null) {
+          return yield* failure("restore", "The thread does not have a restorable task folder.");
         }
-        const record = yield* recoverAddition(existing.record);
-        return yield* layOut(record);
+        return yield* use(folder);
       }),
     );
 
@@ -951,6 +968,7 @@ const make = Effect.gen(function* () {
     create,
     addRepository,
     restore,
+    withRestoredFolder,
     remove,
     find: (key) => readFolder(store.get(key)),
     findByPath: (projectId, projectPath) => readFolder(store.getByPath(projectId, projectPath)),
