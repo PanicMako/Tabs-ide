@@ -824,6 +824,7 @@ const layerMakeRoutes = Layer.mergeAll(
 const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+    const policy = yield* ManagedPolicy.ManagedPolicy;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -859,6 +860,7 @@ const layerMakeServer = Layer.unwrap(
             config,
             port: address.port,
             serviceManaged: launcher.managed,
+            managedPolicyFingerprint: policy.installed?.fingerprint ?? null,
           });
           yield* persistServerRuntimeState({
             path: config.serverRuntimeStatePath,

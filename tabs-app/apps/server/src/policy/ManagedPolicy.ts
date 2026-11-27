@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { ManagedPolicyDocument, type ManagedPolicySummary } from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
+import { stableStringify } from "@tabs/shared/relaySigning";
 import { formatSchemaError } from "@tabs/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -39,6 +41,11 @@ export class ManagedPolicyError extends Schema.TaggedError<ManagedPolicyError>()
 interface Policy {
   readonly settings: ManagedSettings;
   readonly summary?: ManagedPolicySummary;
+  readonly installed?: {
+    readonly source: string;
+    readonly document: ManagedPolicyDocument;
+    readonly fingerprint: string;
+  };
 }
 
 // Production installs a machine policy layer. Existing isolated settings tests can use the
@@ -69,6 +76,11 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
   }
   return {
     settings: compiled.settings,
+    installed: {
+      source,
+      document,
+      fingerprint: createHash("sha256").update(stableStringify(document)).digest("hex"),
+    },
     summary: {
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
@@ -98,6 +110,14 @@ const readFile = Effect.fnUntraced(function* (source: string) {
             ),
       ),
     );
+});
+
+export const checkFile = Effect.fnUntraced(function* (source: string) {
+  const raw = yield* readFile(source);
+  if (raw === undefined) {
+    return yield* new ManagedPolicyError({ source, reason: "the file does not exist" });
+  }
+  return yield* fromDocument(source, yield* parseJson(source, raw));
 });
 
 const runReader = Effect.fnUntraced(function* (

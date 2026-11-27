@@ -12,6 +12,7 @@ import { authCommand } from "./cli/auth.ts";
 import { appCommand } from "./cli/app.ts";
 import { connectCommand } from "./cli/connect.ts";
 import { pairCommand } from "./cli/pair.ts";
+import { policyCommand } from "./cli/policy.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
@@ -71,6 +72,7 @@ export const makeCli = ({ commandName = "tabs", cloudEnabled = hasCloudPublicCon
       appCommand,
       pairCommand,
       authCommand,
+      policyCommand,
       projectCommand,
       serviceCommand,
       updateCommand,

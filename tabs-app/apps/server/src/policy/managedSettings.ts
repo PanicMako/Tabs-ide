@@ -45,6 +45,13 @@ const legacyProjectKeys = {
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownExit(ServerSettings);
 
+export function listManageableSettings() {
+  const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
+  return Array.from(manageablePaths)
+    .sort()
+    .map((path) => [path, getAt(builtIn, path.split("."))] as const);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

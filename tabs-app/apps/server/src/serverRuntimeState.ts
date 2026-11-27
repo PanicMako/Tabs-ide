@@ -24,6 +24,8 @@ export const PersistedServerRuntimeState = Schema.Struct({
    * the difference between "restart the service" and "stop your terminal".
    */
   serviceManaged: Schema.optional(Schema.Boolean),
+  // null means unmanaged. Absent means the server predates policy inspection.
+  managedPolicyFingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 
@@ -57,6 +59,7 @@ export const makePersistedServerRuntimeState = (input: {
   readonly config: Pick<ServerConfig.ServerConfig["Service"], "host" | "devUrl">;
   readonly port: number;
   readonly serviceManaged?: boolean;
+  readonly managedPolicyFingerprint?: string | null;
 }): Effect.Effect<PersistedServerRuntimeState> =>
   Effect.map(DateTime.now, (now) => ({
     version: 1,
@@ -67,6 +70,9 @@ export const makePersistedServerRuntimeState = (input: {
     ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
     startedAt: DateTime.formatIso(now),
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
+    ...(input.managedPolicyFingerprint !== undefined
+      ? { managedPolicyFingerprint: input.managedPolicyFingerprint }
+      : {}),
   }));
 
 export const persistServerRuntimeState = (input: {
