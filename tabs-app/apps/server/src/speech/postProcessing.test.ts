@@ -4,6 +4,7 @@ import { ProviderInstanceId } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
@@ -32,6 +33,7 @@ const makeLayer = (selection: { instanceId: string; model: string } | null) => {
                   model: selection.model,
                 },
         } as never),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         Layer.mock(TextGeneration.TextGeneration)({
           generateTranscriptionPostProcessing: (input) =>
             Effect.sync(() => {

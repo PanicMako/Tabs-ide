@@ -1,3 +1,9 @@
+import type { ServerProvider } from "@tabs/contracts";
+import { createModelSelection } from "@tabs/shared/model";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { useTextGenerationTargets } from "../../textGenerators";
+import { useServerConfig } from "../../state/settings";
+import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
 import {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
@@ -36,6 +42,8 @@ const SHORTCUT_MODES: ReadonlyArray<{ value: VoiceShortcutMode; label: string }>
   { value: "hold", label: "Hold to talk" },
   { value: "toggle", label: "Tap to toggle" },
 ];
+
+const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
 const UNLOAD_TIMEOUTS: ReadonlyArray<{ value: SpeechModelUnloadTimeout; label: string }> = [
   { value: "immediately", label: "Right away" },
@@ -113,15 +121,39 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const catalog = useSpeechCatalog();
+  const serverProviders = useServerConfig()?.providers ?? EMPTY_PROVIDERS;
+  const cleanupSelection =
+    settings.speechPostProcessingModelSelection ?? settings.textGenerationModelSelection;
+  const targets = useTextGenerationTargets({
+    settings,
+    providers: serverProviders,
+    selections: [cleanupSelection],
+  });
+  const modelOptionsByInstance = getCustomModelOptionsByInstance(
+    settings,
+    targets.providers,
+    cleanupSelection?.instanceId ?? null,
+    cleanupSelection?.model ?? null,
+  );
   const [microphones, setMicrophones] = useState<ReadonlyArray<BrowserMicrophone>>([]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists the browser's audio inputs when the page opens
-  useEffect(() => {
+  const refreshMicrophones = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
-    void listBrowserMicrophones()
-      .then(setMicrophones)
-      .catch(() => undefined);
+    try {
+      setMicrophones(await listBrowserMicrophones());
+    } catch {
+      setMicrophones([]);
+    }
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes device labels when the settings page opens
+  useEffect(() => {
+    void refreshMicrophones();
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) return;
+    const onChange = () => void refreshMicrophones();
+    mediaDevices.addEventListener("devicechange", onChange);
+    return () => mediaDevices.removeEventListener("devicechange", onChange);
+  }, [refreshMicrophones]);
 
   const preferredMicrophone = settings.voiceMicrophones[0];
   const microphoneValue =
@@ -191,48 +223,58 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           title="Microphone"
           description="Labels appear after you allow microphone access once."
           control={
-            <Select
-              value={microphoneValue}
-              onValueChange={(value) => {
-                if (!value) return;
-                const device = microphones.find((entry) => entry.deviceId === value);
-                void updateSettings({
-                  voiceMicrophones:
-                    value === "default" || !device
-                      ? [{ kind: "default" }]
-                      : [
-                          { kind: "device", deviceId: device.deviceId, label: device.label },
-                          { kind: "default" },
-                        ],
-                });
-              }}
-            >
-              <SelectTrigger size="sm" aria-label="Microphone" className="min-w-44 max-w-64">
-                <span className="min-w-0 truncate">
-                  {microphoneValue === "default"
-                    ? "System default"
-                    : (microphones.find((entry) => entry.deviceId === microphoneValue)?.label ??
-                      (preferredMicrophone?.kind === "device" ? preferredMicrophone.label : "") ??
-                      "Saved microphone")}
-                </span>
-              </SelectTrigger>
-              <SelectPopup align="end">
-                <SelectItem value="default">System default</SelectItem>
-                {microphones
-                  .filter((entry) => entry.deviceId && entry.deviceId !== "default")
-                  .map((entry) => (
-                    <SelectItem key={entry.deviceId} value={entry.deviceId}>
-                      {entry.label}
-                    </SelectItem>
-                  ))}
-              </SelectPopup>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => void refreshMicrophones()}>
+                Refresh
+              </Button>
+              <Select
+                value={microphoneValue}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  const device = microphones.find((entry) => entry.deviceId === value);
+                  void updateSettings({
+                    voiceMicrophones:
+                      value === "default" || !device
+                        ? [{ kind: "default" }]
+                        : [
+                            { kind: "device", deviceId: device.deviceId, label: device.label },
+                            { kind: "default" },
+                          ],
+                  });
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="Microphone" className="min-w-44 max-w-64">
+                  <span className="min-w-0 truncate">
+                    {microphoneValue === "default"
+                      ? "System default"
+                      : (microphones.find((entry) => entry.deviceId === microphoneValue)?.label ??
+                        (preferredMicrophone?.kind === "device" ? preferredMicrophone.label : "") ??
+                        "Saved microphone")}
+                  </span>
+                </SelectTrigger>
+                <SelectPopup align="end">
+                  <SelectItem value="default">System default</SelectItem>
+                  {microphones
+                    .filter((entry) => entry.deviceId && entry.deviceId !== "default")
+                    .map((entry) => (
+                      <SelectItem key={entry.deviceId} value={entry.deviceId}>
+                        {entry.label}
+                      </SelectItem>
+                    ))}
+                </SelectPopup>
+              </Select>
+            </div>
           }
         />
         <SettingsRow
           title="Test your microphone"
           description="Records five seconds and plays them back. Nothing leaves this device."
-          control={<MicrophoneTest microphoneId={microphoneValue} />}
+          control={
+            <MicrophoneTest
+              microphoneId={microphoneValue}
+              onMicrophoneAccess={() => void refreshMicrophones()}
+            />
+          }
         />
         <SettingsRow
           title="Clean up with AI"
@@ -243,6 +285,41 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
               checked={settings.speechCleanupEnabled}
               onCheckedChange={(checked) => void updateSettings({ speechCleanupEnabled: checked })}
             />
+          }
+        />
+        <SettingsRow
+          title="Cleanup model"
+          description="Use a faster or cheaper model for transcript cleanup. By default, cleanup uses your writing model."
+          control={
+            <div className="flex items-center gap-2">
+              {settings.speechPostProcessingModelSelection && cleanupSelection ? (
+                <SettingsProviderModelPicker
+                  activeInstanceId={cleanupSelection.instanceId}
+                  model={cleanupSelection.model}
+                  instanceEntries={targets.entries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  triggerVariant="outline"
+                  triggerAriaLabel="Cleanup model"
+                  onInstanceModelChange={(instanceId, model) =>
+                    void updateSettings({
+                      speechPostProcessingModelSelection: createModelSelection(instanceId, model),
+                    })
+                  }
+                />
+              ) : null}
+              <Switch
+                aria-label="Use a separate cleanup model"
+                checked={settings.speechPostProcessingModelSelection !== null}
+                disabled={settings.textGenerationModelSelection === null}
+                onCheckedChange={(checked) =>
+                  void updateSettings({
+                    speechPostProcessingModelSelection: checked
+                      ? settings.textGenerationModelSelection
+                      : null,
+                  })
+                }
+              />
+            </div>
           }
         />
         <SettingsRow

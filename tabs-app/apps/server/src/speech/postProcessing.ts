@@ -6,7 +6,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import { resolveSpeechPostProcessingModelSelection } from "@tabs/shared/serverSettings";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
@@ -26,13 +28,14 @@ const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   return SpeechPostProcessing.of({
     process: Effect.fn("SpeechPostProcessing.process")(
       function* (input) {
         if (input.transcript.trim().length === 0) return { text: input.transcript };
         const settings = yield* settingsService.getSettings;
-        // Clean-up runs on the writing model the user already chose for commits and titles.
-        const modelSelection = settings.textGenerationModelSelection;
+        const providers = yield* providerRegistry.getProviders;
+        const modelSelection = resolveSpeechPostProcessingModelSelection(settings, providers);
         if (modelSelection === null) {
           return yield* Effect.fail(
             new Error("Choose a writing model in Settings to clean up transcripts."),
