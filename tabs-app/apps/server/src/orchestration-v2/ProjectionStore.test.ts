@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { projectThreadAwarenessV2 } from "@tabs/shared/agentAwareness";
 
@@ -487,6 +488,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.lengthOf(capped.matches, 50);
       assert.equal(capped.matches[0]?.snippet, "visible reply 81");
       assert.isTrue(capped.truncated);
+
+      const streamed = yield* Stream.runCollect(
+        store.searchThreadStream({ threadId, query: "visible", includePlans: true }),
+      );
+      const streamedMatches = streamed.flatMap((progress) =>
+        progress._tag === "Matches" ? progress.matches : [],
+      );
+      assert.equal(streamed[0]?._tag, "Matches");
+      assert.deepEqual(streamed.at(-1), { _tag: "Complete", totalMatches: 80 });
+      assert.lengthOf(streamedMatches, 80);
+      assert.equal(streamedMatches[0]?.snippet, "visible reply 81");
+      assert.equal(streamedMatches.at(-1)?.snippet, "visible reply 2");
 
       assert.deepEqual(yield* store.searchThread({ threadId, query: "router migration" }), {
         matches: [],

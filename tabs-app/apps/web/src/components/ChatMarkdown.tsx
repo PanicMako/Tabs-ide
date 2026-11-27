@@ -52,8 +52,11 @@ import { remarkGithubAlerts } from "../markdown-github-alerts";
 import { createIncrementalMarkdownPlugin } from "../markdown-incremental";
 import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-math";
 import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
-import { fileBasename, splitFilePathPosition } from "../filePathDisplay";
-import { resolveMarkdownFileLinkTarget } from "../markdown-links";
+import { splitFilePathPosition } from "../filePathDisplay";
+import {
+  markdownFileLinkLabel,
+  resolveMarkdownFileLinkTarget,
+} from "@tabs/shared/markdownFileLinks";
 import { readNativeApi } from "../nativeApi";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
@@ -660,10 +663,10 @@ function ChatMarkdown({
           return (href ? decorateLink?.(href, link) : null) ?? link;
         }
 
-        const label =
-          typeof children === "string" && children.trim().length > 0
-            ? children.trim()
-            : fileBasename(splitFilePathPosition(targetPath).path);
+        const label = markdownFileLinkLabel(
+          targetPath,
+          typeof children === "string" ? children : undefined,
+        );
 
         return (
           <MarkdownFileLink

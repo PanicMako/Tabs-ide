@@ -279,6 +279,7 @@ export interface ThreadManagementServiceShape {
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, Orchestrator.OrchestratorV2Error>;
   readonly searchThread: Orchestrator.OrchestratorV2["Service"]["searchThread"];
+  readonly searchThreadStream: Orchestrator.OrchestratorV2["Service"]["searchThreadStream"];
   readonly getThreadFindContext: Orchestrator.OrchestratorV2["Service"]["getThreadFindContext"];
   readonly getTimelinePage: Orchestrator.OrchestratorV2["Service"]["getTimelinePage"];
   readonly getMessageCount: Orchestrator.OrchestratorV2["Service"]["getMessageCount"];
@@ -801,6 +802,7 @@ const make = Effect.gen(function* () {
     dispatch,
     forceStopThread: orchestrator.forceStopThread,
     searchThread: (input) => orchestrator.searchThread(input),
+    searchThreadStream: (input) => orchestrator.searchThreadStream(input),
     getThreadFindContext: (input) => orchestrator.getThreadFindContext(input),
     getTimelinePage: (threadId, options) =>
       ensureProjectionTranscript(threadId).pipe(

@@ -8,6 +8,18 @@
       "types": "./src/chatFindText.ts",
       "import": "./src/chatFindText.ts"
     },
+    "./filePathDisplay": {
+      "types": "./src/filePathDisplay.ts",
+      "import": "./src/filePathDisplay.ts"
+    },
+    "./markdownFileLinks": {
+      "types": "./src/markdownFileLinks.ts",
+      "import": "./src/markdownFileLinks.ts"
+    },
+    "./reviewCommentText": {
+      "types": "./src/reviewCommentText.ts",
+      "import": "./src/reviewCommentText.ts"
+    },
     "./proposedPlanText": {
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"

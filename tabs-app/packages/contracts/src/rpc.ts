@@ -266,6 +266,7 @@ import {
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadFindError,
+  OrchestrationV2SearchThreadProgress,
   OrchestrationV2ReconcileIntakeError,
   OrchestrationV2RecordCancellationIntentError,
   OrchestrationV2RpcSchemas,
@@ -2174,6 +2175,16 @@ const WsOrchestrationV2SearchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.se
   error: Schema.Union([OrchestrationV2ThreadFindError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2SearchThreadStreamRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+  {
+    payload: OrchestrationV2RpcSchemas.searchThread.input,
+    success: OrchestrationV2SearchThreadProgress,
+    error: Schema.Union([OrchestrationV2ThreadFindError, EnvironmentAuthorizationError]),
+    stream: true,
+  },
+);
+
 const WsOrchestrationV2GetThreadFindContextRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
   {
@@ -2882,6 +2893,7 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetFullThreadDiffRpc,
   WsOrchestrationV2SearchThreadsRpc,
   WsOrchestrationV2SearchThreadRpc,
+  WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetThreadFindContextRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadFamilyRpc,

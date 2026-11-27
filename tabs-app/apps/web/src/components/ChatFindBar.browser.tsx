@@ -262,3 +262,49 @@ it("renders the selected match within a historical plan", async () => {
     await view.unmount();
   }
 });
+
+it("reveals the provisional match before an exact full-transcript count arrives", async () => {
+  const match = {
+    sourceThreadId: ThreadId.make("thread"),
+    sourceItemId: TurnItemId.make("mounted-item"),
+    messageId: MessageId.make("mounted-message"),
+    role: "assistant" as const,
+    occurrenceCount: 2,
+    snippet: "Solar logger and solar logger!",
+  };
+  type SearchResult = Awaited<ReturnType<ChatFindHistory["search"]>>;
+  let finish!: (result: SearchResult) => void;
+  const search = vi.fn<ChatFindHistory["search"]>((_, _signal, progress) => {
+    progress?.({ matches: [match], truncated: true });
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  const context = vi.fn<ChatFindHistory["context"]>();
+  const view = await render(<Harness onClose={() => undefined} history={{ search, context }} />);
+  try {
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("solar logger");
+    await expect.element(page.getByRole("status")).toHaveTextContent("Counting matches…");
+    await expect.element(page.getByRole("button", { name: "Next match" })).toBeDisabled();
+    const active = () => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+    await expect.poll(active).toBe("Solar logger");
+    finish({
+      matches: [
+        match,
+        {
+          ...match,
+          sourceItemId: TurnItemId.make("older-item"),
+          messageId: MessageId.make("older-message"),
+          occurrenceCount: 50,
+        },
+      ],
+      truncated: false,
+    });
+    await expect.element(page.getByRole("status")).toHaveTextContent("1 of 52");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(active).toBe("solar logger");
+    await expect.element(page.getByRole("status")).toHaveTextContent("2 of 52");
+  } finally {
+    await view.unmount();
+  }
+});

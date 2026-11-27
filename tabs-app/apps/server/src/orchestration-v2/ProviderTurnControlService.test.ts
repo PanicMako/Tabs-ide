@@ -226,6 +226,7 @@ it.effect(
           hasUnpairedRunInterruptRequest: () => Effect.die("unused interrupt read"),
           getThreadAttachmentIds: () => Effect.die("Unused attachment lookup"),
           searchThread: () => Effect.die("unused thread find"),
+          searchThreadStream: () => Stream.die("unused thread find"),
           getThreadFindContext: () => Effect.die("unused thread find context"),
           getTimelinePage: () => Effect.die("Unused timeline read"),
           getMessageCount: () => Effect.die("unused message count"),

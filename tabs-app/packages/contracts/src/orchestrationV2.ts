@@ -3308,6 +3308,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
   searchThread: "orchestration.searchThread",
+  searchThreadStream: "orchestration.searchThreadStream",
   getThreadFindContext: "orchestration.getThreadFindContext",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
@@ -3395,6 +3396,8 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   includePlans: Schema.optionalKey(Schema.Boolean),
+  cwd: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+  workspaceRoot: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;
 
@@ -3426,6 +3429,16 @@ export const OrchestrationV2SearchThreadResult = Schema.Struct({
   truncated: Schema.Boolean,
 });
 export type OrchestrationV2SearchThreadResult = typeof OrchestrationV2SearchThreadResult.Type;
+
+export const OrchestrationV2SearchThreadProgress = Schema.Union([
+  Schema.TaggedStruct("Matches", {
+    matches: Schema.NonEmptyArray(OrchestrationV2ThreadFindMatch).check(
+      Schema.isMaxLength(ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT),
+    ),
+  }),
+  Schema.TaggedStruct("Complete", { totalMatches: NonNegativeInt }),
+]);
+export type OrchestrationV2SearchThreadProgress = typeof OrchestrationV2SearchThreadProgress.Type;
 
 export const OrchestrationV2GetThreadFindContextInput = Schema.Struct({
   threadId: ThreadId,

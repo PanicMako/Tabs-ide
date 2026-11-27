@@ -17,6 +17,7 @@ import type {
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
+  OrchestrationV2SearchThreadProgress,
   OrchestrationV2ThreadFindMatch,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
@@ -77,6 +78,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type * as Statement from "effect/unstable/sql/Statement";
 
@@ -341,6 +343,9 @@ export interface ProjectionStoreV2Shape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
+  readonly searchThreadStream: (
+    input: OrchestrationV2SearchThreadInput,
+  ) => Stream.Stream<OrchestrationV2SearchThreadProgress, ProjectionStoreV2Error>;
   readonly getThreadFindContext: (
     input: OrchestrationV2GetThreadFindContextInput,
   ) => Effect.Effect<OrchestrationV2GetThreadFindContextResult, ProjectionStoreV2Error>;
@@ -1012,6 +1017,84 @@ function isThreadFindItem(
     type === "assistant_message" ||
     type === "user_message" ||
     (includePlans === true && type === "proposed_plan")
+  );
+}
+
+function* threadFindBatches<Row>(rows: readonly Row[]) {
+  for (let offset = 0; offset < rows.length; offset += THREAD_FIND_SEARCH_BATCH_SIZE) {
+    yield rows.slice(offset, offset + THREAD_FIND_SEARCH_BATCH_SIZE);
+  }
+}
+
+function streamFindProgress<E>(
+  batches: Stream.Stream<readonly OrchestrationV2ThreadFindMatch[], E>,
+  verify: Effect.Effect<void, E>,
+): Stream.Stream<OrchestrationV2SearchThreadProgress, E> {
+  return Stream.suspend(() => {
+    let totalMatches = 0;
+    const progress = batches.pipe(
+      Stream.filter(
+        (
+          matches,
+        ): matches is readonly [
+          OrchestrationV2ThreadFindMatch,
+          ...OrchestrationV2ThreadFindMatch[],
+        ] => matches.length > 0,
+      ),
+      Stream.map((matches): OrchestrationV2SearchThreadProgress => {
+        totalMatches += matches.reduce((sum, match) => sum + (match.occurrenceCount ?? 1), 0);
+        return { _tag: "Matches", matches };
+      }),
+    );
+    return Stream.concat(
+      progress,
+      Stream.fromEffect(
+        verify.pipe(
+          Effect.asVoid,
+          Effect.map(() => ({
+            _tag: "Complete" as const,
+            totalMatches,
+          })),
+        ),
+      ),
+    );
+  });
+}
+
+function matchVisibleFindItem(
+  row: OrchestrationV2ProjectedTurnItem,
+  input: OrchestrationV2SearchThreadInput,
+): OrchestrationV2ThreadFindMatch | null {
+  const { query, includePlans } = input;
+  const { item, sourceThreadId, sourceItemId } = row;
+  if (item.type === "proposed_plan") {
+    return includePlans
+      ? matchThreadFindText(
+          item.markdown,
+          query,
+          {
+            sourceThreadId,
+            sourceItemId,
+            planId: item.planId,
+            role: "plan",
+          },
+          item.streaming,
+          input,
+        )
+      : null;
+  }
+  if (item.type !== "user_message" && item.type !== "assistant_message") return null;
+  return matchThreadFindText(
+    item.text,
+    query,
+    {
+      sourceThreadId,
+      sourceItemId,
+      messageId: item.messageId,
+      role: item.type === "user_message" ? "user" : "assistant",
+    },
+    item.type === "assistant_message" && item.streaming,
+    input,
   );
 }
 
@@ -5057,78 +5140,93 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return { rows, threadIds: index.threadIds };
     });
 
+    const readFindSnapshot = ({ threadId, includePlans }: OrchestrationV2SearchThreadInput) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const index = yield* readFindIndex(threadId, includePlans);
+          return { ...index, revision: yield* readFindRevision(index.threadIds) };
+        }),
+      );
+
+    const verifyFindSnapshot = (
+      threadId: ThreadId,
+      threadIds: readonly ThreadId[],
+      revision: number,
+    ) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* requireFindThread(threadId);
+          if ((yield* readFindRevision(threadIds)) !== revision) {
+            return yield* new ProjectionStoreReadError({
+              threadId,
+              cause: "Thread changed while searching.",
+            });
+          }
+        }),
+      );
+
+    const readFindBatch = Effect.fnUntraced(function* (
+      anchors: readonly ThreadFindAnchor[],
+      input: OrchestrationV2SearchThreadInput,
+    ) {
+      const batch = yield* sql<{
+        readonly source_thread_id: string;
+        readonly source_item_id: string;
+        readonly item_key: string;
+        readonly type: "user_message" | "assistant_message" | "proposed_plan";
+        readonly text: string;
+        readonly streaming: number | null;
+      }>`
+          SELECT item.thread_id AS source_thread_id, item.turn_item_id AS source_item_id,
+            item.type,
+            json_extract(item.payload_json,
+              CASE WHEN item.type = 'proposed_plan' THEN '$.planId' ELSE '$.messageId' END
+            ) AS item_key,
+            json_extract(item.payload_json,
+              CASE WHEN item.type = 'proposed_plan' THEN '$.markdown' ELSE '$.text' END
+            ) AS text,
+            json_extract(item.payload_json, '$.streaming') AS streaming
+          FROM json_each(${encodeFindAnchors(anchors)}) AS source
+          JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = json_extract(source.value, '$[1]')
+            AND item.thread_id = json_extract(source.value, '$[0]')
+          ORDER BY source.key
+        `;
+      const matches: OrchestrationV2ThreadFindMatch[] = [];
+      for (const row of batch) {
+        const match = matchThreadFindText(
+          row.text,
+          input.query,
+          {
+            sourceThreadId: ThreadId.make(row.source_thread_id),
+            sourceItemId: TurnItemId.make(row.source_item_id),
+            ...(row.type === "proposed_plan"
+              ? ({ role: "plan", planId: PlanId.make(row.item_key) } as const)
+              : ({
+                  role: row.type === "user_message" ? "user" : "assistant",
+                  messageId: MessageId.make(row.item_key),
+                } as const)),
+          },
+          row.streaming === 1,
+          input,
+        );
+        if (match) matches.push(match);
+        yield* Effect.yieldNow;
+      }
+      return matches;
+    });
+
     const searchThread: ProjectionStoreV2Shape["searchThread"] = Effect.fn(
       "ProjectionStore.searchThread",
     )(
-      function* ({ threadId, query, includePlans }) {
-        const { rows, threadIds, revision } = yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const index = yield* readFindIndex(threadId, includePlans);
-            return { ...index, revision: yield* readFindRevision(index.threadIds) };
-          }),
-        );
+      function* (input) {
+        const { rows, threadIds, revision } = yield* readFindSnapshot(input);
         const matches: OrchestrationV2ThreadFindMatch[] = [];
-        const newest = rows.toReversed();
-        // Each SQL statement is synchronous. Releasing the connection and yielding between
-        // batches lets provider events and RPC interruption run while a long history is scanned.
-        for (let offset = 0; offset < newest.length; offset += THREAD_FIND_SEARCH_BATCH_SIZE) {
-          const batch = yield* sql<{
-            readonly source_thread_id: string;
-            readonly source_item_id: string;
-            readonly item_key: string;
-            readonly type: "user_message" | "assistant_message" | "proposed_plan";
-            readonly text: string;
-            readonly streaming: number | null;
-          }>`
-            SELECT item.thread_id AS source_thread_id, item.turn_item_id AS source_item_id,
-              item.type,
-              json_extract(item.payload_json,
-                CASE WHEN item.type = 'proposed_plan' THEN '$.planId' ELSE '$.messageId' END
-              ) AS item_key,
-              json_extract(item.payload_json,
-                CASE WHEN item.type = 'proposed_plan' THEN '$.markdown' ELSE '$.text' END
-              ) AS text,
-              json_extract(item.payload_json, '$.streaming') AS streaming
-            FROM json_each(${encodeFindAnchors(newest.slice(offset, offset + THREAD_FIND_SEARCH_BATCH_SIZE))}) AS source
-            JOIN orchestration_v2_projection_turn_items AS item
-              ON item.turn_item_id = json_extract(source.value, '$[1]')
-              AND item.thread_id = json_extract(source.value, '$[0]')
-            ORDER BY source.key
-          `;
-          for (const row of batch) {
-            const match = matchThreadFindText(
-              row.text,
-              query,
-              {
-                sourceThreadId: ThreadId.make(row.source_thread_id),
-                sourceItemId: TurnItemId.make(row.source_item_id),
-                ...(row.type === "proposed_plan"
-                  ? ({ role: "plan", planId: PlanId.make(row.item_key) } as const)
-                  : ({
-                      role: row.type === "user_message" ? "user" : "assistant",
-                      messageId: MessageId.make(row.item_key),
-                    } as const)),
-              },
-              row.streaming === 1,
-            );
-            if (match) matches.push(match);
-            if (matches.length > ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT) break;
-          }
+        for (const batch of threadFindBatches(rows.toReversed())) {
+          matches.push(...(yield* readFindBatch(batch, input)));
           if (matches.length > ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT) break;
-          yield* Effect.yieldNow;
         }
-
-        yield* sql.withTransaction(
-          Effect.gen(function* () {
-            yield* requireFindThread(threadId);
-            if ((yield* readFindRevision(threadIds)) !== revision) {
-              return yield* new ProjectionStoreReadError({
-                threadId,
-                cause: "Thread changed while searching.",
-              });
-            }
-          }),
-        );
+        yield* verifyFindSnapshot(input.threadId, threadIds, revision);
         return {
           matches: matches.slice(0, ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT),
           truncated: matches.length > ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT,
@@ -5136,6 +5234,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
       (effect, { threadId }) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
+
+    const searchThreadStream: ProjectionStoreV2Shape["searchThreadStream"] = (input) =>
+      Stream.unwrap(
+        readFindSnapshot(input).pipe(
+          Effect.map(({ rows, threadIds, revision }) =>
+            streamFindProgress(
+              Stream.fromIterable(threadFindBatches(rows.toReversed())).pipe(
+                Stream.mapEffect((batch) => readFindBatch(batch, input)),
+              ),
+              verifyFindSnapshot(input.threadId, threadIds, revision),
+            ),
+          ),
+        ),
+      ).pipe(Stream.mapError(controlReadError(input.threadId)));
 
     const getThreadFindContext: ProjectionStoreV2Shape["getThreadFindContext"] = Effect.fn(
       "ProjectionStore.getThreadFindContext",
@@ -6116,6 +6228,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadSnapshot,
       getThreadSnapshotWindow,
       searchThread,
+      searchThreadStream,
       getThreadFindContext,
       getTimelinePage,
       getThreadAttachmentIds,
@@ -6765,36 +6878,17 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             ),
           ),
         ),
-      searchThread: ({ threadId, query, includePlans }) =>
-        service.getThreadProjection(threadId).pipe(
+      searchThread: (input) =>
+        service.getThreadProjection(input.threadId).pipe(
           Effect.flatMap((projection) => {
             if (projection.thread.deletedAt !== null) {
-              return Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }));
+              return Effect.fail(
+                new ProjectionStoreThreadNotFoundError({ threadId: input.threadId }),
+              );
             }
             const matches: OrchestrationV2ThreadFindMatch[] = [];
             for (const row of projection.visibleTurnItems.toReversed()) {
-              const { item } = row;
-              if (
-                item.type !== "user_message" &&
-                item.type !== "assistant_message" &&
-                !(includePlans && item.type === "proposed_plan")
-              )
-                continue;
-              const match = matchThreadFindText(
-                item.type === "proposed_plan" ? item.markdown : item.text,
-                query,
-                {
-                  sourceThreadId: row.sourceThreadId,
-                  sourceItemId: row.sourceItemId,
-                  ...(item.type === "proposed_plan"
-                    ? ({ role: "plan", planId: item.planId } as const)
-                    : ({
-                        role: item.type === "user_message" ? "user" : "assistant",
-                        messageId: item.messageId,
-                      } as const)),
-                },
-                item.type === "assistant_message" && item.streaming,
-              );
+              const match = matchVisibleFindItem(row, input);
               if (match) matches.push(match);
               if (matches.length > ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT) break;
             }
@@ -6803,6 +6897,29 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               truncated: matches.length > ORCHESTRATION_V2_THREAD_FIND_MATCH_LIMIT,
             });
           }),
+        ),
+      searchThreadStream: (input) =>
+        Stream.unwrap(
+          service.getThreadProjection(input.threadId).pipe(
+            Effect.flatMap((projection) => {
+              if (projection.thread.deletedAt !== null) {
+                return Effect.fail(
+                  new ProjectionStoreThreadNotFoundError({ threadId: input.threadId }),
+                );
+              }
+              const batches = Stream.fromIterable(
+                threadFindBatches(projection.visibleTurnItems.toReversed()),
+              ).pipe(
+                Stream.map((batch) =>
+                  batch.flatMap((row) => {
+                    const match = matchVisibleFindItem(row, input);
+                    return match ? [match] : [];
+                  }),
+                ),
+              );
+              return Effect.succeed(streamFindProgress(batches, Effect.void));
+            }),
+          ),
         ),
       getThreadFindContext: (input) =>
         service.getThreadProjection(input.threadId).pipe(

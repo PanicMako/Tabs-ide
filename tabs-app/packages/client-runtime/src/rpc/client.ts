@@ -1,4 +1,4 @@
-import { ORCHESTRATION_WS_METHODS, WS_METHODS } from "@tabs/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ORCHESTRATION_WS_METHODS, WS_METHODS } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -56,6 +56,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.terminalObserve;
 
 export type EnvironmentStreamCommandRpcTag =
+  | typeof ORCHESTRATION_V2_WS_METHODS.searchThreadStream
   | typeof WS_METHODS.cloudInstallRelayClient
   | typeof WS_METHODS.gitRunStackedAction;
 

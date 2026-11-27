@@ -824,6 +824,7 @@ function mapProposedPlans(
   for (const item of visiblePlans.values()) {
     plans.push({
       id: item.planId,
+      historyOnly: true,
       turnId: null,
       planMarkdown: item.markdown,
       implementedAt: null,

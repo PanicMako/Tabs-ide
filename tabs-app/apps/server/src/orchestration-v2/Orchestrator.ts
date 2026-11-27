@@ -49,6 +49,7 @@ import {
   type OrchestrationV2GetThreadFindContextResult,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2SearchThreadProgress,
   type OrchestrationV2TurnItem,
   latestProviderTurnForAttempt,
   orchestrationV2RunWorkStartedAt,
@@ -290,6 +291,9 @@ export interface OrchestratorV2Shape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, OrchestratorProjectionError>;
+  readonly searchThreadStream: (
+    input: OrchestrationV2SearchThreadInput,
+  ) => Stream.Stream<OrchestrationV2SearchThreadProgress, OrchestratorProjectionError>;
   readonly getThreadFindContext: (
     input: OrchestrationV2GetThreadFindContextInput,
   ) => Effect.Effect<OrchestrationV2GetThreadFindContextResult, OrchestratorProjectionError>;
@@ -11670,6 +11674,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
           ),
         ),
+    searchThreadStream: (input) =>
+      projectionStore
+        .searchThreadStream(input)
+        .pipe(
+          Stream.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        ),
     getThreadFindContext: (input) =>
       projectionStore
         .getThreadFindContext(input)
@@ -11831,6 +11843,8 @@ const layerUnavailable: Layer.Layer<OrchestratorV2> = Layer.succeed(
         }),
       ),
     searchThread: ({ threadId }) => Effect.fail(new OrchestratorProjectionError({ threadId })),
+    searchThreadStream: ({ threadId }) =>
+      Stream.fail(new OrchestratorProjectionError({ threadId })),
     getThreadFindContext: ({ threadId }) =>
       Effect.fail(new OrchestratorProjectionError({ threadId })),
     getTimelinePage: (threadId) => Effect.fail(new OrchestratorProjectionError({ threadId })),

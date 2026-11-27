@@ -2461,12 +2461,18 @@ export default function ChatView({
   const findHistory = useMemo<ChatFindHistory | undefined>(() => {
     if (!environmentId || !activeThreadId || !isServerThread) return undefined;
     return {
-      search: async (query, signal) => {
+      search: async (query, signal, onProgress) => {
         const api = await environmentApi(environmentId);
         signal.throwIfAborted();
         return api.orchestration.searchThread(
-          { threadId: activeThreadId, query, includePlans: true },
-          { signal },
+          {
+            threadId: activeThreadId,
+            query,
+            includePlans: true,
+            ...(gitCwd ? { cwd: gitCwd } : {}),
+            ...(activeProject?.cwd ? { workspaceRoot: activeProject.cwd } : {}),
+          },
+          { signal, ...(onProgress ? { onProgress } : {}) },
         );
       },
       context: async (match, signal) => {
@@ -2483,7 +2489,7 @@ export default function ChatView({
         );
       },
     };
-  }, [activeThreadId, environmentId, isServerThread]);
+  }, [activeProject?.cwd, activeThreadId, environmentId, gitCwd, isServerThread]);
   const visibleTimeline = useMemo(
     () =>
       visibleChatTimeline(
@@ -8089,7 +8095,10 @@ export default function ChatView({
                     root={messagesScrollRef}
                     focusTick={findFocusTick}
                     history={findHistory}
+                    historyRevision={activeThread.updatedAt}
+                    environmentId={environmentId ?? undefined}
                     cwd={gitCwd ?? undefined}
+                    workspaceRoot={activeProject?.cwd}
                     onClose={() => {
                       setFindOpen(false);
                       scheduleComposerFocus();

@@ -851,7 +851,7 @@ function UserMessageReviewCommentCard(props: {
         </DiffWorkerPoolProvider>
       )}
       {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
+        <pre data-chat-find-ignore className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
           {renderablePatch.text}
         </pre>
       )}
@@ -950,11 +950,7 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
           context={context}
         />,
       );
-      inlineNodes.push(
-        <span key={`user-terminal-context-inline-space:${context.header}`} aria-hidden="true">
-          {" "}
-        </span>,
-      );
+      inlineNodes.push(<span key={`user-terminal-context-inline-space:${context.header}`}> </span>);
     }
 
     if (props.text.length > 0) {

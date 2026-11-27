@@ -2611,6 +2611,21 @@ const layerWsRpc = (
               ),
               { "rpc.aggregate": "orchestration" },
             ),
+          [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
+            observeRpcStream(
+              ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+              threadManagement.searchThreadStream(input).pipe(
+                Stream.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadFindError({
+                      threadId: input.threadId,
+                      message: "Could not search the conversation.",
+                      cause,
+                    }),
+                ),
+              ),
+              { "rpc.aggregate": "orchestration" },
+            ),
           [ORCHESTRATION_V2_WS_METHODS.getThreadFindContext]: (input) =>
             observeRpcEffect(
               ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,

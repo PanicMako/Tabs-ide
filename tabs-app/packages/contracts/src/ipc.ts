@@ -2300,7 +2300,10 @@ export interface EnvironmentApi {
     ) => Promise<OrchestrationV2ThreadProjection>;
     searchThread: (
       input: OrchestrationV2SearchThreadInput,
-      options?: { signal?: AbortSignal },
+      options?: {
+        signal?: AbortSignal;
+        onProgress?: (result: OrchestrationV2SearchThreadResult) => void;
+      },
     ) => Promise<OrchestrationV2SearchThreadResult>;
     getThreadFindContext: (
       input: OrchestrationV2GetThreadFindContextInput,

@@ -459,8 +459,9 @@ export function findLatestProposedPlan(
   proposedPlans: ReadonlyArray<ProposedPlan>,
   latestTurnId: TurnId | string | null | undefined,
 ): LatestProposedPlanState | null {
+  const actionablePlans = proposedPlans.filter((proposedPlan) => !proposedPlan.historyOnly);
   if (latestTurnId) {
-    const matchingTurnPlan = [...proposedPlans]
+    const matchingTurnPlan = actionablePlans
       .filter((proposedPlan) => proposedPlan.turnId === latestTurnId)
       .toSorted(
         (left, right) =>
@@ -472,7 +473,7 @@ export function findLatestProposedPlan(
     }
   }
 
-  const latestPlan = [...proposedPlans]
+  const latestPlan = actionablePlans
     .toSorted(
       (left, right) =>
         left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id),

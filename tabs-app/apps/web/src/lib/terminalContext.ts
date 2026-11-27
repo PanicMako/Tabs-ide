@@ -1,3 +1,7 @@
+import { formatInlineTerminalContextLabel } from "@tabs/shared/terminalLabels";
+
+export { formatInlineTerminalContextLabel } from "@tabs/shared/terminalLabels";
+
 export {
   deriveDisplayedUserMessageState,
   extractTrailingTerminalContexts,
@@ -90,19 +94,6 @@ export function formatTerminalContextLabel(selection: {
   lineEnd: number;
 }): string {
   return `${selection.terminalLabel} ${formatTerminalContextRange(selection)}`;
-}
-
-export function formatInlineTerminalContextLabel(selection: {
-  terminalLabel: string;
-  lineStart: number;
-  lineEnd: number;
-}): string {
-  const terminalLabel = selection.terminalLabel.trim().toLowerCase().replace(/\s+/g, "-");
-  const range =
-    selection.lineStart === selection.lineEnd
-      ? `${selection.lineStart}`
-      : `${selection.lineStart}-${selection.lineEnd}`;
-  return `@${terminalLabel}:${range}`;
 }
 
 export function buildTerminalContextPreviewTitle(

@@ -87,6 +87,7 @@ export interface ChatMessage {
 
 export interface ProposedPlan {
   id: OrchestrationProposedPlanId;
+  historyOnly?: boolean;
   turnId: TurnId | null;
   planMarkdown: string;
   implementedAt: string | null;

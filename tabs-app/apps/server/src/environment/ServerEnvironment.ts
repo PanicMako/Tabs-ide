@@ -226,6 +226,7 @@ export const make = Effect.gen(function* () {
       pullRequestChecks: true,
       queuedRunStart: true,
       terminalObservation: true,
+      threadFindStreaming: true,
       linkedThreadRefreshes: true,
       vcsBranchStatus: true,
       sideChats: true,

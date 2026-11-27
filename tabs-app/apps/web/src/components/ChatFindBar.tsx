@@ -1,4 +1,5 @@
 import type {
+  EnvironmentId,
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2SearchThreadResult,
 } from "@tabs/contracts";
@@ -20,13 +21,23 @@ type HistoryContext = OrchestrationV2GetThreadFindContextResult;
 const NO_RANGES: readonly Range[] = [];
 
 export interface ChatFindHistory {
-  search: (query: string, signal: AbortSignal) => Promise<OrchestrationV2SearchThreadResult>;
+  search: (
+    query: string,
+    signal: AbortSignal,
+    onProgress?: (result: OrchestrationV2SearchThreadResult) => void,
+  ) => Promise<OrchestrationV2SearchThreadResult>;
   context: (match: HistoryMatch, signal: AbortSignal) => Promise<HistoryContext>;
 }
 
 type HistorySearchState =
   | { query: string; status: "error" }
-  | { query: string; status: "ready"; result: OrchestrationV2SearchThreadResult; index: number };
+  | {
+      query: string;
+      status: "ready";
+      result: OrchestrationV2SearchThreadResult;
+      index: number;
+      counting: boolean;
+    };
 
 function watchFindText(element: HTMLElement, repaint: () => void) {
   let frame: number | undefined;
@@ -74,18 +85,46 @@ function findHistoryMatch(state: Extract<HistorySearchState, { status: "ready" }
   return undefined;
 }
 
+function rebaseHistoryIndex(
+  previous: HistorySearchState | null,
+  query: string,
+  result: OrchestrationV2SearchThreadResult,
+) {
+  const selected =
+    previous?.status === "ready" && previous.query === query
+      ? findHistoryMatch(previous)
+      : undefined;
+  if (!selected) return 0;
+  let index = 0;
+  for (const match of result.matches) {
+    const count = match.occurrenceCount ?? 1;
+    if (
+      match.sourceThreadId === selected.match.sourceThreadId &&
+      match.sourceItemId === selected.match.sourceItemId
+    ) {
+      return index + Math.min(selected.occurrence, count - 1);
+    }
+    index += count;
+  }
+  return 0;
+}
+
 function EarlierMessages({
   match,
   occurrence,
   value,
   query,
   cwd,
+  environmentId,
+  workspaceRoot,
 }: {
   match: HistoryMatch;
   occurrence: number;
   value: HistoryContext | null | undefined;
   query: string;
   cwd: string | undefined;
+  environmentId: EnvironmentId | undefined;
+  workspaceRoot: string | undefined;
 }) {
   const selection = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -145,14 +184,18 @@ function EarlierMessages({
                 </p>
               )}
               {item.type === "user_message" ? (
-                <EarlierUserMessage text={item.text} cwd={cwd} />
+                <EarlierUserMessage text={item.text} cwd={cwd} workspaceRoot={workspaceRoot} />
               ) : item.type === "proposed_plan" ? (
                 <>
                   <h3 data-chat-find-text className="mb-1 text-xs font-medium">
                     {proposedPlanTitle(item.markdown) ?? "Proposed plan"}
                   </h3>
                   <div data-chat-find-text>
-                    <ChatMarkdown text={stripDisplayedPlanMarkdown(item.markdown)} cwd={cwd} />
+                    <ChatMarkdown
+                      text={stripDisplayedPlanMarkdown(item.markdown)}
+                      cwd={cwd}
+                      environmentId={environmentId}
+                    />
                   </div>
                 </>
               ) : (
@@ -160,6 +203,7 @@ function EarlierMessages({
                   <ChatMarkdown
                     text={item.text || (item.streaming ? "" : "(empty response)")}
                     cwd={cwd}
+                    environmentId={environmentId}
                     isStreaming={item.streaming}
                   />
                 </div>
@@ -172,13 +216,21 @@ function EarlierMessages({
   );
 }
 
-function EarlierUserMessage({ text, cwd }: { text: string; cwd: string | undefined }) {
+function EarlierUserMessage({
+  text,
+  cwd,
+  workspaceRoot,
+}: {
+  text: string;
+  cwd: string | undefined;
+  workspaceRoot: string | undefined;
+}) {
   const message = deriveDisplayedUserMessageState(text);
   return (
     <UserMessageBody
       text={message.visibleText}
       terminalContexts={message.contexts}
-      workspaceRoot={cwd}
+      workspaceRoot={workspaceRoot}
       markdownCwd={cwd}
     />
   );
@@ -190,19 +242,27 @@ export function ChatFindBar({
   focusTick,
   onClose,
   history,
+  historyRevision,
   cwd,
+  environmentId,
+  workspaceRoot,
 }: {
   root: RefObject<HTMLElement | null>;
   /** Changes each time the shortcut is pressed again, to put the cursor back in the box. */
   focusTick: number;
   onClose: () => void;
   history?: ChatFindHistory | undefined;
+  historyRevision?: string;
   cwd?: string | undefined;
+  environmentId?: EnvironmentId | undefined;
+  workspaceRoot?: string | undefined;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [localResults, setLocalResults] = useState<{ query: string; ranges: Range[] }>();
   const [index, setIndex] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const lastHistoryRevision = useRef(historyRevision);
   const [historyState, setHistoryState] = useState<HistorySearchState | null>(null);
   const [mountedMatch, setMountedMatch] = useState<HistoryMatch>();
   const [historicalContext, setHistoricalContext] = useState<{
@@ -243,25 +303,47 @@ export function ChatFindBar({
   }, [root, submittedQuery]);
 
   useEffect(() => {
+    if (!history || !submittedQuery || lastHistoryRevision.current === historyRevision) return;
+    const timer = setTimeout(() => {
+      lastHistoryRevision.current = historyRevision;
+      setRefresh((revision) => revision + 1);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [history, historyRevision, submittedQuery]);
+
+  useEffect(() => {
     if (!history || !submittedQuery) return;
     const controller = new AbortController();
+    const update = (result: OrchestrationV2SearchThreadResult, counting: boolean) => {
+      if (controller.signal.aborted) return;
+      setHistoryState((previous) => {
+        if (counting && previous?.query === submittedQuery && previous.status === "ready")
+          return previous;
+        return {
+          query: submittedQuery,
+          status: "ready",
+          result,
+          counting,
+          index: rebaseHistoryIndex(previous, submittedQuery, result),
+        };
+      });
+    };
     const timer = setTimeout(() => {
-      void history.search(submittedQuery, controller.signal).then(
-        (result) => {
-          if (!controller.signal.aborted)
-            setHistoryState({ query: submittedQuery, status: "ready", result, index: 0 });
-        },
-        () => {
-          if (!controller.signal.aborted)
-            setHistoryState({ query: submittedQuery, status: "error" });
-        },
-      );
+      void history
+        .search(submittedQuery, controller.signal, (result) => update(result, true))
+        .then(
+          (result) => update(result, false),
+          () => {
+            if (!controller.signal.aborted)
+              setHistoryState({ query: submittedQuery, status: "error" });
+          },
+        );
     }, 160);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [history, submittedQuery]);
+  }, [history, refresh, submittedQuery]);
 
   useEffect(() => {
     if (!history || !activeMatch) return;
@@ -314,6 +396,7 @@ export function ChatFindBar({
   }, [activeMatch, localIndex, occurrence, ranges, root, submittedQuery]);
 
   const step = (direction: 1 | -1) => {
+    if (historyResult?.counting) return;
     if (historyResult && activeMatch) {
       setHistoryState({
         ...historyResult,
@@ -326,16 +409,18 @@ export function ChatFindBar({
 
   const status = !submittedQuery
     ? ""
-    : historyResult && activeMatch
-      ? `${historyResult.index + 1} of ${historyCount}${historyResult.result.truncated ? "+" : ""}`
-      : ranges.length > 0
-        ? `${localIndex + 1} of ${ranges.length}`
-        : history && currentHistory === null
-          ? "Searching…"
-          : currentHistory?.status === "error"
-            ? "History unavailable"
-            : "No matches";
-  const canStep = activeMatch !== undefined || ranges.length > 0;
+    : historyResult?.counting
+      ? "Counting matches…"
+      : historyResult && activeMatch
+        ? `${historyResult.index + 1} of ${historyCount}${historyResult.result.truncated ? "+" : ""}`
+        : ranges.length > 0
+          ? `${localIndex + 1} of ${ranges.length}`
+          : history && currentHistory === null
+            ? "Searching…"
+            : currentHistory?.status === "error"
+              ? "History unavailable"
+              : "No matches";
+  const canStep = !historyResult?.counting && (activeMatch !== undefined || ranges.length > 0);
 
   return (
     <div className="absolute top-2 right-3 z-10 flex max-w-[calc(100%_-_1.5rem)] flex-col items-end gap-2">
@@ -417,6 +502,8 @@ export function ChatFindBar({
             value={historicalContext.value}
             query={submittedQuery}
             cwd={cwd}
+            environmentId={environmentId}
+            workspaceRoot={workspaceRoot}
           />
         )}
     </div>

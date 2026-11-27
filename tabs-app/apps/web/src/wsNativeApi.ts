@@ -16,6 +16,8 @@ import {
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2PromptSuggestionUpdate,
+  OrchestrationV2SearchThreadProgress,
+  type OrchestrationV2ThreadFindMatch,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadProjection,
@@ -57,6 +59,7 @@ import { WsTransport } from "./wsTransport";
 import { showCustomConfirm } from "./lib/customConfirm";
 
 const decodeShellStreamItem = Schema.decodeUnknownSync(OrchestrationV2ShellStreamItem);
+const decodeFindProgress = Schema.decodeUnknownSync(OrchestrationV2SearchThreadProgress);
 const decodeThreadStreamItem = Schema.decodeUnknownSync(OrchestrationV2ThreadStreamItem);
 
 /** About half a minute of backoff before a terminal stream gives up. */
@@ -279,6 +282,7 @@ export function createWsNativeApi(options?: {
   const transport = options?.transport ?? new WsTransport();
 
   let terminalObservationSupported: boolean | undefined;
+  let threadFindStreamingSupported = false;
   const subscribeTerminalStream = (
     method: typeof WS_METHODS.terminalAttach | typeof WS_METHODS.terminalObserve,
     input: object,
@@ -420,6 +424,8 @@ export function createWsNativeApi(options?: {
       if (event.type === "snapshot") {
         terminalObservationSupported =
           event.config.environment.capabilities.terminalObservation === true;
+        threadFindStreamingSupported =
+          event.config.environment.capabilities.threadFindStreaming === true;
         configureLinkedThreadRefreshes(event.config);
         streamConfig = {
           issues: event.config.issues,
@@ -889,6 +895,7 @@ export function createWsNativeApi(options?: {
           workspaceSnapshotsOnDemand: true,
         });
         terminalObservationSupported = config.environment.capabilities.terminalObservation === true;
+        threadFindStreamingSupported = config.environment.capabilities.threadFindStreaming === true;
         configureLinkedThreadRefreshes(config);
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, config);
         return { ...config, providers: workspaceProviders };
@@ -1174,8 +1181,36 @@ export function createWsNativeApi(options?: {
         transport.request(ORCHESTRATION_V2_WS_METHODS.getNativeChildWork, input),
       getOlderSettledThreads: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, input),
-      searchThread: (input, options) =>
-        transport.request(ORCHESTRATION_V2_WS_METHODS.searchThread, input, options),
+      searchThread: async (input, options) => {
+        const onProgress = options?.onProgress;
+        if (!threadFindStreamingSupported || !onProgress)
+          return transport.request(ORCHESTRATION_V2_WS_METHODS.searchThread, input, options);
+
+        const matches: OrchestrationV2ThreadFindMatch[] = [];
+        let counted = 0;
+        let total: number | undefined;
+        await transport.request<void>(ORCHESTRATION_V2_WS_METHODS.searchThreadStream, input, {
+          signal: options?.signal,
+          onChunk: (values) => {
+            for (const value of values) {
+              const event = decodeFindProgress(value);
+              if (total !== undefined) throw new Error("Received matches after search completed.");
+              if (event._tag === "Complete") {
+                total = event.totalMatches;
+              } else {
+                if (matches.length === 0) onProgress({ matches: event.matches, truncated: true });
+                matches.push(...event.matches);
+                counted += event.matches.reduce(
+                  (sum, match) => sum + (match.occurrenceCount ?? 1),
+                  0,
+                );
+              }
+            }
+          },
+        });
+        if (total !== counted) throw new Error("Conversation search returned an incomplete count.");
+        return { matches, truncated: false };
+      },
       getThreadFindContext: (input, options) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFindContext, input, options),
       forceStopThread: (input) =>
