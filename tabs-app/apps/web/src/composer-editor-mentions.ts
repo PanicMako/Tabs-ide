@@ -9,6 +9,7 @@ import {
   type ComposerInlineToken,
 } from "@tabs/shared/composerInlineTokens";
 import { markdownCodeContains, markdownCodeRanges } from "@tabs/shared/markdownCodeRanges";
+import { collectComposerModelMentions } from "./components/chat/composerModelMentions";
 import { composerThreadReferences } from "./lib/composerThreadReference";
 import { inlineReviewComments } from "./reviewCommentContext";
 
@@ -25,6 +26,12 @@ export type ComposerPromptSegment =
   | {
       type: "thread" | "review-comment";
       title: string;
+      source: string;
+    }
+  | {
+      type: "model";
+      provider: string;
+      model: string;
       source: string;
     }
   | {
@@ -150,6 +157,14 @@ export function collectComposerPromptInlineTokens(
   const literal = isLiteral ?? ((offset: number) => markdownCodeContains(code, offset));
   const tokens = collectComposerInlineTokens(text).filter((token) => !literal(token.start));
   const citations = collectAssistantCitations(text).filter((match) => !literal(match.start));
+  const models = collectComposerModelMentions(text)
+    .filter(
+      (mention) =>
+        /\s/.test(text[mention.end] ?? "") &&
+        !literal(mention.start) &&
+        !tokens.some((token) => mention.start < token.end && mention.end > token.start),
+    )
+    .map((mention) => ({ ...mention, type: "model" as const }));
   const contexts = [
     ...Array.from(composerThreadReferences(text), (reference) => ({
       ...reference,
@@ -166,11 +181,12 @@ export function collectComposerPromptInlineTokens(
         (citation) => reference.start < citation.end && reference.end > citation.start,
       ),
   );
-  if (citations.length === 0 && contexts.length === 0) return tokens;
+  if (citations.length === 0 && contexts.length === 0 && models.length === 0) return tokens;
 
   // A mention or skill can appear in the label of a citation or conversation.
   const references = [
     ...contexts,
+    ...models,
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
   ];
   return [
@@ -207,6 +223,13 @@ function splitPromptTextIntoComposerSegments(
       segments.push({ type: "citation", citation: match.citation, source: match.source });
     } else if (match.type === "thread" || match.type === "review-comment") {
       segments.push({ type: match.type, title: match.title, source: match.source });
+    } else if (match.type === "model") {
+      segments.push({
+        type: "model",
+        provider: match.provider,
+        model: match.model,
+        source: match.source,
+      });
     } else if (match.type === "mention") {
       segments.push({
         type: "mention",

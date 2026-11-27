@@ -36,6 +36,16 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
+  it("splits completed model mentions into model segments and ignores inline code", () => {
+    expect(
+      splitPromptIntoComposerSegments("Delegate to model:codex/gpt-5.4 or `model:codex/gpt-5.4` "),
+    ).toEqual([
+      { type: "text", text: "Delegate to " },
+      { type: "model", provider: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
+      { type: "text", text: " or `model:codex/gpt-5.4` " },
+    ]);
+  });
+
   it("keeps newlines around mention tokens", () => {
     expect(splitPromptIntoComposerSegments("one\n@AGENTS.md \ntwo")).toEqual([
       { type: "text", text: "one\n" },

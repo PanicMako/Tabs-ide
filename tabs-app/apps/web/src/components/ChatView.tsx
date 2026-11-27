@@ -409,6 +409,10 @@ import { CompactModelPicker } from "./chat/CompactModelPicker";
 import { ModeAccessPicker } from "./chat/ModeAccessPicker";
 import { FusedModelPicker } from "./chat/FusedModelPicker";
 import { ComposerCommandItem, ComposerCommandMenu } from "./chat/ComposerCommandMenu";
+import {
+  formatComposerModelMention,
+  rankComposerModelMentions,
+} from "./chat/composerModelMentions";
 import { composerPullRequestLink, useComposerPullRequests } from "./chat/useComposerPullRequests";
 import { OvermindComposerChip } from "./chat/OvermindComposerChip";
 import { UltrathinkComposerBanner } from "./chat/UltrathinkComposerBanner";
@@ -2663,6 +2667,18 @@ export default function ChatView({
       ? selectedModelForPicker
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   }, [modelOptionsByProvider, selectedModelForPicker, selectedProvider]);
+  const mentionableModelOptions = useMemo(
+    () =>
+      AVAILABLE_PROVIDER_OPTIONS.flatMap((option) =>
+        (modelOptionsByProvider[option.value] ?? []).map(({ slug, name }) => ({
+          provider: option.value,
+          providerLabel: option.label,
+          slug,
+          name,
+        })),
+      ),
+    [modelOptionsByProvider],
+  );
   const searchableModelOptions = useMemo(
     () =>
       AVAILABLE_PROVIDER_OPTIONS.filter(
@@ -2878,7 +2894,26 @@ export default function ChatView({
             : "",
         }),
       );
-      if (!referenceEnvironmentId) return files;
+      const modelMentions: ComposerCommandItem[] = rankComposerModelMentions(
+        mentionableModelOptions,
+        composerTrigger.query,
+        (option) => ({
+          name: option.name,
+          slug: option.slug,
+          provider: option.provider,
+          providerLabel: option.providerLabel,
+        }),
+      ).map(({ provider, providerLabel, slug, name }) => ({
+        id: `model:${provider}:${slug}`,
+        type: "model",
+        provider,
+        model: slug,
+        label: name,
+        description: `${providerLabel} · ${slug}`,
+      }));
+      if (!referenceEnvironmentId) {
+        return [...files.slice(0, 5), ...modelMentions, ...files.slice(5)];
+      }
       const query = composerTrigger.query.trim().toLowerCase();
       const conversations = threads
         .filter(
@@ -2908,7 +2943,7 @@ export default function ChatView({
             replacement: composerThreadReference(referenceEnvironmentId, thread.id, thread.title),
           }),
         );
-      return [...files.slice(0, 5), ...conversations, ...files.slice(5)];
+      return [...files.slice(0, 5), ...conversations, ...modelMentions, ...files.slice(5)];
     }
 
     if (composerTrigger.kind === "pull-request") {
@@ -3065,6 +3100,7 @@ export default function ChatView({
     compact,
     compactDisabled,
     freshSessionAvailable,
+    mentionableModelOptions,
     offersUsageLimits,
     referenceEnvironmentId,
     settings.showSkillsInSlashMenu,
@@ -6752,6 +6788,26 @@ export default function ChatView({
             expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
           })
         ) {
+          setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+      if (item.type === "model" && trigger.kind === "path") {
+        const replacement = `${formatComposerModelMention(item.provider, item.model)} `;
+        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          replacementRangeEnd,
+          replacement,
+          {
+            expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+          },
+        );
+        if (applied) {
           setComposerHighlightedItemId(null);
         }
         return;

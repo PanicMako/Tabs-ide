@@ -104,7 +104,7 @@ import {
   COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME,
 } from "./composerInlineChip";
 import { FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
-import { MessageCircleIcon, MessageSquareIcon } from "lucide-react";
+import { BotIcon, MessageCircleIcon, MessageSquareIcon } from "lucide-react";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { ComposerCodeLanguageSelect } from "./chat/ComposerCodeLanguageSelect";
 import { Button } from "./ui/button";
@@ -150,7 +150,7 @@ type SerializedComposerTerminalContextNode = Spread<
   SerializedLexicalNode
 >;
 
-type ComposerContextKind = "thread" | "review-comment";
+type ComposerContextKind = "thread" | "review-comment" | "model";
 type SerializedComposerContextNode = Spread<
   {
     title: string;
@@ -311,16 +311,19 @@ class ComposerContextNode extends DecoratorNode<ReactElement> {
 
   override decorate(): ReactElement {
     const isThread = this.__kind === "thread";
-    const Icon = isThread ? MessageSquareIcon : MessageCircleIcon;
+    const isModel = this.__kind === "model";
+    const Icon = isThread ? MessageSquareIcon : isModel ? BotIcon : MessageCircleIcon;
+    const labelPrefix = isThread ? "Conversation" : isModel ? "Model" : "Review comment";
     return (
       <span
         className={COMPOSER_INLINE_CHIP_CLASS_NAME}
         contentEditable={false}
         spellCheck={false}
         data-composer-thread-chip={isThread || undefined}
-        data-composer-review-comment-chip={!isThread || undefined}
-        aria-label={`${isThread ? "Conversation" : "Review comment"}: ${this.__title}`}
-        title={this.__title}
+        data-composer-model-chip={isModel || undefined}
+        data-composer-review-comment-chip={this.__kind === "review-comment" || undefined}
+        aria-label={`${labelPrefix}: ${this.__title}`}
+        title={this.__source}
       >
         <Icon aria-hidden="true" className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} />
         <span className={COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME}>{this.__title}</span>
@@ -941,6 +944,8 @@ function ComposerInlineTokenPastePlugin() {
               nodes.push($createComposerMentionNode(segment.path, segment.source));
             } else if (segment.type === "thread" || segment.type === "review-comment") {
               nodes.push($createComposerContextNode(segment.type, segment.title, segment.source));
+            } else if (segment.type === "model") {
+              nodes.push($createComposerContextNode("model", segment.model, segment.source));
             } else if (segment.type === "text") {
               appendTextNodes(nodes, segment.text);
             }
@@ -981,6 +986,10 @@ function $setComposerEditorPrompt(
     }
     if (segment.type === "thread" || segment.type === "review-comment") {
       paragraph.append($createComposerContextNode(segment.type, segment.title, segment.source));
+      continue;
+    }
+    if (segment.type === "model") {
+      paragraph.append($createComposerContextNode("model", segment.model, segment.source));
       continue;
     }
     if (segment.type === "terminal-context") {
