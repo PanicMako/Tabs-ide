@@ -19,6 +19,7 @@ import {
   LinkIcon,
   PuzzleIcon,
   BrushCleaningIcon,
+  BugIcon,
   XIcon,
   PaletteIcon,
   SquareTerminalIcon,
@@ -31,6 +32,7 @@ import { extensionPaletteCommands, summarizePaletteResult } from "~/extensionPal
 import { useWorkspaceShellStore } from "~/workspaceShellStore";
 import { requestOpenExtensionTool } from "~/extensionToolRequests";
 import { useSettings } from "~/hooks/useSettings";
+import { useStartEnvironmentTriage, useTriageEnvironment } from "~/hooks/useStartEnvironmentTriage";
 import { openSessionSearch } from "./session-search/sessionSearchStore";
 import {
   openNewTeammate,
@@ -347,6 +349,8 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectId = currentThread?.projectId ?? null;
   const currentProjectCwd = currentProject?.cwd ?? null;
   const currentEnvironmentId = currentProject?.environmentId ?? routeEnvironmentId;
+  const triageEnvironment = useTriageEnvironment(currentEnvironmentId, true);
+  const { start: startTriage } = useStartEnvironmentTriage(true);
 
   // Checks if the search query is a local path query
   const isFilesystemBrowseQuery = (val: string): boolean => {
@@ -962,6 +966,20 @@ function OpenCommandPaletteDialog(props: {
       goToSettings(navigate);
     },
   });
+
+  if (triageEnvironment) {
+    actionItems.push({
+      kind: "action",
+      value: "action:triage",
+      searchTerms: ["triage", "bug", "issue", "debug", "help", "support", triageEnvironment.label],
+      title: t("Triage an issue"),
+      description: t("Open a troubleshooting draft on {environment}.", {
+        environment: triageEnvironment.label,
+      }),
+      icon: <BugIcon className={ITEM_ICON_CLASS} />,
+      run: () => startTriage(triageEnvironment.environmentId),
+    });
+  }
 
   if (peerLinksEnabled) {
     actionItems.push({

@@ -1,5 +1,18 @@
 import type { EnvironmentId, NativeApi, ProjectId } from "@tabs/contracts";
 
+export function pickTriageEnvironment(input: {
+  readonly onScreen: string | null;
+  readonly primary: string | null;
+  readonly connected: ReadonlyArray<string>;
+  readonly supportsTriage: (environmentId: string) => boolean;
+}): string | null {
+  if (input.onScreen !== null) {
+    return input.supportsTriage(input.onScreen) ? input.onScreen : null;
+  }
+  if (input.primary !== null && input.supportsTriage(input.primary)) return input.primary;
+  return input.connected.find(input.supportsTriage) ?? null;
+}
+
 export async function startEnvironmentTriage(input: {
   readonly environmentId: EnvironmentId;
   readonly api: {

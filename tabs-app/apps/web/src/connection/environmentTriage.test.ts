@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId } from "@tabs/contracts";
 import { expect, it, vi } from "vitest";
 
-import { startEnvironmentTriage } from "./environmentTriage";
+import { pickTriageEnvironment, startEnvironmentTriage } from "./environmentTriage";
 
 const environmentId = EnvironmentId.makeUnsafe("remote");
 const projectId = ProjectId.makeUnsafe("scratch");
@@ -70,4 +70,25 @@ it("does not navigate if the user leaves while scratch is preparing", async () =
   f.stillViewing.mockReturnValueOnce(true).mockReturnValue(false);
   await f.start();
   expect(f.openDraft).not.toHaveBeenCalled();
+});
+
+it("selects only the owning environment when a conversation is open", () => {
+  const input = {
+    primary: "local",
+    connected: ["local", "remote"],
+    supportsTriage: (id: string) => id !== "unsupported",
+  };
+  expect(pickTriageEnvironment({ ...input, onScreen: "remote" })).toBe("remote");
+  expect(pickTriageEnvironment({ ...input, onScreen: "unsupported" })).toBeNull();
+});
+
+it("prefers the primary environment on the home screen and falls back to a supported connection", () => {
+  const input = {
+    onScreen: null,
+    connected: ["unsupported", "remote"],
+    supportsTriage: (id: string) => id !== "unsupported",
+  };
+  expect(pickTriageEnvironment({ ...input, primary: "local" })).toBe("local");
+  expect(pickTriageEnvironment({ ...input, primary: "unsupported" })).toBe("remote");
+  expect(pickTriageEnvironment({ ...input, primary: null, connected: [] })).toBeNull();
 });
