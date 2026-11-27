@@ -15,6 +15,11 @@ import { FetchHttpClient } from "effect/unstable/http";
 
 import * as PortScanner from "./PortScanner";
 
+const mockHtmlFetch = Object.assign(
+  async () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+  { preconnect: () => {} },
+);
+
 describe("PortScanner parsing", () => {
   it("parses lsof output correctly", () => {
     const rawLsof = [
@@ -72,12 +77,29 @@ describe("PortScanner parsing", () => {
       "UDP  127.0.0.1:9988  *:*  7777",
     ].join("\r\n");
     const owner = { threadId: ThreadId.makeUnsafe("thread"), terminalId: "terminal" };
-    const parsed = PortScanner.parseWindowsNetstatListeners(raw, new Map([[1234, owner]]));
-    expect(parsed.map(({ port, pid, terminal }) => ({ port, pid, terminal }))).toEqual([
-      { port: 4300, pid: 2345, terminal: null },
-      { port: 5173, pid: 1234, terminal: owner },
-      { port: 7000, pid: null, terminal: null },
+    const parsed = PortScanner.parseWindowsNetstatListeners(
+      raw,
+      new Map([[1234, owner]]),
+      new Set([1234]),
+    );
+    expect(
+      parsed.map(({ port, pid, terminal, canStop }) => ({ port, pid, terminal, canStop })),
+    ).toEqual([
+      { port: 4300, pid: 2345, terminal: null, canStop: undefined },
+      { port: 5173, pid: 1234, terminal: owner, canStop: true },
+      { port: 7000, pid: null, terminal: null, canStop: undefined },
     ]);
+
+    const ambiguous = PortScanner.parseWindowsNetstatListeners(
+      [
+        "TCP  127.0.0.1:5173  0.0.0.0:0  LISTENING  1234",
+        "TCP  [::1]:5173  [::]:0  LISTENING  9999",
+      ].join("\r\n"),
+      new Map([[1234, owner]]),
+      new Set([1234]),
+    );
+    expect(ambiguous).toMatchObject([{ port: 5173, pid: null, terminal: null }]);
+    expect(ambiguous[0]?.canStop).toBeUndefined();
   });
 
   it("filters non-local or invalid lsof ports", () => {
@@ -168,8 +190,6 @@ describe("PortDiscovery Service", () => {
           };
         }),
     });
-    const mockFetch = (async () =>
-      new Response("<html></html>", { headers: { "content-type": "text/html" } })) as typeof fetch;
     const testLayer = Layer.effect(PortScanner.PortDiscovery, PortScanner.make).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -177,7 +197,7 @@ describe("PortDiscovery Service", () => {
           mockNet,
           Layer.succeed(HostProcessPlatform, "win32"),
           FetchHttpClient.layer.pipe(
-            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, mockFetch)),
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, mockHtmlFetch)),
           ),
         ),
       ),
@@ -199,6 +219,7 @@ describe("PortDiscovery Service", () => {
         port: 4729,
         pid: 1234,
         processName: "node",
+        canStop: true,
         terminal: { threadId: "thread", terminalId: "terminal" },
       },
     ]);
@@ -207,5 +228,99 @@ describe("PortDiscovery Service", () => {
       "netstat.exe",
       "tasklist.exe",
     ]);
+  });
+
+  it("validates ownership before stopping a Windows listener and rejects external or stale ones", async () => {
+    const mockNet = Layer.succeed(Net.NetService, {
+      canListenOnHost: () => Effect.succeed(true),
+      isPortAvailableOnLoopback: () => Effect.succeed(true),
+      hasListenerOnHost: () => Effect.succeed(false),
+      reserveLoopbackPort: () => Effect.succeed(40_000),
+      findAvailablePort: (preferred) => Effect.succeed(preferred),
+    });
+    let netstatFails = false;
+    let netstatTcpStdout = "TCP  127.0.0.1:4729  0.0.0.0:0  LISTENING  999999";
+    let psStdout = `1000|${process.pid}\r\n999999|1000`;
+    const mockProcessRunner = Layer.succeed(PortScanner.PortDiscoveryProcessRunner, {
+      run: ({ command, args }) =>
+        Effect.sync(() => {
+          if (command.endsWith("netstat.exe")) {
+            if (netstatFails) return { stdout: "", stderr: "failed", code: 1 };
+            return {
+              stdout: args.includes("tcp") ? netstatTcpStdout : "",
+              stderr: "",
+              code: 0,
+            };
+          }
+          if (command.endsWith("powershell.exe")) {
+            return { stdout: psStdout, stderr: "", code: 0 };
+          }
+          return { stdout: "", stderr: "", code: 0 };
+        }),
+    });
+    const testLayer = Layer.effect(PortScanner.PortDiscovery, PortScanner.make).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          mockProcessRunner,
+          mockNet,
+          Layer.succeed(HostProcessPlatform, "win32"),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, mockHtmlFetch)),
+          ),
+        ),
+      ),
+    );
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const discovery = yield* PortScanner.PortDiscovery;
+        const threadId = ThreadId.makeUnsafe("thread");
+        yield* discovery.registerTerminalProcesses({
+          threadId,
+          terminalId: "terminal",
+          terminalPid: 1000,
+          processIds: [1000, 999999],
+        });
+
+        // External/unregistered PID is rejected.
+        const externalErr = yield* Effect.flip(
+          discovery.stopServer({ threadId, pid: 888888, port: 4729 }),
+        );
+        expect(externalErr.reason).toBe("not-found");
+
+        // Terminal shell PID itself is rejected.
+        const shellErr = yield* Effect.flip(
+          discovery.stopServer({ threadId, pid: 1000, port: 4729 }),
+        );
+        expect(shellErr.reason).toBe("not-found");
+
+        // netstat failure fails closed as unsupported.
+        netstatFails = true;
+        const netstatErr = yield* Effect.flip(
+          discovery.stopServer({ threadId, pid: 999999, port: 4729 }),
+        );
+        expect(netstatErr.reason).toBe("unsupported");
+        netstatFails = false;
+
+        // Missing or mismatched port/pid in live netstat is rejected.
+        netstatTcpStdout = "TCP  127.0.0.1:4729  0.0.0.0:0  LISTENING  777777";
+        const stalePortErr = yield* Effect.flip(
+          discovery.stopServer({ threadId, pid: 999999, port: 4729 }),
+        );
+        expect(stalePortErr.reason).toBe("not-found");
+        netstatTcpStdout = "TCP  127.0.0.1:4729  0.0.0.0:0  LISTENING  999999";
+
+        // Process not parented by this backend's terminalPid is rejected.
+        psStdout = `1000|1\r\n999999|1000`;
+        const orphanErr = yield* Effect.flip(
+          discovery.stopServer({ threadId, pid: 999999, port: 4729 }),
+        );
+        expect(orphanErr.reason).toBe("not-found");
+
+        // Validated ownership succeeds (ESRCH on non-existent test PID is treated as exited).
+        psStdout = `1000|${process.pid}\r\n999999|1000`;
+        yield* discovery.stopServer({ threadId, pid: 999999, port: 4729 });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
   });
 });
