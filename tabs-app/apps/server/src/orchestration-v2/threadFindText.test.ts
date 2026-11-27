@@ -64,4 +64,69 @@ describe("thread Find rendered text", () => {
       matchThreadFindText(response, "decorated label", assistant, false, { cwd: "/repo" }),
     ).toBeNull();
   });
+
+  it("disambiguates duplicate file-link basenames with parent suffixes", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const response = "Compare [](/repo/app/a/page.tsx) and [](/repo/app/b/page.tsx).";
+    expect(
+      matchThreadFindText(response, "page.tsx · app/a", assistant, false, { cwd: "/repo" })
+        ?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText(response, "page.tsx · app/b", assistant, false, { cwd: "/repo" })
+        ?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText("Open [](/repo/app/a/page.tsx).", "app/a", assistant, false, {
+        cwd: "/repo",
+      }),
+    ).toBeNull();
+  });
+
+  it("indexes Codex artifact template display names and labels without raw directive syntax", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const response = [
+      "Try this template:",
+      '::artifact-template{artifact_kind="document" display_name="Project Brief" skill_directory="/skills/doc" skill_name="artifact-template-doc"}',
+      "```text",
+      '::artifact-template{artifact_kind="document" display_name="CodeLiteral" skill_directory="/skills/doc" skill_name="artifact-template-code"}',
+      "```",
+    ].join("\n");
+    expect(
+      matchThreadFindText(response, "Project Brief", assistant, false)?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText(response, "Document template", assistant, false)?.occurrenceCount,
+    ).toBe(1);
+    expect(matchThreadFindText(response, "artifact-template-doc", assistant, false)).toBeNull();
+    expect(matchThreadFindText(response, "CodeLiteral", assistant, false)?.occurrenceCount).toBe(1);
+  });
+
+  it("expands inline skills in prose when skills are provided, while keeping code and plans literal", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const user = { ...anchor, role: "user" as const };
+    const plan = { ...anchor, role: "plan" as const, planId: "plan" as never };
+    const skills = [{ name: "code-review", displayName: "Code Review" }];
+    const text = "Run $code-review for $5 and keep `$code-review` literal.";
+
+    expect(
+      matchThreadFindText(text, "Code Review", assistant, false, { skills })?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText(text, "$code-review", assistant, false, { skills })?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText(text, "Code Review", user, false, { skills })?.occurrenceCount,
+    ).toBe(1);
+    expect(matchThreadFindText(text, "Code Review", plan, false, { skills })).toBeNull();
+  });
+
+  it("indexes mermaid fence source and preserves streaming empty counts", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const mermaid = "```mermaid\ngraph TD\n  Alpha --> Beta\n```";
+    expect(matchThreadFindText(mermaid, "Alpha", assistant, false)?.occurrenceCount).toBe(1);
+    expect(matchThreadFindText(mermaid, "Alpha", assistant, true)?.occurrenceCount).toBe(1);
+    expect(matchThreadFindText("", "empty", assistant, true)).toBeNull();
+    expect(matchThreadFindText("", "empty", assistant, false)?.occurrenceCount).toBe(1);
+  });
 });

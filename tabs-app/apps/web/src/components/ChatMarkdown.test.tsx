@@ -86,4 +86,21 @@ describe("ChatMarkdown Features", () => {
       expect(html).toContain('aria-label="Copy code"');
     });
   });
+
+  it("renders Codex artifact template cards and disambiguates duplicate file-link basenames", () => {
+    const html = renderToStaticMarkup(
+      <ChatMarkdown
+        text={[
+          '::artifact-template{artifact_kind="document" display_name="Project Brief" skill_directory="/skills/doc" skill_name="artifact-template-doc"}',
+          "",
+          "Compare [](/repo/app/a/page.tsx) and [](/repo/app/b/page.tsx).",
+        ].join("\n")}
+        cwd="/repo"
+      />,
+    );
+    expect(html).toContain("Project Brief");
+    expect(html).toContain("Document template");
+    expect(html).toContain("page.tsx · app/a");
+    expect(html).toContain("page.tsx · app/b");
+  });
 });

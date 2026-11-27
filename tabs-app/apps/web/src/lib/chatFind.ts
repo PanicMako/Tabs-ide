@@ -9,7 +9,7 @@ const CURRENT_HIGHLIGHT = "chat-find-current";
 export const CHAT_FIND_LIMIT = 500;
 
 const IGNORE =
-  "script, style, svg, [hidden], [aria-hidden='true'], [data-chat-find-ignore], [role='toolbar']";
+  "script, style, svg, .katex, [hidden]:not([data-chat-find-fold]), [aria-hidden='true'], [data-chat-find-ignore], [role='toolbar']";
 const TEXT_SCOPE = "[data-chat-find-text]";
 
 /** Every case-insensitive occurrence in reading order, including phrases split by inline markup. */
@@ -92,9 +92,11 @@ export function nextMatchIndex(count: number, current: number, direction: 1 | -1
 function openFoldContainingRange(range: Range): boolean {
   const fold = range.startContainer.parentElement?.closest<HTMLElement>("[data-chat-find-fold]");
   if (!fold) return false;
-  const visible = fold.getBoundingClientRect();
-  const match = range.getBoundingClientRect();
-  if (match.bottom <= visible.bottom) return false;
+  if (!fold.hasAttribute("hidden")) {
+    const visible = fold.getBoundingClientRect();
+    const match = range.getBoundingClientRect();
+    if (match.bottom <= visible.bottom) return false;
+  }
   fold.dispatchEvent(new Event("beforematch"));
   return true;
 }
@@ -131,7 +133,10 @@ export function paintFindHighlights(
 ): void {
   const highlights = globalThis.CSS?.highlights;
   if (highlights && typeof Highlight !== "undefined") {
-    highlights.set(MATCH_HIGHLIGHT, new Highlight(...ranges));
+    const visibleRanges = ranges.filter(
+      (range) => !range.startContainer.parentElement?.closest("[hidden]"),
+    );
+    highlights.set(MATCH_HIGHLIGHT, new Highlight(...visibleRanges));
     highlights.set(CURRENT_HIGHLIGHT, current ? new Highlight(current) : new Highlight());
   }
   if (reveal && current) {

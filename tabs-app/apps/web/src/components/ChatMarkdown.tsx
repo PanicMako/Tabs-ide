@@ -6,14 +6,24 @@ import {
 import { DiffsHighlighter, getSharedHighlighter, SupportedLanguages } from "@pierre/diffs";
 import {
   CheckIcon,
+  CodeIcon,
   CopyIcon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ImageIcon,
   InfoIcon,
   LightbulbIcon,
+  MailIcon,
   Maximize2Icon,
+  MessageSquareIcon,
   MessageSquareWarningIcon,
   OctagonAlertIcon,
+  PresentationIcon,
   TriangleAlertIcon,
+  WorkflowIcon,
   WrapTextIcon,
+  type LucideIcon,
 } from "lucide-react";
 import React, {
   Children,
@@ -54,9 +64,16 @@ import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-
 import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
 import { splitFilePathPosition } from "../filePathDisplay";
 import {
+  buildFileLinkParentSuffixByPath,
+  extractMarkdownLinkHrefs,
   markdownFileLinkLabel,
   resolveMarkdownFileLinkTarget,
 } from "@tabs/shared/markdownFileLinks";
+import {
+  codexArtifactTemplatePresentationLabel,
+  type CodexArtifactTemplateKind,
+} from "@tabs/client-runtime/codex-artifact-templates";
+import { remarkCodexDirectives } from "@tabs/client-runtime/codex-markdown-directives";
 import { readNativeApi } from "../nativeApi";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
@@ -216,10 +233,12 @@ function getHighlighterPromise(language: string): Promise<DiffsHighlighter> {
 function MarkdownCodeBlock({
   code,
   language,
+  viewToggle,
   children,
 }: {
   code: string;
   language?: string;
+  viewToggle?: ReactNode;
   children: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -273,6 +292,7 @@ function MarkdownCodeBlock({
             {displayLanguage && <span>{displayLanguage}</span>}
           </span>
           <div className="flex items-center gap-1" role="toolbar" aria-label="Code block actions">
+            {viewToggle}
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -600,6 +620,109 @@ function MarkdownFileLink({
   );
 }
 
+function MarkdownMermaidCodeBlock({
+  code,
+  dark,
+  fallback,
+}: {
+  code: string;
+  dark: boolean;
+  fallback: ReactNode;
+}) {
+  const [showCode, setShowCode] = useState(false);
+  const sourceRevealRef = useCallback((element: HTMLPreElement | null) => {
+    if (!element) return;
+    const onBeforeMatch = () => setShowCode(true);
+    element.addEventListener("beforematch", onBeforeMatch);
+    return () => element.removeEventListener("beforematch", onBeforeMatch);
+  }, []);
+  const toggleLabel = showCode ? "Show diagram" : "Show code";
+
+  return (
+    <MarkdownCodeBlock
+      code={code}
+      language="mermaid"
+      viewToggle={
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="chat-markdown-chrome-action"
+                aria-pressed={showCode}
+                onClick={() => setShowCode((value) => !value)}
+                aria-label={toggleLabel}
+              />
+            }
+          >
+            {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{toggleLabel}</TooltipPopup>
+        </Tooltip>
+      }
+    >
+      {showCode ? (
+        fallback
+      ) : (
+        <>
+          <MermaidPreview text={code} dark={dark} fallback={fallback} />
+          <pre ref={sourceRevealRef} hidden data-chat-find-fold>
+            {code}
+          </pre>
+        </>
+      )}
+    </MarkdownCodeBlock>
+  );
+}
+
+const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
+  document: FileTextIcon,
+  presentation: PresentationIcon,
+  spreadsheet: FileSpreadsheetIcon,
+  site: GlobeIcon,
+  "google-docs": FileTextIcon,
+  "google-slides": PresentationIcon,
+  "google-sheets": FileSpreadsheetIcon,
+  image: ImageIcon,
+  email: MailIcon,
+  slack: MessageSquareIcon,
+} satisfies Record<CodexArtifactTemplateKind, LucideIcon>;
+
+function CodexArtifactTemplateCard({
+  artifactKind,
+  displayName,
+  skillName,
+}: {
+  artifactKind: CodexArtifactTemplateKind;
+  displayName: string;
+  skillName: string;
+}) {
+  const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[artifactKind];
+  const presentationLabel = codexArtifactTemplatePresentationLabel(artifactKind);
+  return (
+    <div
+      role="group"
+      aria-label={`${displayName} template`}
+      data-chat-markdown-artifact-template
+      data-artifact-kind={artifactKind}
+      data-skill-name={skillName}
+      className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground shadow-xs">
+          <Icon aria-hidden className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
+          <div className="text-xs text-muted-foreground">{presentationLabel}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChatMarkdown({
   text,
   cwd,
@@ -610,6 +733,14 @@ function ChatMarkdown({
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
+  const parentSuffixByPath = useMemo(() => {
+    const paths = extractMarkdownLinkHrefs(text).flatMap((href) => {
+      const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
+      const target = hasProtocol ? null : resolveMarkdownFileLinkTarget(href, cwd);
+      return target ? [splitFilePathPosition(target).path] : [];
+    });
+    return buildFileLinkParentSuffixByPath(paths);
+  }, [cwd, text]);
   const markdownComponents = useMemo<Components>(
     () => ({
       ...(!renderImage
@@ -617,6 +748,29 @@ function ChatMarkdown({
             img: ({ alt }: { alt?: string | undefined }) => (alt ? <span>{alt}</span> : null),
           }
         : {}),
+      div({ node: _node, children, ...props }) {
+        const record = props as Record<string, unknown>;
+        if (record["data-codex-artifact-template"] === "true") {
+          const artifactKind = record["data-artifact-kind"];
+          const displayName = record["data-display-name"];
+          const skillName = record["data-skill-name"];
+          if (
+            typeof artifactKind === "string" &&
+            artifactKind in ARTIFACT_TEMPLATE_ICON_BY_KIND &&
+            typeof displayName === "string" &&
+            typeof skillName === "string"
+          ) {
+            return (
+              <CodexArtifactTemplateCard
+                artifactKind={artifactKind as CodexArtifactTemplateKind}
+                displayName={displayName}
+                skillName={skillName}
+              />
+            );
+          }
+        }
+        return <div {...props}>{children}</div>;
+      },
       blockquote({ node: _node, children, ...props }) {
         const alertType = String(
           (props as Record<string, unknown>)["data-alert"] ??
@@ -673,6 +827,7 @@ function ChatMarkdown({
         const label = markdownFileLinkLabel(
           targetPath,
           typeof children === "string" ? children : undefined,
+          parentSuffixByPath,
         );
 
         return (
@@ -709,13 +864,11 @@ function ChatMarkdown({
         );
         if (language === "mermaid" && !isStreaming) {
           return (
-            <MarkdownCodeBlock code={codeBlock.code} language={language}>
-              <MermaidPreview
-                text={codeBlock.code}
-                dark={resolvedTheme === "dark"}
-                fallback={highlighted}
-              />
-            </MarkdownCodeBlock>
+            <MarkdownMermaidCodeBlock
+              code={codeBlock.code}
+              dark={resolvedTheme === "dark"}
+              fallback={highlighted}
+            />
           );
         }
 
@@ -735,7 +888,16 @@ function ChatMarkdown({
         );
       },
     }),
-    [cwd, decorateLink, diffThemeName, environmentId, isStreaming, renderImage, resolvedTheme],
+    [
+      cwd,
+      decorateLink,
+      diffThemeName,
+      environmentId,
+      isStreaming,
+      parentSuffixByPath,
+      renderImage,
+      resolvedTheme,
+    ],
   );
 
   const incrementalParsing = isStreaming === true && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
@@ -753,6 +915,7 @@ function ChatMarkdown({
     () => [
       remarkGfm,
       remarkGithubAlerts,
+      remarkCodexDirectives,
       ...(hasMath ? [remarkChatMath] : []),
       ...(incrementalParsing ? [createIncrementalMarkdownPlugin()] : []),
     ],

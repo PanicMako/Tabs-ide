@@ -6,7 +6,10 @@ import {
 } from "@tabs/shared/chatFindText";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@tabs/shared/proposedPlanText";
 import { remarkGithubAlerts } from "@tabs/shared/markdownGithubAlerts";
+import { splitFilePathPosition } from "@tabs/shared/filePathDisplay";
 import {
+  buildFileLinkParentSuffixByPath,
+  extractMarkdownLinkHrefs,
   markdownFileLinkLabel,
   resolveMarkdownFileLinkTarget,
 } from "@tabs/shared/markdownFileLinks";
@@ -33,19 +36,154 @@ const markdown = unified()
 type MarkdownTree = ReturnType<typeof markdown.runSync>;
 type MarkdownNode = MarkdownTree | MarkdownTree["children"][number];
 
-function markdownSegments(source: string, cwd: string | undefined): string[] {
+export interface ThreadFindInlineSkill {
+  readonly name: string;
+  readonly displayName?: string | null | undefined;
+}
+
+const SKILL_TOKEN_REGEX =
+  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
+
+function formatInlineSkillDisplayName(skill: ThreadFindInlineSkill): string {
+  return skill.displayName?.trim() || skill.name;
+}
+
+function expandInlineSkills(value: string, skills: readonly ThreadFindInlineSkill[]): string {
+  if (skills.length === 0) return value;
+  const byName = new Map<string, ThreadFindInlineSkill | undefined>();
+  let cursor = 0;
+  let rendered = "";
+  for (const match of value.matchAll(SKILL_TOKEN_REGEX)) {
+    const name = match[2] ?? "";
+    if (!byName.has(name)) {
+      byName.set(
+        name,
+        skills.find((candidate) => candidate.name === name),
+      );
+    }
+    const skill = byName.get(name);
+    if (!skill) continue;
+    const start = match.index + (match[1]?.length ?? 0);
+    const end = match.index + match[0].length;
+    rendered += value.slice(cursor, start) + formatInlineSkillDisplayName(skill);
+    cursor = end;
+  }
+  return cursor === 0 ? value : rendered + value.slice(cursor);
+}
+
+const ARTIFACT_TEMPLATE_LABEL_BY_KIND: Record<string, string> = {
+  document: "Document template",
+  presentation: "Presentation template",
+  spreadsheet: "Spreadsheet template",
+  site: "Site template",
+  "google-docs": "Google Doc template",
+  "google-slides": "Google Slides template",
+  "google-sheets": "Google Sheet template",
+  image: "Image template",
+  email: "Email template",
+  slack: "Slack template",
+};
+
+const ARTIFACT_TEMPLATE_GALLERY_KINDS = new Set(["imagegen", "product-design"]);
+const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
+const WINDOWS_UNC_PATH_REGEX = /^(?:\\\\[^\\]+\\[^\\]+|\/\/[^/]+\/[^/]+)/;
+
+function isAbsoluteSkillDirectory(value: string): boolean {
+  return (
+    (value.startsWith("/") && !value.startsWith("//")) ||
+    WINDOWS_DRIVE_PATH_REGEX.test(value) ||
+    WINDOWS_UNC_PATH_REGEX.test(value)
+  );
+}
+
+function parseCodexArtifactTemplateDirective(
+  rawText: string,
+): { readonly displayName: string; readonly presentationLabel: string } | null {
+  const match = /^::artifact-template(?:\{([^}]*)\})?[ \t]*$/.exec(rawText.trim());
+  if (!match) return null;
+  const attrs: Record<string, string> = {};
+  const attrSource = match[1] ?? "";
+  const attrPattern = /([A-Za-z0-9_-]+)=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s}]+))/g;
+  for (const attr of attrSource.matchAll(attrPattern)) {
+    const key = attr[1];
+    if (!key) continue;
+    const rawValue = attr[2] ?? attr[3] ?? attr[4] ?? "";
+    attrs[key] = rawValue.replace(/\\(.)/g, "$1");
+  }
+  const artifactKind = attrs.artifact_kind;
+  const presentationLabel = artifactKind ? ARTIFACT_TEMPLATE_LABEL_BY_KIND[artifactKind] : undefined;
+  const displayName = attrs.display_name?.trim();
+  const galleryKind = attrs.gallery_kind;
+  const skillDirectory = attrs.skill_directory;
+  const skillName = attrs.skill_name;
+  if (
+    !presentationLabel ||
+    !displayName ||
+    !skillDirectory ||
+    !isAbsoluteSkillDirectory(skillDirectory) ||
+    !skillName ||
+    !skillName.startsWith("artifact-template-") ||
+    (galleryKind !== undefined && !ARTIFACT_TEMPLATE_GALLERY_KINDS.has(galleryKind))
+  ) {
+    return null;
+  }
+  return { displayName, presentationLabel };
+}
+
+function markdownSegments(
+  source: string,
+  cwd: string | undefined,
+  skills: readonly ThreadFindInlineSkill[] = [],
+): string[] {
+  const paths = extractMarkdownLinkHrefs(source).flatMap((href) => {
+    const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
+    const target = hasProtocol ? null : resolveMarkdownFileLinkTarget(href, cwd);
+    return target ? [splitFilePathPosition(target).path] : [];
+  });
+  const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
+
   const segments: string[] = [];
   let text = "";
   const flush = () => {
     if (text.trim()) segments.push(text);
     text = "";
   };
-  const visit = (node: MarkdownNode, inPre = false): void => {
+  const visit = (node: MarkdownNode, inPre = false, inlineSkills = false): void => {
     if (node.type === "text" || node.type === "raw") {
-      text += inPre ? node.value : normalizeChatFindText(node.value);
+      const value = inlineSkills ? expandInlineSkills(node.value, skills) : node.value;
+      text += inPre ? value : normalizeChatFindText(value);
       return;
     }
     if (node.type !== "element" && node.type !== "root") return;
+    if (node.type === "element" && node.tagName === "p" && !inPre) {
+      const hasDirectiveCandidate = node.children.some(
+        (child) => child.type === "text" && child.value.includes("::artifact-template"),
+      );
+      if (hasDirectiveCandidate) {
+        flush();
+        for (const child of node.children) {
+          if (child.type !== "text") {
+            visit(child, inPre, true);
+            continue;
+          }
+          const lines = child.value.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i]!;
+            const template = parseCodexArtifactTemplateDirective(line);
+            if (template) {
+              flush();
+              segments.push(template.displayName, template.presentationLabel);
+            } else {
+              const value = expandInlineSkills(line, skills);
+              text += normalizeChatFindText(value);
+              if (i < lines.length - 1) text += " ";
+            }
+          }
+        }
+        flush();
+        return;
+      }
+    }
     if (
       node.type === "element" &&
       node.tagName === "a" &&
@@ -58,7 +196,11 @@ function markdownSegments(source: string, cwd: string | undefined): string[] {
       if (target) {
         const child = node.children.length === 1 ? node.children[0] : undefined;
         text += normalizeChatFindText(
-          markdownFileLinkLabel(target, child?.type === "text" ? child.value : undefined),
+          markdownFileLinkLabel(
+            target,
+            child?.type === "text" ? child.value : undefined,
+            parentSuffixes,
+          ),
         );
         return;
       }
@@ -72,7 +214,9 @@ function markdownSegments(source: string, cwd: string | undefined): string[] {
         segments.push(alert);
       }
     }
-    for (const child of node.children) visit(child, inPre || tag === "pre");
+    const renderSkills =
+      tag === "code" || tag === "a" ? false : inlineSkills || tag === "p" || tag === "li";
+    for (const child of node.children) visit(child, inPre || tag === "pre", renderSkills);
     if (block) flush();
   };
   visit(markdown.runSync(markdown.parse(source)));
@@ -89,26 +233,32 @@ type FindMatchTarget =
 interface FindRenderOptions {
   readonly cwd?: string;
   readonly workspaceRoot?: string;
+  readonly skills?: readonly ThreadFindInlineSkill[];
 }
 
-function searchablePromptParagraphs(text: string): readonly string[] {
+function searchablePromptParagraphs(
+  text: string,
+  skills: readonly ThreadFindInlineSkill[] = [],
+): readonly string[] {
   return userPromptParagraphs(text).map((paragraph) => {
     let from = 0;
     let rendered = "";
     for (const reference of composerThreadReferences(paragraph)) {
-      rendered += paragraph.slice(from, reference.start) + reference.title;
+      rendered +=
+        expandInlineSkills(paragraph.slice(from, reference.start), skills) + reference.title;
       from = reference.end;
     }
-    return normalizeChatFindText(rendered + paragraph.slice(from));
+    return normalizeChatFindText(rendered + expandInlineSkills(paragraph.slice(from), skills));
   });
 }
 
 function searchableUserSegments(text: string, options: FindRenderOptions): readonly string[] {
+  const skills = options.skills ?? [];
   const { visibleText, contexts } = deriveDisplayedUserMessageState(text);
   const review = parseReviewCommentMessageSegments(visibleText);
   if (review.some((segment) => segment.kind === "review-comment")) {
     return review.flatMap((segment) => {
-      if (segment.kind === "text") return searchablePromptParagraphs(segment.text.trim());
+      if (segment.kind === "text") return searchablePromptParagraphs(segment.text.trim(), skills);
       const comment = segment.comment;
       return [
         normalizeChatFindText(formatWorkspaceRelativePath(comment.filePath, options.workspaceRoot)),
@@ -118,10 +268,13 @@ function searchableUserSegments(text: string, options: FindRenderOptions): reado
       ];
     });
   }
-  if (contexts.length === 0) return searchablePromptParagraphs(visibleText);
+  if (contexts.length === 0) return searchablePromptParagraphs(visibleText, skills);
   if (!textContainsInlineTerminalContextLabels(visibleText, contexts)) {
     return [
-      normalizeChatFindText([...contexts.map(({ header }) => header), visibleText].join(" ")),
+      normalizeChatFindText([
+        ...contexts.map(({ header }) => header),
+        expandInlineSkills(visibleText, skills),
+      ].join(" ")),
     ];
   }
   let offset = 0;
@@ -129,10 +282,10 @@ function searchableUserSegments(text: string, options: FindRenderOptions): reado
   for (const { header } of contexts) {
     const label = formatInlineTerminalContextHeader(header);
     const start = visibleText.indexOf(label, offset);
-    rendered += visibleText.slice(offset, start) + header;
+    rendered += expandInlineSkills(visibleText.slice(offset, start), skills) + header;
     offset = start + label.length;
   }
-  return [normalizeChatFindText(rendered + visibleText.slice(offset))];
+  return [normalizeChatFindText(rendered + expandInlineSkills(visibleText.slice(offset), skills))];
 }
 
 function searchableSegments(
@@ -143,6 +296,7 @@ function searchableSegments(
 ): readonly string[] {
   switch (role) {
     case "plan":
+      // Plans render `$skill` tokens literally, so they are indexed without skill expansion.
       return [
         normalizeChatFindText(proposedPlanTitle(text) ?? "Proposed plan"),
         ...markdownSegments(stripDisplayedPlanMarkdown(text), options.cwd),
@@ -150,7 +304,11 @@ function searchableSegments(
     case "user":
       return searchableUserSegments(text, options);
     case "assistant":
-      return markdownSegments(text || (streaming ? "" : "(empty response)"), options.cwd);
+      return markdownSegments(
+        text || (streaming ? "" : "(empty response)"),
+        options.cwd,
+        options.skills,
+      );
   }
 }
 

@@ -72,3 +72,21 @@ it("can reveal an occurrence beyond the passive highlight limit", () => {
   expect(findTextRanges(root, "sidebar")).toHaveLength(500);
   expect(findTextRanges(root, "sidebar", 1, 500)[0]?.toString()).toBe("SIDEBAR");
 });
+
+it("skips rendered KaTeX math and reveals hidden foldable blocks via beforematch", () => {
+  let revealed = false;
+  root.innerHTML = `
+    <span class="katex"><span class="katex-mathml"><math><mi>sidebar</mi><annotation>sidebar</annotation></math></span><span class="katex-html" aria-hidden="true">sidebar</span></span>
+    <pre hidden data-chat-find-fold>graph TD\n  A[sidebar]</pre>
+  `;
+  const fold = root.querySelector<HTMLElement>("[data-chat-find-fold]")!;
+  fold.addEventListener("beforematch", () => {
+    revealed = true;
+    fold.removeAttribute("hidden");
+  });
+
+  const ranges = findTextRanges(root, "sidebar");
+  expect(ranges.map((range) => range.toString())).toEqual(["sidebar"]);
+  paintFindHighlights(ranges, ranges[0], true);
+  expect(revealed).toBe(true);
+});
