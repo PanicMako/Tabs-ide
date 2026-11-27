@@ -1,6 +1,7 @@
 import { LexicalComposer, type InitialConfigType } from "@lexical/react/LexicalComposer";
 import { useSettings } from "~/hooks/useSettings";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
+import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
@@ -664,18 +665,25 @@ function $getComposerRootLength(): number {
 }
 
 function $setSelectionAtComposerOffset(nextOffset: number): void {
+  $setComposerSelection(nextOffset, nextOffset);
+}
+
+function $setComposerSelection(start: number, end: number): void {
   const root = $getRoot();
   const composerLength = $getComposerRootLength();
-  const boundedOffset = Math.max(0, Math.min(nextOffset, composerLength));
-  const remainingRef = { value: boundedOffset };
-  const point = findSelectionPointAtOffset(root, remainingRef) ?? {
+  const fallback = {
     key: root.getKey(),
     offset: root.getChildren().length,
     type: "element" as const,
   };
+  const pointAt = (offset: number) =>
+    findSelectionPointAtOffset(root, { value: Math.max(0, Math.min(offset, composerLength)) }) ??
+    fallback;
+  const anchor = pointAt(start);
+  const focus = start === end ? anchor : pointAt(end);
   const selection = $createRangeSelection();
-  selection.anchor.set(point.key, point.offset, point.type);
-  selection.focus.set(point.key, point.offset, point.type);
+  selection.anchor.set(anchor.key, anchor.offset, anchor.type);
+  selection.focus.set(focus.key, focus.offset, focus.type);
   $setSelection(selection);
 }
 
@@ -909,6 +917,7 @@ interface ComposerPromptEditorInnerProps extends ComposerPromptEditorProps {
 
 function ComposerCommandKeyPlugin(props: {
   value: string;
+  hasSuggestions: boolean;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   historyMessages?: ReadonlyArray<ComposerPromptHistoryMessage> | undefined;
   onChange: (
@@ -924,6 +933,7 @@ function ComposerCommandKeyPlugin(props: {
   ) => boolean;
 }) {
   const [editor] = useLexicalComposerContext();
+  const richText = useSettings((settings) => settings.composerRichTextEnabled);
   const promptHistoryPositionRef = useRef<ComposerPromptHistoryPosition | null>(null);
   const unsentDraftRef = useRef<string>("");
   const historyMessagesRef = useRef(props.historyMessages ?? []);
@@ -945,12 +955,62 @@ function ComposerCommandKeyPlugin(props: {
 
   useEffect(() => {
     const handleCommand = (
-      key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab",
+      key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab" | "Backspace",
       event: KeyboardEvent | null,
     ): boolean => {
       if (!event) {
         return false;
       }
+      if (
+        richText &&
+        (key === "Enter" || key === "Tab" || key === "Backspace") &&
+        !(props.hasSuggestions && (key === "Tab" || event.shiftKey)) &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.isComposing
+      ) {
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) {
+          const text = $getRoot().getTextContent();
+          const anchor = getExpandedAbsoluteOffsetForPoint(
+            selection.anchor.getNode(),
+            selection.anchor.offset,
+          );
+          const focus = getExpandedAbsoluteOffsetForPoint(
+            selection.focus.getNode(),
+            selection.focus.offset,
+          );
+          const blockEdit = composerMarkdownBlockEdit(
+            text,
+            Math.min(anchor, focus),
+            Math.max(anchor, focus),
+            key,
+            event.shiftKey,
+          );
+          if (blockEdit) {
+            event.preventDefault();
+            event.stopPropagation();
+            for (const edit of blockEdit.edits) {
+              $setComposerSelection(
+                collapseExpandedComposerCursor(text, edit.start),
+                collapseExpandedComposerCursor(text, edit.end),
+              );
+              const editSelection = $getSelection();
+              if ($isRangeSelection(editSelection)) {
+                if (edit.text) editSelection.insertRawText(edit.text);
+                else editSelection.removeText();
+              }
+            }
+            const updated = $getRoot().getTextContent();
+            const start = collapseExpandedComposerCursor(updated, blockEdit.selectionStart);
+            const end = collapseExpandedComposerCursor(updated, blockEdit.selectionEnd);
+            $setComposerSelection(anchor <= focus ? start : end, anchor <= focus ? end : start);
+            return true;
+          }
+        }
+      }
+      if (key === "Backspace") return false;
       if (props.onCommandKeyDown) {
         const handled = props.onCommandKeyDown(key, event);
         if (handled) {
@@ -1040,6 +1100,11 @@ function ComposerCommandKeyPlugin(props: {
       (event) => handleCommand("Tab", event),
       COMMAND_PRIORITY_HIGH,
     );
+    const unregisterBackspace = editor.registerCommand(
+      KEY_BACKSPACE_COMMAND,
+      (event) => handleCommand("Backspace", event),
+      COMMAND_PRIORITY_HIGH,
+    );
 
     return () => {
       unregisterArrowDown();
@@ -1047,8 +1112,9 @@ function ComposerCommandKeyPlugin(props: {
       unregisterEnter();
       unregisterEscape();
       unregisterTab();
+      unregisterBackspace();
     };
-  }, [editor, props]);
+  }, [editor, props, richText]);
 
   return null;
 }
@@ -1506,6 +1572,7 @@ function ComposerPromptEditorInner({
           <OnChangePlugin onChange={handleEditorChange} />
           <ComposerCommandKeyPlugin
             value={value}
+            hasSuggestions={suggestions !== undefined}
             terminalContexts={terminalContexts}
             {...(historyMessages !== undefined ? { historyMessages } : {})}
             onChange={onChange}
