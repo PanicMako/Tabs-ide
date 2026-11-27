@@ -33,6 +33,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/unstable/http";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { unmanagedSettings } from "../policy/managedSettings.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -972,6 +974,82 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
       ),
     );
   }),
+);
+
+it.effect(
+  "managed access checks stored thread state and rejects stale runtime inputs on a live session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-managed-runtime");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const event = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        yield* eventSink.write({ events: [event] });
+        const safePolicy = { ...runtimePolicy, runtimeMode: "approval-required" as const };
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy: safePolicy };
+        assert.match(String(yield* Effect.flip(manager.open(open))), /Failed to open/);
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+
+        const thread = { ...event.payload, runtimeMode: safePolicy.runtimeMode };
+        yield* eventSink.write({
+          events: [
+            {
+              ...event,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.runtime-mode-updated",
+              payload: thread,
+            },
+          ],
+        });
+        const session = yield* manager.open(open);
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const turn = {
+          appThread: thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          message: {
+            createdBy: "system" as const,
+            creationSource: "server" as const,
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Durable message",
+            attachments: [],
+          },
+          modelSelection,
+        };
+        const blocked = yield* Effect.flip(session.startTurn({ ...turn, runtimePolicy }));
+        assert.include(blocked.message, "Example limits agent access");
+        yield* session.startTurn({ ...turn, runtimePolicy: safePolicy });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000 }).pipe(
+            Layer.provide(
+              Layer.succeed(ManagedPolicy, {
+                settings: unmanagedSettings,
+                summary: {
+                  organization: "Example",
+                  lockedSettings: [],
+                  limits: { maxRuntimeMode: "approval-required" },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 records provider session and turn metrics", () =>

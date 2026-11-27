@@ -43,6 +43,11 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import {
+  providerRuntimeModeLimitReason,
+  runtimeModeLimitReason,
+} from "../policy/runtimeModeLimit.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
@@ -53,6 +58,7 @@ import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import {
   ProviderAdapterEventStreamError,
+  ProviderAdapterProtocolError,
   ProviderAdapterTurnStartError,
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2Error,
@@ -351,6 +357,8 @@ export const layerWithOptions = (
   Layer.effect(
     ProviderSessionManagerV2,
     Effect.gen(function* () {
+      const { summary: managedPolicy } = yield* ManagedPolicy;
+      const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -1526,12 +1534,47 @@ export const layerWithOptions = (
           return { events, close } satisfies ProviderAdapterV2EventSubscription;
         });
 
+      const authorizeThread = Effect.fnUntraced(function* (threadId: ThreadId | null | undefined) {
+        if (maxRuntimeMode === undefined) return undefined;
+        if (threadId == null) return "Managed access requires an app thread.";
+        const thread = yield* projectionStore.getThread(threadId);
+        return runtimeModeLimitReason(managedPolicy, thread.runtimeMode);
+      });
+
       const decorateRuntime = (
         runtime: ProviderAdapterV2SessionRuntime,
+        openedPolicy: ProviderAdapterV2RuntimePolicy,
         eventSubscribers: Ref.Ref<ReadonlyMap<number, LiveSessionSubscriber>>,
       ): ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
+        const authorize = (threadId: ThreadId | null | undefined, runtimePolicy = openedPolicy) => {
+          if (maxRuntimeMode === undefined) return Effect.void;
+          const denied = (detail: string, cause?: unknown) =>
+            new ProviderAdapterProtocolError({ driver: runtime.driver, detail, cause });
+          return Effect.gen(function* () {
+            const reason =
+              providerRuntimeModeLimitReason(managedPolicy, runtime.driver, openedPolicy) ??
+              providerRuntimeModeLimitReason(managedPolicy, runtime.driver, runtimePolicy) ??
+              (yield* authorizeThread(threadId).pipe(
+                Effect.mapError((cause) =>
+                  denied("Cannot verify the thread's managed access", cause),
+                ),
+              ));
+            if (reason !== undefined) return yield* denied(reason);
+          });
+        };
+        const withManagedPolicy = <
+          T extends { readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy },
+        >(
+          input: T,
+        ): T =>
+          maxRuntimeMode === undefined
+            ? input
+            : {
+                ...input,
+                runtimePolicy: { ...(input.runtimePolicy ?? openedPolicy), maxRuntimeMode },
+              };
         // Every provider's turn operations pass through here, so this is where they are
         // counted. Only turn starts are timed: until the provider accepts the turn.
         const turnMetrics =
@@ -1561,6 +1604,7 @@ export const layerWithOptions = (
                 cause: "The provider runtime was released before this turn started.",
               });
             }
+            yield* authorize(input.threadId, input.runtimePolicy);
             return yield* start;
           });
         return {
@@ -1579,7 +1623,8 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.ensureThread(input)),
+              Effect.andThen(authorize(input.threadId, input.runtimePolicy)),
+              Effect.andThen(runtime.ensureThread(withManagedPolicy(input))),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -1595,7 +1640,9 @@ export const layerWithOptions = (
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
+              return authorize(threadId, input.runtimePolicy).pipe(
+                Effect.andThen(runtime.resumeThread(withManagedPolicy(input))),
+              );
             }
             const providerThreadKey = providerThreadLoadKey({
               providerThread: input.providerThread,
@@ -1616,7 +1663,13 @@ export const layerWithOptions = (
                 isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
               ),
               Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                authorize(threadId, input.runtimePolicy).pipe(
+                  Effect.andThen(
+                    loaded
+                      ? Effect.succeed(input.providerThread)
+                      : runtime.resumeThread(withManagedPolicy(input)),
+                  ),
+                ),
               ),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -1644,7 +1697,8 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.forkThread(input)),
+              Effect.andThen(authorize(input.targetThreadId, input.runtimePolicy)),
+              Effect.andThen(runtime.forkThread(withManagedPolicy(input))),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -1661,6 +1715,18 @@ export const layerWithOptions = (
                 }),
               ),
             ),
+          ...(runtime.injectHistory === undefined
+            ? {}
+            : {
+                injectHistory: (
+                  input: Parameters<
+                    NonNullable<ProviderAdapterV2SessionRuntime["injectHistory"]>
+                  >[0],
+                ) =>
+                  authorize(input.providerThread.appThreadId).pipe(
+                    Effect.andThen(runtime.injectHistory!(input)),
+                  ),
+              }),
           startTurn: (input) =>
             observeActivity(
               providerSessionId,
@@ -1672,7 +1738,7 @@ export const layerWithOptions = (
             ).pipe(
               Effect.andThen(observeActivity(providerSessionId, markBusy(providerSessionId))),
               Effect.andThen(
-                startIfCurrent(input, runtime.startTurn(input)).pipe(
+                startIfCurrent(input, runtime.startTurn(withManagedPolicy(input))).pipe(
                   turnMetrics("send", input.modelSelection.model),
                 ),
               ),
@@ -1687,10 +1753,11 @@ export const layerWithOptions = (
             : {
                 compactThread: (
                   input: Parameters<ProviderAdapterV2SessionRuntime["startTurn"]>[0],
-                ) => startIfCurrent(input, runtime.compactThread!(input)),
+                ) => startIfCurrent(input, runtime.compactThread!(withManagedPolicy(input))),
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(authorize(input.threadId)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           interruptTurn: (input) =>
@@ -1699,6 +1766,11 @@ export const layerWithOptions = (
             ),
           respondToRuntimeRequest: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(
+                input.decision === "decline" || input.decision === "cancel"
+                  ? Effect.void
+                  : authorize(input.threadId),
+              ),
               Effect.andThen(
                 runtime
                   .respondToRuntimeRequest(input)
@@ -1882,6 +1954,14 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const denied = (cause: unknown) =>
+                new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                });
+              const reason = yield* authorizeThread(input.threadId).pipe(Effect.mapError(denied));
+              if (reason !== undefined) return yield* denied(reason);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -1898,6 +1978,12 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               const existing = (yield* Ref.get(sessions)).get(key);
               if (existing !== undefined) {
+                const blocked = providerRuntimeModeLimitReason(
+                  managedPolicy,
+                  existing.runtime.driver,
+                  input.runtimePolicy,
+                );
+                if (blocked !== undefined) return yield* denied(blocked);
                 if (
                   !existing.attachedThreadIds.has(input.threadId) &&
                   !existing.supportsMultipleProviderThreads
@@ -1927,6 +2013,16 @@ export const layerWithOptions = (
                     }),
                 ),
               );
+              const blocked = providerRuntimeModeLimitReason(
+                managedPolicy,
+                adapter.driver,
+                input.runtimePolicy,
+              );
+              if (blocked !== undefined) return yield* denied(blocked);
+              const runtimePolicy =
+                maxRuntimeMode === undefined
+                  ? input.runtimePolicy
+                  : { ...input.runtimePolicy, maxRuntimeMode };
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -1951,7 +2047,7 @@ export const layerWithOptions = (
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
+                    runtimePolicy,
                     promptSuggestionsEnabled,
                     publishPromptSuggestion,
                     ...(Option.isNone(commandOutput)
@@ -2016,7 +2112,7 @@ export const layerWithOptions = (
               const eventSubscribers = yield* Ref.make<ReadonlyMap<number, LiveSessionSubscriber>>(
                 new Map(),
               );
-              const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
+              const exposedRuntime = decorateRuntime(runtime, runtimePolicy, eventSubscribers);
               const now = yield* Clock.currentTimeMillis;
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),

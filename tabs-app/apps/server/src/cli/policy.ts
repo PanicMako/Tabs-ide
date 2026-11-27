@@ -25,6 +25,9 @@ function describe(policy: Effect.Success<typeof load>) {
       ([path, setting]) =>
         `${path} = ${JSON.stringify(setting.value)} (${setting.locked ? "locked" : "default"})`,
     ),
+    ...(document.limits?.maxRuntimeMode === undefined
+      ? []
+      : [`limits.maxRuntimeMode = ${JSON.stringify(document.limits.maxRuntimeMode)}`]),
   ].join("\n");
 }
 

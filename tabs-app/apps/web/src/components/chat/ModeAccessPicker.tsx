@@ -16,6 +16,7 @@ export function ModeAccessPicker(props: {
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
   readonly runtimeMode: RuntimeMode;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
   /** Modes the selected provider offers; every mode when omitted. */
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -24,6 +25,7 @@ export function ModeAccessPicker(props: {
   const { modes, mode } = resolveCompatibleRuntimeMode(
     props.runtimeMode,
     props.supportedRuntimeModes,
+    props.maxRuntimeMode,
   );
   const planning = props.interactionMode === "plan";
   const AccessIcon = runtimeModeConfig[mode].icon;
@@ -80,6 +82,11 @@ export function ModeAccessPicker(props: {
           </div>
           <div className="cmp-think-row">
             <span className="cmp-think-label">Access</span>
+            {props.maxRuntimeMode !== undefined && !modes.includes(mode) ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                Lower this thread's access to continue under the managed limit.
+              </p>
+            ) : null}
             <div role="radiogroup" aria-label="Access" className="mac-list">
               {modes.map((option) => {
                 const config = runtimeModeConfig[option];

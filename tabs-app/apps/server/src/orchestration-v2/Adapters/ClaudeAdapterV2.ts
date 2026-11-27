@@ -7317,7 +7317,15 @@ export function makeClaudeAdapterV2(
             toolUseID: callbackOptions.toolUseID,
             ...(callbackOptions.suggestions === undefined
               ? {}
-              : { suggestions: callbackOptions.suggestions }),
+              : {
+                  suggestions:
+                    context.input.runtimePolicy.maxRuntimeMode === undefined ||
+                    context.input.runtimePolicy.maxRuntimeMode === "full-access"
+                      ? callbackOptions.suggestions
+                      : callbackOptions.suggestions.filter(
+                          (suggestion) => suggestion.type !== "setMode",
+                        ),
+                }),
           });
         });
 

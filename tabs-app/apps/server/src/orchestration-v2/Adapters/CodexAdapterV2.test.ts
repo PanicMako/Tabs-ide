@@ -635,6 +635,19 @@ describe("CodexAdapterV2 runtime policy", () => {
 });
 
 describe("CodexAdapterV2 process spawning", () => {
+  it("sets native thread permissions before any managed turn or compaction", () => {
+    const params = CodexAdapterV2.codexThreadRuntimeParams({
+      threadId: null,
+      runtimePolicy: {
+        runtimeMode: "approval-required",
+        maxRuntimeMode: "auto",
+        interactionMode: "default",
+        cwd: null,
+      },
+    });
+    assert.equal(params.approvalPolicy, "untrusted");
+    assert.equal(params.sandbox, "read-only");
+  });
   it("injects cwd, model, and MCP authorization into thread-scoped params", () => {
     const threadId = ThreadId.make("thread-codex-mcp");
     McpProviderSession.setMcpProviderSession({

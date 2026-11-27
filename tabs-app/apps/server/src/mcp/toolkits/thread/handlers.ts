@@ -8,6 +8,7 @@ import {
   type OrchestrationV2Command,
 } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
+import { ManagedPolicy } from "../../../policy/ManagedPolicy.ts";
 import { modelSelectionCommandType } from "@tabs/shared/model";
 
 import {
@@ -329,7 +330,18 @@ export const layer = ThreadToolkit.toLayer({
     }),
   t3_thread_organize: (input) =>
     Effect.gen(function* () {
-      const { threads, projection } = yield* readWritableThread(input.threadId);
+      const { threads, projection, caller } = yield* readWritableThread(input.threadId);
+      if (input.action === "settle" && caller !== undefined) {
+        const { summary } = yield* ManagedPolicy;
+        const ceiling = summary?.limits?.maxRuntimeMode;
+        if (ceiling !== undefined && ceiling !== "full-access") {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Settling a thread can run its project script. This environment requires a person to settle it.",
+          });
+        }
+      }
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       let command: OrchestrationV2Command;
       switch (input.action) {

@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -18,6 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { unmanagedSettings } from "../policy/managedSettings.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -74,6 +77,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -118,6 +122,43 @@ const makeRuntimeTestLayer = (
       }),
     ),
   );
+
+it.layer(
+  makeRuntimeTestLayer().pipe(
+    Layer.provide(
+      Layer.succeed(ManagedPolicy, {
+        settings: unmanagedSettings,
+        summary: {
+          organization: "Example",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: "auto-accept-edits" },
+        },
+      }),
+    ),
+  ),
+)("managed runtime policy", (it) => {
+  it.effect("refuses old broad threads and providers without verified native controls", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const old = makeThread({ now, worktreePath: null, runtimeMode: "full-access" });
+      const refused = yield* Effect.flip(policy.resolve({ thread: old, modelSelection }));
+      assert.include(refused.message, "Example limits agent access");
+
+      const thread = { ...old, runtimeMode: "auto-accept-edits" as const };
+      const allowed = yield* policy.resolve({ thread, modelSelection });
+      assert.equal(allowed.runtimeMode, "auto-accept-edits");
+      assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+      const unsupported = yield* Effect.flip(
+        policy.resolve({
+          thread,
+          modelSelection: { instanceId: grokInstanceId, model: "grok" },
+        }),
+      );
+      assert.include(unsupported.message, "cannot enforce");
+    }),
+  );
+});
 
 it.layer(makeRuntimeTestLayer())("RuntimePolicyV2", (it) => {
   it.effect("uses the project root for local-checkout threads", () =>

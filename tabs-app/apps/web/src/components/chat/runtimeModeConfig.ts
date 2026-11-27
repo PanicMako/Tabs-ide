@@ -1,4 +1,5 @@
 import type { RuntimeMode } from "@tabs/contracts";
+import { runtimeModeExceeds } from "@tabs/shared/serverSettings";
 import {
   type LucideIcon,
   LockIcon,
@@ -40,10 +41,21 @@ export const runtimeModeOptions = Object.keys(runtimeModeConfig) as RuntimeMode[
 export function resolveCompatibleRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
+  maxRuntimeMode?: RuntimeMode,
 ) {
   const modes =
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+  const restricted = modes.filter((mode) => !runtimeModeExceeds(mode, maxRuntimeMode));
+  return {
+    modes:
+      maxRuntimeMode !== undefined && restricted.length === 0
+        ? ["approval-required" as const]
+        : restricted,
+    mode:
+      runtimeModeExceeds(runtimeMode, maxRuntimeMode) || modes.includes(runtimeMode)
+        ? runtimeMode
+        : (restricted[0] ?? "approval-required"),
+  };
 }

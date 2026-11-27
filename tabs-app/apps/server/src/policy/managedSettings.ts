@@ -4,9 +4,14 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   ServerSettings,
   type ManagedPolicySetting,
+  type RuntimeMode,
   type ServerSettingsPatch,
 } from "@tabs/contracts";
-import { deriveLegacyProjectOverrides } from "@tabs/shared/serverSettings";
+import {
+  capRuntimeMode,
+  deriveLegacyProjectOverrides,
+  runtimeModeExceeds,
+} from "@tabs/shared/serverSettings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
@@ -102,7 +107,11 @@ export interface ManagedSettings {
   ) => { readonly settings: ServerSettings } | { readonly locked: string };
 }
 
-function buildSettings(defaults: readonly Entry[], locks: readonly Entry[]): ManagedSettings {
+function buildSettings(
+  defaults: readonly Entry[],
+  locks: readonly Entry[],
+  maxRuntimeMode: RuntimeMode | undefined,
+): ManagedSettings {
   const entries = [...defaults, ...locks];
   const projectLocks = locks.filter((entry) => projectKeys.has(entry.path));
   return {
@@ -132,7 +141,28 @@ function buildSettings(defaults: readonly Entry[], locks: readonly Entry[]): Man
         if (!explicit.has(entry.path)) effective = setAt(effective, entry.segments, entry.value);
       }
       for (const entry of locks) effective = setAt(effective, entry.segments, entry.value);
-      const result = effective as ServerSettings;
+      const raw = effective as ServerSettings;
+      const result =
+        maxRuntimeMode === undefined
+          ? raw
+          : {
+              ...raw,
+              defaultRuntimeMode: capRuntimeMode(raw.defaultRuntimeMode, maxRuntimeMode),
+              projectSettingsOverrides: Object.fromEntries(
+                Object.entries(raw.projectSettingsOverrides).map(([id, overrides]) => [
+                  id,
+                  overrides.defaultRuntimeMode === undefined
+                    ? overrides
+                    : {
+                        ...overrides,
+                        defaultRuntimeMode: capRuntimeMode(
+                          overrides.defaultRuntimeMode,
+                          maxRuntimeMode,
+                        ),
+                      },
+                ]),
+              ),
+            };
       if (projectLocks.length === 0) return result;
 
       // Existing project choices stay on disk. Removing them from this view makes every
@@ -225,8 +255,12 @@ export const unmanagedSettings: ManagedSettings = {
   vetWrite: (_before, settings) => ({ settings }),
 };
 
-export function compileSettings(document: Readonly<Record<string, ManagedPolicySetting>>) {
-  if (Object.keys(document).length === 0) return { settings: unmanagedSettings } as const;
+export function compileSettings(
+  document: Readonly<Record<string, ManagedPolicySetting>>,
+  maxRuntimeMode?: RuntimeMode,
+) {
+  if (Object.keys(document).length === 0 && maxRuntimeMode === undefined)
+    return { settings: unmanagedSettings } as const;
   const defaults: Entry[] = [];
   const locks: Entry[] = [];
   const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
@@ -249,11 +283,17 @@ export function compileSettings(document: Readonly<Record<string, ManagedPolicyS
     ) {
       return { error: `"${path}" has an invalid value` } as const;
     }
+    if (
+      path === "defaultRuntimeMode" &&
+      runtimeModeExceeds(decoded.value.defaultRuntimeMode, maxRuntimeMode)
+    ) {
+      return { error: '"defaultRuntimeMode" is above "limits.maxRuntimeMode"' } as const;
+    }
     (setting.locked ? locks : defaults).push({
       path,
       segments,
       value: getAt(decoded.value, segments),
     });
   }
-  return { settings: buildSettings(defaults, locks) } as const;
+  return { settings: buildSettings(defaults, locks, maxRuntimeMode) } as const;
 }

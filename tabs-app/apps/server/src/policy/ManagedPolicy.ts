@@ -70,7 +70,8 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
         }),
     ),
   );
-  const compiled = compileSettings(document.settings ?? {});
+  const maxRuntimeMode = document.limits?.maxRuntimeMode;
+  const compiled = compileSettings(document.settings ?? {}, maxRuntimeMode);
   if ("error" in compiled) {
     return yield* new ManagedPolicyError({ source, reason: compiled.error });
   }
@@ -85,6 +86,7 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
       lockedSettings: compiled.settings.lockedPaths,
+      ...(maxRuntimeMode === undefined ? {} : { limits: { maxRuntimeMode } }),
     },
   } satisfies Policy;
 });
@@ -246,7 +248,7 @@ const readWindowsPolicy = Effect.fnUntraced(function* () {
   }
   const fields: Record<string, unknown> = { schemaVersion: 1 };
   for (const [name, value] of values) {
-    if (!["policy", "organization", "supporturl", "settings"].includes(name)) {
+    if (!["policy", "organization", "supporturl", "settings", "maxruntimemode"].includes(name)) {
       return yield* refuse(`unsupported Group Policy value "${value.name}"`);
     }
     if (value.kind !== "String" || value.data === null) {
@@ -254,6 +256,7 @@ const readWindowsPolicy = Effect.fnUntraced(function* () {
     }
     if (name === "policy") return { source, raw: yield* parseJson(source, value.data) };
     if (name === "organization") fields.organization = value.data;
+    if (name === "maxruntimemode") fields.limits = { maxRuntimeMode: value.data };
     if (name === "supporturl" && value.data !== "") fields.supportUrl = value.data;
     if (name === "settings" && value.data !== "")
       fields.settings = yield* parseJson(source, value.data);

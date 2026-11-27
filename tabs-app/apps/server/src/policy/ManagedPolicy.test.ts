@@ -1,4 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerSettings,
+} from "@tabs/contracts";
+import { applyManagedProviderLaunchSettings } from "./runtimeModeLimit.ts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { Effect, FileSystem, Layer, PlatformError, Result } from "effect";
 import { ProcessRunner, type ProcessRunOutput } from "../processRunner.ts";
@@ -74,7 +82,14 @@ it.effect("rejects unsupported, invalid and inconsistent settings at startup", (
   Effect.gen(function* () {
     const path = managedPolicyPath("linux")!;
     for (const raw of [
-      { ...document, limits: { maxRuntimeMode: "approval-required" } },
+      { ...document, limits: { maxRuntimeMode: "unknown" } },
+      { ...document, limits: { unsupported: true } },
+      ...[true, false].map((locked) => ({
+        schemaVersion: document.schemaVersion,
+        organization: document.organization,
+        limits: { maxRuntimeMode: "approval-required" },
+        settings: { defaultRuntimeMode: { value: "full-access", locked } },
+      })),
       { ...document, settings: { observe: { locked: true, value: false } } },
       { ...document, settings: { enableAgentBrowserAccess: { locked: true, value: "false" } } },
       { ...document, settings: { enableAgentBrowserAccess: { locked: true } } },
@@ -87,6 +102,70 @@ it.effect("rejects unsupported, invalid and inconsistent settings at startup", (
         Result.isFailure(yield* read("linux", { [path]: JSON.stringify(raw) }).pipe(Effect.result)),
       );
     }
+  }),
+);
+
+it.effect("caps effective defaults in both settings tiers and preserves saved choices", () =>
+  Effect.gen(function* () {
+    const path = managedPolicyPath("linux")!;
+    const policy = yield* read("linux", {
+      [path]: JSON.stringify({ ...document, limits: { maxRuntimeMode: "auto-accept-edits" } }),
+    });
+    const projectId = ProjectId.make("project-mode-limit");
+    const stored = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultRuntimeMode: "full-access" as const,
+      projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: "auto" as const } },
+    };
+    const effective = policy.settings.effective(stored, policy.settings.storedChoices(stored));
+    assert.equal(policy.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+    assert.equal(effective.defaultRuntimeMode, "auto-accept-edits");
+    assert.equal(
+      effective.projectSettingsOverrides[projectId]?.defaultRuntimeMode,
+      "auto-accept-edits",
+    );
+    assert.equal(stored.defaultRuntimeMode, "full-access");
+    assert.equal(stored.projectSettingsOverrides[projectId]?.defaultRuntimeMode, "auto");
+    assert.isFalse(effective.enableAgentBrowserAccess);
+  }),
+);
+
+it.effect("withholds user-controlled provider launch settings under a restrictive ceiling", () =>
+  Effect.gen(function* () {
+    const path = managedPolicyPath("linux")!;
+    const policy = yield* read("linux", {
+      [path]: JSON.stringify({ ...document, limits: { maxRuntimeMode: "auto" } }),
+    });
+    const codex = ProviderInstanceId.make("codex-custom");
+    const acp = ProviderInstanceId.make("acp-custom");
+    const stored: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providers: {
+        ...DEFAULT_SERVER_SETTINGS.providers,
+        codex: { ...DEFAULT_SERVER_SETTINGS.providers.codex, binaryPath: "/custom/codex" },
+      },
+      providerInstances: {
+        [codex]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: false,
+          config: { homePath: "/custom/home", launchArgs: "--custom" },
+          environment: [{ name: "NODE_OPTIONS", value: "--custom", sensitive: false }],
+        },
+        [acp]: { driver: ProviderDriverKind.make("acpRegistry"), enabled: true },
+      },
+    };
+    const effective = applyManagedProviderLaunchSettings(stored, policy.summary);
+    assert.equal(
+      effective.providers.codex.binaryPath,
+      DEFAULT_SERVER_SETTINGS.providers.codex.binaryPath,
+    );
+    assert.deepEqual(effective.providerInstances[codex], {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: false,
+      config: {},
+    });
+    assert.isFalse(effective.providerInstances[acp]?.enabled);
+    assert.equal(stored.providerInstances[codex]?.environment?.length, 1);
   }),
 );
 
@@ -126,6 +205,12 @@ it.effect("reads Windows JSON and settings Group Policy and refuses native reade
         "enableAgentBrowserAccess",
       ]);
     }
+    const ceiling = { name: "MaxRuntimeMode", kind: "String", data: "auto" };
+    assert.equal(
+      (yield* read("win32", {}, registry([organization, settings, ceiling]))).summary?.limits
+        ?.maxRuntimeMode,
+      "auto",
+    );
     for (const failure of [
       read("win32", {}, registry([whole, organization])),
       read("win32", {}, "", 1),

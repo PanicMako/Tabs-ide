@@ -11,6 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import {
+  providerRuntimeModeLimitReason,
+  runtimeModeLimitReason,
+} from "../policy/runtimeModeLimit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { trackedWorkspaceExtraRoots } from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -29,10 +34,14 @@ export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyR
     projectId: ProjectId,
     providerInstanceId: ProviderInstanceId,
     cause: Schema.optional(Schema.Defect()),
+    policyReason: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return `Failed to resolve runtime policy for provider instance ${this.providerInstanceId} in project ${this.projectId}.`;
+    return (
+      this.policyReason ??
+      `Failed to resolve runtime policy for provider instance ${this.providerInstanceId} in project ${this.projectId}.`
+    );
   }
 }
 
@@ -96,16 +105,34 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
+    const { summary: managedPolicy } = yield* ManagedPolicy;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
+        const blocked = (policyReason: string) =>
+          new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            policyReason,
+          });
+        const reason = runtimeModeLimitReason(managedPolicy, input.thread.runtimeMode);
+        if (reason !== undefined) return yield* blocked(reason);
+
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const runtimeMode = providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes);
+        const providerReason = providerRuntimeModeLimitReason(
+          managedPolicy,
+          instance?.driverKind ?? "unknown",
+          { runtimeMode },
+        );
+        if (providerReason !== undefined) return yield* blocked(providerReason);
+
         const project =
           input.thread.worktreePath === null
             ? yield* projects.get(input.thread.projectId).pipe(
@@ -160,7 +187,10 @@ export const layerFromProjectStore: Layer.Layer<
           }
         }
         return ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode,
+          ...(managedPolicy?.limits?.maxRuntimeMode === undefined
+            ? {}
+            : { maxRuntimeMode: managedPolicy.limits.maxRuntimeMode }),
           interactionMode: input.thread.interactionMode,
           cwd: input.thread.worktreePath ?? project?.workspaceRoot ?? null,
           ...(extraRoots.length === 0 ? {} : { extraRoots }),

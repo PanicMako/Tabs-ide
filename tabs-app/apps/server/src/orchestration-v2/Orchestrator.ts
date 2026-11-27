@@ -134,6 +134,11 @@ import {
   readyQueuedRunsInDeliveryOrder,
 } from "./QueuedRunOrder.ts";
 import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
+import type { RuntimeMode } from "@tabs/contracts";
+
+import { capRuntimeMode } from "@tabs/shared/serverSettings";
 import {
   cascadeTerminalizeRunOwnedSubagents,
   makeInterruptResultTurnItem,
@@ -167,10 +172,18 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
-  { commandId: CommandId, commandType: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    commandId: CommandId,
+    commandType: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+    detail: Schema.optionalKey(Schema.String),
+  },
 ) {
   override get message(): string {
-    return `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`;
+    return (
+      this.detail ??
+      `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`
+    );
   }
 }
 
@@ -859,6 +872,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const layerScope = yield* Effect.scope;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const runtimePolicy = yield* RuntimePolicyV2;
+  const { summary: managedPolicy } = yield* ManagedPolicy;
+  const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+  const requireRuntimeMode = (command: OrchestrationV2ServerCommand, mode: RuntimeMode) => {
+    const cause = runtimeModeLimitReason(managedPolicy, mode);
+    return cause === undefined
+      ? Effect.void
+      : new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          detail: cause,
+        });
+  };
+  const requireThreadRuntimeMode = (command: OrchestrationV2ServerCommand, threadId: ThreadId) =>
+    maxRuntimeMode === undefined
+      ? Effect.void
+      : projectionStore.getThread(threadId).pipe(
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+          Effect.flatMap((thread) => requireRuntimeMode(command, thread.runtimeMode)),
+        );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
 
@@ -1317,6 +1349,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // needs the transcript for provider handoff and legacy import context.
       if (selected === undefined && !(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const projection = yield* readCommandProjection(threadId);
+      const limit = runtimeModeLimitReason(managedPolicy, projection.thread.runtimeMode);
+      if (limit !== undefined) {
+        if (selected) return yield* cannotStart(selected.commandId, limit);
+        return;
+      }
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -3911,7 +3948,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.targetThreadId,
       providerInstanceId: targetThread.providerInstanceId,
       occurredAt: now,
-      payload: targetThread,
+      payload: {
+        ...targetThread,
+        runtimeMode: capRuntimeMode(targetThread.runtimeMode, maxRuntimeMode),
+      },
     });
     if (transfer !== null) {
       yield* emitEvent({
@@ -7130,6 +7170,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
           ),
         );
+      yield* requireRuntimeMode(command, parentProjection.thread.runtimeMode);
+      yield* requireRuntimeMode(command, command.runtimeMode);
       const parentRun = parentProjection.runs.find(
         (candidate) => candidate.id === command.parentRunId,
       );
@@ -10880,6 +10922,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let cancelUnsettledEffects: CancelUnsettledEffects | undefined;
     switch (command.type) {
       case "thread.create":
+      case "thread.runtime-mode.set":
+        yield* requireRuntimeMode(command, command.runtimeMode);
+        break;
+      case "message.dispatch":
+      case "queued-message.promote-to-steer":
+      case "queued-run.start":
+      case "prepared-run.release":
+      case "prepared-run.retry":
+      case "queue.resume":
+        yield* requireThreadRuntimeMode(command, command.threadId);
+        break;
+      case "runtime-request.respond":
+        if (command.decision !== "decline" && command.decision !== "cancel") {
+          yield* requireThreadRuntimeMode(command, command.threadId);
+        }
+        break;
+    }
+    switch (command.type) {
+      case "thread.create":
         yield* dispatchThreadCreate(command, events);
         break;
       case "thread.visit":
@@ -11366,7 +11427,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         detail: committed.receipt.error ?? "Previously rejected.",
       });
     }
-    if (command.type === "queue.resume") {
+    if (
+      command.type === "queue.resume" ||
+      (maxRuntimeMode !== undefined && command.type === "thread.runtime-mode.set")
+    ) {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }
     if (command.type === "notification.delivery.accept") {

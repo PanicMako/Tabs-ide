@@ -1291,13 +1291,27 @@ export function codexThreadRuntimeParams(input: {
 }): {
   readonly cwd?: string;
   readonly model?: string;
+  readonly approvalPolicy?: CodexSchema.V2ThreadStartParams__AskForApproval;
+  readonly sandbox?: CodexSchema.V2ThreadStartParams__SandboxMode;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
+  const policy = input.runtimePolicy;
+  const mode =
+    policy?.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access"
+      ? undefined
+      : policy.runtimeMode;
   const mcpSession =
     input.threadId === null ? undefined : McpProviderSession.readMcpProviderSession(input.threadId);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+    ...(mode === undefined
+      ? {}
+      : {
+          approvalPolicy: codexRuntimeModeTurnDefaults(mode).approvalPolicy,
+          sandbox:
+            mode === "approval-required" ? ("read-only" as const) : ("workspace-write" as const),
+        }),
     config: {
       ...CODEX_THREAD_CONFIG,
       ...(mcpSession === undefined

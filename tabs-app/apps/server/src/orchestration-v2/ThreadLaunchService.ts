@@ -42,6 +42,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -209,6 +210,24 @@ const make = Effect.gen(function* () {
         cause,
       });
 
+  const projectCommandsAllowed = (input: PreparationInput, threadId: ThreadId) => {
+    const policy = serverSettings.managedPolicy;
+    const ceiling = policy?.limits?.maxRuntimeMode;
+    if (ceiling === undefined || ceiling === "full-access") return Effect.succeed(true);
+    const denied = mapError(input, "update-thread", threadId);
+    return threads.getThreadShell(threadId).pipe(
+      Effect.mapError(denied),
+      Effect.flatMap((thread) => {
+        if (thread === null)
+          return Effect.fail(denied("Cannot verify the thread's managed access."));
+        const reason = runtimeModeLimitReason(policy, thread.runtimeMode);
+        return reason === undefined
+          ? Effect.succeed(thread.createdBy !== "agent")
+          : Effect.fail(denied(reason));
+      }),
+    );
+  };
+
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
     receipts
       .getByCommandId(commandId)
@@ -254,6 +273,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
+    const allowProjectCommands = yield* projectCommandsAllowed(input, threadId);
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
     let createdWorktreePath: string | null = null;
@@ -381,7 +401,7 @@ const make = Effect.gen(function* () {
               threadId,
               repositoryPaths,
               branch: branch!,
-              projectCommands: input.projectCommands === true,
+              projectCommands: input.projectCommands === true && allowProjectCommands,
               worktreesDirectory: (yield* serverSettings.getSettings).worktreesDirectory,
               ...(strategy.baseRef === "HEAD" ? {} : { baseRef: strategy.baseRef }),
               ...(strategy.startFromOrigin === undefined
@@ -549,27 +569,29 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
-      const setup = yield* setupScripts
-        .runForThread({
-          threadId,
-          projectId: input.projectId,
-          projectCwd: project.workspaceRoot,
-          worktreePath: cwd,
-          ...(tracked
-            ? {
-                observeCompletion: {
-                  onOutputLine: (line: string) =>
-                    setupTracker.appendTail(threadId, "setup-script", line),
-                },
-              }
-            : {}),
-          project: {
-            id: project.id,
-            workspaceRoot: project.workspaceRoot,
-            scripts: project.scripts,
-          },
-        })
-        .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+      const setup = (yield* projectCommandsAllowed(input, threadId))
+        ? yield* setupScripts
+            .runForThread({
+              threadId,
+              projectId: input.projectId,
+              projectCwd: project.workspaceRoot,
+              worktreePath: cwd,
+              ...(tracked
+                ? {
+                    observeCompletion: {
+                      onOutputLine: (line: string) =>
+                        setupTracker.appendTail(threadId, "setup-script", line),
+                    },
+                  }
+                : {}),
+              project: {
+                id: project.id,
+                workspaceRoot: project.workspaceRoot,
+                scripts: project.scripts,
+              },
+            })
+            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)))
+        : { status: "no-script" as const };
 
       let awaitAsyncSetup = Effect.void;
       if (setup.status === "started") {
@@ -657,7 +679,7 @@ const make = Effect.gen(function* () {
                   threadId,
                   forget: true,
                   discard: true,
-                  projectCommands: input.projectCommands === true,
+                  projectCommands: input.projectCommands === true && allowProjectCommands,
                 });
               } else {
                 yield* git.removeWorktree({

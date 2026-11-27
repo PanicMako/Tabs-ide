@@ -10,6 +10,7 @@ import {
   type ProjectSettingsOverrides,
   type ProviderDriverKind,
   ProviderInstanceId,
+  RuntimeMode,
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
@@ -26,6 +27,18 @@ import {
   normalizeServerBackgroundActivitySettings,
   resolveBackgroundActivitySettings,
 } from "./backgroundActivitySettings.ts";
+
+/** RuntimeMode literals are ordered from Supervised to Full access. */
+export function runtimeModeExceeds(mode: RuntimeMode, ceiling: RuntimeMode | undefined): boolean {
+  return (
+    ceiling !== undefined &&
+    RuntimeMode.literals.indexOf(mode) > RuntimeMode.literals.indexOf(ceiling)
+  );
+}
+
+export function capRuntimeMode(mode: RuntimeMode, ceiling: RuntimeMode | undefined): RuntimeMode {
+  return ceiling !== undefined && runtimeModeExceeds(mode, ceiling) ? ceiling : mode;
+}
 
 const ServerSettingsJson = fromLenientJson(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownOption(ServerSettingsJson);

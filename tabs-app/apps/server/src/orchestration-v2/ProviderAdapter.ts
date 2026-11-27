@@ -50,6 +50,7 @@ import type {
 
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
+  maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
   extraRoots: Schema.optional(Schema.Array(Schema.String)),
@@ -445,6 +446,8 @@ export interface ProviderAdapterV2InterruptInput {
 }
 
 export interface ProviderAdapterV2RuntimeRequestResponseInput {
+  /** The app thread whose approval is being answered, including runless requests. */
+  readonly threadId?: ThreadId;
   readonly requestId: RuntimeRequestId;
   readonly decision?: ProviderApprovalDecision;
   readonly answers?: ProviderUserInputAnswers;

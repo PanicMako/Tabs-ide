@@ -22,6 +22,8 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
 } from "@tabs/contracts";
+import { capRuntimeMode } from "@tabs/shared/serverSettings";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { normalizeProjectPathForComparison } from "@tabs/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -166,6 +168,8 @@ function messageEvents(input: {
 }
 
 const make = Effect.gen(function* () {
+  const { summary } = yield* ManagedPolicy;
+  const defaultRuntimeMode = capRuntimeMode(DEFAULT_RUNTIME_MODE, summary?.limits?.maxRuntimeMode);
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
@@ -281,7 +285,7 @@ const make = Effect.gen(function* () {
             title: thread.title.trim() === "" ? "Untitled thread" : thread.title,
             providerInstanceId: thread.providerInstanceId,
             modelSelection: { instanceId: thread.providerInstanceId, model },
-            runtimeMode: DEFAULT_RUNTIME_MODE,
+            runtimeMode: defaultRuntimeMode,
             interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
             branch: null,
             worktreePath: null,
@@ -338,7 +342,7 @@ const make = Effect.gen(function* () {
               providerName: driver,
               providerInstanceId: thread.providerInstanceId,
               adapterKey: driver,
-              runtimeMode: DEFAULT_RUNTIME_MODE,
+              runtimeMode: defaultRuntimeMode,
               status: "stopped",
               lastSeenAt: thread.updatedAt,
               resumeCursor:

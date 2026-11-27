@@ -301,6 +301,7 @@ import { ownsFocusedShortcut } from "~/lib/sideChatPane";
 import { registerSideChatSettings, sideChatScope, startSideChat } from "./chat/useSideChat";
 import { isSettled } from "../state/threadLifecycle";
 import { useServerConfig } from "../state/settings";
+import { capRuntimeMode, runtimeModeExceeds } from "@tabs/shared/serverSettings";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -1505,8 +1506,14 @@ export default function ChatView({
     activeLifecycle &&
     isSettled(activeLifecycle, activeThread.updatedAt ?? activeThread.createdAt),
   );
-  const runtimeMode =
+  const serverConfigQuery = useQuery(serverConfigQueryOptions(environmentId));
+  const maxRuntimeMode = serverConfigQuery.data?.managedPolicy?.limits?.maxRuntimeMode;
+  const requestedRuntimeMode =
     composerDraft.runtimeMode ?? activeThread?.runtimeMode ?? settings.defaultRuntimeMode;
+  const runtimeMode =
+    serverThread === undefined
+      ? capRuntimeMode(requestedRuntimeMode, maxRuntimeMode)
+      : requestedRuntimeMode;
   const interactionMode =
     composerDraft.interactionMode ?? activeThread?.interactionMode ?? DEFAULT_INTERACTION_MODE;
   const isServerThread = serverThread !== undefined;
@@ -1791,7 +1798,6 @@ export default function ChatView({
         selectedProviderByThreadId ??
         null) as ProviderKind | null)
     : null;
-  const serverConfigQuery = useQuery(serverConfigQueryOptions(environmentId));
   const providerStatuses = serverConfigQuery.data?.providers ?? EMPTY_PROVIDERS;
   useEffect(() => {
     if (!threadApi) return;
@@ -3504,7 +3510,7 @@ export default function ChatView({
 
   const handleRuntimeModeChange = useCallback(
     (mode: RuntimeMode) => {
-      if (mode === runtimeMode) return;
+      if (mode === runtimeMode || runtimeModeExceeds(mode, maxRuntimeMode)) return;
       setComposerDraftRuntimeMode(threadId, mode);
       if (isLocalDraftThread) {
         setDraftThreadContext(threadId, { runtimeMode: mode });
@@ -3533,6 +3539,7 @@ export default function ChatView({
     },
     [
       isLocalDraftThread,
+      maxRuntimeMode,
       runtimeMode,
       scheduleComposerFocus,
       serverThread,
@@ -7196,6 +7203,7 @@ export default function ChatView({
   const composerRuntimeSlot = (
     <RuntimeModePicker
       runtimeMode={runtimeMode}
+      maxRuntimeMode={maxRuntimeMode}
       supportedRuntimeModes={activeProviderStatus?.supportedRuntimeModes}
       onChange={(mode) => void handleRuntimeModeChange(mode)}
     />
@@ -7205,6 +7213,7 @@ export default function ChatView({
       interactionMode={interactionMode === "plan" ? "plan" : "default"}
       onToggleInteractionMode={toggleInteractionMode}
       runtimeMode={runtimeMode}
+      maxRuntimeMode={maxRuntimeMode}
       supportedRuntimeModes={activeProviderStatus?.supportedRuntimeModes}
       onRuntimeModeChange={(mode) => void handleRuntimeModeChange(mode)}
     />

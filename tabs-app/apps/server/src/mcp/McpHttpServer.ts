@@ -50,6 +50,8 @@ import { TEAMMATE_TOOL_NAMES } from "./toolkits/teammate/tools.ts";
 import { hideTools } from "./toolVisibility.ts";
 import * as TeammateService from "../teammates/TeammateService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
 import * as ComputerUse from "../computerUse/ComputerUseService.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -138,6 +140,7 @@ export const normalizeMcpHttpResponse = (
 
 export const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const { summary: managedPolicy } = yield* ManagedPolicy;
   const services = yield* Effect.context<never>();
   return Effect.fn("McpHttpServer.authenticateRequest")(function* (
     httpEffect: AuthenticatedHttpEffect,
@@ -183,6 +186,18 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (!invocation) return unauthorized;
     const config = Context.getOrUndefined(services, ServerConfig.ServerConfig);
     const threads = Context.getOrUndefined(services, ExtensionThreads.ThreadManagementService);
+    if (invocation.thread && managedPolicy?.limits?.maxRuntimeMode !== undefined) {
+      if (threads === undefined) return forbidden;
+      const caller = yield* threads
+        .getThreadShell(invocation.thread.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        caller === null ||
+        caller.deletedAt !== null ||
+        runtimeModeLimitReason(managedPolicy, caller.runtimeMode) !== undefined
+      )
+        return forbidden;
+    }
     const projects = Context.getOrUndefined(services, ExtensionProjects.ProjectStoreV2);
     const configuration = config?.desktopExtensionBroker;
     // Best effort: without the settings service the computer_* tools stay listed and calls are refused.

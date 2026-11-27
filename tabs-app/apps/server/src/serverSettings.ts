@@ -66,6 +66,7 @@ import {
 } from "@tabs/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
+import { applyManagedProviderLaunchSettings } from "./policy/runtimeModeLimit.ts";
 
 export { resolveSourceControlWriterModelSelection } from "@tabs/shared/serverSettings";
 
@@ -701,7 +702,12 @@ interface StoredSettings {
 const make = Effect.gen(function* () {
   const { settings: managed, summary: managedPolicy } = yield* ManagedPolicy;
   const effectiveSettings = (stored: StoredSettings, materialized = stored.settings) =>
-    resolveTextGenerationProvider(managed.effective(materialized, stored.choices));
+    resolveTextGenerationProvider(
+      applyManagedProviderLaunchSettings(
+        managed.effective(materialized, stored.choices),
+        managedPolicy,
+      ),
+    );
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;

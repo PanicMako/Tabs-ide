@@ -19,6 +19,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
@@ -30,6 +32,7 @@ const requestFailure = (threadId: ThreadId, detail: string) =>
   new McpAppRequestError({ threadId, detail });
 
 export const makeMcpAppRequests = Effect.gen(function* () {
+  const { summary: managedPolicy } = yield* ManagedPolicy;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
@@ -62,6 +65,8 @@ export const makeMcpAppRequests = Effect.gen(function* () {
     input: McpAppInitialStateInput,
   ) {
     const { item, app, records } = yield* resolveStoredApp(input);
+    const reason = runtimeModeLimitReason(managedPolicy, records.thread.runtimeMode);
+    if (reason !== undefined) return yield* requestFailure(input.threadId, reason);
     const providerThread = records.providerThreads.find(
       (candidate) =>
         candidate.id === item.providerThreadId && candidate.appThreadId === input.threadId,

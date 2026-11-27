@@ -48,10 +48,14 @@ function run(args: readonly string[], files: Readonly<Record<string, string>> = 
 it.effect("checks policy JSON with the startup validator and lists manageable defaults", () =>
   Effect.gen(function* () {
     const checked = yield* run(["check", "policy.json"], {
-      "policy.json": JSON.stringify(document),
+      "policy.json": JSON.stringify({
+        ...document,
+        limits: { maxRuntimeMode: "approval-required" },
+      }),
     });
     assert.isTrue(Result.isSuccess(checked.result));
     assert.include(checked.output, "enableAgentBrowserAccess = false (locked)");
+    assert.include(checked.output, 'limits.maxRuntimeMode = "approval-required"');
     assert.include(checked.output, "Fingerprint ");
     const invalid = yield* run(["check", "policy.json"], { "policy.json": "{}" });
     const missing = yield* run(["check", "policy.json"]);

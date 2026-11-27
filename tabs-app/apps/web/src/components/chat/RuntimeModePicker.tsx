@@ -14,6 +14,7 @@ const PAD = 2; // px of rail padding
  */
 export function RuntimeModePicker(props: {
   readonly runtimeMode: RuntimeMode;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
   /** Modes the selected provider offers; every mode when omitted. */
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly onChange: (mode: RuntimeMode) => void;
@@ -21,10 +22,13 @@ export function RuntimeModePicker(props: {
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<RuntimeMode | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const { modes: runtimeModeOptions, mode: currentMode } = resolveCompatibleRuntimeMode(
+  const { modes, mode: currentMode } = resolveCompatibleRuntimeMode(
     props.runtimeMode,
     props.supportedRuntimeModes,
+    props.maxRuntimeMode,
   );
+  // Keep the stored access visible so the selected button can open the picker.
+  const runtimeModeOptions = modes.includes(currentMode) ? modes : [...modes, currentMode];
   const currentIndex = Math.max(0, runtimeModeOptions.indexOf(currentMode));
   const shown = hovered ?? currentMode;
 
@@ -63,6 +67,7 @@ export function RuntimeModePicker(props: {
         >
           {runtimeModeOptions.map((mode) => {
             const config = runtimeModeConfig[mode];
+            const unavailable = !modes.includes(mode);
             const Icon = config.icon;
             const selected = mode === currentMode;
             return (
@@ -71,9 +76,10 @@ export function RuntimeModePicker(props: {
                 type="button"
                 role={open ? "radio" : undefined}
                 aria-checked={open ? selected : undefined}
+                aria-disabled={open && unavailable ? true : undefined}
                 aria-label={`${config.label}. ${config.description}`}
                 aria-expanded={!open && selected ? open : undefined}
-                tabIndex={open || selected ? 0 : -1}
+                tabIndex={(open && !unavailable) || (!open && selected) ? 0 : -1}
                 title={open ? undefined : `${config.label} — click to change`}
                 onMouseEnter={() => setHovered(mode)}
                 onMouseLeave={() => setHovered(null)}
@@ -82,6 +88,7 @@ export function RuntimeModePicker(props: {
                     if (selected) setOpen(true);
                     return;
                   }
+                  if (unavailable) return;
                   props.onChange(mode);
                   setHovered(null);
                   setOpen(false);
