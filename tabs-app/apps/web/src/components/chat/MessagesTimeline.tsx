@@ -5,6 +5,7 @@ import { UserMessageLayout, UserPromptText } from "./UserMessageLayout";
 import {
   type EnvironmentId,
   type MessageId,
+  type ServerProviderSkill,
   type TurnId,
   type AssistantCitation,
   type ThreadId,
@@ -69,6 +70,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { UserReadReceipt, seenUserMessageIds } from "./UserReadReceipt";
 import { computeMessageDurationStart, normalizeCompactToolLabel } from "./MessagesTimeline.logic";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";
+import { renderInlineSkillText } from "./SkillInlineText";
 import { useTimelineRowEntrance } from "./useTimelineRowEntrance";
 import {
   deriveDisplayedUserMessageState,
@@ -108,6 +110,7 @@ interface MessagesTimelineProps {
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   markdownCwd: string | undefined;
+  skills?: readonly ServerProviderSkill[] | undefined;
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
@@ -146,6 +149,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   isRevertingCheckpoint,
   onImageExpand,
   markdownCwd,
+  skills,
   resolvedTheme,
   timestampFormat,
   workspaceRoot,
@@ -476,6 +480,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <UserMessageBody
                   text={displayedUserMessage.visibleText}
                   terminalContexts={terminalContexts}
+                  skills={skills}
+                  environmentId={environmentId}
                   workspaceRoot={workspaceRoot}
                   resolvedTheme={resolvedTheme}
                   markdownCwd={markdownCwd}
@@ -527,6 +533,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   >
                     <ChatMarkdown
                       text={messageText}
+                      skills={skills}
                       cwd={markdownCwd}
                       environmentId={environmentId}
                       isStreaming={Boolean(row.message.streaming)}
@@ -911,10 +918,14 @@ function UserMessageReviewCommentCard(props: {
 export const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   terminalContexts: ParsedTerminalContextEntry[];
+  skills?: readonly ServerProviderSkill[] | undefined;
+  environmentId?: string | undefined;
   workspaceRoot?: string | undefined;
   resolvedTheme?: "light" | "dark" | undefined;
   markdownCwd?: string | undefined;
 }) {
+  const { skills, environmentId } = props;
+  const rendering = { skills, environmentId };
   const reviewCommentSegments = parseReviewCommentMessageSegments(props.text);
   if (reviewCommentSegments.some((segment) => segment.kind === "review-comment")) {
     return (
@@ -922,7 +933,12 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
         {reviewCommentSegments.map((segment) =>
           segment.kind === "text" ? (
             segment.text.trim().length > 0 ? (
-              <UserPromptText key={segment.id} text={segment.text.trim()} />
+              <UserPromptText
+                key={segment.id}
+                text={segment.text.trim()}
+                skills={skills}
+                environmentId={environmentId}
+              />
             ) : null
           ) : (
             <UserMessageReviewCommentCard
@@ -959,7 +975,7 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
         if (matchIndex > cursor) {
           inlineNodes.push(
             <span key={`user-terminal-context-inline-before:${context.header}:${cursor}`}>
-              {props.text.slice(cursor, matchIndex)}
+              {renderInlineSkillText(props.text.slice(cursor, matchIndex), rendering, true)}
             </span>,
           );
         }
@@ -976,7 +992,7 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
         if (cursor < props.text.length) {
           inlineNodes.push(
             <span key={`user-message-terminal-context-inline-rest:${cursor}`}>
-              {props.text.slice(cursor)}
+              {renderInlineSkillText(props.text.slice(cursor), rendering, true)}
             </span>,
           );
         }
@@ -1003,7 +1019,11 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
     }
 
     if (props.text.length > 0) {
-      inlineNodes.push(<span key="user-message-terminal-context-inline-text">{props.text}</span>);
+      inlineNodes.push(
+        <span key="user-message-terminal-context-inline-text">
+          {renderInlineSkillText(props.text, rendering, true)}
+        </span>,
+      );
     } else if (inlinePrefix.length === 0) {
       return null;
     }
@@ -1022,7 +1042,7 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
     return null;
   }
 
-  return <UserPromptText text={props.text} />;
+  return <UserPromptText text={props.text} skills={skills} environmentId={environmentId} />;
 });
 
 function workToneIcon(tone: TimelineWorkEntry["tone"]): {

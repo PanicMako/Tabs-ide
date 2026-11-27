@@ -3514,6 +3514,15 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
   includePlans: Schema.optionalKey(Schema.Boolean),
   cwd: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   workspaceRoot: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+  /** The workspace skill names and display names used by the current conversation renderer. */
+  skills: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: TrimmedNonEmptyString,
+        displayName: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;
 

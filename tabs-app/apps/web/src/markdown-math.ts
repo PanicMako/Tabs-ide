@@ -5,14 +5,49 @@ import type { Data, Plugin } from "unified";
 
 // Use the same delimiter parser as T3's editor. It handles Markdown escapes and
 // ignores prices and unpaired shell variables when reading single-dollar math.
-export const remarkChatMath: Plugin = function () {
-  const data: Data & {
-    micromarkExtensions?: Array<ReturnType<typeof math>>;
-    fromMarkdownExtensions?: Array<ReturnType<typeof mathFromMarkdown>>;
-  } = this.data();
-  (data.micromarkExtensions ??= []).push(math());
-  (data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
-};
+export const remarkChatMath: Plugin<[{ source: string; skillNames: ReadonlySet<string> }?]> =
+  function (options) {
+    const data: Data & {
+      micromarkExtensions?: Array<ReturnType<typeof math>>;
+      fromMarkdownExtensions?: Array<ReturnType<typeof mathFromMarkdown>>;
+    } = this.data();
+    const extension = math();
+    const dollarMath = extension.text?.[36];
+    if (options?.skillNames.size && dollarMath && !Array.isArray(dollarMath)) {
+      const { source, skillNames } = options;
+      const skillToken = /\$([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=[\s*~\]]|$)/uy;
+      const skillAt = (offset: number) => {
+        skillToken.lastIndex = offset;
+        const name = skillToken.exec(source)?.[1];
+        return name !== undefined && skillNames.has(name);
+      };
+      extension.text![36] = {
+        ...dollarMath,
+        tokenize(effects, ok, nok) {
+          const start = this.now().offset;
+          return dollarMath.tokenize.call(
+            this,
+            effects,
+            (code) => {
+              const close = this.now().offset - 1;
+              // A dollar after opening Markdown or whitespace can introduce a skill or
+              // another formula. Do not pair it with a skill earlier in the paragraph.
+              const single = source[start + 1] !== "$" && source[close - 1] !== "$";
+              const startsNewToken =
+                /[\s[*_~]/u.test(source[close - 1] ?? "") &&
+                /[^\s\p{P}]/u.test(source[close + 1] ?? "");
+              return single && startsNewToken && (skillAt(start) || skillAt(close))
+                ? nok(code)
+                : ok(code);
+            },
+            nok,
+          );
+        },
+      };
+    }
+    (data.micromarkExtensions ??= []).push(extension);
+    (data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
+  };
 
 export function mayContainChatMath(text: string): boolean {
   const firstDollar = text.indexOf("$");

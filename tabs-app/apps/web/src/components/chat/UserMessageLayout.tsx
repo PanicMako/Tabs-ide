@@ -1,7 +1,9 @@
+import type { ServerProviderSkill } from "@tabs/contracts";
 import { userPromptParagraphs } from "@tabs/shared/userPromptText";
 import { Link } from "@tanstack/react-router";
 import { useRef, type ReactNode } from "react";
 import { composerThreadReferences } from "../../lib/composerThreadReference";
+import { renderInlineSkillText } from "./SkillInlineText";
 import { useScrollRail } from "./useScrollRail";
 import "./user-message.css";
 
@@ -41,22 +43,35 @@ export function UserMessageLayout({
 }
 
 /** Paragraph layout is display-only: the message and copy action retain their source text. */
-export function UserPromptText({ text }: { text: string }) {
+export function UserPromptText({
+  text,
+  skills,
+  environmentId,
+}: {
+  text: string;
+  skills?: readonly ServerProviderSkill[] | undefined;
+  environmentId?: string | undefined;
+}) {
   return (
     <div data-chat-find-text className="user-prompt-prose">
       {userPromptParagraphs(text).map((paragraph, index) => (
-        <p key={index}>{renderPromptParagraph(paragraph)}</p>
+        <p key={index}>{renderPromptParagraph(paragraph, skills, environmentId)}</p>
       ))}
     </div>
   );
 }
 
-function renderPromptParagraph(paragraph: string): ReactNode {
+function renderPromptParagraph(
+  paragraph: string,
+  skills: readonly ServerProviderSkill[] | undefined,
+  environmentId: string | undefined,
+): ReactNode {
+  const rendering = { skills, environmentId };
   const content: ReactNode[] = [];
   let from = 0;
   for (const reference of composerThreadReferences(paragraph)) {
     content.push(
-      paragraph.slice(from, reference.start),
+      renderInlineSkillText(paragraph.slice(from, reference.start), rendering, true),
       <Link
         key={reference.start}
         to="/$environmentId/$threadId"
@@ -68,5 +83,6 @@ function renderPromptParagraph(paragraph: string): ReactNode {
     );
     from = reference.end;
   }
-  return from === 0 ? paragraph : [...content, paragraph.slice(from)];
+  const trailing = renderInlineSkillText(paragraph.slice(from), rendering, true);
+  return from === 0 ? trailing : [...content, trailing];
 }

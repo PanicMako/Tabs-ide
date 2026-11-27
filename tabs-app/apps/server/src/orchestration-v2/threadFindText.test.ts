@@ -121,6 +121,51 @@ describe("thread Find rendered text", () => {
     expect(matchThreadFindText(text, "Code Review", plan, false, { skills })).toBeNull();
   });
 
+  it("matches fallback skill labels across inline formatting and skips links, code and headings", () => {
+    const assistant = { ...anchor, role: "assistant" as const };
+    const skills = [{ name: "code-review" }];
+    const text = [
+      "Try **$code-review** next",
+      "",
+      "- $code-review",
+      "",
+      "[$code-review](https://example.com)",
+      "",
+      "`echo $code-review now`",
+      "",
+      "# $code-review",
+    ].join("\n");
+    expect(
+      matchThreadFindText(text, "Try Code Review next", assistant, false, { skills })?.snippet,
+    ).toBe("Try Code Review next");
+    expect(
+      matchThreadFindText(text, "Code Review", assistant, false, { skills })?.occurrenceCount,
+    ).toBe(2);
+    expect(
+      matchThreadFindText(text, "$code-review", assistant, false, { skills })?.occurrenceCount,
+    ).toBe(3);
+  });
+
+  it("finds skill labels beside embedded terminal context and preserves user code", () => {
+    const user = { ...anchor, role: "user" as const };
+    const skills = [{ name: "code-review", displayName: "Review Code" }];
+    const text = [
+      "Run $code-review on @my-shell:7-9 and keep `echo $code-review now` literal.",
+      "",
+      "<terminal_context>",
+      "- My Shell lines 7-9:",
+      "  7 | raw output",
+      "</terminal_context>",
+    ].join("\n");
+    expect(
+      matchThreadFindText(text, "Review Code on My Shell lines", user, false, { skills })
+        ?.occurrenceCount,
+    ).toBe(1);
+    expect(
+      matchThreadFindText(text, "$code-review", user, false, { skills })?.occurrenceCount,
+    ).toBe(1);
+  });
+
   it("indexes mermaid fence source and preserves streaming empty counts", () => {
     const assistant = { ...anchor, role: "assistant" as const };
     const mermaid = "```mermaid\ngraph TD\n  Alpha --> Beta\n```";

@@ -4,6 +4,7 @@ import {
   chatFindOffsets,
   normalizeChatFindText,
 } from "@tabs/shared/chatFindText";
+import { expandInlineSkills, type InlineSkill } from "@tabs/shared/inlineSkills";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@tabs/shared/proposedPlanText";
 import { remarkGithubAlerts } from "@tabs/shared/markdownGithubAlerts";
 import { splitFilePathPosition } from "@tabs/shared/filePathDisplay";
@@ -35,41 +36,6 @@ const markdown = unified()
 
 type MarkdownTree = ReturnType<typeof markdown.runSync>;
 type MarkdownNode = MarkdownTree | MarkdownTree["children"][number];
-
-export interface ThreadFindInlineSkill {
-  readonly name: string;
-  readonly displayName?: string | null | undefined;
-}
-
-const SKILL_TOKEN_REGEX =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
-
-function formatInlineSkillDisplayName(skill: ThreadFindInlineSkill): string {
-  return skill.displayName?.trim() || skill.name;
-}
-
-function expandInlineSkills(value: string, skills: readonly ThreadFindInlineSkill[]): string {
-  if (skills.length === 0) return value;
-  const byName = new Map<string, ThreadFindInlineSkill | undefined>();
-  let cursor = 0;
-  let rendered = "";
-  for (const match of value.matchAll(SKILL_TOKEN_REGEX)) {
-    const name = match[2] ?? "";
-    if (!byName.has(name)) {
-      byName.set(
-        name,
-        skills.find((candidate) => candidate.name === name),
-      );
-    }
-    const skill = byName.get(name);
-    if (!skill) continue;
-    const start = match.index + (match[1]?.length ?? 0);
-    const end = match.index + match[0].length;
-    rendered += value.slice(cursor, start) + formatInlineSkillDisplayName(skill);
-    cursor = end;
-  }
-  return cursor === 0 ? value : rendered + value.slice(cursor);
-}
 
 const ARTIFACT_TEMPLATE_LABEL_BY_KIND: Record<string, string> = {
   document: "Document template",
@@ -133,7 +99,7 @@ function parseCodexArtifactTemplateDirective(
 function markdownSegments(
   source: string,
   cwd: string | undefined,
-  skills: readonly ThreadFindInlineSkill[] = [],
+  skills: readonly InlineSkill[] = [],
 ): string[] {
   const paths = extractMarkdownLinkHrefs(source).flatMap((href) => {
     const hasProtocol = href.split(/[/?#]/, 1)[0]?.includes(":");
@@ -233,22 +199,26 @@ type FindMatchTarget =
 interface FindRenderOptions {
   readonly cwd?: string;
   readonly workspaceRoot?: string;
-  readonly skills?: readonly ThreadFindInlineSkill[];
+  readonly skills?: readonly InlineSkill[];
+}
+
+function expandPromptSkills(text: string, skills: readonly InlineSkill[]): string {
+  return expandInlineSkills(text, skills, { skipMarkdownCode: true });
 }
 
 function searchablePromptParagraphs(
   text: string,
-  skills: readonly ThreadFindInlineSkill[] = [],
+  skills: readonly InlineSkill[] = [],
 ): readonly string[] {
   return userPromptParagraphs(text).map((paragraph) => {
     let from = 0;
     let rendered = "";
     for (const reference of composerThreadReferences(paragraph)) {
       rendered +=
-        expandInlineSkills(paragraph.slice(from, reference.start), skills) + reference.title;
+        expandPromptSkills(paragraph.slice(from, reference.start), skills) + reference.title;
       from = reference.end;
     }
-    return normalizeChatFindText(rendered + expandInlineSkills(paragraph.slice(from), skills));
+    return normalizeChatFindText(rendered + expandPromptSkills(paragraph.slice(from), skills));
   });
 }
 
@@ -271,10 +241,11 @@ function searchableUserSegments(text: string, options: FindRenderOptions): reado
   if (contexts.length === 0) return searchablePromptParagraphs(visibleText, skills);
   if (!textContainsInlineTerminalContextLabels(visibleText, contexts)) {
     return [
-      normalizeChatFindText([
-        ...contexts.map(({ header }) => header),
-        expandInlineSkills(visibleText, skills),
-      ].join(" ")),
+      normalizeChatFindText(
+        [...contexts.map(({ header }) => header), expandPromptSkills(visibleText, skills)].join(
+          " ",
+        ),
+      ),
     ];
   }
   let offset = 0;
@@ -282,10 +253,10 @@ function searchableUserSegments(text: string, options: FindRenderOptions): reado
   for (const { header } of contexts) {
     const label = formatInlineTerminalContextHeader(header);
     const start = visibleText.indexOf(label, offset);
-    rendered += expandInlineSkills(visibleText.slice(offset, start), skills) + header;
+    rendered += expandPromptSkills(visibleText.slice(offset, start), skills) + header;
     offset = start + label.length;
   }
-  return [normalizeChatFindText(rendered + expandInlineSkills(visibleText.slice(offset), skills))];
+  return [normalizeChatFindText(rendered + expandPromptSkills(visibleText.slice(offset), skills))];
 }
 
 function searchableSegments(

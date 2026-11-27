@@ -12,6 +12,57 @@ describe("ChatMarkdown Features", () => {
     expect(markup).toContain('class="katex"');
   });
 
+  it("renders discovered skill labels in Markdown paragraphs and list items", () => {
+    const text = [
+      "Try **$code-review** with $unknown for $20.",
+      "",
+      "- $code-review",
+      "",
+      "  A loose list paragraph with $code-review",
+      "",
+      "[$code-review](https://example.com)",
+      "",
+      "Use `$code-review` literally.",
+      "",
+      "# $code-review",
+    ].join("\n");
+    const html = renderToStaticMarkup(
+      <ChatMarkdown
+        text={text}
+        cwd={undefined}
+        skills={[
+          {
+            name: "code-review",
+            displayName: "Review Code",
+            path: "/skills/review/SKILL.md",
+            enabled: true,
+          },
+        ]}
+      />,
+    );
+
+    expect(html.match(/data-inline-skill="code-review"/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="Skill Review Code"');
+    expect(html).toContain("with $unknown for $20.");
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain(">$code-review</a>");
+    expect(html).toContain("<code>$code-review</code>");
+    expect(html).toContain("<h1>$code-review</h1>");
+  });
+
+  it("preserves skill labels next to Markdown links and renders explicit formulas", () => {
+    const markup = renderToStaticMarkup(
+      <ChatMarkdown
+        text={"Try $code-review with [$code-review](https://example.com) and $x^2$."}
+        cwd={undefined}
+        skills={[{ name: "code-review", path: "/skills/review/SKILL.md", enabled: true }]}
+      />,
+    );
+    expect(markup.match(/data-inline-skill="code-review"/g)).toHaveLength(1);
+    expect(markup).toContain(">$code-review</a>");
+    expect(markup.match(/class="katex"/g)).toHaveLength(1);
+  });
+
   describe("GitHub Alert Callouts", () => {
     it("renders [!NOTE] as a styled note callout", () => {
       const html = renderToStaticMarkup(

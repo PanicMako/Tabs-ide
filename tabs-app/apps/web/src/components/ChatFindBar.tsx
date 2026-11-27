@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  ServerProviderSkill,
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2SearchThreadResult,
 } from "@tabs/contracts";
@@ -116,6 +117,7 @@ function EarlierMessages({
   query,
   cwd,
   environmentId,
+  skills,
   workspaceRoot,
 }: {
   match: HistoryMatch;
@@ -124,6 +126,7 @@ function EarlierMessages({
   query: string;
   cwd: string | undefined;
   environmentId: EnvironmentId | undefined;
+  skills: readonly ServerProviderSkill[] | undefined;
   workspaceRoot: string | undefined;
 }) {
   const selection = useRef<HTMLDivElement>(null);
@@ -184,7 +187,13 @@ function EarlierMessages({
                 </p>
               )}
               {item.type === "user_message" ? (
-                <EarlierUserMessage text={item.text} cwd={cwd} workspaceRoot={workspaceRoot} />
+                <EarlierUserMessage
+                  text={item.text}
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  skills={skills}
+                  workspaceRoot={workspaceRoot}
+                />
               ) : item.type === "proposed_plan" ? (
                 <>
                   <h3 data-chat-find-text className="mb-1 text-xs font-medium">
@@ -204,6 +213,7 @@ function EarlierMessages({
                     text={item.text || (item.streaming ? "" : "(empty response)")}
                     cwd={cwd}
                     environmentId={environmentId}
+                    skills={skills}
                     isStreaming={item.streaming}
                   />
                 </div>
@@ -219,10 +229,14 @@ function EarlierMessages({
 function EarlierUserMessage({
   text,
   cwd,
+  environmentId,
+  skills,
   workspaceRoot,
 }: {
   text: string;
   cwd: string | undefined;
+  environmentId: EnvironmentId | undefined;
+  skills: readonly ServerProviderSkill[] | undefined;
   workspaceRoot: string | undefined;
 }) {
   const message = deriveDisplayedUserMessageState(text);
@@ -230,6 +244,8 @@ function EarlierUserMessage({
     <UserMessageBody
       text={message.visibleText}
       terminalContexts={message.contexts}
+      environmentId={environmentId}
+      skills={skills}
       workspaceRoot={workspaceRoot}
       markdownCwd={cwd}
     />
@@ -245,6 +261,7 @@ export function ChatFindBar({
   historyRevision,
   cwd,
   environmentId,
+  skills,
   workspaceRoot,
 }: {
   root: RefObject<HTMLElement | null>;
@@ -255,6 +272,7 @@ export function ChatFindBar({
   historyRevision?: string | undefined;
   cwd?: string | undefined;
   environmentId?: EnvironmentId | undefined;
+  skills?: readonly ServerProviderSkill[] | undefined;
   workspaceRoot?: string | undefined;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -503,6 +521,7 @@ export function ChatFindBar({
             query={submittedQuery}
             cwd={cwd}
             environmentId={environmentId}
+            skills={skills}
             workspaceRoot={workspaceRoot}
           />
         )}

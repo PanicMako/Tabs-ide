@@ -2581,6 +2581,24 @@ export default function ChatView({
       })
     : null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
+  const activeProviderStatus = useMemo(
+    () =>
+      providerStatuses.find(
+        (status) => status.instanceId === selectedProvider || status.driver === selectedProvider,
+      ) ?? null,
+    [selectedProvider, providerStatuses],
+  );
+  const selectedProviderSkills = useMemo(() => {
+    if (!activeProviderStatus) return EMPTY_PROVIDER_SKILLS;
+    return resolveProviderSkillsForCwd(activeProviderStatus, gitCwd);
+  }, [activeProviderStatus, gitCwd]);
+  const findSkills = useMemo(
+    () =>
+      selectedProviderSkills.map(({ name, displayName }) =>
+        displayName ? { name, displayName } : { name },
+      ),
+    [selectedProviderSkills],
+  );
   const findHistory = useMemo<ChatFindHistory | undefined>(() => {
     if (!environmentId || !activeThreadId || !isServerThread) return undefined;
     return {
@@ -2592,6 +2610,7 @@ export default function ChatView({
             threadId: activeThreadId,
             query,
             includePlans: true,
+            ...(findSkills.length ? { skills: findSkills } : {}),
             ...(gitCwd ? { cwd: gitCwd } : {}),
             ...(activeProject?.cwd ? { workspaceRoot: activeProject.cwd } : {}),
           },
@@ -2612,7 +2631,7 @@ export default function ChatView({
         );
       },
     };
-  }, [activeProject?.cwd, activeThreadId, environmentId, gitCwd, isServerThread]);
+  }, [activeProject?.cwd, activeThreadId, environmentId, findSkills, gitCwd, isServerThread]);
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProject?.cwd ?? undefined;
   useLayoutEffect(() => {
     if (
@@ -2627,6 +2646,7 @@ export default function ChatView({
       threadKey: activeThreadKey,
       entries: timelineEntries,
       markdownCwd: gitCwd ?? null,
+      skills: selectedProviderSkills,
       workspaceRoot: activeWorkspaceRoot ?? null,
     });
   }, [
@@ -2634,6 +2654,7 @@ export default function ChatView({
     activeThreadKey,
     activeWorkspaceRoot,
     gitCwd,
+    selectedProviderSkills,
     threadDetailLoading,
     timelineEntries,
   ]);
@@ -2701,13 +2722,6 @@ export default function ChatView({
         })),
       ),
     [lockedProvider, modelOptionsByProvider],
-  );
-  const activeProviderStatus = useMemo(
-    () =>
-      providerStatuses.find(
-        (status) => status.instanceId === selectedProvider || status.driver === selectedProvider,
-      ) ?? null,
-    [selectedProvider, providerStatuses],
   );
   const providerStatusBannerKey = getProviderStatusBannerKey(activeProviderStatus);
   const [dismissedProviderStatusBannerKey, setDismissedProviderStatusBannerKey] = useState<
@@ -2797,11 +2811,6 @@ export default function ChatView({
     setUsageReport({ key: projectionKey, report });
     return true;
   }, [activeProviderStatus, projectionKey, providerStatuses, usageLimitSources]);
-  const selectedProviderSkills = useMemo(() => {
-    if (!activeProviderStatus) return EMPTY_PROVIDER_SKILLS;
-    return resolveProviderSkillsForCwd(activeProviderStatus, gitCwd);
-  }, [activeProviderStatus, gitCwd]);
-
   const selectedProviderSlashCommands = useMemo(() => {
     if (!activeProviderStatus) return EMPTY_PROVIDER_SLASH_COMMANDS;
     return resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd);
@@ -8204,6 +8213,7 @@ export default function ChatView({
                     root={messagesScrollRef}
                     focusTick={findFocusTick}
                     history={findHistory}
+                    skills={selectedProviderSkills}
                     historyRevision={activeThread.updatedAt}
                     environmentId={environmentId ?? undefined}
                     cwd={gitCwd ?? undefined}
@@ -8278,6 +8288,9 @@ export default function ChatView({
                     markdownCwd={
                       (paintOnlyDisplayedTimeline ? heldPaintContext?.markdownCwd : gitCwd) ??
                       undefined
+                    }
+                    skills={
+                      paintOnlyDisplayedTimeline ? heldPaintContext?.skills : selectedProviderSkills
                     }
                     resolvedTheme={resolvedTheme}
                     timestampFormat={timestampFormat}

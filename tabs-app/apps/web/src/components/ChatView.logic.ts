@@ -1,4 +1,10 @@
-import { ProjectId, type EnvironmentId, type ModelSelection, type ThreadId } from "@tabs/contracts";
+import {
+  ProjectId,
+  type EnvironmentId,
+  type ModelSelection,
+  type ServerProviderSkill,
+  type ThreadId,
+} from "@tabs/contracts";
 import { type ChatMessage, type SessionPhase, type Thread } from "../types";
 import { randomUUID } from "~/lib/utils";
 import { type ComposerImageAttachment, type DraftThreadState } from "../composerDraftStore";
@@ -235,6 +241,7 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
   markdownCwd?: string | null;
+  skills?: readonly ServerProviderSkill[];
   workspaceRoot?: string | null;
 };
 

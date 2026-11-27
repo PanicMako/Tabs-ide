@@ -413,6 +413,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         "old [É] 😀 needle\n\nSolar **logger** and [solar logger](https://example.com/hidden-target).",
       );
       yield* addMessage(threadId, 1, "large advice ".repeat(30_000));
+      yield* addMessage(threadId, 82, "Run $code-review next.");
       for (let ordinal = 2; ordinal < 82; ordinal += 1) {
         yield* addMessage(threadId, ordinal, `visible reply ${ordinal}`);
       }
@@ -484,6 +485,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         matches: [],
         truncated: false,
       });
+      const skillFindInput = {
+        threadId,
+        query: "Review Code",
+        skills: [{ name: "code-review", displayName: "Review Code" }],
+      };
+      const skillSearch = yield* store.searchThread(skillFindInput);
+      assert.deepEqual(
+        skillSearch.matches.map(({ snippet }) => snippet),
+        ["Run Review Code next."],
+      );
+      assert.deepEqual(yield* Stream.runCollect(store.searchThreadStream(skillFindInput)), [
+        { _tag: "Matches", matches: skillSearch.matches },
+        { _tag: "Complete", totalMatches: 1 },
+      ]);
       const capped = yield* store.searchThread({ threadId, query: "visible" });
       assert.lengthOf(capped.matches, 50);
       assert.equal(capped.matches[0]?.snippet, "visible reply 81");

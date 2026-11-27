@@ -6,7 +6,43 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ChatFindBar, type ChatFindHistory } from "./ChatFindBar";
+import ChatMarkdown from "./ChatMarkdown";
 import { ProposedPlanCard } from "./chat/ProposedPlanCard";
+
+function SkillsHarness() {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <div className="relative pt-12">
+      <ChatFindBar root={root} focusTick={0} onClose={() => undefined} />
+      <div ref={root} data-chat-find-text>
+        <ChatMarkdown
+          cwd={undefined}
+          skills={[{ name: "code-review", path: "/skills/review/SKILL.md", enabled: true }]}
+          text="Try $code-review with [$code-review](https://example.com) and $x^2$."
+        />
+      </div>
+    </div>
+  );
+}
+
+it("highlights the rendered skill label and opens its instructions popover from the keyboard", async () => {
+  const view = await render(<SkillsHarness />);
+  try {
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("Code Review");
+    await expect.element(page.getByRole("status")).toHaveTextContent("1 of 1");
+    await expect
+      .poll(() => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString())
+      .toBe("Code Review");
+    const skill = page.getByRole("button", { name: "Skill Code Review" });
+    (skill.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "View instructions" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(skill).toHaveFocus();
+  } finally {
+    await view.unmount();
+  }
+});
 
 function Harness({ onClose, history }: { onClose: () => void; history?: ChatFindHistory }) {
   const root = useRef<HTMLDivElement>(null);

@@ -2,6 +2,7 @@ import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
   FILESYSTEM_PATH_MAX_LENGTH,
   type FilesystemEntryMetadata,
+  type ServerProviderSkill,
 } from "@tabs/contracts";
 import { DiffsHighlighter, getSharedHighlighter, SupportedLanguages } from "@pierre/diffs";
 import {
@@ -78,6 +79,7 @@ import { readNativeApi } from "../nativeApi";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
+import { renderMarkdownSkillChildren } from "./chat/SkillInlineText";
 
 class CodeHighlightErrorBoundary extends React.Component<
   { fallback: ReactNode; children: ReactNode },
@@ -105,6 +107,7 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   environmentId?: string | undefined;
   isStreaming?: boolean;
+  skills?: readonly ServerProviderSkill[] | undefined;
   renderImage?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
@@ -503,10 +506,7 @@ function markdownFileApi(environmentId: string | undefined) {
 }
 
 type ResolveMetadata = (entry: FilesystemEntryMetadata | null) => void;
-const pendingMetadata = new Map<
-  string | undefined,
-  Map<string, ResolveMetadata[]>
->();
+const pendingMetadata = new Map<string | undefined, Map<string, ResolveMetadata[]>>();
 
 async function flushMarkdownMetadata(
   environmentId: string | undefined,
@@ -729,6 +729,7 @@ function ChatMarkdown({
   environmentId,
   isStreaming = false,
   renderImage = true,
+  skills,
   decorateLink,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
@@ -747,6 +748,22 @@ function ChatMarkdown({
         ? {
             img: ({ alt }: { alt?: string | undefined }) => (alt ? <span>{alt}</span> : null),
           }
+        : {}),
+      ...(skills?.length
+        ? ({
+            p({ node: _node, children, ...props }) {
+              return (
+                <p {...props}>{renderMarkdownSkillChildren(children, { skills, environmentId })}</p>
+              );
+            },
+            li({ node: _node, children, ...props }) {
+              return (
+                <li {...props}>
+                  {renderMarkdownSkillChildren(children, { skills, environmentId })}
+                </li>
+              );
+            },
+          } satisfies Components)
         : {}),
       div({ node: _node, children, ...props }) {
         const record = props as Record<string, unknown>;
@@ -897,6 +914,7 @@ function ChatMarkdown({
       parentSuffixByPath,
       renderImage,
       resolvedTheme,
+      skills,
     ],
   );
 
@@ -911,15 +929,24 @@ function ChatMarkdown({
     if (hasMath) void import("katex/dist/katex.min.css");
   }, [hasMath]);
 
-  const remarkPlugins = useMemo(
+  const skillNames = useMemo(() => new Set(skills?.map(({ name }) => name)), [skills]);
+  const mathSkillSource = hasMath && skillNames.size > 0 && text.includes("$") ? text : undefined;
+  const remarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
     () => [
       remarkGfm,
       remarkGithubAlerts,
       remarkCodexDirectives,
-      ...(hasMath ? [remarkChatMath] : []),
-      ...(incrementalParsing ? [createIncrementalMarkdownPlugin()] : []),
+      ...(hasMath
+        ? mathSkillSource !== undefined
+          ? [[remarkChatMath, { source: mathSkillSource, skillNames }] as const]
+          : [remarkChatMath]
+        : []),
+      // Skill-aware math uses source offsets. The incremental parser can pass a rebased suffix.
+      ...(incrementalParsing && mathSkillSource === undefined
+        ? [createIncrementalMarkdownPlugin()]
+        : []),
     ],
-    [hasMath, incrementalParsing],
+    [hasMath, incrementalParsing, mathSkillSource, skillNames],
   );
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
     () => (hasMath ? [rehypeChatMath] : []),
