@@ -116,6 +116,10 @@ export async function environmentApi(environmentId?: string | null): Promise<Nat
   return entries.get(target)?.api ?? connectEnvironmentApi(target);
 }
 
+export function connectedEnvironmentApi(environmentId: string): NativeApi | null {
+  return entries.get(environmentId)?.api ?? null;
+}
+
 export function environmentConfig(environmentId: string): ServerConfig | null {
   return entries.get(environmentId)?.config ?? null;
 }

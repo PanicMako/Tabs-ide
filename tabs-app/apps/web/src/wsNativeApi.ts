@@ -1014,6 +1014,7 @@ export function createWsNativeApi(options?: {
       cloneRepository: (input) => transport.request(WS_METHODS.serverCloneRepository, input),
       lookupRepository: (input) => transport.request(WS_METHODS.serverLookupRepository, input),
       updateProvider: (input) => transport.request(WS_METHODS.serverUpdateProvider, input),
+      prepareTriage: () => transport.request(WS_METHODS.serverPrepareTriage, {}),
       getTraceDiagnostics: () => transport.request(WS_METHODS.serverGetTraceDiagnostics),
       getProcessDiagnostics: () => transport.request(WS_METHODS.serverGetProcessDiagnostics),
       getProcessResourceHistory: (input) =>

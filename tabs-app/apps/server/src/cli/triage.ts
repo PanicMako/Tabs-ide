@@ -1,5 +1,5 @@
 /**
- * `t3 triage` - hand a misbehaving install to the user's own coding agent.
+ * `tabs triage` - hand a misbehaving install to the user's own coding agent.
  *
  * The command is deliberately thin: it writes a `context.md` with machine facts
  * (version, paths, server liveness), then launches claude or codex
@@ -11,33 +11,22 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
-import * as NodeOS from "node:os";
 import * as NodeReadlinePromises from "node:readline/promises";
 
-import { HostProcessArchitecture, HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { isCommandAvailable, resolveSpawnCommand } from "@tabs/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/unstable/cli";
 
-import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
-import { resolveCliCommand } from "./invocation.ts";
-import {
-  buildTriageContext,
-  buildTriageLaunchPrompt,
-  buildTriageSeedPrompt,
-} from "./triagePrompt.ts";
+import { writeTriageSession } from "../diagnostics/TriageSession.ts";
+import { buildTriageLaunchPrompt } from "./triagePrompt.ts";
 
 interface TriageAgent {
   readonly id: "claude" | "codex";
@@ -87,10 +76,12 @@ const describeServerProcess = Effect.fn("triage.describeServerProcess")(function
   if (Option.isNone(state)) {
     return "not running (no server-runtime.json; the server may never have started here)";
   }
+  const origin = URL.parse(state.value.origin)?.origin;
+  const endpoint = origin && origin !== "null" ? `, ${origin}` : "";
   if (!isProcessAlive(state.value.pid)) {
-    return `not running (state file is stale: pid ${String(state.value.pid)} is dead; last origin ${state.value.origin})`;
+    return `not running (state file is stale: pid ${String(state.value.pid)} is dead${endpoint})`;
   }
-  return `running (pid ${String(state.value.pid)}, ${state.value.origin})`;
+  return `running (pid ${String(state.value.pid)}${endpoint})`;
 });
 
 const pickAgent = (agents: ReadonlyArray<TriageAgent>) =>
@@ -163,9 +154,6 @@ export const triageCommand = Command.make("triage", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-
       // Triage is a user-facing feature: always the userdata state, never dev.
       // --base-dir wins; T3CODE_HOME is its documented env equivalent (same
       // precedence as `t3 pair`).
@@ -174,48 +162,19 @@ export const triageCommand = Command.make("triage", {
       const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
-      const now = yield* DateTime.now;
-      const scratchDir = path.join(
-        paths.stateDir,
-        "triage",
-        // ISO instant, made safe for Windows paths.
-        DateTime.formatIso(now).replaceAll(":", "-").replace(".", "-"),
-      );
-      yield* fs.makeDirectory(scratchDir, { recursive: true });
-
-      const version = packageJson.version;
-      const contextFilePath = path.join(scratchDir, "context.md");
-      yield* fs.writeFileString(
+      const {
         contextFilePath,
-        buildTriageContext({
-          generatedAt: DateTime.formatIso(now),
-          version,
-          releaseTag: /^[^-+]+-(?:nightly|preview)\./.test(version)
-            ? `v${version} (prerelease build; if this tag does not exist, clone main)`
-            : `v${version}`,
-          os: `${yield* HostProcessPlatform} ${yield* HostProcessArchitecture} (${NodeOS.release()})`,
-          nodeVersion: process.version,
-          launchedAs: yield* resolveCliCommand("triage"),
+        directory: scratchDir,
+        promptFilePath,
+      } = yield* writeTriageSession({
+        baseDir,
+        paths,
+        entry: {
+          kind: "cli",
+          launchedAs: "Tabs CLI",
           server: yield* describeServerProcess(paths.serverRuntimeStatePath),
-          paths: {
-            stateDir: paths.stateDir,
-            dbPath: paths.dbPath,
-            settingsPath: paths.settingsPath,
-            logsDir: paths.logsDir,
-            // The server writes no log file of its own. Service installs and the
-            // desktop app capture its output. The glob covers every desktop backend
-            // (such as WSL) and rotated copies; names come from DesktopObservability.ts.
-            serviceLogPath: path.join(paths.logsDir, BootService.BOOT_SERVICE_LOG_FILE),
-            desktopBackendLogGlob: path.join(paths.logsDir, "server-child*.log*"),
-            serverTracePath: paths.serverTracePath,
-            providerEventLogPath: paths.providerEventLogPath,
-            terminalLogsDir: paths.terminalLogsDir,
-            providerStatusCacheDir: paths.providerStatusCacheDir,
-            secretsDir: paths.secretsDir,
-            sourceCacheDir: path.join(baseDir, "source"),
-          },
-        }),
-      );
+        },
+      });
 
       const installed: Array<TriageAgent> = [];
       for (const agent of TRIAGE_AGENTS) {
@@ -241,13 +200,6 @@ export const triageCommand = Command.make("triage", {
         }
         selected = yield* pickAgent(installed);
       }
-
-      // The full seed prompt always goes to disk. The agent is launched with a
-      // one-line pointer at it: Windows `.cmd` shims run through cmd.exe,
-      // which cannot carry the multiline playbook as an argv string, and with
-      // no agent installed the same file is the paste-anywhere fallback.
-      const promptFilePath = path.join(scratchDir, "prompt.md");
-      yield* fs.writeFileString(promptFilePath, buildTriageSeedPrompt(contextFilePath));
 
       if (selected === undefined) {
         yield* Console.log(

@@ -226,6 +226,8 @@ interface ComposerDraftStoreState {
     projectId: ProjectId,
     threadId: ThreadId,
     options?: {
+      /** Register a separate draft without replacing the project's current draft. */
+      trackAsProjectDraft?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -1541,6 +1543,14 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               options?.envMode ??
               (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
           };
+          if (options?.trackAsProjectDraft === false) {
+            return {
+              draftThreadsByThreadId: {
+                ...state.draftThreadsByThreadId,
+                [threadId]: nextDraftThread,
+              },
+            };
+          }
           const hasSameProjectMapping = previousThreadIdForProject === threadId;
           const hasSameDraftThread =
             existingThread &&
@@ -1626,14 +1636,13 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           if (isUnchanged) {
             return state;
           }
-          const nextProjectDraftThreadIdByProjectId: Record<ProjectId, ThreadId> = {
-            ...state.projectDraftThreadIdByProjectId,
-            [nextProjectId]: threadId,
-          };
-          if (existing.projectId !== nextProjectId) {
-            if (nextProjectDraftThreadIdByProjectId[existing.projectId] === threadId) {
-              delete nextProjectDraftThreadIdByProjectId[existing.projectId];
-            }
+          const nextProjectDraftThreadIdByProjectId = { ...state.projectDraftThreadIdByProjectId };
+          if (
+            existing.projectId !== nextProjectId &&
+            nextProjectDraftThreadIdByProjectId[existing.projectId] === threadId
+          ) {
+            delete nextProjectDraftThreadIdByProjectId[existing.projectId];
+            nextProjectDraftThreadIdByProjectId[nextProjectId] = threadId;
           }
           return {
             draftThreadsByThreadId: {

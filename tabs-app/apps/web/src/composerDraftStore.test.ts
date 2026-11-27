@@ -578,6 +578,21 @@ describe("composerDraftStore project draft thread mapping", () => {
     resetComposerDraftStore();
   });
 
+  it("preserves a project draft when an independent draft changes settings", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectId, threadId);
+    store.setPrompt(threadId, "unfinished work");
+    store.setProjectDraftThreadId(projectId, otherThreadId, { trackAsProjectDraft: false });
+    store.setPrompt(otherThreadId, "triage prompt");
+    store.setDraftThreadContext(otherThreadId, { interactionMode: "plan" });
+
+    expect(store.getDraftThreadByProjectId(projectId)?.threadId).toBe(threadId);
+    expect(store.getDraftThread(otherThreadId)?.interactionMode).toBe("plan");
+    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]?.prompt).toBe(
+      "unfinished work",
+    );
+  });
+
   it("stores and reads project draft thread ids via actions", () => {
     const store = useComposerDraftStore.getState();
     expect(store.getDraftThreadByProjectId(projectId)).toBeNull();

@@ -358,6 +358,7 @@ import type {
   ServerSignalProcessInput,
   ServerSignalProcessResult,
   ServerSupportBundleResult,
+  ServerPrepareTriageResult,
   ServerTraceDiagnosticsResult,
   ServerUpsertKeybindingResult,
   ServerBatchUpsertKeybindingsResult,
@@ -2011,6 +2012,7 @@ export interface LocalApi {
     checkSecretSource: (source: SecretReference) => Promise<SecretSourceCheckResult>;
     /** macOS Accessibility and Screen Recording status for the computer_* agent tools. */
     computerUsePermissions: () => Promise<ComputerUsePermissionStatus>;
+    prepareTriage: () => Promise<ServerPrepareTriageResult>;
     getTraceDiagnostics: () => Promise<ServerTraceDiagnosticsResult>;
     getProcessDiagnostics: () => Promise<ServerProcessDiagnosticsResult>;
     getProcessResourceHistory: (

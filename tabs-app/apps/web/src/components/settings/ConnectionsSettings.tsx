@@ -10,6 +10,7 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { ServerVersionStatus } from "./ServerVersionStatus";
+import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
 import {
   ConnectedEnvironmentManagedPolicy,
   PrimaryEnvironmentManagedPolicy,
@@ -499,6 +500,7 @@ export function ConnectionsSettings() {
                       <ServerVersionStatus environmentId={connection.environmentId} />
                       <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
                     </div>
+                    <EnvironmentTriageButton environmentId={connection.environmentId} />
                     <Button
                       size="sm"
                       variant="secondary"

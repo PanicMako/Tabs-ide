@@ -314,6 +314,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import { prepareDesktopTriage } from "./diagnostics/TriageSession.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
@@ -2807,6 +2808,9 @@ const layerWsRpc = (
               shellThreadFamilies: true,
               canStopClaudeWorkflow: currentSession.scopes.includes(AuthOrchestrationOperateScope),
               canStopSubagent: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+              canPrepareTriage:
+                Option.isSome(scratchWorkspaceRoot) &&
+                currentSession.scopes.includes(AuthOrchestrationOperateScope),
               shellOlderSettled: true,
               threadResumeCompletionMarker: true,
               threadSnapshotPagination: true,
@@ -3886,6 +3890,10 @@ const layerWsRpc = (
                 "rpc.aggregate": "server",
               },
             ),
+          [WS_METHODS.serverPrepareTriage]: () =>
+            observeRpcEffect(WS_METHODS.serverPrepareTriage, prepareDesktopTriage(config), {
+              "rpc.aggregate": "server",
+            }),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             observeRpcEffect(
               WS_METHODS.serverGetTraceDiagnostics,

@@ -175,6 +175,14 @@ describe("wsNativeApi", () => {
     expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.serverGetHostResources);
   });
 
+  it("sends triage preparation on the selected API transport", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    requestMock.mockResolvedValueOnce({ prompt: "prepared triage" });
+    expect(await api.server.prepareTriage()).toEqual({ prompt: "prepared triage" });
+    expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.serverPrepareTriage, {});
+  });
+
   it("asks the server for the scratch project used by threads without a folder", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

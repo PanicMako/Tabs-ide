@@ -455,6 +455,21 @@ export const ServerObservability = Schema.Struct({
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
+export const ServerPrepareTriageResult = Schema.Struct({
+  /** Composer text pointing to the playbook on the environment that prepared it. */
+  prompt: Schema.String,
+});
+export type ServerPrepareTriageResult = typeof ServerPrepareTriageResult.Type;
+
+export class ServerPrepareTriageError extends Schema.TaggedError<ServerPrepareTriageError>()(
+  "ServerPrepareTriageError",
+  {},
+) {
+  override get message(): string {
+    return "Could not prepare the triage session files.";
+  }
+}
+
 export const ServerTraceDiagnosticsErrorKind = Schema.Literals([
   "trace-file-not-found",
   "trace-file-read-failed",
@@ -731,6 +746,8 @@ export const ServerConfig = Schema.Struct({
   canStopClaudeWorkflow: Schema.optionalKey(Schema.Boolean),
   /** Whether the connected client may stop individual subagents. Absent on older servers. */
   canStopSubagent: Schema.optionalKey(Schema.Boolean),
+  /** Whether the authenticated session can prepare triage on this environment. */
+  canPrepareTriage: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports older-settled shell paging and exact counts. */
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   /** Whether shell.openInEditor honors `LaunchEditorInput.reveal` for the file-manager editor. */

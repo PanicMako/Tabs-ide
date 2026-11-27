@@ -28,6 +28,7 @@ import { isElectron } from "../../env";
 import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
 import DataRecoverySettings from "./DataRecoverySettings";
+import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
 import { ZoomRuler } from "./ZoomRuler";
 import { PanelAnimationPill } from "./PanelAnimationPill";
 import { Switch } from "../ui/switch";
@@ -1357,6 +1358,7 @@ export function GeneralSettings() {
       </SettingsSection>
 
       <SettingsSection title={t("Troubleshooting & Recovery")}>
+        <EnvironmentTriageButton />
         <DataRecoverySettings />
         <SettingsRow
           title={t("Reload Embedded Code OSS")}

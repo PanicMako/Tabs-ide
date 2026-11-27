@@ -42,6 +42,10 @@ export function redactDiagnosticValue(value: unknown): unknown {
   return typeof value === "string" ? redactSupportBundleText(value) : value;
 }
 
+export function formatRedactedDiagnostics(value: unknown): string {
+  return redactSupportBundleText(JSON.stringify(redactDiagnosticValue(value), null, 2));
+}
+
 export async function createSupportBundle(input: {
   readonly environmentId: string;
   readonly appVersion: string;
@@ -52,22 +56,16 @@ export async function createSupportBundle(input: {
     readProcessResourceHistory({ windowMs: 60 * 60_000, bucketMs: 30_000 }),
   ]);
   const generatedAt = new Date().toISOString();
-  const content = redactSupportBundleText(
-    JSON.stringify(
-      redactDiagnosticValue({
-        schemaVersion: 1,
-        generatedAt,
-        environmentId: input.environmentId,
-        appVersion: input.appVersion,
-        platform: { platform: process.platform, arch: process.arch, node: process.version },
-        processes,
-        processHistory: history,
-        traces: input.traces,
-      }),
-      null,
-      2,
-    ),
-  );
+  const content = formatRedactedDiagnostics({
+    schemaVersion: 1,
+    generatedAt,
+    environmentId: input.environmentId,
+    appVersion: input.appVersion,
+    platform: { platform: process.platform, arch: process.arch, node: process.version },
+    processes,
+    processHistory: history,
+    traces: input.traces,
+  });
   const day = generatedAt.slice(0, 10);
   return {
     filename: `tabs-support-${day}.json`,
