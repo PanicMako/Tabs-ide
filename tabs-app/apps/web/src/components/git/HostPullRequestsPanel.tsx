@@ -244,6 +244,7 @@ export function HostPullRequestsPanel({
                   href={entry.url}
                   target="_blank"
                   rel="noreferrer"
+                  data-link-target="system"
                   aria-label={`Open pull request ${entry.number} on ${hostLabel(provider)}`}
                   className="text-muted-foreground hover:text-foreground"
                 >
@@ -283,7 +284,7 @@ const ACTION_LABELS: Partial<Record<PullRequestAction, string>> = {
 };
 
 /** One pull request on a host the git layer cannot read: description, conversation and actions. */
-function HostPullRequestDetail({
+export function HostPullRequestDetail({
   api,
   projectId,
   repository,
@@ -342,10 +343,15 @@ function HostPullRequestDetail({
     }
   };
 
-  if (detailQuery.isLoading) return <p className="text-xs text-muted-foreground">Loading…</p>;
+  if (detailQuery.isLoading)
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        Loading pull request…
+      </p>
+    );
   if (detail === undefined)
     return (
-      <p className="text-xs text-destructive-foreground">
+      <p role="alert" className="text-xs text-destructive-foreground">
         {detailQuery.error instanceof Error
           ? detailQuery.error.message
           : "Could not read this pull request."}

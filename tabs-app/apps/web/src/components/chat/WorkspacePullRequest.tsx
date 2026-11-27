@@ -1,8 +1,9 @@
-import type {
-  GitResolvedPullRequest,
-  GitStatusResult,
-  ProjectId,
-  PullRequestRef,
+import {
+  EnvironmentId,
+  type GitResolvedPullRequest,
+  type GitStatusResult,
+  type ProjectId,
+  type PullRequestRef,
 } from "@tabs/contracts";
 import { openLink } from "../../browserLinkTarget";
 import {
@@ -75,8 +76,18 @@ export function WorkspacePullRequest({
 }) {
   const prs = pullRequests && pullRequests.length > 0 ? pullRequests : details ? [details] : [];
 
-  const handleOpenPr = (url: string) => {
-    void openLink(url).catch((error) => {
+  const handleOpenPr = (url: string, event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.button > 1) return;
+    if (event.button === 1) event.preventDefault();
+    void openLink(url, {
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      button: event.button,
+      origin: {
+        projectId,
+        environmentId: environmentId ? EnvironmentId.makeUnsafe(environmentId) : undefined,
+      },
+    }).catch((error) => {
       toastManager.add({
         type: "error",
         title: "Could not open pull request",
@@ -91,7 +102,8 @@ export function WorkspacePullRequest({
         type="button"
         disabled={readonly}
         aria-label={`Open pull request #${summary.number}`}
-        onClick={() => handleOpenPr(summary.url)}
+        onClick={(event) => handleOpenPr(summary.url, event)}
+        onAuxClick={(event) => handleOpenPr(summary.url, event)}
         className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
       >
         <GitPullRequestIcon
@@ -147,7 +159,8 @@ export function WorkspacePullRequest({
               type="button"
               disabled={readonly}
               aria-label={`Open pull request #${pr.number}`}
-              onClick={() => handleOpenPr(pr.url || summary.url)}
+              onClick={(event) => handleOpenPr(pr.url || summary.url, event)}
+              onAuxClick={(event) => handleOpenPr(pr.url || summary.url, event)}
               className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
             >
               <GitPullRequestIcon

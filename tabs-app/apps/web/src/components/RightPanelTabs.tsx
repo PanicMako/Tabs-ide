@@ -19,6 +19,8 @@ import { CompanionBrowserPanel } from "./agents/companion/CompanionBrowserPanel"
 import { CompanionFilesPanel } from "./agents/companion/CompanionFilesPanel";
 import { CompanionTerminalPanel } from "./agents/companion/CompanionTerminalPanel";
 import { CompanionDevicePanel, closeDeviceTab } from "./device/DevicePanel";
+import type { PullRequestLinkTarget } from "../lib/openPullRequestLink";
+import { LinkedPullRequestPanel } from "./git/LinkedPullRequestPanel";
 import { CompanionPRPanel } from "./agents/companion/CompanionPRPanel";
 import type { DiffPanelMode } from "./DiffPanelShell";
 import {
@@ -45,6 +47,8 @@ export interface RightPanelTabsProps {
   environmentId?: EnvironmentId | null | undefined;
   onClose: () => void;
   visible?: boolean;
+  linkedPullRequest?: PullRequestLinkTarget | null;
+  onClearLinkedPullRequest?: () => void;
 }
 
 export const RightPanelTabs = memo(function RightPanelTabs({
@@ -53,6 +57,8 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   environmentId,
   onClose,
   visible = true,
+  linkedPullRequest,
+  onClearLinkedPullRequest,
 }: RightPanelTabsProps) {
   const navigate = useNavigate();
   const maximized = useRightPanelStore((state) => state.maximized);
@@ -193,6 +199,7 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     }
     if (tab?.kind === "device")
       void closeDeviceTab(environmentId ?? target?.environmentId, tab, threadId);
+    if (tab?.kind === "pr") onClearLinkedPullRequest?.();
     useCompanionSurfaceStore.getState().close(scope, id);
     // Closing a tab stays with its kind: the next browser page, the next terminal. When the last
     // one of that kind closes, the panel goes home rather than jumping to an unrelated surface.
@@ -237,7 +244,13 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   ) : active.kind === "terminal" ? (
     <CompanionTerminalPanel threadId={threadId} />
   ) : active.kind === "pr" ? (
-    <CompanionPRPanel key={threadId} threadId={threadId} />
+    linkedPullRequest ? (
+      <div className="companion-workspace overflow-auto">
+        <LinkedPullRequestPanel target={linkedPullRequest} onBack={onClearLinkedPullRequest} />
+      </div>
+    ) : (
+      <CompanionPRPanel key={threadId} threadId={threadId} />
+    )
   ) : active.kind === "sidechat" ? (
     threadId && (environmentId ?? target?.environmentId) && active.sideChatThreadId ? (
       <SideChatPane

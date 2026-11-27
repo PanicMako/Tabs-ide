@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
 
+import { PullRequestLinkHost } from "../components/git/PullRequestLinkHost";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TeammatesHost } from "../components/teammates/TeammatesHost";
@@ -39,6 +40,7 @@ function ChatRouteLayout() {
             <Outlet />
           </div>
           <WorkflowsDialog />
+          <PullRequestLinkHost />
         </div>
       </SidebarProvider>
     );
@@ -48,6 +50,7 @@ function ChatRouteLayout() {
     <SidebarProvider defaultOpen={false}>
       <WorkspaceShell agentsContent={<Outlet />} settingsContent={<Outlet />} />
       <TeammatesHost />
+      <PullRequestLinkHost />
       <WorkflowsDialog />
     </SidebarProvider>
   );

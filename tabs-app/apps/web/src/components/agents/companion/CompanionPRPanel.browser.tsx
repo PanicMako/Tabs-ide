@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { PRsPanel } from "../../git/PRsPanel";
+import { serverConfigAtom } from "../../../state/settings";
 const fixture = vi.hoisted(() => ({
   create: vi.fn(),
   external: vi.fn(async () => {}),
@@ -42,7 +43,7 @@ vi.mock("../../git/gitApiContext", () => ({
 }));
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
-  useAtomValue: () => [],
+  useAtomValue: (atom: unknown) => (atom === serverConfigAtom ? null : []),
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -116,8 +117,7 @@ it.each([360, 900])("keeps PR summaries readable and actions accessible at %ipx"
     await expect.element(page.getByRole("button", { name: "Enable auto-merge…" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Open on GitHub" }).click();
-    // PR links follow the "Open links in" setting like every other link.
-    expect(fixture.openLink).toHaveBeenCalledWith(fixture.pr.url);
+    expect(fixture.openLink).toHaveBeenCalledWith(fixture.pr.url, { force: "system" });
   } finally {
     await view.unmount();
     client.clear();

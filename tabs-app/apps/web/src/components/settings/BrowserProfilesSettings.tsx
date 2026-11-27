@@ -30,6 +30,7 @@ import type { BrowserImportSourceId, BrowserImportSource } from "@tabs/contracts
 import { BROWSER_IMPORT_FAILURE_COPY, PREVIEW_ZOOM_LEVELS } from "@tabs/contracts";
 import { zoomLabel } from "../agents/companion/browserDefaults";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../../i18n/I18nProvider";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { projectsAtom } from "../../state/threads";
@@ -38,7 +39,12 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
-import { SettingsSection, SettingsSectionHeader, SettingsRow } from "./SettingsLayout";
+import {
+  SettingResetButton,
+  SettingsSection,
+  SettingsSectionHeader,
+  SettingsRow,
+} from "./SettingsLayout";
 import {
   Dialog,
   DialogContent,
@@ -108,6 +114,7 @@ function slugifyProfileId(input: string): string {
 }
 
 export function BrowserProfilesSettings() {
+  const t = useT();
   const settings = useSettings();
   const linkTarget = effectiveBrowserLinkTarget(settings);
   const { updateSettings } = useUpdateSettings();
@@ -878,7 +885,9 @@ export function BrowserProfilesSettings() {
         />
         <SettingsRow
           title="Open links in"
-          description="Links from agents, chat, terminals and pull requests open in a Scratch Browser tab, or in your default browser. Cmd/Ctrl-click always uses your default browser."
+          description={t(
+            "Choose where regular links open. Command-click, Control-click, or middle-click to use your default browser.",
+          )}
           control={
             <Select
               value={linkTarget}
@@ -905,6 +914,27 @@ export function BrowserProfilesSettings() {
                 <SelectItem value="system">Open in Default Browser</SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          title={t("Open pull requests in Tabs")}
+          description={t(
+            "Open pull request links for your projects in the Pull Requests panel. When off, they follow the Open links in setting.",
+          )}
+          resetAction={
+            settings.pullRequestLinksOpenInApp ? null : (
+              <SettingResetButton
+                label={t("Open pull requests in Tabs")}
+                onClick={() => updateSettings({ pullRequestLinksOpenInApp: true })}
+              />
+            )
+          }
+          control={
+            <Switch
+              checked={settings.pullRequestLinksOpenInApp}
+              onCheckedChange={(checked) => updateSettings({ pullRequestLinksOpenInApp: checked })}
+              aria-label={t("Open pull requests in Tabs")}
+            />
           }
         />
       </SettingsSection>

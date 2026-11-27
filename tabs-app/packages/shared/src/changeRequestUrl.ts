@@ -26,7 +26,8 @@ function isHostOf(hostname: string, apex: string, label?: string): boolean {
 /**
  * The repository and number behind a change request URL on a host this can read, or null for
  * anything else — an issue, a commit, a repository root, a host this cannot tell apart from an
- * ordinary link. A doubtful match is worse than no match, so nothing here guesses.
+ * ordinary link. Pass the repository's provider when independently matching the resulting host
+ * and path to a registered repository.
  *
  * Each host is recognised by the path shape it alone uses, guarded by a hostname it could
  * plausibly be served from, since self-hosted installs are named whatever their admin chose:
@@ -37,7 +38,10 @@ function isHostOf(hostname: string, apex: string, label?: string): boolean {
  * the rest are an open set, and blocking spellings of it costs real hosts (`gitlab.com.br` is a
  * registrable domain). What a claim is worth is decided where it is used.
  */
-export function parseChangeRequestUrl(targetUrl: string): ChangeRequestLink | null {
+export function parseChangeRequestUrl(
+  targetUrl: string,
+  provider?: string,
+): ChangeRequestLink | null {
   let url: URL;
   try {
     url = new URL(targetUrl);
@@ -48,29 +52,38 @@ export function parseChangeRequestUrl(targetUrl: string): ChangeRequestLink | nu
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   const host = url.hostname.toLowerCase();
 
+  // Cursor's web forge uses a different host from its Git remotes.
+  if (provider === "cursor-origin" && (host === "cursor.com" || host === "www.cursor.com")) {
+    const match = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u.exec(url.pathname);
+    if (match) return claim("origin.cursor.com", match);
+  }
+
   // GitHub, and any Enterprise install: /{owner}/{repo}/pull/{n}
-  if (isHostOf(host, "github.com", "github")) {
+  if (provider === "github" || (!provider && isHostOf(host, "github.com", "github"))) {
     const match = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u.exec(url.pathname);
     if (match) return claim(host, match);
   }
   // Forgejo and Gitea use /pulls/ on arbitrary self-hosted domains.
   const forgejo = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u.exec(url.pathname);
-  if (forgejo) {
+  if (forgejo && (!provider || provider === "forgejo" || provider === "gitcafe")) {
     const link = claim(host, forgejo);
     return link === null ? null : { ...link, authority: url.host.toLowerCase() };
   }
   // GitLab, self-hosted included: /{group}/[{subgroup}/...]{repo}/-/merge_requests/{n}. The `/-/`
   // separator is GitLab's own, so the hostname is not asked about.
   const gitlab = /^\/([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/(\d+)(?:\/|$)/u.exec(url.pathname);
-  if (gitlab) return claim(host, gitlab);
+  if (gitlab && (!provider || provider === "gitlab")) return claim(host, gitlab);
   // Bitbucket Cloud: /{workspace}/{repo}/pull-requests/{n}
-  if (isHostOf(host, "bitbucket.org", "bitbucket")) {
+  if (provider === "bitbucket" || (!provider && isHostOf(host, "bitbucket.org", "bitbucket"))) {
     const match = /^\/([^/]+\/[^/]+)\/pull-requests\/(\d+)(?:\/|$)/u.exec(url.pathname);
     if (match) return claim(host, match);
   }
   // Azure DevOps, both the current host and the per-organisation one it replaced. `_git` is part
   // of the repository path there, as it is in the remote URL the identity is read from.
-  if (isHostOf(host, "dev.azure.com") || host.endsWith(".visualstudio.com")) {
+  if (
+    (!provider || provider === "azure-devops") &&
+    (isHostOf(host, "dev.azure.com") || host.endsWith(".visualstudio.com"))
+  ) {
     const match = /^\/((?:[^/]+\/)*_git\/[^/]+)\/pullrequest\/(\d+)(?:\/|$)/u.exec(url.pathname);
     if (match) return claim(host, match);
   }

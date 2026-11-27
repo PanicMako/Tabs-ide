@@ -1287,7 +1287,7 @@ function GitPRsPanel({
                         variant="ghost"
                         size="sm"
                         onClick={() => {
-                          void openLink(pr.url).catch((error) => {
+                          void openLink(pr.url, { force: "system" }).catch((error) => {
                             toastManager.add({
                               type: "error",
                               title: "Unable to open pull request",
@@ -2796,7 +2796,7 @@ function PullRequestPageHead(props: {
           className="pr-page-link"
           title="Open this pull request in your browser"
           onClick={() => {
-            void openLink(props.url).catch(() => undefined);
+            void openLink(props.url, { force: "system" }).catch(() => undefined);
           }}
         >
           #{props.number}

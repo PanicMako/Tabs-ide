@@ -648,27 +648,40 @@ export default function Sidebar() {
     }
   }, [prByThreadId, threads]);
 
-  const openPrLink = useCallback((event: React.MouseEvent<HTMLElement>, prUrl: string) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openPrLink = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      prUrl: string,
+      origin: { environmentId?: EnvironmentId | undefined; projectId: ProjectId },
+    ) => {
+      if (event.button > 1) return;
+      event.preventDefault();
+      event.stopPropagation();
 
-    const api = readNativeApi();
-    if (!api) {
-      toastManager.add({
-        type: "error",
-        title: "Link opening is unavailable.",
-      });
-      return;
-    }
+      const api = readNativeApi();
+      if (!api) {
+        toastManager.add({
+          type: "error",
+          title: "Link opening is unavailable.",
+        });
+        return;
+      }
 
-    void openLink(prUrl).catch((error) => {
-      toastManager.add({
-        type: "error",
-        title: "Unable to open PR link",
-        description: error instanceof Error ? error.message : "An error occurred.",
+      void openLink(prUrl, {
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        button: event.button,
+        origin,
+      }).catch((error) => {
+        toastManager.add({
+          type: "error",
+          title: "Unable to open PR link",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        });
       });
-    });
-  }, []);
+    },
+    [],
+  );
 
   const focusMostRecentThreadForProject = useCallback(
     (projectId: ProjectId, environmentId: EnvironmentId | undefined) => {
@@ -1751,9 +1764,8 @@ export default function Sidebar() {
                         type="button"
                         aria-label={prStatus.tooltip}
                         className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-full outline-hidden focus-visible:ring-1 focus-visible:ring-ring`}
-                        onClick={(event) => {
-                          openPrLink(event, prStatus.url);
-                        }}
+                        onClick={(event) => openPrLink(event, prStatus.url, thread)}
+                        onAuxClick={(event) => openPrLink(event, prStatus.url, thread)}
                       >
                         <GitPullRequestIcon className="size-3" />
                       </button>

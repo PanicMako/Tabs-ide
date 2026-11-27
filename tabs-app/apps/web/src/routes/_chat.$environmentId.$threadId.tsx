@@ -83,6 +83,11 @@ const DiffPanelSheet = (props: {
 };
 
 import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
+import {
+  registerCompanionPullRequestLinkHost,
+  type PullRequestLinkTarget,
+} from "../lib/openPullRequestLink";
 
 const DiffPanelInlineSidebar = (props: {
   panelOpen: boolean;
@@ -91,6 +96,8 @@ const DiffPanelInlineSidebar = (props: {
   renderPanelContent: boolean;
   threadId?: ThreadId;
   environmentId?: EnvironmentId;
+  linkedPullRequest: PullRequestLinkTarget | null;
+  onClearLinkedPullRequest: () => void;
 }) => {
   const maximized = useRightPanelStore((state) => state.maximized);
   const { panelOpen, onClose, onOpen, renderPanelContent, threadId, environmentId } = props;
@@ -203,6 +210,8 @@ const DiffPanelInlineSidebar = (props: {
             mode="sidebar"
             threadId={threadId}
             environmentId={environmentId}
+            linkedPullRequest={props.linkedPullRequest}
+            onClearLinkedPullRequest={props.onClearLinkedPullRequest}
             onClose={onClose}
           />
         ) : null}
@@ -247,6 +256,23 @@ function ChatThreadRouteView() {
   const [hasOpenedPanel, setHasOpenedPanel] = useState(isRightPanelOpen);
   const [diffTargetThreadId, setDiffTargetThreadId] = useState<ThreadId | null>(null);
   const activeDiffThreadId = diffTargetThreadId ?? threadId;
+  const companionScope = `${environmentId}:${activeDiffThreadId}`;
+  const [linkedPullRequest, setLinkedPullRequest] = useState<{
+    scope: string;
+    target: PullRequestLinkTarget;
+  } | null>(null);
+  const clearLinkedPullRequest = useCallback(() => setLinkedPullRequest(null), []);
+  const currentLinkedPullRequest =
+    linkedPullRequest?.scope === companionScope ? linkedPullRequest.target : null;
+  useEffect(() => {
+    if (!routeThreadExists) return;
+    return registerCompanionPullRequestLinkHost((target) => {
+      setLinkedPullRequest({ scope: companionScope, target });
+      useCompanionSurfaceStore.getState().open(companionScope, "pr");
+      useRightPanelStore.getState().openPanel("pr");
+      return true;
+    });
+  }, [companionScope, routeThreadExists]);
 
   const closeDiff = useCallback(() => {
     void navigate({
@@ -375,6 +401,8 @@ function ChatThreadRouteView() {
           renderPanelContent={shouldRenderPanelContent}
           threadId={activeDiffThreadId}
           environmentId={environmentId}
+          linkedPullRequest={currentLinkedPullRequest}
+          onClearLinkedPullRequest={clearLinkedPullRequest}
         />
       </div>
     );
@@ -399,6 +427,8 @@ function ChatThreadRouteView() {
             mode="sheet"
             threadId={activeDiffThreadId}
             environmentId={environmentId}
+            linkedPullRequest={currentLinkedPullRequest}
+            onClearLinkedPullRequest={clearLinkedPullRequest}
             onClose={closePanel}
           />
         ) : null}

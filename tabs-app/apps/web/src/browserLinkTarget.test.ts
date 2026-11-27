@@ -1,6 +1,15 @@
 // @vitest-environment happy-dom
 import { createDefaultProjectWorkspaceSettings } from "./workspaceShellStore";
-import { DEFAULT_BROWSER_LINK_TARGET, effectiveBrowserLinkTarget } from "@tabs/contracts/settings";
+import {
+  ClientSettingsSchema,
+  DEFAULT_BROWSER_LINK_TARGET,
+  DEFAULT_CLIENT_SETTINGS,
+  effectiveBrowserLinkTarget,
+} from "@tabs/contracts/settings";
+import { Schema } from "effect";
+import { registerPullRequestLinkHost } from "./lib/openPullRequestLink";
+import { appAtomRegistry } from "./state/atomRegistry";
+import { clientSettingsAtom } from "./state/settings";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   anchorLinkForClick,
@@ -15,6 +24,11 @@ import {
   isTemporaryWorkspaceTool,
   scratchBrowserLabelForUrl,
 } from "./temporaryWorkspaceTools";
+
+vi.mock("./nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./nativeApi")>()),
+  readNativeApi: () => undefined,
+}));
 
 const baseInput = {
   url: "https://example.com/docs",
@@ -69,8 +83,84 @@ describe("effectiveBrowserLinkTarget", () => {
   });
 });
 
+describe("pull request link setting", () => {
+  it("defaults to on for existing settings and round-trips an explicit off value", () => {
+    const decode = Schema.decodeUnknownSync(ClientSettingsSchema);
+    const encode = Schema.encodeSync(ClientSettingsSchema);
+    expect(decode({}).pullRequestLinksOpenInApp).toBe(true);
+    expect(
+      decode(encode({ ...DEFAULT_CLIENT_SETTINGS, pullRequestLinksOpenInApp: false }))
+        .pullRequestLinksOpenInApp,
+    ).toBe(false);
+  });
+});
+
 describe("openLink", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("routes matched pull requests through the PR host ahead of the browser preference", async () => {
+    const host = vi.fn(() => true);
+    const scratch = vi.fn(() => true);
+    const prUrl = "https://github.com/acme/tabs/pull/42";
+    const unregister = registerPullRequestLinkHost(host);
+    const unregisterScratch = registerInAppLinkHost(scratch);
+    appAtomRegistry.set(clientSettingsAtom, {
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserLinkTarget: "system",
+      browserLinkTargetChosen: true,
+    });
+    try {
+      await expect(openLink(prUrl)).resolves.toBe("app");
+      expect(host).toHaveBeenCalledWith(prUrl, undefined);
+      expect(scratch).not.toHaveBeenCalled();
+    } finally {
+      appAtomRegistry.set(clientSettingsAtom, DEFAULT_CLIENT_SETTINGS);
+      unregister();
+      unregisterScratch();
+    }
+  });
+
+  it("uses the normal destination when PR routing is disabled or the match is declined", async () => {
+    const host = vi.fn(() => false);
+    const scratch = vi.fn(() => true);
+    const prUrl = "https://github.com/acme/tabs/pull/42";
+    const unregister = registerPullRequestLinkHost(host);
+    const unregisterScratch = registerInAppLinkHost(scratch);
+    try {
+      await expect(openLink(prUrl)).resolves.toBe("app");
+      expect(host).toHaveBeenCalledTimes(1);
+      expect(scratch).toHaveBeenCalledWith(prUrl);
+
+      appAtomRegistry.set(clientSettingsAtom, {
+        ...DEFAULT_CLIENT_SETTINGS,
+        pullRequestLinksOpenInApp: false,
+      });
+      await expect(openLink(prUrl)).resolves.toBe("app");
+      expect(host).toHaveBeenCalledTimes(1);
+      expect(scratch).toHaveBeenCalledTimes(2);
+    } finally {
+      appAtomRegistry.set(clientSettingsAtom, DEFAULT_CLIENT_SETTINGS);
+      unregister();
+      unregisterScratch();
+    }
+  });
+
+  it.each([{ metaKey: true }, { ctrlKey: true }, { button: 1 }, { force: "system" as const }])(
+    "keeps the external override for a matching pull request (%j)",
+    async (options) => {
+      const host = vi.fn(() => true);
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const unregister = registerPullRequestLinkHost(host);
+      const prUrl = "https://github.com/acme/tabs/pull/42";
+      try {
+        await expect(openLink(prUrl, options)).resolves.toBe("system");
+        expect(host).not.toHaveBeenCalled();
+        expect(open).toHaveBeenCalledWith(prUrl, "_blank", "noopener,noreferrer");
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it("hands web links to the registered in-app host", async () => {
     const host = vi.fn(() => true);
