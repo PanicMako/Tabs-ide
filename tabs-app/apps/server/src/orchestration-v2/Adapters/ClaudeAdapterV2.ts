@@ -2,6 +2,7 @@ import { ProviderMcpSignInError } from "@tabs/contracts";
 import { authorizationPage, pastedCallback } from "../../providerMcp/McpOAuthUrls.ts";
 import { loadClaudeAgentSdk } from "../../provider/claudeAgentSdk.ts";
 import * as NodeCrypto from "node:crypto";
+import { sameSubagentStart } from "../SubagentStopIdentity.ts";
 
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -2925,6 +2926,7 @@ interface ActiveClaudeProviderRetry {
 
 interface ActiveClaudeSubagent {
   task: OrchestrationV2Subagent;
+  readonly stopQuery: ClaudeAgentSdkQuerySession | null;
   // The launch run's root node. task.parentNodeId is that same node, or the
   // owning subagent's node for a subagent another subagent started.
   readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -3312,6 +3314,14 @@ export function makeClaudeAdapterV2(
         // ended, and its task_notification must both count as wake evidence
         // and hydrate the original subagent node instead of being dropped.
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
+        const pendingSubagentStops = new Map<
+          string,
+          {
+            readonly query: ClaudeAgentSdkQuerySession;
+            readonly task: OrchestrationV2Subagent;
+            readonly outcome: Deferred.Deferred<boolean>;
+          }
+        >();
         // Subagent frames carry only parent_tool_use_id. Frames that outlive
         // the turn that launched the subagent (wake drain, later turns) resolve
         // their subagent through this index into sessionSubagentsByTaskId.
@@ -4264,6 +4274,7 @@ export function makeClaudeAdapterV2(
               completedAt: now,
               updatedAt: now,
             },
+            stopQuery: null,
             rootNodeId: resume.context.input.rootNodeId,
             childThreadId: ids.childThreadId,
             childRootNodeId: ids.childRootNodeId,
@@ -4429,8 +4440,15 @@ export function makeClaudeAdapterV2(
             completedAt: input.status === "running" ? null : (priorTask?.completedAt ?? now),
             updatedAt: now,
           } satisfies OrchestrationV2Subagent;
+          const liveForTask = input.reopen === true ? yield* Ref.get(queryContext) : null;
           const subagent = {
             task,
+            stopQuery:
+              liveForTask !== null &&
+              liveForTask.nativeThreadId ===
+                input.context.input.providerThread.nativeThreadRef?.nativeId
+                ? liveForTask.query
+                : (existingSubagent?.stopQuery ?? null),
             rootNodeId: existingSubagent?.rootNodeId ?? input.context.input.rootNodeId,
             childThreadId,
             childRootNodeId,
@@ -7512,7 +7530,22 @@ export function makeClaudeAdapterV2(
               ) {
                 context.permissionMode = message.permissionMode;
               }
-              return handleSdkMessage({ query: querySession, message });
+              return Effect.gen(function* () {
+                if (message.type !== "system" || message.subtype !== "task_notification") {
+                  return yield* handleSdkMessage({ query: querySession, message });
+                }
+                const stop = pendingSubagentStops.get(message.task_id);
+                const current = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+                yield* handleSdkMessage({ query: querySession, message });
+                if (
+                  stop?.query === querySession &&
+                  current?.task.id === stop.task.id &&
+                  current.task.runId === stop.task.runId &&
+                  sameSubagentStart(current.task.startedAt, stop.task.startedAt)
+                ) {
+                  yield* Deferred.succeed(stop.outcome, message.status === "stopped");
+                }
+              });
             }),
             Effect.exit,
             Effect.flatMap(
@@ -7767,6 +7800,61 @@ export function makeClaudeAdapterV2(
                 }),
             ),
           );
+        });
+
+        const stopSubagent: NonNullable<
+          ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]
+        > = Effect.fn("ClaudeAdapterV2.stopSubagent")(function* ({ providerThread, task, taskId }) {
+          const fail = (detail: string, cause?: unknown) =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail,
+              ...(cause === undefined ? {} : { cause }),
+            });
+          const outcome = yield* Deferred.make<boolean>();
+          const nativeThreadId = yield* getNativeThreadId(providerThread);
+          const live = yield* Ref.get(queryContext);
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+          if (
+            live === null ||
+            live.stopping ||
+            live.nativeThreadId !== nativeThreadId ||
+            registered?.stopQuery !== live.query ||
+            registered.task.threadId !== providerThread.appThreadId ||
+            registered.task.providerInstanceId !== providerThread.providerInstanceId ||
+            registered.task.id !== task.id ||
+            registered.task.runId !== task.runId ||
+            registered.task.status !== "running" ||
+            !sameSubagentStart(registered.task.startedAt, task.startedAt) ||
+            live.subagentsFromEarlierProcesses.has(registered)
+          ) {
+            return yield* fail("Claude has no matching live task in the owning query.");
+          }
+          const stopTask = live.query.stopTask;
+          if (stopTask === undefined) {
+            return yield* fail("The live Claude query cannot stop individual tasks.");
+          }
+          if (pendingSubagentStops.has(taskId)) {
+            return yield* fail("This Claude subagent already has a pending Stop.");
+          }
+          const stop = { query: live.query, task, outcome };
+          pendingSubagentStops.set(taskId, stop);
+          const confirmed = yield* Effect.suspend(() => stopTask(taskId)).pipe(
+            Effect.andThen(
+              Effect.raceFirst(
+                Deferred.await(outcome),
+                Deferred.await(live.closed).pipe(Effect.as(false)),
+              ),
+            ),
+            Effect.timeout("5 seconds"),
+            Effect.mapError((cause) => fail("Claude did not confirm the individual Stop.", cause)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (pendingSubagentStops.get(taskId) === stop) pendingSubagentStops.delete(taskId);
+              }),
+            ),
+          );
+          if (!confirmed) return yield* fail("Claude ended the task without confirming Stop.");
         });
 
         const interruptTurn = Effect.fn("ClaudeAdapterV2.interruptTurn")(
@@ -8113,6 +8201,7 @@ export function makeClaudeAdapterV2(
           steerTurn,
           interruptTurn,
           stopTask,
+          stopSubagent,
           respondToRuntimeRequest: Effect.fn("ClaudeAdapterV2.respondToRuntimeRequest")(
             function* (requestInput) {
               const pending = (yield* Ref.get(pendingRuntimeRequests)).get(

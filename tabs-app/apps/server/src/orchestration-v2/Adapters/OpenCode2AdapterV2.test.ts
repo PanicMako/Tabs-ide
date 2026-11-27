@@ -789,6 +789,46 @@ describe("OpenCode2 adapter", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("individual OpenCode Stop interrupts only the selected child session", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...backgroundLaunch(CHILD),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { interrupted: true }),
+      ]);
+      const row =
+        yield* Deferred.make<
+          Extract<ProviderAdapterV2Event, { type: "subagent.updated" }>["subagent"]
+        >();
+      const outcome = yield* Deferred.make<string>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "subagent.updated" || event.subagent.childThreadId === null) {
+            return Effect.void;
+          }
+          return event.subagent.status === "interrupted"
+            ? Deferred.succeed(outcome, event.subagent.status)
+            : Deferred.succeed(row, event.subagent);
+        }),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      const task = yield* Deferred.await(row);
+      const taskId = task.nativeTaskRef!.nativeId!;
+      const stop = runtime.stopSubagent!;
+      const forged = yield* Effect.result(
+        stop({
+          providerThread: thread,
+          task: { ...task, childThreadId: ThreadId.make("forged") },
+          taskId,
+        }),
+      );
+      assert.equal(forged._tag, "Failure");
+      yield* stop({ providerThread: thread, task, taskId });
+      assert.equal(yield* Deferred.await(outcome), "interrupted");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops background subagents on a user Stop", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([

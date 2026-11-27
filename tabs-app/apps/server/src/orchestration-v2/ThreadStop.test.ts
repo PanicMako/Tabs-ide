@@ -23,10 +23,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
+import { OrchestrationEffectRequestV2, layer as layerOutbox } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { makeSubagentStop } from "./SubagentStop.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -737,4 +739,53 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
     assert.isTrue(Exit.isFailure(yield* Effect.exit(watch(threadId, 12))));
     assert.deepEqual(yield* threadState(threadId), { runs: ["running"], watched: [] });
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "individual managed Stop interrupts only the selected child and disposes only its wake",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const stop = yield* makeSubagentStop;
+      const parent = ThreadId.make("thread:individual-stop-parent");
+      yield* createWatchingThread(parent, 10);
+      yield* send(parent, "coordinate", "start_immediately");
+      const selected = yield* delegate(parent, "selected");
+      const sibling = yield* delegate(parent, "sibling");
+      const { subagents } = yield* orchestrator.getThreadRecords(parent, ["subagents"]);
+      const task = subagents.find((entry) => entry.childThreadId === selected)!;
+      const input = {
+        threadId: parent,
+        subagentId: task.id,
+        runId: task.runId,
+        startedAt: task.startedAt,
+      };
+
+      const forged = yield* Effect.result(stop({ ...input, threadId: sibling }));
+      assert.equal(forged._tag, "Failure");
+      const stale = yield* Effect.result(stop({ ...input, runId: RunId.make("stale") }));
+      assert.equal(stale._tag, "Failure");
+      assert.deepEqual((yield* threadState(selected)).runs, ["starting"]);
+
+      yield* stop(input);
+      assert.deepEqual((yield* threadState(selected)).runs, ["interrupted"]);
+      assert.deepEqual((yield* threadState(sibling)).runs, ["starting"]);
+      assert.deepEqual(yield* threadState(parent), { runs: ["starting"], watched: [10] });
+      const after = yield* orchestrator.getThreadRecords(parent, ["subagents"]);
+      assert.equal(
+        after.subagents.find((entry) => entry.id === task.id)?.completionDelivery?.state,
+        "disposed",
+      );
+      assert.isUndefined(
+        after.subagents.find((entry) => entry.childThreadId === sibling)?.completionDelivery,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerTest,
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+          layerOutbox.pipe(Layer.provide(layerDatabase)),
+        ),
+      ),
+    ),
 );

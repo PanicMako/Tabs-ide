@@ -164,6 +164,7 @@ import {
   type ProviderAdapterV2SteerInput,
   type ProviderAdapterV2TurnInput,
 } from "../ProviderAdapter.ts";
+import { sameSubagentStart } from "../SubagentStopIdentity.ts";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -5532,7 +5533,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             if (
               input.publishPromptSuggestion === undefined ||
               context.input.appThread.lineage.relationshipToParent === "subagent" ||
-              !(yield* (input.promptSuggestionsEnabled ?? Effect.succeed(false)))
+              !(yield* input.promptSuggestionsEnabled ?? Effect.succeed(false))
             ) {
               return;
             }
@@ -5554,7 +5555,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               );
             }
           },
-          Effect.catchCause((cause) => Effect.logDebug("Codex prompt suggestion failed", { cause })),
+          Effect.catchCause((cause) =>
+            Effect.logDebug("Codex prompt suggestion failed", { cause }),
+          ),
         );
 
         /**
@@ -6672,6 +6675,73 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                     }),
               ),
             ),
+          stopSubagent: Effect.fn("CodexAdapterV2.stopSubagent")(function* ({
+            providerThread,
+            task,
+            taskId,
+          }) {
+            const children = yield* Ref.get(subagentThreads);
+            const child = [...children.values()].find(
+              (candidate) =>
+                candidate.subagentNodeId === task.id &&
+                candidate.childThreadId === task.childThreadId &&
+                candidate.providerThread.id === task.providerThreadId &&
+                candidate.providerThread.providerSessionId === providerThread.providerSessionId &&
+                candidate.parentContext.providerThread.id === providerThread.id &&
+                candidate.task.threadId === providerThread.appThreadId &&
+                candidate.task.providerInstanceId === providerThread.providerInstanceId &&
+                candidate.task.nativeTaskRef?.nativeId === taskId &&
+                candidate.task.runId === task.runId &&
+                sameSubagentStart(candidate.task.startedAt, task.startedAt) &&
+                isOrchestrationV2WorkActive(candidate.task.status),
+            );
+            const active = yield* Ref.get(activeTurns);
+            const turn = [...active.values()].findLast(
+              (candidate) =>
+                candidate.subagent === child &&
+                child !== undefined &&
+                sameSubagentStart(candidate.startedAt, task.startedAt),
+            );
+            if (child === undefined || turn === undefined) {
+              return yield* toProtocolError(
+                "Codex has no matching active child turn for this subagent.",
+              );
+            }
+            const nativeThreadId = yield* getNativeThreadId(child.providerThread);
+            yield* client
+              .request("turn/interrupt", {
+                threadId: nativeThreadId,
+                turnId: turn.nativeTurnId,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapterProtocolError({
+                      driver: CODEX_PROVIDER,
+                      detail: "Could not interrupt the Codex child turn.",
+                      cause: normalizeCodexCause(cause),
+                    }),
+                ),
+              );
+            const outcome = yield* Effect.sync(() => child.task).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("50 millis"),
+                while: (current) =>
+                  sameSubagentStart(current.startedAt, task.startedAt) &&
+                  isOrchestrationV2WorkActive(current.status),
+              }),
+              Effect.timeoutOption("5 seconds"),
+            );
+            if (
+              Option.isNone(outcome) ||
+              !sameSubagentStart(outcome.value.startedAt, task.startedAt) ||
+              (outcome.value.status !== "interrupted" && outcome.value.status !== "cancelled")
+            ) {
+              return yield* toProtocolError(
+                "Codex did not confirm Stop for the selected child turn.",
+              );
+            }
+          }),
           forceStopTurn: (target) =>
             Effect.gen(function* () {
               const contexts = yield* Ref.get(activeTurns);

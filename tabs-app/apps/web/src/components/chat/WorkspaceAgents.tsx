@@ -5,6 +5,7 @@ import { useWorkspaceDetailsVisibility } from "../../state/settings";
 import { useWorkspaceActionExpansion } from "./workspaceActionsState";
 import {
   ThreadId,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
@@ -121,6 +122,7 @@ function ScopedWorkspaceAgents({
   const [task, setTask] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
   const [familyThreads, setFamilyThreads] = useState<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_COUNT);
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
@@ -345,48 +347,93 @@ function ScopedWorkspaceAgents({
       familyRows.length + (context.thread.lineage.parentThreadId ? 1 : 0),
       (familyTotal ?? 1) - 1,
     ) + unlinkedAgents.length;
-  const stopWorkflow = async (subagentId: WorkspaceAgentContext["subagents"][number]["id"]) => {
-    const api = await environmentApi(environmentId);
-    await api.orchestration.stopWorkflow({ threadId: context.thread.id, subagentId });
+  type Agent = WorkspaceAgentContext["subagents"][number];
+  const stopAction = (agent: Agent) => {
+    if (
+      nativeChild ||
+      agent.threadId !== context.thread.id ||
+      !isOrchestrationV2WorkActive(agent.status)
+    ) {
+      return null;
+    }
+    if (agent.origin === "app_owned") {
+      return serverConfig?.canStopSubagent === true && agent.childThreadId !== null
+        ? "subagent"
+        : null;
+    }
+    const ref = agent.nativeTaskRef;
+    if (
+      serverConfig?.canStopSubagent === true &&
+      (agent.driver === "claudeAgent" ||
+        (agent.driver === "codex" &&
+          agent.childThreadId !== null &&
+          agent.providerThreadId !== null) ||
+        (agent.driver === "opencode" &&
+          agent.childThreadId !== null &&
+          agent.providerThreadId !== null &&
+          serverConfig.providers.some(
+            (provider) =>
+              provider.instanceId === agent.providerInstanceId &&
+              /^v?2(?:\.|$)/.test(provider.version ?? ""),
+          ))) &&
+      agent.runId !== null &&
+      agent.startedAt !== null &&
+      ref?.strength === "strong" &&
+      ref.driver === agent.driver &&
+      ref.nativeId
+    ) {
+      return "subagent";
+    }
+    if (
+      serverConfig?.canStopSubagent === undefined &&
+      serverConfig?.canStopClaudeWorkflow === true &&
+      agent.driver === "claudeAgent" &&
+      agent.workflow !== undefined &&
+      agent.status === "running"
+    ) {
+      return "legacy-workflow";
+    }
+    return null;
   };
-  const canStopWorkflow = (agent: WorkspaceAgentContext["subagents"][number] | undefined) =>
-    !nativeChild &&
-    serverConfig?.canStopClaudeWorkflow === true &&
-    agent?.origin === "provider_native" &&
-    agent.driver === "claudeAgent" &&
-    agent.workflow !== undefined &&
-    agent.status === "running";
-
-  const renderWorkflowStop = (agent: WorkspaceAgentContext["subagents"][number]) => (
-    <button
-      type="button"
-      disabled={busy !== null}
-      className="mt-1 flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-      aria-label={agent.title ? `Stop workflow ${agent.title}` : "Stop workflow"}
-      onClick={() => void perform(`workflow:${agent.id}`, () => stopWorkflow(agent.id))}
-    >
-      <SquareIcon aria-hidden="true" className="size-3" />
-      {busy === `workflow:${agent.id}` ? "Stopping…" : "Stop workflow"}
-    </button>
-  );
-
-  const stopChild = async (
-    agent: WorkspaceAgentContext["subagents"][number],
-    childThreadId: ThreadId,
-  ) => {
-    await dispatch({
-      type: "delegated_task.completion-delivery.dispose",
-      commandId: newCommandId(),
-      parentThreadId: context.thread.id,
-      taskId: agent.id,
-    });
-    await dispatch({
-      type: "thread.stop",
-      commandId: newCommandId(),
-      threadId: childThreadId,
-      reason: "Stopped from workspace actions",
+  const requestStop = (agent: Agent) => {
+    const action = stopAction(agent);
+    if (busy !== null || action === null) return;
+    setStopError(null);
+    void perform(`stop:${agent.id}`, async () => {
+      const target = { threadId: agent.threadId, subagentId: agent.id };
+      try {
+        const api = await environmentApi(environmentId);
+        if (action === "legacy-workflow") {
+          await api.orchestration.stopWorkflow(target);
+          return;
+        }
+        await api.orchestration.stopSubagent({
+          ...target,
+          runId: agent.runId,
+          startedAt: agent.startedAt,
+        });
+      } catch (cause) {
+        const fallback = agent.workflow ? "Could not stop workflow." : "Could not stop subagent.";
+        const message = cause instanceof Error && action === "subagent" ? cause.message : fallback;
+        setStopError(message);
+      }
     });
   };
+  const renderStop = (agent: Agent) =>
+    stopAction(agent) === null ? null : (
+      <button
+        type="button"
+        disabled={busy !== null}
+        className="mt-1 flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+        aria-label={`Stop ${agent.workflow ? "workflow" : "subagent"}${agent.title ? ` ${agent.title}` : ""}`}
+        onClick={() => requestStop(agent)}
+      >
+        <SquareIcon aria-hidden="true" className="size-3" />
+        <span role="status">
+          {busy === `stop:${agent.id}` ? "Stopping…" : agent.workflow ? "Stop workflow" : "Stop"}
+        </span>
+      </button>
+    );
 
   const availableProviders = serverConfig?.providers ?? [];
   const subagentModels = useSubagentModels();
@@ -489,10 +536,6 @@ function ScopedWorkspaceAgents({
                     (isParent ? "Parent conversation" : isFork ? "Fork conversation" : "Sub-agent");
 
                   const isMissing = !agent && node?.missing === true;
-                  const canStop =
-                    !isNative &&
-                    agent?.origin === "app_owned" &&
-                    ["pending", "running", "waiting"].includes(rowStatus);
 
                   return (
                     <div
@@ -604,23 +647,7 @@ function ScopedWorkspaceAgents({
                         </Details>
                       )}
 
-                      {/* Stop active child work */}
-                      {agent && canStopWorkflow(agent) && renderWorkflowStop(agent)}
-                      {canStop && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          className="mt-1 flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                          onClick={() =>
-                            void perform(lineageRow.threadId, () =>
-                              stopChild(agent!, lineageRow.threadId),
-                            )
-                          }
-                        >
-                          <SquareIcon aria-hidden="true" className="size-3" />
-                          {busy === lineageRow.threadId ? "Stopping…" : "Stop"}
-                        </button>
-                      )}
+                      {agent && !isParent && renderStop(agent)}
                     </div>
                   );
                 })}
@@ -647,13 +674,13 @@ function ScopedWorkspaceAgents({
                 </p>
                 <p className="mt-1 text-[10px] text-muted-foreground">
                   {agent.origin === "provider_native"
-                    ? "Provider agent · controls stay with the provider"
+                    ? "Provider agent"
                     : "Delegated task · child conversation not available yet"}
                 </p>
                 <span role="status" className="text-[10px] capitalize text-muted-foreground">
                   {agent.status}
                 </span>
-                {canStopWorkflow(agent) && renderWorkflowStop(agent)}
+                {renderStop(agent)}
                 {(agent.progress || agent.result) && (
                   <Details className="mt-2 text-[11px] text-muted-foreground">
                     <Summary>{agent.result ? "Result" : "Progress"}</Summary>
@@ -958,13 +985,14 @@ function ScopedWorkspaceAgents({
             const agent = context.subagents.find((entry) => entry.childThreadId === threadId);
             openChild(ThreadId.make(threadId), agent?.title ?? "Subagent");
           }}
-          onStop={(subagentId, childThreadId) => {
+          canStop={(subagentId) =>
+            context.subagents.some((agent) => agent.id === subagentId && stopAction(agent) !== null)
+          }
+          stoppingId={busy?.startsWith("stop:") ? busy.slice("stop:".length) : null}
+          stopDisabled={busy !== null}
+          onStop={(subagentId) => {
             const agent = context.subagents.find((candidate) => candidate.id === subagentId);
-            if (agent) {
-              void perform(`stop:${childThreadId}`, () =>
-                stopChild(agent, ThreadId.make(childThreadId)),
-              );
-            }
+            if (agent) requestStop(agent);
           }}
           providers={availableProviders}
           lead={context.thread.modelSelection}
@@ -985,6 +1013,11 @@ function ScopedWorkspaceAgents({
           }}
         />
       </section>
+      {stopError && (
+        <p role="alert" className="px-2 py-1 text-[11px] text-destructive">
+          {stopError}
+        </p>
+      )}
       {!nativeChild && sideChats && (
         <WorkspaceSideChats
           threadId={context.thread.id}

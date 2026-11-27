@@ -5,21 +5,33 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type ClientSettings,
   type OrchestrationV2ThreadShell,
   type ServerConfig,
 } from "@tabs/contracts";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { appAtomRegistry } from "../../state/atomRegistry";
+import { clientSettingsAtom } from "../../state/settings";
 import { WorkspaceAgents, type WorkspaceAgentContext } from "./WorkspaceAgents";
+
+let previousSettings: ClientSettings;
 
 beforeEach(() => {
   useWorkspaceActionsState.setState({ entries: {} });
+  previousSettings = appAtomRegistry.get(clientSettingsAtom);
+  appAtomRegistry.set(clientSettingsAtom, { ...previousSettings, sideThreadOpenTarget: "main" });
+});
+
+afterEach(() => {
+  appAtomRegistry.set(clientSettingsAtom, previousSettings);
 });
 
 const fixture = vi.hoisted(() => ({
   dispatch: vi.fn(async (_command: unknown) => ({ sequence: 1 })),
   projection: vi.fn(),
+  stopSubagent: vi.fn(async (_input: unknown) => {}),
   family: vi.fn(async (_input: unknown) => ({
     snapshotSequence: 1,
     threads: [] as OrchestrationV2ThreadShell[],
@@ -28,6 +40,8 @@ const fixture = vi.hoisted(() => ({
     async (): Promise<ServerConfig> =>
       ({
         shellThreadFamilies: true,
+        canStopSubagent: true,
+        canStopClaudeWorkflow: true,
         providers: [
           {
             instanceId: ProviderInstanceId.make("codex"),
@@ -55,6 +69,7 @@ vi.mock("../../connection/environmentApiRegistry", () => ({
       dispatchCommand: fixture.dispatch,
       getThreadProjection: fixture.projection,
       getThreadFamily: fixture.family,
+      stopSubagent: fixture.stopSubagent,
     },
     server: {
       getConfig: fixture.config,
@@ -88,6 +103,9 @@ const context = (active: boolean): WorkspaceAgentContext =>
     subagents: [
       {
         id: NodeId.make("task"),
+        threadId: parent,
+        runId: null,
+        startedAt: null,
         childThreadId: child,
         origin: "app_owned",
         title: "Review the change",
@@ -122,6 +140,8 @@ const familyShell = (id: string, title: string): OrchestrationV2ThreadShell =>
 const restoreConfig = () =>
   fixture.config.mockReset().mockResolvedValue({
     shellThreadFamilies: true,
+    canStopSubagent: true,
+    canStopClaudeWorkflow: true,
     providers: [
       {
         instanceId: ProviderInstanceId.make("codex"),
@@ -283,17 +303,16 @@ it("delegates with provider and model chooser, preserving permissions and stoppi
       completionWake: "always",
     });
 
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect.poll(() => fixture.dispatch.mock.calls.length).toBe(3);
-    expect(fixture.dispatch.mock.calls[1]![0]).toMatchObject({
-      type: "delegated_task.completion-delivery.dispose",
-      parentThreadId: parent,
-      taskId: "task",
+    fixture.stopSubagent.mockClear();
+    await page.getByRole("button", { name: "Stop subagent Review the change" }).click();
+    await expect.poll(() => fixture.stopSubagent.mock.calls.length).toBe(1);
+    expect(fixture.stopSubagent).toHaveBeenCalledWith({
+      threadId: parent,
+      subagentId: "task",
+      runId: null,
+      startedAt: null,
     });
-    expect(fixture.dispatch.mock.calls[2]![0]).toMatchObject({
-      type: "thread.stop",
-      threadId: child,
-    });
+    expect(fixture.dispatch).toHaveBeenCalledTimes(1);
   } finally {
     await view.unmount();
   }
@@ -513,9 +532,9 @@ it("keeps disconnected relatives and unlinked provider records visible together"
   }
 });
 
-it("stops a pending child and disposes its completion wake without reading a run", async () => {
+it("stops a pending child by parent task identity", async () => {
   fixture.dispatch.mockClear();
-  fixture.projection.mockClear();
+  fixture.stopSubagent.mockClear();
   fixture.family.mockResolvedValueOnce({ snapshotSequence: 1, threads: [] });
   const base = context(false);
   const view = await render(
@@ -526,21 +545,42 @@ it("stops a pending child and disposes its completion wake without reading a run
   );
   try {
     await page.getByRole("button", { name: /Sub-agents/ }).click();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect.poll(() => fixture.dispatch.mock.calls.length).toBe(2);
-    expect(fixture.dispatch.mock.calls.map(([command]) => command)).toMatchObject([
-      {
-        type: "delegated_task.completion-delivery.dispose",
-        parentThreadId: parent,
-        taskId: "task",
-      },
-      { type: "thread.stop", threadId: child },
-    ]);
-    expect(fixture.projection).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Stop subagent Review the change" }).click();
+    await expect.poll(() => fixture.stopSubagent.mock.calls.length).toBe(1);
+    expect(fixture.stopSubagent).toHaveBeenCalledWith({
+      threadId: parent,
+      subagentId: "task",
+      runId: null,
+      startedAt: null,
+    });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
   } finally {
     await view.unmount();
   }
 });
+
+it.each([undefined, false])(
+  "hides individual Stop with server permission %s",
+  async (permission) => {
+    const { canStopSubagent: _permission, ...config } = await fixture.config();
+    fixture.config.mockResolvedValueOnce(
+      permission === undefined ? config : { ...config, canStopSubagent: permission },
+    );
+    fixture.family.mockResolvedValueOnce({ snapshotSequence: 1, threads: [] });
+    const view = await render(<WorkspaceAgents context={context(true)} onOpenThread={() => {}} />);
+    try {
+      await page.getByRole("button", { name: /Sub-agents/ }).click();
+      await expect
+        .element(page.getByText("Review the change", { exact: true }))
+        .toBeInTheDocument();
+      await expect
+        .element(page.getByRole("button", { name: /Stop subagent/ }))
+        .not.toBeInTheDocument();
+    } finally {
+      await view.unmount();
+    }
+  },
+);
 
 it("keeps the delegation dialog bound to the run that opened it", async () => {
   fixture.dispatch.mockClear();

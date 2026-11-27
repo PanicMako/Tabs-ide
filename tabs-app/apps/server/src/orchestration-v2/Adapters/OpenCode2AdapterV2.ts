@@ -97,6 +97,7 @@ import {
 } from "../SubagentProjection.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
+import { sameSubagentStart } from "../SubagentStopIdentity.ts";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "./OpenCodeAdapterV2.ts";
 import { openCodeToolTurnItem } from "./OpenCodeToolItems.ts";
 
@@ -4087,6 +4088,64 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 }),
           ),
         ),
+      stopSubagent: Effect.fn("OpenCode2AdapterV2.stopSubagent")(function* ({
+        providerThread,
+        task,
+        taskId,
+      }) {
+        const sessionId = yield* sessionIdOf(providerThread);
+        const fail = (detail: string, cause?: unknown) =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail,
+            ...(cause === undefined ? {} : { cause }),
+          });
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const owner = threads.get(sessionId);
+            if (
+              owner === undefined ||
+              owner.subagent !== undefined ||
+              owner.providerThread.id !== providerThread.id ||
+              owner.providerThread.appThreadId !== task.threadId
+            ) {
+              return yield* fail("OpenCode has no matching owning session for this subagent.");
+            }
+            const call = runningCalls(owner).find((candidate) => candidate.nativeId === taskId);
+            const child = call?.child;
+            if (
+              call === undefined ||
+              child === undefined ||
+              child.subagent?.call !== call ||
+              child.subagent.appThread.id !== task.childThreadId ||
+              child.providerThread.id !== task.providerThreadId ||
+              threads.get(child.sessionId) !== child ||
+              call.turn.input.runId !== task.runId ||
+              call.turn.input.threadId !== task.threadId ||
+              idAllocator.derive.nodeFromProviderItem({ driver, nativeItemId: taskId }) !==
+                task.id ||
+              !sameSubagentStart(call.startedAt, task.startedAt) ||
+              !isOrchestrationV2WorkActive(call.status)
+            ) {
+              return yield* fail(
+                "OpenCode has no matching active child session for this subagent.",
+              );
+            }
+            const reply = yield* client.session
+              .interrupt({ sessionID: Session.ID.make(child.sessionId) })
+              .pipe(
+                Effect.timeout(INTERRUPT_TIMEOUT),
+                Effect.mapError((cause) =>
+                  fail("Could not stop the OpenCode child session.", cause),
+                ),
+              );
+            if (!reply.interrupted)
+              return yield* fail("The OpenCode child session had no work to stop.");
+            // Leave the parent's report and wake handling in place.
+            yield* settleCall(call, "interrupted");
+          }),
+        );
+      }),
       interruptTurn: (interruptInput) =>
         Effect.gen(function* () {
           const sessionId = yield* sessionIdOf(interruptInput.providerThread);

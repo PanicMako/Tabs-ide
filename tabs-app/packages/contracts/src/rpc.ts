@@ -281,6 +281,8 @@ import {
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2StopWorkflowInput,
+  OrchestrationV2StopSubagentInput,
+  OrchestrationV2StopSubagentError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadFindError,
@@ -2332,14 +2334,16 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
-const WsOrchestrationV2StopWorkflowRpc = Rpc.make(
-  ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
-  {
-    payload: OrchestrationV2StopWorkflowInput,
-    success: Schema.Void,
-    error: Schema.Union([OrchestrationV2StopWorkflowError, EnvironmentAuthorizationError]),
-  },
-);
+const WsOrchestrationV2StopSubagentRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopSubagent, {
+  payload: OrchestrationV2StopSubagentInput,
+  success: Schema.Void,
+  error: Schema.Union([OrchestrationV2StopSubagentError, EnvironmentAuthorizationError]),
+});
+const WsOrchestrationV2StopWorkflowRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, {
+  payload: OrchestrationV2StopWorkflowInput,
+  success: Schema.Void,
+  error: Schema.Union([OrchestrationV2StopWorkflowError, EnvironmentAuthorizationError]),
+});
 
 const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
@@ -3111,6 +3115,7 @@ export const ThreadForceStopRpcGroup = RpcGroup.make(
 
 export const ClaudeWorkflowStopRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
+  WsOrchestrationV2StopSubagentRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const PromptSuggestionRpcGroup = RpcGroup.make(

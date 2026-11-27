@@ -3332,6 +3332,15 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
  * send them.
  */
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("subagent.stop"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    parentThreadId: ThreadId,
+    subagentId: NodeId,
+    runId: Schema.NullOr(RunId),
+    startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  }),
   /**
    * Records what a pull request watch saw, and wakes the agent in the same transaction when
    * `wake` is set. Rejected once the watch started at `startedAt` has ended, and a wake is
@@ -3400,6 +3409,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   forceStopThread: "orchestration.forceStopThread",
   stopWorkflow: "orchestration.stopWorkflow",
+  stopSubagent: "orchestration.stopSubagent",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
@@ -4102,6 +4112,30 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
     }
   }
 }
+
+export const OrchestrationV2StopSubagentInput = Schema.Struct({
+  ...OrchestrationV2StopWorkflowInput.fields,
+  // A provider may reopen a task with the same id. Target the displayed lifecycle.
+  runId: Schema.NullOr(RunId),
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+});
+export type OrchestrationV2StopSubagentInput = typeof OrchestrationV2StopSubagentInput.Type;
+
+export class OrchestrationV2StopSubagentError extends Schema.TaggedError<OrchestrationV2StopSubagentError>()(
+  "OrchestrationV2StopSubagentError",
+  {
+    ...OrchestrationV2StopWorkflowInput.fields,
+    reason: Schema.Literals([
+      "not-running",
+      "unsupported",
+      "unavailable",
+      "stop-failed",
+      "pending",
+    ]),
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
 
 export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,

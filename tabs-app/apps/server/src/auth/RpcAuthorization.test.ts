@@ -60,6 +60,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("requires orchestration operation permission to stop an individual subagent", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.stopSubagent)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("requires orchestration operation permission to stop a workflow", () => {
     expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.stopWorkflow)).toBe(
       AuthOrchestrationOperateScope,

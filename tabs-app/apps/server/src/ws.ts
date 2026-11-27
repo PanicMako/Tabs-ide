@@ -57,6 +57,8 @@ import {
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import { makeClaudeWorkflowStop } from "./orchestration-v2/ClaudeWorkflowStop.ts";
+import { makeSubagentStop } from "./orchestration-v2/SubagentStop.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1689,15 +1691,21 @@ const layerWsRpc = (
       })),
     ),
     ClaudeWorkflowStopRpcGroup.toLayer(
-      Effect.map(makeClaudeWorkflowStop, (stop) =>
-        ClaudeWorkflowStopRpcGroup.of({
-          [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
-            observeRpcEffect(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, stop(input), {
-              "rpc.aggregate": "orchestration",
-            }),
-        }),
+      Effect.map(
+        Effect.all({ stop: makeClaudeWorkflowStop, stopSubagent: makeSubagentStop }),
+        ({ stop, stopSubagent }) =>
+          ClaudeWorkflowStopRpcGroup.of({
+            [ORCHESTRATION_V2_WS_METHODS.stopSubagent]: (input) =>
+              observeRpcEffect(ORCHESTRATION_V2_WS_METHODS.stopSubagent, stopSubagent(input), {
+                "rpc.aggregate": "orchestration",
+              }),
+            [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
+              observeRpcEffect(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, stop(input), {
+                "rpc.aggregate": "orchestration",
+              }),
+          }),
       ),
-    ),
+    ).pipe(Layer.provide(EffectOutbox.layer)),
     TextGeneratorCatalogRpcGroup.toLayer(
       Effect.gen(function* () {
         const textGenerators = yield* TextGenerators.TextGenerators;
@@ -2788,6 +2796,7 @@ const layerWsRpc = (
               shellResumeCompletionMarker: true,
               shellThreadFamilies: true,
               canStopClaudeWorkflow: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+              canStopSubagent: currentSession.scopes.includes(AuthOrchestrationOperateScope),
               shellOlderSettled: true,
               threadResumeCompletionMarker: true,
               threadSnapshotPagination: true,

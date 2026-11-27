@@ -729,6 +729,8 @@ export const ServerConfig = Schema.Struct({
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
   /** Whether the connected client may stop an individual native workflow. */
   canStopClaudeWorkflow: Schema.optionalKey(Schema.Boolean),
+  /** Whether the connected client may stop individual subagents. Absent on older servers. */
+  canStopSubagent: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports older-settled shell paging and exact counts. */
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   /** Whether shell.openInEditor honors `LaunchEditorInput.reveal` for the file-manager editor. */

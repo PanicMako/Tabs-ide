@@ -2099,6 +2099,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   const makeWakeHarnessWithOptions = (options?: {
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
+    readonly stopTask?: (taskId: string, messages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly mcpAuth?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpAuth"];
     readonly environment?: NodeJS.ProcessEnv;
   }) =>
@@ -2172,6 +2173,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   }),
                 ...(options?.mcpAuth ? { mcpAuth: options.mcpAuth } : {}),
                 interrupt: options?.interrupt ?? Effect.void,
+                ...(options?.stopTask
+                  ? { stopTask: (taskId: string) => options.stopTask!(taskId, sdkMessages) }
+                  : {}),
                 close: options?.close?.(sdkMessages) ?? Effect.void,
               };
             }),
@@ -5924,6 +5928,84 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
     return { childThreadId, toolThreadIds, assistantTexts };
   };
+
+  it.effect("individual Claude Stop waits for the selected native task outcome", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const stops: string[] = [];
+        const taskId = "individual-stop-selected";
+        const siblingId = "individual-stop-sibling";
+        const toolUseId = "toolu_stop_selected";
+        const harness = yield* makeWakeHarnessWithOptions({
+          stopTask: (stoppedId, messages) =>
+            Effect.gen(function* () {
+              stops.push(stoppedId);
+              yield* Queue.offer(
+                messages,
+                claudeSdkFrame({
+                  type: "system",
+                  subtype: "task_notification",
+                  task_id: stoppedId,
+                  tool_use_id: toolUseId,
+                  status: "stopped",
+                  output_file: "/tmp/individual-stop.output",
+                  summary: "Stopped by user",
+                  uuid: "individual-stop-notification",
+                  session_id: WAKE_NATIVE_SESSION,
+                }),
+              );
+            }),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-individual-stop"),
+            text: "Launch two agents.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeSubagentTaskStartedFrame({
+            taskId,
+            toolUseId,
+            uuid: "individual-stop-launch",
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeSubagentTaskStartedFrame({
+            taskId: siblingId,
+            toolUseId: "toolu_stop_sibling",
+            uuid: "individual-stop-sibling-launch",
+          }),
+        );
+        const findTask = (id: string) =>
+          harness.events.findLast(
+            (event): event is Extract<ProviderAdapterV2Event, { type: "subagent.updated" }> =>
+              event.type === "subagent.updated" && event.subagent.nativeTaskRef?.nativeId === id,
+          )?.subagent;
+        yield* awaitUntil(() => findTask(siblingId) !== undefined, "Claude subagent launches");
+        const task = findTask(taskId)!;
+        const stop = harness.runtime.stopSubagent!;
+        const stale = yield* Effect.result(
+          stop({
+            providerThread: harness.providerThread,
+            task: { ...task, runId: RunId.make("stale-run") },
+            taskId,
+          }),
+        );
+        assert.equal(stale._tag, "Failure");
+        assert.deepEqual(stops, []);
+
+        yield* stop({ providerThread: harness.providerThread, task, taskId });
+        yield* awaitUntil(() => findTask(taskId)?.status === "cancelled", "Claude Stop outcome");
+        assert.deepEqual(stops, [taskId]);
+        assert.equal(findTask(siblingId)?.status, "running");
+        assert.isEmpty(harness.terminalEvents());
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
 
   it.effect("a subagent re-run in the foreground does not join a later wake", () =>
     Effect.scoped(

@@ -61,6 +61,9 @@ export interface OvermindSectionProps {
   readonly disabledReason: string | null;
   readonly onOpenThread: (threadId: string) => void;
   readonly onStop: (subagentId: string, childThreadId: string) => void;
+  readonly canStop?: (subagentId: string) => boolean;
+  readonly stoppingId?: string | null;
+  readonly stopDisabled?: boolean;
   /** Providers a sub-agent may run on; the picker is hidden when empty. */
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly onStart: (goal: string) => Promise<void>;
@@ -154,6 +157,9 @@ export function OvermindSection(props: OvermindSectionProps) {
                 task={task}
                 onOpenThread={props.onOpenThread}
                 onStop={props.onStop}
+                canStop={props.canStop?.(task.subagentId) ?? true}
+                stopping={props.stoppingId === task.subagentId}
+                stopDisabled={props.stopDisabled ?? false}
               />
             ))}
           </ul>
@@ -212,6 +218,9 @@ function OvermindTaskItem(props: {
   readonly task: OvermindTaskRow;
   readonly onOpenThread: (threadId: string) => void;
   readonly onStop: (subagentId: string, childThreadId: string) => void;
+  readonly canStop: boolean;
+  readonly stopping: boolean;
+  readonly stopDisabled: boolean;
 }) {
   const { task } = props;
   const [expanded, setExpanded] = useState(false);
@@ -260,13 +269,15 @@ function OvermindTaskItem(props: {
             Open
           </button>
         )}
-        {active && task.childThreadId !== null && (
+        {active && props.canStop && task.childThreadId !== null && (
           <button
             type="button"
             className="hover:text-foreground"
+            aria-label={`Stop subagent ${task.title}`}
+            disabled={props.stopDisabled}
             onClick={() => props.onStop(task.subagentId, task.childThreadId!)}
           >
-            Stop
+            <span role="status">{props.stopping ? "Stopping…" : "Stop"}</span>
           </button>
         )}
       </div>

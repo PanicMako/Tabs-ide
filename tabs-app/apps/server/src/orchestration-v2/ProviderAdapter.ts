@@ -618,6 +618,12 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /** Stop one native subagent whose launch identity matches the live runtime's records. */
+  readonly stopSubagent?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly task: OrchestrationV2Subagent;
+    readonly taskId: string;
+  }) => Effect.Effect<void, ProviderAdapterV2Error>;
   /** Stop one native task owned by this provider thread, when supported. */
   readonly stopTask?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

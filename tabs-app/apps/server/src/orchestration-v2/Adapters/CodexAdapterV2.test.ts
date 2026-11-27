@@ -8280,6 +8280,79 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     );
 
+    it.live("individual Codex Stop waits for the exact native child turn", () =>
+      Effect.gen(function* () {
+        const prompt = "Delegate the audit";
+        const childThreadId = "individual-child-thread";
+        const childTurnId = "individual-child-turn";
+        const rootTurnId = "individual-root-turn";
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "individual-subagent-stop",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId: rootTurnId, prompt }),
+              notification("subagent started", "item/completed", {
+                item: {
+                  type: "subAgentActivity",
+                  id: "individual-subagent-call",
+                  kind: "started",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/audit",
+                },
+                threadId: nativeThreadId,
+                turnId: rootTurnId,
+                completedAtMs: 1782622441000,
+              }),
+              notification("child turn", "turn/started", {
+                threadId: childThreadId,
+                turn: makeCodexReplayTurn({ id: childTurnId, status: "inProgress" }),
+              }),
+              ...request(4, "turn/interrupt", { threadId: childThreadId, turnId: childTurnId }, {}),
+              notification("child interrupted", "turn/completed", {
+                threadId: childThreadId,
+                turn: makeCodexReplayTurn({ id: childTurnId, status: "interrupted" }),
+              }),
+            ],
+          }),
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("individual-stop-attempt"),
+            text: prompt,
+          }),
+        );
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) =>
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.nativeTurnRef?.nativeId === childTurnId,
+            ),
+          "the child turn to start",
+        );
+        const task = harness.subagentUpdates().at(-1)!.subagent;
+        const stop = harness.runtime.stopSubagent!;
+        const forged = yield* Effect.result(
+          stop({
+            providerThread: harness.providerThread,
+            task: { ...task, childThreadId: ThreadId.make("wrong-child") },
+            taskId: task.nativeTaskRef!.nativeId!,
+          }),
+        );
+        assert.equal(forged._tag, "Failure");
+        yield* stop({
+          providerThread: harness.providerThread,
+          task,
+          taskId: task.nativeTaskRef!.nativeId!,
+        });
+        assert.equal(harness.subagentUpdates().at(-1)?.subagent.status, "interrupted");
+        assert.isEmpty(harness.terminalEvents());
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    );
+
     it.effect("stops a subagent an earlier goal turn left running when Stop settles the run", () =>
       Effect.gen(function* () {
         const prompt = "Delegate the audit";

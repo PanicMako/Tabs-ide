@@ -72,8 +72,8 @@ it("opens a sub-thread and stops only active ones", async () => {
   const { props } = renderSection();
   await page.getByRole("button", { name: "Open" }).first().click();
   expect(props.onOpenThread).toHaveBeenCalledWith("t3");
-  expect(page.getByRole("button", { name: "Stop" }).elements()).toHaveLength(1);
-  await page.getByRole("button", { name: "Stop" }).click();
+  expect(page.getByRole("button", { name: /Stop subagent/ }).elements()).toHaveLength(1);
+  await page.getByRole("button", { name: /Stop subagent/ }).click();
   expect(props.onStop).toHaveBeenCalledWith("n1", "t1");
 });
 

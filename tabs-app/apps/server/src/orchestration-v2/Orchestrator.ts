@@ -21,6 +21,7 @@ import {
   type ChatAttachment,
   CommandId,
   isProviderNativeSubagentThread,
+  isOrchestrationV2WorkActive,
   MessageId,
   type ModelSelection,
   OrchestrationV2Command,
@@ -143,6 +144,7 @@ import {
   delegatedTaskProgress,
   subagentThreadTitle,
 } from "./SubagentProjection.ts";
+import { sameSubagentStart } from "./SubagentStopIdentity.ts";
 import {
   forkableSourceRunStatusError,
   isForkableSourceRunStatus,
@@ -479,6 +481,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
+    case "subagent.stop":
     case "thread.background-work.settle":
     case "thread.stop":
     case "provider.switch":
@@ -9125,6 +9128,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    requireExactSession = false,
   ) =>
     Effect.gen(function* () {
       const projection = yield* loadProjectionForCommand(
@@ -9278,6 +9282,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .get(owner.providerSessionId)
             .pipe(Effect.orElseSucceed(() => Option.none()));
           if (Option.isNone(ownerSession)) continue;
+          if (
+            requireExactSession &&
+            (owner.appThreadId !== command.threadId ||
+              ownerSession.value.instanceId !== owner.providerInstanceId ||
+              ownerSession.value.driver !== owner.driver ||
+              ownerSession.value.providerSessionId !== owner.providerSessionId)
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "The delegated background work no longer has its owning session.",
+            });
+          }
           otherProviderInterrupts.push({
             id: `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`,
             commandId: command.commandId,
@@ -9478,6 +9495,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Provider session ${providerThread.providerSessionId} is not active.`,
         });
       }
+      if (
+        requireExactSession &&
+        (providerThread.appThreadId !== command.threadId ||
+          providerThread.providerInstanceId !== run.providerInstanceId ||
+          sessionOption.value.instanceId !== providerThread.providerInstanceId ||
+          sessionOption.value.driver !== providerThread.driver ||
+          sessionOption.value.providerSessionId !== providerSessionId)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The delegated run no longer has its owning session.",
+        });
+      }
       yield* enforceCommandPolicy(command)(
         commandPolicy.ensureInterrupt({
           commandId: command.commandId,
@@ -9589,6 +9620,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    failOnInterruptError = false,
   ) =>
     Effect.gen(function* () {
       const projection = yield* projectionStore
@@ -9633,6 +9665,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
             interruptEvents,
             interruptEffects,
+            failOnInterruptError,
           ),
         );
         // A failed interrupt may have written part of its events, so they are kept apart.
@@ -9643,6 +9676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
           return interrupted.value;
         }
+        if (failOnInterruptError) return yield* Effect.failCause(interrupted.cause);
         yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
           threadId: command.threadId,
           runId: target.id,
@@ -9663,6 +9697,135 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
       return undefined;
     });
+
+  const dispatchManagedSubagentStop = Effect.fn("Orchestrator.dispatchManagedSubagentStop")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "subagent.stop" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const parent = yield* projectionStore
+        .getThreadRecords(command.parentThreadId, ["subagents"])
+        .pipe(mapDispatchError(command));
+      const task = parent.subagents.find((candidate) => candidate.id === command.subagentId);
+      if (
+        command.parentThreadId === command.threadId ||
+        parent.thread.deletedAt !== null ||
+        task?.origin !== "app_owned" ||
+        task.threadId !== command.parentThreadId ||
+        task.childThreadId !== command.threadId ||
+        task.runId !== command.runId ||
+        !sameSubagentStart(task.startedAt, command.startedAt) ||
+        !isOrchestrationV2WorkActive(task.status)
+      ) {
+        return yield* reject("This delegated task is no longer active on its parent conversation.");
+      }
+      const child = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "messages", "contextTransfers"], {
+          messageRoles: ["user"],
+        })
+        .pipe(mapDispatchError(command));
+      const fork = child.thread.forkedFrom;
+      if (
+        child.thread.deletedAt !== null ||
+        child.thread.lineage.parentThreadId !== command.parentThreadId ||
+        child.thread.lineage.relationshipToParent !== "subagent" ||
+        fork?.type !== "node" ||
+        fork.nodeId !== task.id ||
+        isProviderNativeSubagentThread(child.thread)
+      ) {
+        return yield* reject("The child conversation does not belong to this delegated task.");
+      }
+
+      const launch = child.contextTransfers.find(
+        (transfer) =>
+          transfer.type === "subagent_spawn" &&
+          transfer.sourceThreadId === command.parentThreadId &&
+          transfer.targetThreadId === command.threadId &&
+          (task.runId === null || transfer.sourcePoint.runId === task.runId),
+      );
+      // Older child records can recover the launch from their original parent-sent message.
+      const original = child.runs.find(
+        (run) =>
+          run.id === launch?.targetRunId ||
+          (launch === undefined &&
+            run.ordinal === 1 &&
+            child.messages.some(
+              (message) =>
+                message.id === run.userMessageId &&
+                message.senderThreadId === command.parentThreadId,
+            )),
+      );
+      if (original === undefined) return yield* reject("The delegated task has no owning run.");
+
+      const owned = new Set([original.id]);
+      for (const run of child.runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
+        const message = child.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (
+          (run.restartContinuationOfRunId !== undefined &&
+            owned.has(run.restartContinuationOfRunId)) ||
+          (message?.delegatedCompletion !== undefined &&
+            owned.has(message.delegatedCompletion.parentRunId))
+        ) {
+          owned.add(run.id);
+        }
+      }
+      const target =
+        child.runs.findLast(isLiveRun) ?? child.runs.findLast((run) => run.status !== "queued");
+      if (
+        (target !== undefined && !owned.has(target.id)) ||
+        child.runs.some(
+          (run) => !owned.has(run.id) && (run.status === "queued" || run.status === "waiting"),
+        )
+      ) {
+        return yield* reject("The child conversation has moved on to a different task.");
+      }
+
+      const reason = "Stopped from subagent controls";
+      const cancellation = yield* dispatchThreadStop(
+        { type: "thread.stop", commandId: command.commandId, threadId: command.threadId, reason },
+        events,
+        effects,
+        true,
+      );
+      if (original.status === "queued") {
+        yield* dispatchQueuedRunCancel(
+          {
+            type: "queued-run.cancel",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            runId: original.id,
+          },
+          events,
+        );
+      }
+      yield* dispatchDelegatedTaskCompletionDeliveryResolution(
+        {
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: command.commandId,
+          parentThreadId: command.parentThreadId,
+          taskId: task.id,
+        },
+        events,
+      );
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:delegated-tasks.stop`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "delegated-tasks.stop", reason },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+      return cancellation;
+    },
+  );
 
   const dispatchCheckpointRollback = (
     command: Extract<OrchestrationV2Command, { readonly type: "checkpoint.rollback" }>,
@@ -10891,6 +11054,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ]);
         }
         break;
+      case "subagent.stop":
+        cancelUnsettledEffects = yield* dispatchManagedSubagentStop(command, events, effects);
+        break;
       case "thread.stop":
         cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
         break;
@@ -11234,8 +11400,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
-  const dispatchWithReceipt = (command: OrchestrationV2ServerCommand) =>
-    command.type === "thread.delete"
+  const dispatchWithReceipt = (command: OrchestrationV2ServerCommand) => {
+    if (command.type === "subagent.stop" && command.parentThreadId !== command.threadId) {
+      return threadDispatch.withLock(
+        command.parentThreadId,
+        threadDispatch.withLock(command.threadId, dispatchWithReceiptEffect(command)),
+      );
+    }
+    return command.type === "thread.delete"
       ? // The parent's lock comes first, then each side chat's, so the one commit that deletes
         // them all cannot race a message to a side chat.
         threadDispatch.withLock(
@@ -11250,6 +11422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         )
       : threadDispatch.withLock(commandThreadId(command), dispatchWithReceiptEffect(command));
+  };
 
   const settleForceStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>;
