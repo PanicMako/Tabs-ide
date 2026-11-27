@@ -32,6 +32,7 @@ import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 export const PEER_LINK_SUBJECT = "peer-environment";
 
@@ -110,8 +111,18 @@ export class PeerLinks extends Context.Service<
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fetchPeer = yield* FetchHttpClient.Fetch;
   const lock = yield* Semaphore.make(1);
+  const enabled = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
+  const requireEnabled = Effect.gen(function* () {
+    if (!(yield* enabled)) {
+      return yield* fail("disabled", "Linked environments is off on this machine.");
+    }
+  });
 
   const read = secrets.get(storedSecret).pipe(
     Effect.flatMap(
@@ -209,7 +220,11 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const resolveStored = Effect.fn("PeerLinks.resolveStored")(function* (stored: StoredLink) {
+  const resolveStored = Effect.fn("PeerLinks.resolveStored")(function* (
+    stored: StoredLink,
+    allowDisabled = false,
+  ) {
+    if (!allowDisabled) yield* requireEnabled;
     const now = yield* DateTime.now;
     if (stored.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
       return yield* fail("expired", "This link expired. Pair again to reconnect.");
@@ -255,7 +270,7 @@ const make = Effect.gen(function* () {
   });
 
   const retire = (stored: StoredLink) =>
-    resolveStored(stored).pipe(
+    resolveStored(stored, true).pipe(
       Effect.flatMap(({ origin, token }) => endSession(origin, token)),
       Effect.catch((error) =>
         Effect.succeed(error.reason === "expired" || error.reason === "revoked"),
@@ -265,6 +280,7 @@ const make = Effect.gen(function* () {
   const link = (input: PeerLinkCreateInput) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
+        yield* requireEnabled;
         const urls = [...new Set([input.url, ...(input.alternateUrls ?? [])].map(peerOrigin))];
         if (urls.includes(null) || urls.length > 5) {
           return yield* fail(
@@ -370,22 +386,31 @@ const make = Effect.gen(function* () {
 
   const list = read.pipe(
     Effect.flatMap((links) =>
-      Effect.forEach(
-        links.toSorted((left, right) => left.label.localeCompare(right.label)),
-        (stored) =>
-          resolveStored(stored).pipe(
-            Effect.map(({ link }): PeerLinkSummary => ({ ...link, status: "reachable" })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                ...publicLink(stored),
-                status:
-                  error.reason === "expired" || error.reason === "revoked"
-                    ? error.reason
-                    : "unreachable",
-              } satisfies PeerLinkSummary),
-            ),
+      enabled.pipe(
+        Effect.flatMap((isEnabled) =>
+          Effect.forEach(
+            links.toSorted((left, right) => left.label.localeCompare(right.label)),
+            (stored) =>
+              isEnabled
+                ? resolveStored(stored).pipe(
+                    Effect.map(({ link }): PeerLinkSummary => ({ ...link, status: "reachable" })),
+                    Effect.catch((error) =>
+                      Effect.succeed({
+                        ...publicLink(stored),
+                        status:
+                          error.reason === "expired" || error.reason === "revoked"
+                            ? error.reason
+                            : "unreachable",
+                      } satisfies PeerLinkSummary),
+                    ),
+                  )
+                : Effect.succeed({
+                    ...publicLink(stored),
+                    status: "unreachable",
+                  } satisfies PeerLinkSummary),
+            { concurrency: 5 },
           ),
-        { concurrency: 5 },
+        ),
       ),
     ),
   );
@@ -409,7 +434,8 @@ const make = Effect.gen(function* () {
     );
 
   const resolve = (environmentId: EnvironmentId) =>
-    read.pipe(
+    requireEnabled.pipe(
+      Effect.andThen(read),
       Effect.flatMap((links) => {
         const stored = links.find((entry) => entry.environmentId === environmentId);
         return stored

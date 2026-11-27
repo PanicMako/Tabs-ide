@@ -6,6 +6,7 @@ import {
   AuthPeerReadScope,
   EnvironmentHttpApi,
   type PeerLinkAccess,
+  PeerLinkError,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { PEER_LINK_SUBJECT, PeerLinks, peerLinkScopes } from "./PeerLinks.ts";
 
 const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
@@ -28,15 +30,24 @@ const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
   ),
 );
 
+const peerLinksEnabled = Effect.flatMap(ServerSettings.ServerSettingsService, (settings) =>
+  settings.getSettings.pipe(
+    Effect.map((current) => current.linkedEnvironmentsEnabled),
+    Effect.orElseSucceed(() => false),
+  ),
+);
+
 export const requirePeerSession = Effect.fn("peerLinks.requirePeerSession")(function* (
   access: PeerLinkAccess,
+  allowDisabled = false,
 ) {
   const scope = access === "operate" ? AuthPeerOperateScope : AuthPeerReadScope;
   const session = yield* requireEnvironmentScope(scope);
   if (
     session.subject !== PEER_LINK_SUBJECT ||
     session.method !== "bearer-access-token" ||
-    !session.expiresAt
+    !session.expiresAt ||
+    (!allowDisabled && !(yield* peerLinksEnabled))
   ) {
     return yield* failEnvironmentScopeRequired(scope);
   }
@@ -64,6 +75,12 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
       .handle("invite", ({ payload }) =>
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthAccessWriteScope);
+          if (!(yield* peerLinksEnabled)) {
+            return yield* new PeerLinkError({
+              reason: "disabled",
+              message: "Linked environments is off on this machine.",
+            });
+          }
           yield* noStore;
           const issued = yield* auth
             .createPairingLink({
@@ -88,7 +105,7 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
       )
       .handle("session", () =>
         Effect.gen(function* () {
-          const session = yield* requirePeerSession("read");
+          const session = yield* requirePeerSession("read", true);
           yield* noStore;
           const { environmentId } = yield* environment.getDescriptor;
           return {
@@ -102,7 +119,7 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
       )
       .handle("endSession", () =>
         Effect.gen(function* () {
-          const session = yield* requirePeerSession("read");
+          const session = yield* requirePeerSession("read", true);
           const ended = yield* auth
             .revokeSession(session.sessionId)
             .pipe(

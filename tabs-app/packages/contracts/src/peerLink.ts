@@ -89,6 +89,7 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()(
       "revoked",
       "unknown_link",
       "storage",
+      "disabled",
     ]),
     message: Schema.String,
   },

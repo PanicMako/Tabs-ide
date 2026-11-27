@@ -9,6 +9,7 @@ import {
   unlinkPeerEnvironment,
 } from "~/connection/peerLinks";
 import { useConfirm } from "~/hooks/useConfirm";
+import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useServerConfig } from "~/state/settings";
 import { Button } from "../ui/button";
 import {
@@ -24,6 +25,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
@@ -75,7 +77,13 @@ function AccessPicker({
   );
 }
 
-function LinkDialog({ onLinked }: { readonly onLinked: () => void }) {
+function LinkDialog({
+  onLinked,
+  enabled,
+}: {
+  readonly onLinked: () => void;
+  readonly enabled: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
@@ -100,7 +108,7 @@ function LinkDialog({ onLinked }: { readonly onLinked: () => void }) {
         else if (!pending) close();
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="outline" />}>
+      <DialogTrigger render={<Button size="sm" variant="outline" disabled={!enabled} />}>
         Link environment
       </DialogTrigger>
       <DialogContent showCloseButton={!pending}>
@@ -177,7 +185,7 @@ function LinkDialog({ onLinked }: { readonly onLinked: () => void }) {
   );
 }
 
-function InviteDialog() {
+function InviteDialog({ enabled }: { readonly enabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<PeerLinkAccess>("read");
   const [pending, setPending] = useState(false);
@@ -200,7 +208,7 @@ function InviteDialog() {
         }
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="outline" />}>
+      <DialogTrigger render={<Button size="sm" variant="outline" disabled={!enabled} />}>
         Create pairing code
       </DialogTrigger>
       <DialogContent showCloseButton={!pending}>
@@ -281,6 +289,8 @@ function InviteDialog() {
 
 export function LinkedEnvironmentsSettings() {
   const supported = useServerConfig()?.environment.capabilities.peerLinks === true;
+  const settings = useSettings();
+  const { updateSettings } = useUpdateSettings();
   const [data, setData] = useState<Awaited<ReturnType<typeof listPeerLinks>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<PeerLinkSummary["environmentId"] | null>(null);
@@ -308,8 +318,9 @@ export function LinkedEnvironmentsSettings() {
       headerAction={
         data?.canManage && (
           <div className="flex flex-wrap gap-2">
-            <InviteDialog />
+            <InviteDialog enabled={settings.linkedEnvironmentsEnabled} />
             <LinkDialog
+              enabled={settings.linkedEnvironmentsEnabled}
               onLinked={() => {
                 void refresh();
               }}
@@ -318,6 +329,17 @@ export function LinkedEnvironmentsSettings() {
         )
       }
     >
+      <SettingsRow
+        title="Enable linked environments"
+        description="Allow direct peer operations from this machine. Saved links stay here while this is off."
+        control={
+          <Switch
+            checked={settings.linkedEnvironmentsEnabled}
+            onCheckedChange={(checked) => updateSettings({ linkedEnvironmentsEnabled: checked })}
+            aria-label="Enable linked environments"
+          />
+        }
+      />
       {confirmDialog}
       {error && (
         <SettingsRow
@@ -351,6 +373,7 @@ export function LinkedEnvironmentsSettings() {
               <Button
                 size="sm"
                 variant="outline"
+                disabled={!settings.linkedEnvironmentsEnabled}
                 aria-label={`View threads on ${link.label}`}
                 onClick={() => openLinkedThread({ environmentId: link.environmentId })}
               >
