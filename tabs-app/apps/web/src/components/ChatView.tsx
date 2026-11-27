@@ -54,6 +54,7 @@ import {
   RunId,
   OrchestrationThreadActivity,
   ProviderInteractionMode,
+  ChatAttachmentId,
   RuntimeMode,
   DEFAULT_MODEL,
   type ServerProviderModel,
@@ -180,7 +181,9 @@ import {
   addQuestionAttachments,
   emptyQuestionAttachmentDraft,
   filesForQuestion,
-  pruneQuestionAttachments,
+  loadQuestionAttachments,
+  reconcileQuestionAttachments,
+  retainRecoveredQuestionAttachments,
   updateQuestionAttachments,
   uploadQuestionAttachments,
   useQuestionAttachmentDrafts,
@@ -1474,6 +1477,8 @@ export default function ChatView({
   );
   const projectionKey = JSON.stringify([environmentId, activeThreadId]);
   const [loadedProjectionKey, setLoadedProjectionKey] = useState<string | null>(null);
+  const [runtimeRequests, setRuntimeRequests] =
+    useState<OrchestrationV2ThreadProjection["runtimeRequests"]>([]);
   const [projectionContextWindow, setProjectionContextWindow] =
     useState<ContextWindowSnapshot | null>(null);
   useEffect(() => {
@@ -1498,6 +1503,7 @@ export default function ChatView({
             contextTransfers: item.projection.contextTransfers,
           });
           setLoadedProjectionKey(projectionKey);
+          setRuntimeRequests(item.projection.runtimeRequests);
           applyThreadProjectionToAtoms(item.projection, environmentId);
         } else if ("kind" in item && item.kind === "event") {
           const current = projectionRef.current;
@@ -1505,6 +1511,9 @@ export default function ChatView({
             const next = applyOrchestrationV2ProjectionEvent(current, item.event);
             projectionRef.current = next;
             if (next) {
+              if (next.runtimeRequests !== current.runtimeRequests) {
+                setRuntimeRequests(next.runtimeRequests);
+              }
               if (
                 next.providerTurns !== current.providerTurns ||
                 next.providerThreads !== current.providerThreads ||
@@ -1901,9 +1910,13 @@ export default function ChatView({
   const questionAttachmentsSupported =
     environmentCapabilities?.questionAttachments === true &&
     environmentCapabilities?.attachmentUploads === true;
+  const questionAttachmentsReady = useQuestionAttachmentDrafts(
+    (state) => state[projectionKey] !== undefined,
+  );
   const questionAttachmentDraft = useQuestionAttachmentDrafts((state) =>
     activePendingUserInput
-      ? (state[projectionKey]?.[activePendingUserInput.requestId] ?? emptyQuestionAttachmentDraft)
+      ? (state[projectionKey]?.requests[activePendingUserInput.requestId] ??
+        emptyQuestionAttachmentDraft)
       : emptyQuestionAttachmentDraft,
   );
   const attachedQuestionIds = useMemo(
@@ -1918,12 +1931,67 @@ export default function ChatView({
     [questionAttachmentDraft, questionAttachmentsSupported],
   );
   useEffect(() => {
-    if (loadedProjectionKey !== projectionKey) return;
-    pruneQuestionAttachments(
+    if (activeThreadId && isServerThread) void loadQuestionAttachments(projectionKey);
+  }, [activeThreadId, isServerThread, projectionKey]);
+  const attachmentDraftThreadId = environmentId
+    ? scopedComposerThreadId(environmentId, threadId)
+    : threadId;
+  useEffect(() => {
+    if (!loadedActiveProjection || !questionAttachmentsReady) return;
+    reconcileQuestionAttachments(projectionKey, runtimeRequests, (returned) => {
+      if (returned.length === 0) return;
+      const drafts = useComposerDraftStore.getState().draftsByThreadId;
+      const draft = drafts[attachmentDraftThreadId] ?? drafts[threadId];
+      const existingIds = new Set([
+        ...(draft?.images ?? []).map(({ id }) => id),
+        ...(draft?.files ?? []).map(({ id }) => id),
+      ]);
+      const images: ComposerImageAttachment[] = [];
+      const files: ComposerFileAttachment[] = [];
+      for (const attachment of returned) {
+        if (existingIds.has(attachment.id)) continue;
+        if (attachment.type === "image") {
+          images.push({
+            ...attachment,
+            type: "image",
+            id: ChatAttachmentId.make(attachment.id),
+            previewUrl: URL.createObjectURL(attachment.file),
+          });
+        } else {
+          files.push({ ...attachment, type: "file" });
+        }
+      }
+      if (images.length > 0) addComposerDraftImages(threadId, images);
+      if (files.length > 0) addComposerDraftFiles(threadId, files);
+    });
+  }, [
+    addComposerDraftFiles,
+    addComposerDraftImages,
+    attachmentDraftThreadId,
+    loadedActiveProjection,
+    projectionKey,
+    questionAttachmentsReady,
+    runtimeRequests,
+    threadId,
+  ]);
+  useEffect(() => {
+    if (!loadedActiveProjection || isSendBusy || sendInFlightRef.current) return;
+    // Sending can clear the composer optimistically. Keep the saved copies while it can roll back.
+    const drafts = useComposerDraftStore.getState().draftsByThreadId;
+    const draft = drafts[attachmentDraftThreadId] ?? drafts[threadId];
+    retainRecoveredQuestionAttachments(
       projectionKey,
-      new Set(pendingUserInputs.map((input) => input.requestId)),
+      new Set([...(draft?.images ?? []), ...(draft?.files ?? [])].map(({ id }) => id)),
     );
-  }, [loadedProjectionKey, pendingUserInputs, projectionKey]);
+  }, [
+    attachmentDraftThreadId,
+    composerFiles,
+    composerImages,
+    isSendBusy,
+    loadedActiveProjection,
+    projectionKey,
+    threadId,
+  ]);
   const threadActivityStatus: WindowTitleStatus =
     pendingApprovals.length > 0
       ? "needs-approval"
@@ -1988,6 +2056,7 @@ export default function ChatView({
   const activePendingQuestion = activePendingProgress?.activeQuestion;
   const canAttachToQuestion =
     questionAttachmentsSupported &&
+    questionAttachmentsReady &&
     activePendingQuestion != null &&
     activePendingAllowsCustomAnswer &&
     !activePendingIsResponding &&
@@ -4312,7 +4381,7 @@ export default function ChatView({
       }
       const requestId = activePendingUserInput.requestId;
       const existing =
-        useQuestionAttachmentDrafts.getState()[projectionKey]?.[requestId] ??
+        useQuestionAttachmentDrafts.getState()[projectionKey]?.requests[requestId] ??
         emptyQuestionAttachmentDraft;
       const next = addQuestionAttachments(existing, activePendingQuestion.id, files);
       updateQuestionAttachments(projectionKey, requestId, () => next.draft);
@@ -5263,7 +5332,9 @@ export default function ChatView({
           if (!questionAttachmentsSupported)
             throw new Error("This environment does not support question attachments.");
           uploaded = await uploadQuestionAttachments(api.assets, questionIds, draft);
-          if (useQuestionAttachmentDrafts.getState()[projectionKey]?.[requestId] !== draft) {
+          if (
+            useQuestionAttachmentDrafts.getState()[projectionKey]?.requests[requestId] !== draft
+          ) {
             throw new Error("The question changed while uploading attachments.");
           }
         }
@@ -5366,7 +5437,12 @@ export default function ChatView({
   );
 
   const onAdvanceActivePendingUserInput = useCallback(() => {
-    if (!activePendingUserInput || !activePendingProgress || activePendingIsResponding) {
+    if (
+      !activePendingUserInput ||
+      !activePendingProgress ||
+      activePendingIsResponding ||
+      (questionAttachmentsSupported && !questionAttachmentsReady)
+    ) {
       return;
     }
     if (activePendingProgress.isLastQuestion) {
@@ -5390,6 +5466,8 @@ export default function ChatView({
     activePendingUserInput,
     onRespondToUserInput,
     questionAttachmentDraft,
+    questionAttachmentsReady,
+    questionAttachmentsSupported,
     setActivePendingUserInputQuestionIndex,
   ]);
 
@@ -6942,6 +7020,7 @@ export default function ChatView({
         className="rounded-full px-4"
         disabled={
           activePendingIsResponding ||
+          (questionAttachmentsSupported && !questionAttachmentsReady) ||
           (activePendingProgress.isLastQuestion
             ? !activePendingResolvedAnswers
             : !activePendingProgress.canAdvance)

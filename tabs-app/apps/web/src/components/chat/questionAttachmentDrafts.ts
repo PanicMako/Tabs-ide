@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type AttachmentCreateUploadUrlInput,
   type NativeApi,
+  type OrchestrationV2RuntimeRequest,
   type UserInputAttachments,
 } from "@tabs/contracts";
 import { create } from "zustand";
@@ -25,32 +26,154 @@ export function filesForQuestion(
   return Object.hasOwn(draft, questionId) ? (draft[questionId] ?? []) : [];
 }
 
-export const useQuestionAttachmentDrafts = create<
-  Record<string, Readonly<Record<string, QuestionAttachmentDraft>>>
->(() => ({}));
+interface SavedQuestionAttachments {
+  readonly requests: Readonly<Record<string, QuestionAttachmentDraft>>;
+  readonly recovered: readonly DraftFile[];
+}
+
+interface QuestionAttachmentScope extends SavedQuestionAttachments {
+  readonly restored: boolean;
+  readonly writable: boolean;
+}
+
+const emptyScope: SavedQuestionAttachments = { requests: {}, recovered: [] };
+const storeName = "attachments";
+let database: Promise<IDBDatabase> | undefined;
+
+function openDatabase(): Promise<IDBDatabase> {
+  database ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("tabs-question-attachment-drafts", 1);
+    let blocked = false;
+    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("Question attachment storage is blocked."));
+    };
+  }).catch((error: unknown) => {
+    database = undefined;
+    throw error;
+  });
+  return database;
+}
+
+export const useQuestionAttachmentDrafts = create<Record<string, QuestionAttachmentScope>>(
+  () => ({}),
+);
+const loadingScopes = new Map<string, Promise<void>>();
+
+export function loadQuestionAttachments(scope: string): Promise<void> {
+  if (useQuestionAttachmentDrafts.getState()[scope]) return Promise.resolve();
+  if (typeof indexedDB === "undefined") {
+    useQuestionAttachmentDrafts.setState({
+      [scope]: { ...emptyScope, restored: false, writable: false },
+    });
+    return Promise.resolve();
+  }
+  const inFlight = loadingScopes.get(scope);
+  if (inFlight) return inFlight;
+
+  const load = (async () => {
+    let saved: SavedQuestionAttachments = emptyScope;
+    let writable = false;
+    try {
+      const db = await openDatabase();
+      saved = await new Promise<SavedQuestionAttachments>((resolve, reject) => {
+        const request = db.transaction(storeName).objectStore(storeName).get(scope);
+        request.onsuccess = () => resolve(request.result ?? emptyScope);
+        request.onerror = () => reject(request.error);
+      });
+      writable = true;
+    } catch (error) {
+      console.warn("Could not read saved question attachments.", error);
+    }
+    useQuestionAttachmentDrafts.setState({ [scope]: { ...saved, restored: false, writable } });
+  })().finally(() => loadingScopes.delete(scope));
+  loadingScopes.set(scope, load);
+  return load;
+}
+
+function writeQuestionAttachments(scope: string, state: QuestionAttachmentScope): void {
+  // A failed read must never replace a draft that is still on disk.
+  if (!state.writable) return;
+  void openDatabase()
+    .then((db) => {
+      const transaction = db.transaction(storeName, "readwrite");
+      const store = transaction.objectStore(storeName);
+      const { requests, recovered } = state;
+      if (Object.keys(requests).length > 0 || recovered.length > 0) {
+        store.put({ requests, recovered }, scope);
+      } else {
+        store.delete(scope);
+      }
+      transaction.onabort = () =>
+        console.warn("Could not save question attachments.", transaction.error);
+    })
+    .catch((error: unknown) => console.warn("Could not save question attachments.", error));
+}
 
 export function updateQuestionAttachments(
   scope: string,
   requestId: string,
   update: (draft: QuestionAttachmentDraft) => QuestionAttachmentDraft,
 ): void {
-  useQuestionAttachmentDrafts.setState((state) => ({
-    [scope]: {
-      ...state[scope],
-      [requestId]: update(state[scope]?.[requestId] ?? emptyQuestionAttachmentDraft),
-    },
-  }));
+  const current = useQuestionAttachmentDrafts.getState()[scope];
+  if (!current) return;
+  const previous = Object.hasOwn(current.requests, requestId)
+    ? current.requests[requestId]!
+    : emptyQuestionAttachmentDraft;
+  const draft = update(previous);
+  if (draft === previous) return;
+  const requests = { ...current.requests, [requestId]: draft };
+  if (Object.values(draft).every((files) => files.length === 0)) delete requests[requestId];
+  const next = { ...current, requests };
+  useQuestionAttachmentDrafts.setState({ [scope]: next });
+  writeQuestionAttachments(scope, next);
 }
 
-export function pruneQuestionAttachments(scope: string, pending: ReadonlySet<string>): void {
-  const state = useQuestionAttachmentDrafts.getState();
-  const requests = state[scope];
-  if (!requests || Object.keys(requests).every((id) => pending.has(id))) return;
-  const next = { ...state };
-  const retained = Object.entries(requests).filter(([id]) => pending.has(id));
-  if (retained.length) next[scope] = Object.fromEntries(retained);
-  else delete next[scope];
-  useQuestionAttachmentDrafts.setState(next, true);
+export function reconcileQuestionAttachments(
+  scope: string,
+  runtimeRequests: readonly OrchestrationV2RuntimeRequest[],
+  addToComposer: (files: readonly DraftFile[]) => void,
+): void {
+  const current = useQuestionAttachmentDrafts.getState()[scope];
+  if (!current) return;
+  const requests = { ...current.requests };
+  const returned: DraftFile[] = [];
+  let changed = false;
+  // Bounded thread snapshots can omit older requests. Only consume drafts with a known outcome.
+  for (const { id, kind, status } of runtimeRequests) {
+    if (kind !== "user_input" || status === "pending" || !Object.hasOwn(requests, id)) continue;
+    if (status === "cancelled" || status === "expired") {
+      returned.push(...Object.values(requests[id] ?? emptyQuestionAttachmentDraft).flat());
+    }
+    delete requests[id];
+    changed = true;
+  }
+  if (current.restored && !changed) return;
+
+  const recovered = [...current.recovered, ...returned];
+  const next = { ...current, requests, recovered, restored: true };
+  addToComposer(current.restored ? returned : recovered);
+  useQuestionAttachmentDrafts.setState({ [scope]: next });
+  if (changed) writeQuestionAttachments(scope, next);
+}
+
+export function retainRecoveredQuestionAttachments(
+  scope: string,
+  composerAttachmentIds: ReadonlySet<string>,
+): void {
+  const current = useQuestionAttachmentDrafts.getState()[scope];
+  if (!current?.restored) return;
+  const recovered = current.recovered.filter(({ id }) => composerAttachmentIds.has(id));
+  if (recovered.length === current.recovered.length) return;
+  const next = { ...current, recovered };
+  useQuestionAttachmentDrafts.setState({ [scope]: next });
+  writeQuestionAttachments(scope, next);
 }
 
 export function addQuestionAttachments(
