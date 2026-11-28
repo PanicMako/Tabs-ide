@@ -945,11 +945,12 @@ export function makePiAdapterV2(
         const toolCallId = recordString(event, "toolCallId");
         if (toolCallId === undefined) return;
         const toolName = recordString(event, "toolName") ?? "tool";
-        const commandOutput = toolName === "bash" ? turn.commandOutputs.get(toolCallId) : undefined;
+        const isCommand = toolName === "bash" || toolName === "powershell";
+        const commandOutput = isCommand ? turn.commandOutputs.get(toolCallId) : undefined;
         const publishCommandOutput = input.publishCommandOutput;
         if (
           phase !== "start" &&
-          toolName === "bash" &&
+          isCommand &&
           publishCommandOutput !== undefined &&
           commandOutput === undefined
         ) {
@@ -1017,8 +1018,10 @@ export function makePiAdapterV2(
           status,
           completedAt: completed ? emittedAt : null,
         } as const;
-        if (toolName === "bash") {
-          const exitCode = recordNumber(recordField(resultRecord, "details"), "exitCode");
+        if (isCommand) {
+          const exitCode =
+            recordNumber(recordField(resultRecord, "structuredContent"), "exit_code") ??
+            recordNumber(recordField(resultRecord, "details"), "exitCode");
           const output = outputText || (completed ? commandOutput?.text : undefined);
           const turnItem: PiCommandItem = {
             ...shared,

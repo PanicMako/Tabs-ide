@@ -204,7 +204,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Standalone server release tracks.** Settings → Connections can discover Stable and Nightly server archives for an eligible, verified direct or SSH connection. Installation requires confirmation and the dialog waits for the owning server to report the selected version. Desktop-only releases show as unavailable. Thirty-seven focused server and CLI tests and three Chromium tests passed. Live switching depends on publishing the standalone archives.
 
-- **Pi command output.** Foreground Bash output streams incrementally to the running command in the owning Pi turn. The persisted work log keeps the final output or the last available snapshot. Fifty-three integrated adapter and output hub tests passed.
+- **Pi command output.** Foreground Bash and PowerShell output streams incrementally to the running command in the owning Pi turn. The persisted work log keeps the final output or the last available snapshot. Fifty-four integrated adapter and output hub tests passed.
 - **Cursor command output.** Tagged output follows the active command ID. Older untagged events stream only when one shell owns the stream. The completed work log retains the final result or a bounded tail. Thirteen integrated adapter and output hub tests passed.
 - **Source-host PR pagination.** The desktop host panel carries server cursors into later pages, deduplicates rows, and resets pagination when the filters change. A Chromium fixture verified the load-more path.
 

@@ -1107,9 +1107,12 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "streams only new Pi bash bytes to the owning command and persists the result once",
-    () =>
+  it.effect.each([
+    { toolName: "bash", exitCode: 0, legacy: true },
+    { toolName: "powershell", exitCode: 2, legacy: false },
+  ])(
+    "streams only new Pi $toolName bytes to the owning command and persists the result once",
+    ({ toolName, exitCode, legacy }) =>
       Effect.gen(function* () {
         const fake = yield* makeFakePi;
         const published: Array<{ threadId: ThreadId; itemId: string; chunk: string }> = [];
@@ -1133,30 +1136,37 @@ describe("PiAdapterV2", () => {
           fake.emit({
             type: "tool_execution_start",
             toolCallId,
-            toolName: "bash",
+            toolName,
             args: { command },
           });
         const update = (toolCallId: string, text: string, totalBytes?: number) =>
           fake.emit({
             type: "tool_execution_update",
             toolCallId,
-            toolName: "bash",
+            toolName,
             partialResult: {
               content: [{ type: "text", text }],
               ...(totalBytes === undefined ? {} : { details: { truncation: { totalBytes } } }),
             },
           });
-        const end = (toolCallId: string, text: string) =>
+        const end = (toolCallId: string, text: string, code = 0) =>
           fake.emit({
             type: "tool_execution_end",
             toolCallId,
-            toolName: "bash",
-            result: { content: [{ type: "text", text }], details: { exitCode: 0 } },
+            toolName,
+            isError: code !== 0,
+            result: {
+              content: [{ type: "text", text }],
+              details: { exitCode: legacy ? code : 99 },
+              ...(legacy ? {} : { structuredContent: { exit_code: code } }),
+            },
           });
         const takeCommand = Effect.gen(function* () {
           const event = yield* takeEvent(
             (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "command_execution",
+              event.type === "turn_item.updated" &&
+              (event.turnItem.type === "command_execution" ||
+                (event.turnItem.type === "dynamic_tool" && event.turnItem.title === toolName)),
           );
           if (event.type !== "turn_item.updated" || event.turnItem.type !== "command_execution") {
             throw new Error("Expected a command item.");
@@ -1180,7 +1190,7 @@ describe("PiAdapterV2", () => {
         yield* start("shell-b", "command b");
         const first = yield* takeCommand;
         const second = yield* takeCommand;
-        assert.equal(first.input, "command a");
+        assert.include(first, { title: toolName, input: "command a", status: "running" });
         assert.equal(second.input, "command b");
         yield* update("shell-a", "hel");
         yield* update("shell-b", "other");
@@ -1190,18 +1200,23 @@ describe("PiAdapterV2", () => {
         // Only the continuation byte of the last character would be new.
         yield* update("shell-a", "\u00e9", 10);
         yield* update("shell-a", "\u00e9!", 11);
-        yield* end("shell-a", "final result");
+        yield* end("shell-a", "final result", exitCode);
         yield* update("shell-a", "late");
         yield* end("shell-b", "");
         const firstDone = yield* takeCommand;
         const secondDone = yield* takeCommand;
         assert.include(firstDone, {
           id: first.id,
-          status: "completed",
+          status: exitCode === 0 ? "completed" : "failed",
           output: "final result",
+          exitCode,
+        });
+        assert.include(secondDone, {
+          id: second.id,
+          status: "completed",
+          output: "other",
           exitCode: 0,
         });
-        assert.include(secondDone, { id: second.id, status: "completed", output: "other" });
 
         yield* fake.emit({ type: "agent_settled" });
         yield* takeEvent((event) => event.type === "turn.terminal");
