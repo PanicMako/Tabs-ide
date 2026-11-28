@@ -1,5 +1,6 @@
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
+  EnvironmentId,
   PREVIEW_URL_MAX_LENGTH,
   type DiscoveredLocalServer,
   type NativeApi,
@@ -7,6 +8,14 @@ import {
 } from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
 import { useEffect, useMemo, useState } from "react";
+import {
+  classifyPreviewEnvironment,
+  clearDiscoveredServersSnapshot,
+  isLocalPreviewEnvironment,
+  onPreviewTargetResolverChange,
+  refreshManualConnectionKinds,
+  updateDiscoveredServersSnapshot,
+} from "./browser/browserTargetResolver";
 import { onEnvironmentApiRegistryEvent } from "./connection/environmentApiRegistry";
 import { readNativeApi } from "./nativeApi";
 
@@ -44,12 +53,14 @@ export function boundConfiguredLocalServerUrls(
 interface PortDiscovery {
   readonly state: DiscoveredPortsState;
   readonly primary: boolean;
+  readonly connected: boolean;
   readonly stopServer?: (server: DiscoveredLocalServer) => Promise<void> | undefined;
 }
 
 const EMPTY_DISCOVERY: PortDiscovery = {
   state: { servers: EMPTY_PORTS, configuredUrlProbing: true },
   primary: false,
+  connected: false,
 };
 
 function usePortDiscovery(environmentId: string | null): PortDiscovery {
@@ -58,15 +69,26 @@ function usePortDiscovery(environmentId: string | null): PortDiscovery {
     target: typeof target;
     discovery: PortDiscovery;
   } | null>(null);
+  const [, setResolverRevision] = useState(0);
+
+  useEffect(() => {
+    return onPreviewTargetResolverChange(() => {
+      setResolverRevision((rev) => rev + 1);
+    });
+  }, []);
 
   useEffect(() => {
     let subscribedApi: NativeApi | undefined;
     let unsubscribePorts: (() => void) | undefined;
+    const owner = target.environmentId;
 
     const reset = () => {
       unsubscribePorts?.();
       unsubscribePorts = undefined;
       subscribedApi = undefined;
+      if (owner && owner !== "primary") {
+        clearDiscoveredServersSnapshot(owner);
+      }
       setCurrent(null);
     };
 
@@ -89,6 +111,9 @@ function usePortDiscovery(environmentId: string | null): PortDiscovery {
       const unsubscribe = api.preview.subscribePorts(
         (snapshot) => {
           if (!active) return;
+          if (owner && owner !== "primary") {
+            updateDiscoveredServersSnapshot(owner, snapshot.servers);
+          }
           setCurrent({
             target,
             discovery: {
@@ -97,13 +122,18 @@ function usePortDiscovery(environmentId: string | null): PortDiscovery {
                 configuredUrlProbing: snapshot.configuredUrlProbing === true,
               },
               primary,
+              connected: true,
               ...(stopServer ? { stopServer } : {}),
             },
           });
         },
         {
           onResubscribe: () => {
-            if (active) setCurrent(null);
+            if (!active) return;
+            if (owner && owner !== "primary") {
+              clearDiscoveredServersSnapshot(owner);
+            }
+            setCurrent(null);
           },
         },
       );
@@ -113,11 +143,14 @@ function usePortDiscovery(environmentId: string | null): PortDiscovery {
       };
     };
 
-    const owner = target.environmentId;
     if (owner === null || owner === "primary") {
       const api = readNativeApi();
       if (api) subscribe(api, true);
       return () => unsubscribePorts?.();
+    }
+
+    if (!isLocalPreviewEnvironment(owner)) {
+      void refreshManualConnectionKinds();
     }
 
     // The registry replays existing connections and reports disconnects and replacements.
@@ -125,6 +158,11 @@ function usePortDiscovery(environmentId: string | null): PortDiscovery {
       if (event.environmentId !== owner) return;
       if (event.type === "disconnected") {
         reset();
+        if (!isLocalPreviewEnvironment(owner)) {
+          void window.desktopBridge
+            ?.invalidatePreviewTunnel?.({ environmentId: EnvironmentId.make(owner) })
+            .catch(() => undefined);
+        }
       } else {
         subscribe(event.api, event.primary);
       }
@@ -156,7 +194,10 @@ export function useThreadDiscoveredPorts(input: {
   readonly environmentId: string | null;
   readonly threadId: ThreadId | null;
 }) {
-  const { state, primary, stopServer } = usePortDiscovery(input.environmentId);
+  const { state, primary, connected, stopServer } = usePortDiscovery(input.environmentId);
+  const support = classifyPreviewEnvironment(input.environmentId);
+  const remotePreview = support === "remote-tunnel";
+  const canOpenInBrowser = connected && ((primary && support === "local") || remotePreview);
   const servers = useMemo(
     () =>
       input.threadId
@@ -164,5 +205,5 @@ export function useThreadDiscoveredPorts(input: {
         : EMPTY_PORTS,
     [input.threadId, state.servers],
   );
-  return { servers, primary, stopServer };
+  return { servers, primary, connected, canOpenInBrowser, remotePreview, stopServer };
 }

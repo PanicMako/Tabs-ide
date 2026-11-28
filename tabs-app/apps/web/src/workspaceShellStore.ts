@@ -21,7 +21,12 @@ import {
   type ProjectWorkspaceSessionState as ProjectWorkspaceSessionStateType,
   type ProjectWorkspaceSettings as ProjectWorkspaceSettingsType,
 } from "@tabs/contracts/settings";
-import { ProjectId, ThreadId } from "@tabs/contracts";
+import {
+  ProjectId,
+  ThreadId,
+  type DesktopPreviewTunnelTarget,
+  type EnvironmentId,
+} from "@tabs/contracts";
 import type { DesktopInstalledExtension } from "@tabs/contracts";
 import { mergeExtensionToolbarTools } from "./extensionToolbarTools";
 import {
@@ -184,8 +189,45 @@ function sanitizeBrowserToolState(
     typeof b.customWidth === "number" && Number.isFinite(b.customWidth) ? b.customWidth : null;
   const customHeight =
     typeof b.customHeight === "number" && Number.isFinite(b.customHeight) ? b.customHeight : null;
+  function sanitizeRemoteTarget(value: unknown): DesktopPreviewTunnelTarget | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== "object" || Array.isArray(value)) return undefined;
+    const candidate = value as Record<string, unknown>;
+    const environmentId =
+      typeof candidate.environmentId === "string" && candidate.environmentId.trim().length > 0
+        ? (candidate.environmentId.trim() as EnvironmentId)
+        : null;
+    const threadId =
+      typeof candidate.threadId === "string" && candidate.threadId.trim().length > 0
+        ? (candidate.threadId.trim() as ThreadId)
+        : null;
+    const port = candidate.port;
+    if (
+      !environmentId ||
+      !threadId ||
+      typeof port !== "number" ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65_535
+    ) {
+      return undefined;
+    }
+    const terminalId =
+      typeof candidate.terminalId === "string" && candidate.terminalId.trim().length > 0
+        ? candidate.terminalId.trim()
+        : undefined;
+    return {
+      environmentId,
+      threadId,
+      port,
+      ...(terminalId ? { terminalId } : {}),
+    };
+  }
+
   const landscape = typeof b.landscape === "boolean" ? b.landscape : false;
   const chromeExpanded = typeof b.chromeExpanded === "boolean" ? b.chromeExpanded : undefined;
+  const remoteTarget = sanitizeRemoteTarget(b.remoteTarget);
 
   return {
     currentUrl,
@@ -194,6 +236,7 @@ function sanitizeBrowserToolState(
     customHeight,
     landscape,
     ...(chromeExpanded !== undefined ? { chromeExpanded } : {}),
+    ...(remoteTarget !== undefined ? { remoteTarget } : {}),
   };
 }
 
@@ -448,6 +491,7 @@ export interface ProjectBrowserToolState {
   customHeight: number | null;
   landscape: boolean;
   chromeExpanded?: boolean;
+  remoteTarget?: DesktopPreviewTunnelTarget | null;
 }
 
 export interface ProjectCodeToolState {
@@ -504,6 +548,11 @@ export interface WorkspaceShellStore extends WorkspaceShellPersistedState {
   ) => void;
   removeExtensionToolPreferences: (extensionId: string) => void;
   setBrowserCurrentUrl: (projectId: ProjectId, url: string, sessionId?: string | undefined) => void;
+  setBrowserRemoteTarget: (
+    projectId: ProjectId,
+    remoteTarget: DesktopPreviewTunnelTarget | null,
+    sessionId?: string | undefined,
+  ) => void;
   setBrowserChromeExpanded: (
     projectId: ProjectId,
     expanded: boolean,
@@ -1275,6 +1324,40 @@ export const useWorkspaceShellStore = create<WorkspaceShellStore>()(
             ...state,
             browserStateBySessionKey: nextSessionMap,
             browserUrlBySessionKey: nextUrlMap,
+            browserStateByProjectId: nextProjectMap,
+          };
+        }),
+      setBrowserRemoteTarget: (projectId, remoteTarget, sessionId) =>
+        set((state) => {
+          const effectiveSessionId = sessionId ?? "browser";
+          const sessionKey = browserSessionStateKey(projectId, effectiveSessionId);
+          const currentSessionState =
+            state.browserStateBySessionKey[sessionKey] ??
+            (effectiveSessionId === "browser"
+              ? state.browserStateByProjectId[projectId]
+              : undefined) ??
+            defaultBrowserToolState(
+              state.projectSettingsByProjectId[projectId] ??
+                createDefaultProjectWorkspaceSettings(),
+            );
+          const nextBrowserState: ProjectBrowserToolState = {
+            ...currentSessionState,
+            remoteTarget,
+          };
+          const nextSessionMap = {
+            ...state.browserStateBySessionKey,
+            [sessionKey]: nextBrowserState,
+          };
+          const nextProjectMap =
+            effectiveSessionId === "browser"
+              ? {
+                  ...state.browserStateByProjectId,
+                  [projectId]: nextBrowserState,
+                }
+              : state.browserStateByProjectId;
+          return {
+            ...state,
+            browserStateBySessionKey: nextSessionMap,
             browserStateByProjectId: nextProjectMap,
           };
         }),

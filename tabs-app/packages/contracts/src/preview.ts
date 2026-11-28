@@ -406,5 +406,7 @@ export class PreviewInvalidUrlError extends Schema.TaggedError<PreviewInvalidUrl
   }
 }
 
+export const PREVIEW_TUNNEL_PATH = "/api/preview/tunnel" as const;
+
 export const PreviewError = Schema.Union([PreviewSessionLookupError, PreviewInvalidUrlError]);
 export type PreviewError = typeof PreviewError.Type;

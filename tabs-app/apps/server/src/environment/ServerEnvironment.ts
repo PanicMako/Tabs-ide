@@ -218,13 +218,16 @@ export const make = Effect.gen(function* () {
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
+      remoteLoopbackPreview: hostPlatform === "darwin" || hostPlatform === "linux",
       peerLinks: true,
       modelPreferences: true,
       projectTransfer: true,
       offeredSourceControlProviders: true,
       attachmentUploads: true,
       questionAttachments: true,
-      ...(serverConfig.mode === "desktop" ? { agentFeedback: true, automaticAgentFeedback: true } : {}),
+      ...(serverConfig.mode === "desktop"
+        ? { agentFeedback: true, automaticAgentFeedback: true }
+        : {}),
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
       pullRequestChecks: true,

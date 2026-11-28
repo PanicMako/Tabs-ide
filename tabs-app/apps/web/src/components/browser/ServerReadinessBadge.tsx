@@ -9,7 +9,11 @@ import {
   SquareIcon,
   WifiOffIcon,
 } from "lucide-react";
-import type { DiscoveredLocalServer } from "@tabs/contracts";
+import type {
+  DesktopPreviewTunnelTarget,
+  DiscoveredLocalServer,
+  EnvironmentId,
+} from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -17,6 +21,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/compone
 import { toastManager } from "../ui/toast";
 import { showCustomConfirm } from "../../lib/customConfirm";
 import { environmentApi } from "../../connection/environmentApiRegistry";
+import { isLocalPreviewEnvironment } from "../../browser/browserTargetResolver";
 import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
 
 export type {
@@ -28,6 +33,10 @@ import type { BrowserReadinessResult as ServerProbeResult } from "@tabs/contract
 export async function probeServerReadiness(
   url: string,
   timeoutMs = 2500,
+  remoteContext?: {
+    readonly remoteEnvironmentId?: EnvironmentId | null | undefined;
+    readonly remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
+  },
 ): Promise<ServerProbeResult> {
   let parsed: URL;
   try {
@@ -41,7 +50,16 @@ export async function probeServerReadiness(
     const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (!bridge?.probeBrowserReadiness)
       return { state: "unknown", error: "Desktop readiness probe is unavailable." };
-    return await bridge.probeBrowserReadiness({ url, timeoutMs });
+    return await bridge.probeBrowserReadiness({
+      url,
+      timeoutMs,
+      ...(remoteContext?.remoteEnvironmentId !== undefined
+        ? { remoteEnvironmentId: remoteContext.remoteEnvironmentId }
+        : {}),
+      ...(remoteContext?.remoteTarget !== undefined
+        ? { remoteTarget: remoteContext.remoteTarget }
+        : {}),
+    });
   } catch {
     return { state: "unknown", error: "Could not determine server health." };
   }
@@ -49,6 +67,8 @@ export async function probeServerReadiness(
 
 interface ServerReadinessBadgeProps {
   compact?: boolean;
+  environmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   currentUrl?: string | undefined;
   onNavigateToUrl?: (url: string) => void;
   onReload?: () => void;
@@ -58,6 +78,8 @@ interface ServerReadinessBadgeProps {
 export function ServerReadinessBadge({
   currentUrl,
   compact = false,
+  environmentId = null,
+  remoteTarget = null,
   onNavigateToUrl,
   onReload,
   onOpenChange,
@@ -66,13 +88,18 @@ export function ServerReadinessBadge({
   const [autoReload, setAutoReload] = useState(true);
   const [probing, setProbing] = useState(false);
   const stopping = useRef(false);
+  const effectiveEnvironmentId = environmentId ?? null;
+  const remoteEnvironmentId =
+    effectiveEnvironmentId && !isLocalPreviewEnvironment(effectiveEnvironmentId)
+      ? effectiveEnvironmentId
+      : null;
 
   const stopServer = async (server: DiscoveredLocalServer) => {
     if (stopping.current || server.pid === null || !server.terminal) return;
     stopping.current = true;
     try {
       if (!(await showCustomConfirm(`Stop the local server on port ${server.port}?`))) return;
-      const api = await environmentApi(null);
+      const api = await environmentApi(effectiveEnvironmentId);
       await api.preview.stopLocalServer({
         pid: server.pid,
         port: server.port,
@@ -92,7 +119,7 @@ export function ServerReadinessBadge({
   const probeGate = useRef(new ReadinessProbeGate()).current;
 
   const discoveredServers = useDiscoveredLocalServers({
-    environmentId: null,
+    environmentId: effectiveEnvironmentId,
     configuredUrls: currentUrl ? [currentUrl] : [],
   });
 
@@ -117,14 +144,18 @@ export function ServerReadinessBadge({
     const token = probeGate.start(url);
     if (!token) return;
     setProbing(true);
-    const result = await probeServerReadiness(url);
+    const result = await probeServerReadiness(
+      url,
+      2500,
+      remoteEnvironmentId || remoteTarget ? { remoteEnvironmentId, remoteTarget } : undefined,
+    );
     if (targetRef.current !== url) return;
     const outcome = probeGate.finish(token, url, result.state);
     if (!outcome.accepted) return;
     setProbeResult(result);
     setProbing(false);
     if (outcome.recovered && callbacks.current.autoReload) callbacks.current.onReload?.();
-  }, [currentUrl, isLocal, probeGate]);
+  }, [currentUrl, isLocal, probeGate, remoteEnvironmentId, remoteTarget]);
 
   useEffect(() => {
     probeGate.reset(currentUrl);

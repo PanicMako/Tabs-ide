@@ -107,6 +107,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   questionAttachments: Schema.optionalKey(Schema.Boolean),
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   automaticAgentFeedback: Schema.optionalKey(Schema.Boolean),
+  remoteLoopbackPreview: Schema.optionalKey(Schema.Boolean),
   /** Missing on servers that only accept image attachments. */
   fileAttachments: Schema.optionalKey(
     Schema.Struct({

@@ -64,7 +64,7 @@ import {
   type Rectangle,
   type Session,
 } from "electron";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   pendingFromParams,
   runBrowserContextMenuAction,
@@ -72,6 +72,7 @@ import {
   type PendingBrowserContextMenu,
 } from "./browserContextMenu";
 import type { NativeViewStackCoordinator } from "./nativeViewStackCoordinator";
+import type { DesktopLoopbackTunnel } from "./preview/LoopbackTunnel";
 import type {
   DesktopBrowserHostActivateSessionInput,
   DesktopBrowserHostControlInput,
@@ -80,6 +81,8 @@ import type {
   DesktopBrowserHostSetBoundsInput,
   DesktopBrowserHostState,
   DesktopBrowserSessionState,
+  DesktopPreviewTunnelTarget,
+  EnvironmentId,
   BrowserProfileDomainInfo,
   BrowserProfileInspection,
   BrowserImportInput,
@@ -303,6 +306,9 @@ type BrowserSession = {
   sessionId: string;
   partition: string;
   profileId?: string | undefined;
+  requestedPartition?: string | undefined;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   key: string;
   view: WebContentsView;
   bounds: Rectangle | null;
@@ -430,10 +436,31 @@ function pageTargetExpression(input: Record<string, unknown>): string {
   })()`;
 }
 
+function browserPartitionForSession(
+  partition: string,
+  projectId: string,
+  sessionId: string | undefined,
+  environmentId: EnvironmentId | null | undefined,
+  target: DesktopPreviewTunnelTarget | null | undefined,
+): string {
+  if (!environmentId) return partition;
+  const binding = JSON.stringify([
+    projectId,
+    sessionId ?? DEFAULT_SESSION_ID,
+    partition,
+    environmentId,
+    target?.threadId,
+    target?.terminalId,
+    target?.port,
+  ]);
+  return `tabs-remote-browser:${createHash("sha256").update(binding).digest("hex")}`;
+}
+
 export class BrowserHostManager {
   // Keyed by `${projectId}::${sessionId}` so each browser tab keeps its own
   // WebContentsView alive — switching tabs shows/hides instead of reloading.
   private readonly sessions = new Map<string, BrowserSession>();
+  private readonly remoteOperations = new Map<string, Promise<void>>();
   private activeKey: string | null = null;
   private shortcuts: ResolvedKeybindingsConfig = DEFAULT_RESOLVED_KEYBINDINGS;
   private terminalOpen = false;
@@ -457,6 +484,7 @@ export class BrowserHostManager {
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
     private readonly stackCoordinator?: NativeViewStackCoordinator,
+    private readonly loopbackTunnel?: DesktopLoopbackTunnel | null,
   ) {
     activeBrowserHostManager = this;
     this.comparisons = new BrowserComparisonController({
@@ -465,7 +493,7 @@ export class BrowserHostManager {
         if (source) this.detachSession(source);
         const partition =
           pane.profileId === "current" && source
-            ? source.partition
+            ? (source.requestedPartition ?? source.partition)
             : deriveBrowserPartition({ profileId: pane.profileId });
         await this.ensureSession({
           projectId,
@@ -473,6 +501,7 @@ export class BrowserHostManager {
           initialUrl: pane.url,
           partition,
           profileId: pane.profileId,
+          remoteEnvironmentId: source?.remoteEnvironmentId,
         });
         const session = this.sessions.get(this.sessionKey(projectId, sessionId))!;
         session.profileId = pane.profileId;
@@ -571,17 +600,59 @@ export class BrowserHostManager {
     return this.snapshotSession(session);
   }
 
-  async ensureSession(input: DesktopBrowserHostEnsureSessionInput): Promise<void> {
+  private async runRemoteBrowserOperation(
+    key: string,
+    operation: () => Promise<void>,
+  ): Promise<void> {
+    const previous = this.remoteOperations.get(key);
+    const pending = previous ? previous.catch(() => undefined).then(operation) : operation();
+    this.remoteOperations.set(key, pending);
+    try {
+      await pending;
+    } finally {
+      if (this.remoteOperations.get(key) === pending) this.remoteOperations.delete(key);
+    }
+  }
+
+  ensureSession(input: DesktopBrowserHostEnsureSessionInput): Promise<void> {
     const key = this.sessionKey(input.projectId, input.sessionId);
-    const partition =
+    if (
+      input.remoteTarget ||
+      input.remoteEnvironmentId ||
+      this.remoteOperations.has(key) ||
+      this.sessions.get(key)?.remoteEnvironmentId
+    ) {
+      return this.runRemoteBrowserOperation(key, () => this.ensureSessionInternal(input));
+    }
+    return this.ensureSessionInternal(input);
+  }
+
+  private async ensureSessionInternal(input: DesktopBrowserHostEnsureSessionInput): Promise<void> {
+    const key = this.sessionKey(input.projectId, input.sessionId);
+    const existing = this.sessions.get(key);
+    const requestedPartition =
       input.partition ??
+      existing?.requestedPartition ??
       (input.profileId
         ? deriveBrowserPartition({
             profileId: input.profileId,
             ephemeral: input.profileId === "incognito",
           })
         : `persist:tabs-browser:${input.projectId}`);
-    const existing = this.sessions.get(key);
+    const remoteEnvironmentId =
+      input.remoteTarget?.environmentId ??
+      input.remoteEnvironmentId ??
+      existing?.remoteEnvironmentId ??
+      null;
+    const remoteTarget =
+      input.remoteTarget !== undefined ? input.remoteTarget : (existing?.remoteTarget ?? null);
+    const partition = browserPartitionForSession(
+      requestedPartition,
+      input.projectId,
+      input.sessionId,
+      remoteEnvironmentId,
+      remoteTarget,
+    );
     if (existing) {
       if (input.taskId) {
         if (existing.assignedTaskId && existing.assignedTaskId !== input.taskId)
@@ -592,10 +663,25 @@ export class BrowserHostManager {
           this.emitState(existing);
         }
       }
+      existing.requestedPartition = requestedPartition;
+      existing.remoteEnvironmentId = remoteEnvironmentId;
+      existing.remoteTarget = remoteTarget;
       // If the session's partition was updated in settings, recreate the session.
       if (existing.partition !== partition) {
-        await this.recreateSession(input.projectId, input.sessionId, partition);
+        await this.recreateSession(
+          input.projectId,
+          input.sessionId,
+          requestedPartition,
+          input.initialUrl,
+        );
         return;
+      }
+      if (remoteEnvironmentId && this.loopbackTunnel) {
+        await this.loopbackTunnel.configureRemotePartition(
+          existing.view.webContents.session,
+          existing.partition,
+          { environmentId: remoteEnvironmentId, target: remoteTarget },
+        );
       }
       // Keep the tab alive across switches/re-mounts: do NOT re-navigate here
       // (that caused the reload-on-switch). Only load if it has nothing yet.
@@ -617,6 +703,12 @@ export class BrowserHostManager {
     this.recordPartition(partition);
     configurePartitionSession(view.webContents.session);
     this.observeProfileSession(partition, view.webContents.session);
+    if (remoteEnvironmentId && this.loopbackTunnel) {
+      await this.loopbackTunnel.configureRemotePartition(view.webContents.session, partition, {
+        environmentId: remoteEnvironmentId,
+        target: remoteTarget,
+      });
+    }
     view.setBackgroundColor("#111111");
 
     const initialZoom = this.getWindow()?.webContents?.getZoomFactor() ?? 1.0;
@@ -627,6 +719,9 @@ export class BrowserHostManager {
       sessionId,
       partition,
       profileId: input.profileId,
+      requestedPartition,
+      remoteEnvironmentId,
+      remoteTarget,
       key,
       view,
       bounds: null,
@@ -709,6 +804,7 @@ export class BrowserHostManager {
     projectId: string,
     sessionId?: string,
     partitionInput?: string,
+    initialUrl?: string,
   ): Promise<void> {
     const key = this.sessionKey(projectId, sessionId);
     const session = this.sessions.get(key);
@@ -716,8 +812,20 @@ export class BrowserHostManager {
 
     this.closePictureInPicture({ projectId, sessionId });
 
-    const currentUrl = session.currentUrl;
-    const partition = partitionInput ?? session.partition ?? `persist:tabs-browser:${projectId}`;
+    const currentUrl = initialUrl ?? session.currentUrl;
+    const oldPartition = session.partition;
+    const requestedPartition =
+      partitionInput ??
+      session.requestedPartition ??
+      oldPartition ??
+      `persist:tabs-browser:${projectId}`;
+    const partition = browserPartitionForSession(
+      requestedPartition,
+      projectId,
+      sessionId,
+      session.remoteEnvironmentId,
+      session.remoteTarget,
+    );
 
     session.controlEpoch = (session.controlEpoch ?? 0) + 1;
     this.clearCrashRecoveryTimer(session);
@@ -729,6 +837,9 @@ export class BrowserHostManager {
     session.journeyRecorder = undefined;
     session.cdpCoordinator?.detach();
     session.view.webContents.close({ waitForBeforeUnload: false });
+    if (oldPartition !== partition && oldPartition?.startsWith("tabs-remote-browser:")) {
+      await this.loopbackTunnel?.releasePartition(oldPartition);
+    }
 
     const view = new WebContentsView({
       webPreferences: {
@@ -741,6 +852,12 @@ export class BrowserHostManager {
     this.recordPartition(partition);
     configurePartitionSession(view.webContents.session);
     this.observeProfileSession(partition, view.webContents.session);
+    if (session.remoteEnvironmentId && this.loopbackTunnel) {
+      await this.loopbackTunnel.configureRemotePartition(view.webContents.session, partition, {
+        environmentId: session.remoteEnvironmentId,
+        target: session.remoteTarget ?? null,
+      });
+    }
     view.setBackgroundColor("#111111");
 
     const initialZoom = this.getWindow()?.webContents?.getZoomFactor() ?? 1.0;
@@ -749,6 +866,7 @@ export class BrowserHostManager {
 
     session.view = view;
     session.partition = partition;
+    session.requestedPartition = requestedPartition;
     session.cdpCoordinator = new BrowserCdpCoordinator(view.webContents);
     session.lastError = null;
     session.transientError = null;
@@ -1220,9 +1338,51 @@ export class BrowserHostManager {
     }
   }
 
-  async navigate(input: DesktopBrowserHostNavigateInput): Promise<void> {
+  navigate(input: DesktopBrowserHostNavigateInput): Promise<void> {
+    const key = this.sessionKey(input.projectId, input.sessionId);
+    if (
+      input.remoteTarget ||
+      input.remoteEnvironmentId ||
+      this.remoteOperations.has(key) ||
+      this.sessions.get(key)?.remoteEnvironmentId
+    ) {
+      return this.runRemoteBrowserOperation(key, () => this.navigateInternal(input));
+    }
+    return this.navigateInternal(input);
+  }
+
+  private async navigateInternal(input: DesktopBrowserHostNavigateInput): Promise<void> {
     const session = this.sessions.get(this.sessionKey(input.projectId, input.sessionId));
     if (!session) return;
+    const nextEnvironmentId =
+      input.remoteTarget?.environmentId ??
+      input.remoteEnvironmentId ??
+      session.remoteEnvironmentId ??
+      null;
+    const nextTarget =
+      input.remoteTarget !== undefined ? input.remoteTarget : (session.remoteTarget ?? null);
+    session.remoteEnvironmentId = nextEnvironmentId;
+    session.remoteTarget = nextTarget;
+    const partition = browserPartitionForSession(
+      session.requestedPartition ??
+        session.partition ??
+        `persist:tabs-browser:${session.projectId}`,
+      session.projectId,
+      session.sessionId,
+      nextEnvironmentId,
+      nextTarget,
+    );
+    if (session.partition !== partition) {
+      await this.recreateSession(input.projectId, input.sessionId, undefined, input.url);
+      return;
+    }
+    if (nextEnvironmentId && this.loopbackTunnel) {
+      await this.loopbackTunnel.configureRemotePartition(
+        session.view.webContents.session,
+        session.partition,
+        { environmentId: nextEnvironmentId, target: nextTarget },
+      );
+    }
     if (session.verificationLease) session.controlEpoch++;
     await this.loadUrl(session, input.url);
   }
@@ -2347,6 +2507,9 @@ export class BrowserHostManager {
     session.cdpCoordinator?.detach();
     session.view.webContents.close({ waitForBeforeUnload: false });
     this.sessions.delete(key);
+    if (session.partition?.startsWith("tabs-remote-browser:")) {
+      void this.loopbackTunnel?.releasePartition(session.partition);
+    }
   }
 
   private recordRecentlyClosed(session: BrowserSession): void {
@@ -2741,7 +2904,8 @@ export class BrowserHostManager {
     ): boolean => {
       if (session.dispatchingAgentInput || session.inputGuard?.consume(input)) return false;
       // Chromium emits stationary hover updates when native surfaces move or attach.
-      if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0) return false;
+      if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0)
+        return false;
       session.controlEpoch = (session.controlEpoch ?? 0) + 1;
       session.controller = "human";
       session.userRetained = true;

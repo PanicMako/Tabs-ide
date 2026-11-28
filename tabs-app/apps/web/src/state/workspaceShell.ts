@@ -127,6 +127,11 @@ export const workspaceShellActions = {
   setBrowserCurrentUrl: (
     ...args: Parameters<ReturnType<typeof useWorkspaceShellStore.getState>["setBrowserCurrentUrl"]>
   ) => useWorkspaceShellStore.getState().setBrowserCurrentUrl(...args),
+  setBrowserRemoteTarget: (
+    ...args: Parameters<
+      ReturnType<typeof useWorkspaceShellStore.getState>["setBrowserRemoteTarget"]
+    >
+  ) => useWorkspaceShellStore.getState().setBrowserRemoteTarget(...args),
   setBrowserSessionUrl: (
     ...args: Parameters<ReturnType<typeof useWorkspaceShellStore.getState>["setBrowserSessionUrl"]>
   ) => useWorkspaceShellStore.getState().setBrowserSessionUrl(...args),

@@ -82,7 +82,7 @@ export function BrowserToolbar(props: {
   /** The page is loading: the reload control becomes Stop and a progress line runs. */
   loading?: boolean | undefined;
   onStop?: (() => void) | undefined;
-  onExternal: () => void;
+  onExternal?: (() => void) | undefined;
   onCollapse?: (() => void) | undefined;
   address: ReactNode;
   captureActions: BrowserToolbarAction[];
@@ -215,6 +215,7 @@ export function BrowserToolbar(props: {
             size="icon-sm"
             variant="ghost"
             onClick={props.onExternal}
+            disabled={!props.onExternal}
             aria-label="Open in system browser"
             title="Open in system browser"
           >

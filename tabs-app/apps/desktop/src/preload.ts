@@ -123,6 +123,9 @@ const BROWSER_HOST_ENSURE_SESSION_CHANNEL = "desktop:browser-host:ensure-session
 const BROWSER_HOST_ACTIVATE_SESSION_CHANNEL = "desktop:browser-host:activate-session";
 const BROWSER_HOST_HIDE_SESSION_CHANNEL = "desktop:browser-host:hide-session";
 const BROWSER_HOST_NAVIGATE_SESSION_CHANNEL = "desktop:browser-host:navigate-session";
+const PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL = "desktop:preview-tunnel:access-request";
+const PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL = "desktop:preview-tunnel:access-response";
+const PREVIEW_TUNNEL_INVALIDATE_CHANNEL = "desktop:preview-tunnel:invalidate";
 const BROWSER_HOST_RELOAD_SESSION_CHANNEL = "desktop:browser-host:reload-session";
 const BROWSER_HOST_STOP_SESSION_CHANNEL = "desktop:browser-host:stop-session";
 const BROWSER_HOST_SET_ZOOM_CHANNEL = "desktop:browser-host:set-zoom";
@@ -365,6 +368,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   probeBrowserReadiness: (input) => ipcRenderer.invoke("desktop:browser-readiness", input),
+  supportsRemoteLoopbackPreview: process.platform === "darwin" || process.platform === "linux",
+  onPreviewTunnelAccessRequest: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
+      if (typeof request !== "object" || request === null) return;
+      listener(request as Parameters<typeof listener>[0]);
+    };
+    ipcRenderer.on(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, wrappedListener);
+    };
+  },
+  respondPreviewTunnelAccess: (response) =>
+    ipcRenderer.invoke(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL, response),
+  invalidatePreviewTunnel: (input) => ipcRenderer.invoke(PREVIEW_TUNNEL_INVALIDATE_CHANNEL, input),
   configureBrowserComparison: (input) =>
     ipcRenderer.invoke("desktop:browser-comparison:configure", input),
   closeBrowserComparison: (input) => ipcRenderer.invoke("desktop:browser-comparison:close", input),

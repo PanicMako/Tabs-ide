@@ -102,6 +102,7 @@ import {
   type DesktopBrowserHostState,
   type DesktopBrowserSessionState,
   type DesktopCodeHostState,
+  type DesktopPreviewTunnelTarget,
   type GitApplyHunkMode,
   type ProjectId,
   type PreviewAnnotationPayload,
@@ -124,6 +125,14 @@ import { PreviewAnnotationEditor } from "./PreviewAnnotationEditor";
 import { BrowserComparisonView } from "./browser/BrowserComparisonView";
 import { RecordIssueDialog } from "./browser/RecordIssueDialog";
 import { ServerReadinessBadge } from "./browser/ServerReadinessBadge";
+import {
+  classifyPreviewEnvironment,
+  isLocalPreviewEnvironment,
+  isThreadPortCurrentlyDiscovered,
+  parseLoopbackUrlPort,
+} from "../browser/browserTargetResolver";
+import { connectedEnvironmentApi } from "../connection/environmentApiRegistry";
+import { useDiscoveredPortsState } from "../portDiscoveryState";
 import {
   type ProjectToolKind,
   type ProjectWorkspaceSettings,
@@ -1997,8 +2006,7 @@ function AgentsThreadList(props: {
     },
   });
   const peerLinkSharingAvailable =
-    serverConfig?.environment.capabilities.peerLinks === true &&
-    projectIsLocal;
+    serverConfig?.environment.capabilities.peerLinks === true && projectIsLocal;
   const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
   const workingShelfEnabled = useSettings((settings) => settings.sidebarWorkingShelfEnabled);
   const [workingShelfOpen, setWorkingShelfOpen] = useLocalStorage(
@@ -2438,7 +2446,7 @@ function AgentsThreadList(props: {
     working.sort(
       (left, right) =>
         Date.parse(right.sidebarWork?.lastSentAt ?? right.createdAt) -
-          Date.parse(left.sidebarWork?.lastSentAt ?? left.createdAt),
+        Date.parse(left.sidebarWork?.lastSentAt ?? left.createdAt),
     );
     snoozed.sort((left, right) => {
       const leftWake = Date.parse(left.snoozedUntil ?? "");
@@ -2524,36 +2532,39 @@ function AgentsThreadList(props: {
   const workingCount = visibleThreads.filter(
     (entry) => entry.kind === "thread" && entry.section === "working" && entry.depth === 0,
   ).length;
-  const sidebarItems = projectFolderLayout || showWorkingShelf
-    ? threadSections.flatMap<SidebarItem>(({ name }) => {
-        const rows = visibleThreads.filter((entry) => entry.section === name);
-        if (name === "pinned" || name === "archived") return rows;
-        if (name === "active" && !projectFolderLayout) return rows;
-        if (name === "working" && rows.length === 0) return [];
-        if (name === "snoozed" && snoozedCount === 0) return [];
-        if (
-          name === "settled" &&
-          settledCount === 0 &&
-          !olderHistory.hasMore &&
-          !olderHistory.countsPending &&
-          !olderHistory.loading &&
-          !olderHistory.error
-        )
-          return [];
-        const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
-        const open = {
-          active: !folderCollapsed,
-          working: workingShelfOpen,
-          snoozed: snoozedShelfOpen,
-          settled: settledShelfOpen,
-        }[name];
-        return items.concat(
-          open
-            ? rows
-            : rows.filter((row) => row.kind === "thread" && row.thread.id === props.activeThreadId),
-        );
-      })
-    : visibleThreads;
+  const sidebarItems =
+    projectFolderLayout || showWorkingShelf
+      ? threadSections.flatMap<SidebarItem>(({ name }) => {
+          const rows = visibleThreads.filter((entry) => entry.section === name);
+          if (name === "pinned" || name === "archived") return rows;
+          if (name === "active" && !projectFolderLayout) return rows;
+          if (name === "working" && rows.length === 0) return [];
+          if (name === "snoozed" && snoozedCount === 0) return [];
+          if (
+            name === "settled" &&
+            settledCount === 0 &&
+            !olderHistory.hasMore &&
+            !olderHistory.countsPending &&
+            !olderHistory.loading &&
+            !olderHistory.error
+          )
+            return [];
+          const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
+          const open = {
+            active: !folderCollapsed,
+            working: workingShelfOpen,
+            snoozed: snoozedShelfOpen,
+            settled: settledShelfOpen,
+          }[name];
+          return items.concat(
+            open
+              ? rows
+              : rows.filter(
+                  (row) => row.kind === "thread" && row.thread.id === props.activeThreadId,
+                ),
+          );
+        })
+      : visibleThreads;
 
   const { active, activeThreadId, onSelectThread } = props;
   useEffect(() => {
@@ -3894,7 +3905,11 @@ function AgentsThreadList(props: {
                                       thread.environmentId ?? props.project.environmentId;
                                     if (!environmentId) return;
                                     copyConversationLink(
-                                      composerThreadReference(environmentId, thread.id, thread.title),
+                                      composerThreadReference(
+                                        environmentId,
+                                        thread.id,
+                                        thread.title,
+                                      ),
                                       undefined,
                                     );
                                   }}
@@ -8961,6 +8976,8 @@ function DesktopBrowserChrome(props: {
   chromePinned?: boolean | undefined;
   projectId: ProjectId;
   projectCwd: string;
+  environmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   sessionId?: string | undefined;
   title: string;
   isChromeExpanded: boolean;
@@ -9078,6 +9095,15 @@ function DesktopBrowserChrome(props: {
       return true;
     },
   });
+
+  const externalUrl = props.sessionState.currentUrl ?? props.normalizedUrl;
+  const openExternally =
+    props.environmentId &&
+    !isLocalPreviewEnvironment(props.environmentId) &&
+    (parseLoopbackUrlPort(externalUrl) !== null ||
+      parseLoopbackUrlPort(props.normalizedUrl) !== null)
+      ? undefined
+      : () => void api?.shell.openExternal(externalUrl);
 
   const clearBrowserData = useCallback(
     async (clear?: "cookies" | "cache") => {
@@ -9329,9 +9355,7 @@ function DesktopBrowserChrome(props: {
                   ? () => void bridge.stopBrowserSession?.(sessionArg)
                   : undefined
               }
-              onExternal={() =>
-                void api?.shell.openExternal(props.sessionState.currentUrl ?? props.normalizedUrl)
-              }
+              onExternal={openExternally}
               onCollapse={
                 props.companion || props.chromePinned
                   ? undefined
@@ -9349,11 +9373,7 @@ function DesktopBrowserChrome(props: {
                     compact
                     securityContext={props.sessionState.securityContext}
                     currentUrl={props.sessionState.currentUrl}
-                    onOpenExternal={() =>
-                      void api?.shell.openExternal(
-                        props.sessionState.currentUrl ?? props.normalizedUrl,
-                      )
-                    }
+                    onOpenExternal={openExternally}
                   />
                   <Input
                     ref={addressField}
@@ -9366,6 +9386,8 @@ function DesktopBrowserChrome(props: {
                   />
                   <ServerReadinessBadge
                     compact
+                    environmentId={props.environmentId}
+                    remoteTarget={props.remoteTarget}
                     currentUrl={props.sessionState.currentUrl || props.normalizedUrl}
                     onNavigateToUrl={(url) => {
                       props.setDraftUrl(url);
@@ -9759,11 +9781,8 @@ function DesktopBrowserChrome(props: {
                         size="icon-xs"
                         variant="ghost"
                         className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
-                        onClick={() =>
-                          void api?.shell.openExternal(
-                            props.sessionState.currentUrl ?? props.normalizedUrl,
-                          )
-                        }
+                        onClick={openExternally}
+                        disabled={!openExternally}
                         aria-label={`Open ${props.title} externally`}
                       >
                         <ExternalLinkIcon className="size-3.5" />
@@ -9939,6 +9958,51 @@ function DesktopBrowserTool(props: {
     browserState.currentUrl ||
       resolveProjectDefaultBrowserUrl(props.project, props.projectSettings),
   );
+  const remoteEnvironmentId = props.project.environmentId ?? null;
+  const isRemoteProject = Boolean(
+    remoteEnvironmentId && !isLocalPreviewEnvironment(remoteEnvironmentId),
+  );
+  const remotePortsState = useDiscoveredPortsState(isRemoteProject ? remoteEnvironmentId : null);
+  const urlPort = parseLoopbackUrlPort(normalizedUrl);
+  const remoteSupport = isRemoteProject ? classifyPreviewEnvironment(remoteEnvironmentId) : "local";
+  const remoteConnected =
+    !isRemoteProject ||
+    Boolean(remoteEnvironmentId && connectedEnvironmentApi(remoteEnvironmentId));
+  const storedRemoteTarget =
+    "remoteTarget" in browserState ? (browserState.remoteTarget ?? null) : null;
+  const candidateRemoteTarget =
+    isRemoteProject &&
+    storedRemoteTarget &&
+    storedRemoteTarget.environmentId === remoteEnvironmentId &&
+    urlPort !== null &&
+    storedRemoteTarget.port === urlPort
+      ? storedRemoteTarget
+      : null;
+  const activeRemoteTarget =
+    candidateRemoteTarget &&
+    remoteSupport === "remote-tunnel" &&
+    remoteConnected &&
+    (remotePortsState.servers.some(
+      (server) =>
+        server.port === candidateRemoteTarget.port &&
+        server.terminal?.threadId === candidateRemoteTarget.threadId &&
+        (!candidateRemoteTarget.terminalId ||
+          server.terminal?.terminalId === candidateRemoteTarget.terminalId),
+    ) ||
+      isThreadPortCurrentlyDiscovered(
+        candidateRemoteTarget.environmentId,
+        candidateRemoteTarget.threadId,
+        candidateRemoteTarget.port,
+        candidateRemoteTarget.terminalId,
+      ))
+      ? candidateRemoteTarget
+      : null;
+  const isRemoteLoopbackUnavailable =
+    isRemoteProject && urlPort !== null && activeRemoteTarget === null;
+  const initialUrlRef = useRef(normalizedUrl);
+  initialUrlRef.current = isRemoteLoopbackUnavailable ? "" : normalizedUrl;
+  const unavailableRef = useRef(isRemoteLoopbackUnavailable);
+  unavailableRef.current = isRemoteLoopbackUnavailable;
 
   // Find a preset that matches the current URL.
   const allServerPresets = props.projectSettings.serverPresets ?? [];
@@ -10023,6 +10087,7 @@ function DesktopBrowserTool(props: {
       sessionId: "browser",
       partitionMode: props.projectSettings.browser?.partitionMode,
       partitionProfile: props.projectSettings.browser?.partitionProfile,
+      remoteEnvironmentId: isRemoteProject ? props.project.environmentId : undefined,
     });
     void bridge
       .getBrowserHostState()
@@ -10045,17 +10110,20 @@ function DesktopBrowserTool(props: {
       .ensureBrowserSession({
         projectId: props.project.id,
         sessionId: "browser",
-        initialUrl: normalizedUrl,
+        initialUrl: initialUrlRef.current,
         partition,
+        remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+        remoteTarget: activeRemoteTarget,
         // Show the page while it loads instead of a blank frame until it is done.
         waitForLoad: false,
       })
-      .then(() =>
-        bridge.activateBrowserSession({
+      .then(() => {
+        if (disposed || unavailableRef.current) return;
+        return bridge.activateBrowserSession({
           projectId: props.project.id,
           sessionId: "browser",
-        }),
-      )
+        });
+      })
       .catch(() => undefined);
 
     const unsubscribe = bridge.onBrowserSessionState((nextState) => {
@@ -10072,8 +10140,10 @@ function DesktopBrowserTool(props: {
       void bridge.hideBrowserSession().catch(() => undefined);
     };
   }, [
+    activeRemoteTarget,
     bridge,
-    normalizedUrl,
+    isRemoteProject,
+    props.project.environmentId,
     props.project.id,
     props.projectSettings.browser?.partitionMode,
     props.projectSettings.browser?.partitionProfile,
@@ -10081,6 +10151,9 @@ function DesktopBrowserTool(props: {
 
   useEffect(() => {
     if (!bridge || !hostState.available || normalizedUrl.length === 0) {
+      return;
+    }
+    if (isRemoteLoopbackUnavailable) {
       return;
     }
     if (isSameWebUrl(sessionState.currentUrl, normalizedUrl)) {
@@ -10095,23 +10168,44 @@ function DesktopBrowserTool(props: {
       .navigateBrowserSession({
         projectId: props.project.id,
         url: normalizedUrl,
+        remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+        remoteTarget: activeRemoteTarget,
       })
       .catch(() => {
         if (lastRequestedUrlRef.current === normalizedUrl) {
           lastRequestedUrlRef.current = null;
         }
       });
-  }, [bridge, hostState.available, normalizedUrl, props.project.id, sessionState.currentUrl]);
+  }, [
+    activeRemoteTarget,
+    bridge,
+    hostState.available,
+    isRemoteLoopbackUnavailable,
+    isRemoteProject,
+    normalizedUrl,
+    props.project.environmentId,
+    props.project.id,
+    sessionState.currentUrl,
+  ]);
 
   useEffect(() => {
     if (
       !sessionState.currentUrl ||
+      (isRemoteProject && sessionState.currentUrl === "about:blank") ||
+      isRemoteLoopbackUnavailable ||
       isSameWebUrl(sessionState.currentUrl, browserState.currentUrl)
     ) {
       return;
     }
     setBrowserCurrentUrl(props.project.id, sessionState.currentUrl);
-  }, [browserState.currentUrl, props.project.id, sessionState.currentUrl, setBrowserCurrentUrl]);
+  }, [
+    browserState.currentUrl,
+    isRemoteLoopbackUnavailable,
+    isRemoteProject,
+    props.project.id,
+    sessionState.currentUrl,
+    setBrowserCurrentUrl,
+  ]);
 
   const selectedPreset =
     BROWSER_DEVICE_PRESETS.find((preset) => preset.id === browserState.devicePreset) ??
@@ -10197,7 +10291,7 @@ function DesktopBrowserTool(props: {
 
   useEffect(() => {
     if (!bridge || !hostState.available) return;
-    if (isLocalOffline || isTransientStartup) {
+    if (isLocalOffline || isTransientStartup || isRemoteLoopbackUnavailable) {
       void bridge.hideBrowserSession().catch(() => undefined);
     } else {
       void bridge
@@ -10206,7 +10300,14 @@ function DesktopBrowserTool(props: {
         })
         .catch(() => undefined);
     }
-  }, [bridge, hostState.available, isLocalOffline, isTransientStartup, props.project.id]);
+  }, [
+    bridge,
+    hostState.available,
+    isLocalOffline,
+    isRemoteLoopbackUnavailable,
+    isTransientStartup,
+    props.project.id,
+  ]);
 
   // Keep a ref so the overlay-detection closure below always reads the current
   // loading/error state without needing to re-register the MutationObserver.
@@ -10261,10 +10362,12 @@ function DesktopBrowserTool(props: {
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-6">
-            <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
-              <ExternalLinkIcon className="size-3.5" />
-              Open In Browser
-            </Button>
+            {isRemoteProject && urlPort !== null ? null : (
+              <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
+                <ExternalLinkIcon className="size-3.5" />
+                Open In Browser
+              </Button>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -10275,6 +10378,8 @@ function DesktopBrowserTool(props: {
     <DesktopBrowserChrome
       projectCwd={props.project.cwd}
       projectId={props.project.id}
+      environmentId={props.project.environmentId}
+      remoteTarget={activeRemoteTarget}
       sessionId="browser"
       title="Browser"
       isChromeExpanded={isChromeExpanded}
@@ -10326,6 +10431,36 @@ function DesktopBrowserTool(props: {
               </Button>
             </div>
           </div>
+        </div>
+      ) : isRemoteLoopbackUnavailable ? (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/85 backdrop-blur-xl">
+          <Card className="pointer-events-auto max-w-md w-full border-border bg-card shadow-2xl">
+            <CardHeader>
+              <CardTitle>
+                {!remoteConnected
+                  ? "Remote environment disconnected"
+                  : remoteSupport !== "remote-tunnel"
+                    ? "Remote loopback preview unavailable"
+                    : `Port ${urlPort} is no longer active`}
+              </CardTitle>
+              <CardDescription>
+                {!remoteConnected
+                  ? "Reconnect the owning environment to reopen this server."
+                  : remoteSupport !== "remote-tunnel"
+                    ? "Remote loopback previews require a supported SSH or direct desktop connection."
+                    : `Port ${urlPort} is unavailable. Open a running server from the conversation’s Servers list.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => workspaceShellActions.setActiveTool(props.project.id, "agents")}
+              >
+                Back to Agents
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       ) : isLocalOffline ? (
         <UniversalDevServerOfflineNotice
@@ -10924,11 +11059,13 @@ export function DesktopCustomEmbedTool(props: {
     // subscription for each address change can issue duplicate navigations.
     let disposed = false;
     setHostStarting(true);
+    const isRemoteProject = !isLocalPreviewEnvironment(props.project.environmentId);
     const partition = resolveBrowserPartition({
       projectId: props.project.id,
       sessionId: props.sessionId,
       partitionMode: props.partitionMode,
       partitionProfile: props.partitionProfile,
+      remoteEnvironmentId: isRemoteProject ? props.project.environmentId : undefined,
     });
     void (async () => {
       try {
@@ -10943,6 +11080,8 @@ export function DesktopCustomEmbedTool(props: {
           sessionId: props.sessionId,
           initialUrl: normalizedUrl,
           partition,
+          remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+          remoteTarget: null,
           // Show the page while it loads instead of a blank frame until it is done.
           waitForLoad: false,
         });
@@ -11185,6 +11324,7 @@ export function DesktopCustomEmbedTool(props: {
       companion={props.companion}
       projectCwd={props.project.cwd}
       projectId={props.project.id}
+      environmentId={props.project.environmentId}
       sessionId={props.sessionId}
       title={props.title}
       isChromeExpanded={props.companion || isChromeExpanded}

@@ -1,4 +1,9 @@
-import type { DiscoveredLocalServer, ProjectId, ThreadId } from "@tabs/contracts";
+import {
+  EnvironmentId,
+  type DiscoveredLocalServer,
+  type ProjectId,
+  type ThreadId,
+} from "@tabs/contracts";
 import { ServerIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -15,7 +20,7 @@ interface WorkspaceServersProps {
 }
 
 export function WorkspaceServers({ environmentId, threadId, projectId }: WorkspaceServersProps) {
-  const { servers, primary, stopServer } = useThreadDiscoveredPorts({
+  const { servers, remotePreview, canOpenInBrowser, stopServer } = useThreadDiscoveredPorts({
     environmentId: environmentId ?? null,
     threadId,
   });
@@ -52,12 +57,22 @@ export function WorkspaceServers({ environmentId, threadId, projectId }: Workspa
             : t("Port {port}", { port: server.port });
           return (
             <li key={server.url} className="flex items-center gap-1">
-              {primary && projectId ? (
+              {canOpenInBrowser &&
+              projectId &&
+              (!remotePreview || (server.terminal && server.pid)) ? (
                 <button
                   type="button"
                   className="surface-control flex h-8 w-full min-w-0 items-center gap-2 px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
                   aria-label={t("Open {server} in Browser", { server: label })}
                   onClick={() => {
+                    if (remotePreview && environmentId && server.terminal) {
+                      workspaceShellActions.setBrowserRemoteTarget?.(projectId, {
+                        environmentId: EnvironmentId.make(environmentId),
+                        threadId,
+                        port: server.port,
+                        terminalId: server.terminal.terminalId,
+                      });
+                    }
                     workspaceShellActions.setBrowserCurrentUrl(projectId, server.url);
                     workspaceShellActions.setActiveTool(projectId, "browser");
                   }}

@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  type DesktopPreviewTunnelInvalidateInput,
   type DiscoveredLocalServer,
   type NativeApi,
 } from "@tabs/contracts";
@@ -14,13 +15,20 @@ import {
   type EnvironmentApiRegistryEvent,
   onEnvironmentApiRegistryEvent,
 } from "../../connection/environmentApiRegistry";
+import { resetPreviewTargetResolverForTesting } from "../../browser/browserTargetResolver";
 import { subscribeToConfirm, type ConfirmRequest } from "../../lib/customConfirm";
 import { WorkspaceServers } from "./WorkspaceServers";
 
 const mocks = vi.hoisted(() => ({
   readNativeApi: vi.fn(),
   subscribe: vi.fn(),
+  isPrimaryEnvironment: vi.fn<(id?: string) => boolean>(),
+  connectedEnvironmentApi: vi.fn<(id: string) => NativeApi | null>(),
+  listManualConnections: vi.fn(),
+  resolveManualConnectionHttpAccess: vi.fn(),
+  invalidateManualConnectionHttpAccess: vi.fn(),
   setBrowserCurrentUrl: vi.fn(),
+  setBrowserRemoteTarget: vi.fn(),
   setActiveTool: vi.fn(),
   toast: vi.fn(),
 }));
@@ -35,10 +43,19 @@ vi.mock("../../i18n/runtime", () => {
 vi.mock("../../nativeApi", () => ({ readNativeApi: mocks.readNativeApi }));
 vi.mock("../../connection/environmentApiRegistry", () => ({
   onEnvironmentApiRegistryEvent: mocks.subscribe,
+  isPrimaryEnvironment: mocks.isPrimaryEnvironment,
+  connectedEnvironmentApi: mocks.connectedEnvironmentApi,
+  environmentConfig: () => ({ environment: { capabilities: { remoteLoopbackPreview: true } } }),
+}));
+vi.mock("../../connection/manualConnections", () => ({
+  listManualConnections: mocks.listManualConnections,
+  resolveManualConnectionHttpAccess: mocks.resolveManualConnectionHttpAccess,
+  invalidateManualConnectionHttpAccess: mocks.invalidateManualConnectionHttpAccess,
 }));
 vi.mock("../../state/workspaceShell", () => ({
   workspaceShellActions: {
     setBrowserCurrentUrl: mocks.setBrowserCurrentUrl,
+    setBrowserRemoteTarget: mocks.setBrowserRemoteTarget,
     setActiveTool: mocks.setActiveTool,
   },
 }));
@@ -89,6 +106,10 @@ function server(port: number, overrides?: Partial<DiscoveredLocalServer>): Disco
 
 function fixture(initial: ReadonlyArray<EnvironmentApiRegistryEvent> = []) {
   vi.clearAllMocks();
+  resetPreviewTargetResolverForTesting();
+  mocks.isPrimaryEnvironment.mockImplementation((id) => !id || id === primaryId);
+  mocks.connectedEnvironmentApi.mockReturnValue(null);
+  mocks.listManualConnections.mockResolvedValue([]);
   const listeners = new Set<RegistryListener>();
   mocks.subscribe.mockImplementation((listener: RegistryListener) => {
     listeners.add(listener);
@@ -235,5 +256,70 @@ it("clears detached or reconnecting environments and accepts the replacement con
     await expect.element(page.getByText("Port 5000", { exact: true })).toBeVisible();
   } finally {
     await view.unmount();
+  }
+});
+
+it("opens discovered thread ports on connected desktop SSH remotes and disables relay remotes", async () => {
+  const ssh = makeConnection([
+    server(4000),
+    server(4002, { terminal: { threadId: ThreadId.make("other-thread"), terminalId: "t2" } }),
+  ]);
+  const relay = makeConnection([server(4100)]);
+  const invalidatePreviewTunnel = vi.fn<
+    (input: DesktopPreviewTunnelInvalidateInput) => Promise<void>
+  >(async () => undefined);
+  const { emit } = fixture([
+    { type: "connected", environmentId: remoteId, api: ssh.api, primary: false },
+    { type: "connected", environmentId: otherId, api: relay.api, primary: false },
+  ]);
+  mocks.connectedEnvironmentApi.mockImplementation((id) =>
+    id === remoteId ? ssh.api : id === otherId ? relay.api : null,
+  );
+  mocks.listManualConnections.mockResolvedValue([
+    { environmentId: remoteId, label: "SSH Box", kind: "ssh" },
+    { environmentId: otherId, label: "Cloud Relay", kind: "relay" },
+  ]);
+
+  const previousBridge = window.desktopBridge;
+  (window as { desktopBridge?: unknown }).desktopBridge = {
+    supportsRemoteLoopbackPreview: true,
+    onPreviewTunnelAccessRequest: () => () => {},
+    respondPreviewTunnelAccess: async () => undefined,
+    invalidatePreviewTunnel,
+  };
+
+  const view = await render(serversView(remoteId));
+  try {
+    await expect
+      .element(page.getByRole("button", { name: "Open Port 4000 in Browser" }))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Open Port 4000 in Browser" }).click();
+    expect(mocks.setBrowserRemoteTarget).toHaveBeenCalledWith(projectId, {
+      environmentId: remoteId,
+      threadId,
+      port: 4000,
+      terminalId: "terminal",
+    });
+    expect(mocks.setBrowserCurrentUrl).toHaveBeenCalledWith(projectId, "http://localhost:4000/");
+    expect(mocks.setActiveTool).toHaveBeenCalledWith(projectId, "browser");
+
+    // Stopping or disconnecting invalidates the active preview tunnel.
+    flushSync(() => ssh.publish([]));
+    await expect.poll(() => invalidatePreviewTunnel.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+    emit({ type: "disconnected", environmentId: remoteId });
+    await expect
+      .poll(() =>
+        invalidatePreviewTunnel.mock.calls.some(([input]) => input.environmentId === remoteId),
+      )
+      .toBe(true);
+
+    // Relay (T3 Connect) remains unsupported for remote loopback preview.
+    await view.rerender(serversView(otherId));
+    await expect.element(page.getByText("Port 4100", { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: /Open .* in Browser/ }).query()).toBeNull();
+  } finally {
+    await view.unmount();
+    (window as { desktopBridge?: unknown }).desktopBridge = previousBridge;
   }
 });

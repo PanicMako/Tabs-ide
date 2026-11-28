@@ -83,6 +83,7 @@ import * as SessionSearch from "./sessionSearch/SessionSearchService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
+import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -789,6 +790,7 @@ const layerMakeRoutes = Layer.mergeAll(
     // Read-only project file and Git status for extensions, desktop-only.
     ExtensionBrokerRoutes.layer,
     DeviceHubProxy.layer,
+    PreviewTunnel.layer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer.pipe(
       Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),

@@ -114,6 +114,67 @@ describe("PortScanner parsing", () => {
 });
 
 describe("PortDiscovery Service", () => {
+  it("verifies the selected listener family and the exact accepted socket owner", async () => {
+    const listener = { threadId: "remote", terminalId: "term-1", pid: 1234, port: 5173 };
+    let connectedOwner = listener.pid;
+    let parent = process.pid;
+    let truncated = false;
+    const mockProcessRunner = Layer.succeed(PortScanner.PortDiscoveryProcessRunner, {
+      run: ({ command, args }) =>
+        Effect.sync(() => ({
+          stdout:
+            command === "ps"
+              ? `1234 1233\n1233 ${parent}\n`
+              : args.includes("-sTCP:ESTABLISHED")
+                ? `p${connectedOwner}\nf10\ntIPv6\nn[::1]:5173->[::1]:40000\n`
+                : "p1235\nf10\ntIPv4\nn*:5173\np1234\nf11\ntIPv6\nn*:5173\n",
+          code: 0,
+          stderr: "",
+          stdoutTruncated: truncated,
+        })),
+    });
+    const testLayer = Layer.effect(PortScanner.PortDiscovery, PortScanner.make).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          mockProcessRunner,
+          Net.layer,
+          Layer.succeed(HostProcessPlatform, "darwin"),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, mockHtmlFetch)),
+          ),
+        ),
+      ),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const discovery = yield* PortScanner.PortDiscovery;
+        const connection = { host: "::1", clientPort: 40000 } as const;
+        expect(yield* discovery.verifyTunnelListener(listener)).toBeNull();
+
+        yield* discovery.registerTerminalProcesses({
+          ...listener,
+          processIds: [listener.pid],
+          terminalPid: 1233,
+        });
+        expect(yield* discovery.verifyTunnelListener(listener)).toBe("::1");
+        expect(yield* discovery.verifyTunnelListener(listener, connection)).toBe("::1");
+        expect(
+          yield* discovery.verifyTunnelListener(listener, { ...connection, clientPort: 40001 }),
+        ).toBeNull();
+
+        connectedOwner = 1235;
+        expect(yield* discovery.verifyTunnelListener(listener, connection)).toBeNull();
+
+        connectedOwner = listener.pid;
+        parent = process.pid + 1;
+        expect(yield* discovery.verifyTunnelListener(listener, connection)).toBeNull();
+
+        truncated = true;
+        expect(yield* discovery.verifyTunnelListener(listener)).toBeNull();
+      }).pipe(Effect.provide(testLayer)),
+    );
+  });
+
   it("scans and discovers servers with web probing", async () => {
     const mockFetch = (async (input: string | URL | Request) => {
       const url = String(input);

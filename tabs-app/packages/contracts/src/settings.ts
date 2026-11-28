@@ -3231,17 +3231,20 @@ export function resolveBrowserPartition(input: {
   sessionId?: string | undefined;
   partitionMode?: BrowserPartitionMode | undefined;
   partitionProfile?: string | undefined;
+  remoteEnvironmentId?: string | null | undefined;
 }): string {
   const mode = input.partitionMode ?? DEFAULT_BROWSER_PARTITION_MODE;
+  const remoteEnv = input.remoteEnvironmentId?.trim();
+  const remotePrefix = remoteEnv ? `remote:${encodeURIComponent(remoteEnv)}:` : "";
   if (mode === "isolated") {
     const effectiveSessionId = input.sessionId ?? "browser";
-    return `persist:tabs-browser:${input.projectId}:${effectiveSessionId}`;
+    return `persist:tabs-browser:${remotePrefix}${input.projectId}:${effectiveSessionId}`;
   }
   if (mode === "profile") {
     const profile = (input.partitionProfile ?? "").trim() || "default";
-    return `persist:tabs-browser:profile:${profile}`;
+    return `persist:tabs-browser:${remotePrefix}profile:${profile}`;
   }
-  return `persist:tabs-browser:${input.projectId}`;
+  return `persist:tabs-browser:${remotePrefix}${input.projectId}`;
 }
 
 export const ProjectCustomEmbedDefinition = Schema.Struct({

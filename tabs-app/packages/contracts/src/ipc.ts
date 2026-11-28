@@ -1723,7 +1723,15 @@ export interface DesktopBridge {
   probeBrowserReadiness: (input: {
     url: string;
     timeoutMs?: number;
+    remoteEnvironmentId?: EnvironmentId | null | undefined;
+    remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   }) => Promise<BrowserReadinessResult>;
+  supportsRemoteLoopbackPreview?: boolean;
+  onPreviewTunnelAccessRequest?: (
+    listener: (request: DesktopPreviewTunnelAccessRequest) => void,
+  ) => () => void;
+  respondPreviewTunnelAccess?: (response: DesktopPreviewTunnelAccessResponse) => Promise<void>;
+  invalidatePreviewTunnel?: (input: DesktopPreviewTunnelInvalidateInput) => Promise<void>;
   configureBrowserComparison: (input: BrowserComparisonInput) => Promise<void>;
   closeBrowserComparison: (input: { projectId: string; comparisonId: string }) => Promise<void>;
   captureBrowserComparison: (input: {
@@ -2706,6 +2714,32 @@ export interface DesktopBrowserHostState {
   reason: string | null;
 }
 
+export interface DesktopPreviewTunnelTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly port: number;
+  readonly terminalId?: string | undefined;
+}
+
+export interface DesktopPreviewTunnelAccessRequest {
+  readonly requestId: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly port: number;
+  readonly terminalId?: string | undefined;
+}
+
+export interface DesktopPreviewTunnelAccessResponse {
+  readonly requestId: string;
+  readonly endpointUrl: string | null;
+}
+
+export interface DesktopPreviewTunnelInvalidateInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
+  readonly port?: number | undefined;
+}
+
 export interface DesktopBrowserHostEnsureSessionInput {
   projectId: string;
   sessionId?: string | undefined;
@@ -2714,6 +2748,8 @@ export interface DesktopBrowserHostEnsureSessionInput {
   profileId?: string | undefined;
   taskId?: string | undefined;
   temporaryAgentTab?: boolean | undefined;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   /**
    * Resolve once the session exists instead of after its first page finishes
    * loading. On-screen surfaces pass false so the page can be shown while it
@@ -2731,6 +2767,8 @@ export interface DesktopBrowserHostNavigateInput {
   projectId: string;
   sessionId?: string | undefined;
   url: string;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
 }
 
 export type DesktopBrowserShortcutCommand =

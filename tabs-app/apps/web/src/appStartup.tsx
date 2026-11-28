@@ -11,6 +11,7 @@ import { AppRoot } from "./AppRoot";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { initializeComposerDraftsState } from "./state/composerDrafts";
 import { initializeWorkspaceShellState } from "./state/workspaceShell";
+import { startDesktopPreviewTunnelHost } from "./browser/browserTargetResolver";
 import { installLinkInterceptor } from "./browserLinkTarget";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 
@@ -20,6 +21,7 @@ document.title = APP_DISPLAY_NAME;
 
 initializeComposerDraftsState();
 initializeWorkspaceShellState();
+startDesktopPreviewTunnelHost();
 installLinkInterceptor();
 startI18n();
 

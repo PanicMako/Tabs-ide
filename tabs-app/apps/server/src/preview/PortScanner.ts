@@ -83,6 +83,15 @@ export const defaultProcessRunnerLive = Layer.succeed(PortDiscoveryProcessRunner
     }),
 });
 
+export type PreviewTunnelHost = "127.0.0.1" | "::1";
+
+export interface PreviewTunnelListener {
+  readonly threadId: string;
+  readonly terminalId: string;
+  readonly pid: number;
+  readonly port: number;
+}
+
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
   {
@@ -97,6 +106,10 @@ export class PortDiscovery extends Context.Service<
       listener: (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly retain: Effect.Effect<void, never, Scope.Scope>;
+    readonly verifyTunnelListener: (
+      listener: PreviewTunnelListener,
+      connection?: { readonly host: PreviewTunnelHost; readonly clientPort: number },
+    ) => Effect.Effect<PreviewTunnelHost | null>;
     readonly stopServer: (
       input: PreviewStopLocalServerInput,
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
@@ -231,6 +244,82 @@ const projectWebProbeSnapshot = (
   }
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
+
+function parseTunnelLsofOutput(
+  raw: string,
+  listener: PreviewTunnelListener,
+  connection: { readonly host: PreviewTunnelHost; readonly clientPort: number } | undefined,
+): PreviewTunnelHost | null {
+  let pid: number | null = null;
+  let family: string | null = null;
+  const hosts = new Set<PreviewTunnelHost>();
+  for (const line of raw.split("\n")) {
+    const field = line.slice(1).trim();
+    switch (line[0]) {
+      case "p":
+        pid = Number(field);
+        family = null;
+        break;
+      case "f":
+        family = null;
+        break;
+      case "t":
+        family = field;
+        break;
+      case "n": {
+        if (pid !== listener.pid) break;
+        if (connection) {
+          const name = field.replace(/\[::ffff:(127\.0\.0\.1)\]/gi, "$1");
+          const ip = connection.host === "::1" ? "[::1]" : connection.host;
+          if (name === `${ip}:${listener.port}->${ip}:${connection.clientPort}`) {
+            return connection.host;
+          }
+          break;
+        }
+        if (
+          family === "IPv4" &&
+          [`*:${listener.port}`, `0.0.0.0:${listener.port}`, `127.0.0.1:${listener.port}`].includes(
+            field,
+          )
+        ) {
+          hosts.add("127.0.0.1");
+        }
+        if (
+          family === "IPv6" &&
+          [`*:${listener.port}`, `[::]:${listener.port}`, `[::1]:${listener.port}`].includes(field)
+        ) {
+          hosts.add("::1");
+        }
+        break;
+      }
+    }
+  }
+  if (hosts.has("127.0.0.1")) return "127.0.0.1";
+  return hosts.has("::1") ? "::1" : null;
+}
+
+function parsePosixProcessParents(raw: string): ReadonlyMap<number, number> {
+  const parents = new Map<number, number>();
+  for (const line of raw.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match) parents.set(Number(match[1]), Number(match[2]));
+  }
+  return parents;
+}
+
+function hasLocalTerminalAncestor(
+  parents: ReadonlyMap<number, number>,
+  childPid: number,
+  terminalPid: number,
+): boolean {
+  const seen = new Set<number>();
+  let child: number | undefined = childPid;
+  while (child !== undefined && child !== terminalPid && !seen.has(child)) {
+    seen.add(child);
+    child = parents.get(child);
+  }
+  return child === terminalPid && parents.get(terminalPid) === process.pid;
+}
 
 export const parseLsofOutput = (
   raw: string,
@@ -824,6 +913,86 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     });
   });
 
+  const verifyTunnelListener: PortDiscovery["Service"]["verifyTunnelListener"] = Effect.fn(
+    "PortDiscovery.verifyTunnelListener",
+  )(function* (listener, connection) {
+    if (hostPlatform !== "darwin" && hostPlatform !== "linux") return null;
+    if (!Number.isSafeInteger(listener.pid) || listener.pid <= 1 || listener.pid === process.pid) {
+      return null;
+    }
+
+    const ownerKey = terminalOwnerKey(listener);
+    const registration = (yield* Ref.get(stateRef)).terminalProcesses.get(ownerKey);
+    if (registration?.terminalPid === undefined || !registration.processIds.has(listener.pid)) {
+      return null;
+    }
+
+    const findOwnedSocket = processRunner
+      .run({
+        command: "lsof",
+        args: [
+          "-a",
+          "-p",
+          String(listener.pid),
+          `-iTCP:${listener.port}`,
+          connection ? "-sTCP:ESTABLISHED" : "-sTCP:LISTEN",
+          "-P",
+          "-n",
+          "-F",
+          "pftn",
+        ],
+        timeout: Duration.seconds(1),
+        maxOutputBytes: 64 * 1024,
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.map((output) =>
+          output.code !== 0 || output.timedOut || output.stdoutTruncated
+            ? null
+            : parseTunnelLsofOutput(output.stdout, listener, connection),
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+    let host = yield* findOwnedSocket;
+    if (!host && connection) {
+      // TCP connect can finish just before the listener accepts and owns its end.
+      yield* Effect.sleep(Duration.millis(40));
+      host = yield* findOwnedSocket;
+    }
+    if (!host) return null;
+
+    // Confirm fresh ancestry once the other end of the actual connection is identified.
+    if (connection) {
+      const processTable = yield* processRunner
+        .run({
+          command: "ps",
+          args: ["-axo", "pid=,ppid="],
+          timeout: Duration.seconds(1),
+          maxOutputBytes: 1024 * 1024,
+          outputMode: "truncate",
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        !processTable ||
+        processTable.code !== 0 ||
+        processTable.timedOut ||
+        processTable.stdoutTruncated ||
+        !hasLocalTerminalAncestor(
+          parsePosixProcessParents(processTable.stdout),
+          listener.pid,
+          registration.terminalPid,
+        )
+      ) {
+        return null;
+      }
+    }
+
+    const current = (yield* Ref.get(stateRef)).terminalProcesses.get(ownerKey);
+    return current?.terminalPid === registration.terminalPid && current.processIds.has(listener.pid)
+      ? host
+      : null;
+  });
+
   const verifyPosixListenerAndParents = Effect.fn("PortDiscovery.verifyPosixListenerAndParents")(
     function* (input: PreviewStopLocalServerInput) {
       // Recheck socket ownership without probing HTTP or accepting fallback ports.
@@ -876,12 +1045,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (processTable.code !== 0 || processTable.timedOut || processTable.stdoutTruncated) {
         return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
       }
-      const parents = new Map<number, number>();
-      for (const line of processTable.stdout.split("\n")) {
-        const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
-        if (match) parents.set(Number(match[1]), Number(match[2]));
-      }
-      return parents;
+      return parsePosixProcessParents(processTable.stdout);
     },
   );
 
@@ -954,13 +1118,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ? yield* verifyWindowsListenerAndParents(input)
           : yield* verifyPosixListenerAndParents(input);
 
-      const seen = new Set<number>();
-      let child: number | undefined = input.pid;
-      while (child !== undefined && child !== registration.terminalPid && !seen.has(child)) {
-        seen.add(child);
-        child = parents.get(child);
-      }
-      if (child !== registration.terminalPid || parents.get(child) !== process.pid) {
+      if (!hasLocalTerminalAncestor(parents, input.pid, registration.terminalPid)) {
         return yield* new PreviewStopLocalServerError({ reason: "not-found" });
       }
 
@@ -989,6 +1147,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   return PortDiscovery.of({
     stopServer,
+    verifyTunnelListener,
     scan: scanOnce,
     subscribe,
     retain,

@@ -27,7 +27,7 @@ import { resolveDesktopMenuLocale, translateDesktopMenu } from "./desktopMenuI18
 import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
 import { DataRecovery } from "./dataRecovery";
 import { probeBrowserReadiness } from "./browserReadiness";
-import type { BrowserComparisonInput } from "@tabs/contracts";
+import type { BrowserComparisonInput, EnvironmentId, ThreadId } from "@tabs/contracts";
 import * as ChildProcess from "node:child_process";
 import * as Crypto from "node:crypto";
 import * as FS from "node:fs";
@@ -119,6 +119,11 @@ import {
 import { CodeHostManager, resolveCodeHostConfig } from "./codeHostManager";
 import { clearLegacyEditorCaches } from "./editorCache";
 import { BrowserHostManager } from "./browserHostManager";
+import {
+  DesktopLoopbackTunnel,
+  PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL,
+  PREVIEW_TUNNEL_INVALIDATE_CHANNEL,
+} from "./preview/LoopbackTunnel";
 import {
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
@@ -693,7 +698,14 @@ if (persistedDesktopTheme) {
     isDark: !isLightDesktopTheme(persistedDesktopTheme.themeId, persistedDesktopTheme.customConfig),
   });
 }
-const browserHostManager = new BrowserHostManager(() => mainWindow, nativeViewCoordinator);
+const loopbackTunnel = new DesktopLoopbackTunnel({
+  getWindow: () => mainWindow,
+});
+const browserHostManager = new BrowserHostManager(
+  () => mainWindow,
+  nativeViewCoordinator,
+  loopbackTunnel,
+);
 const extensionViewManager = new ExtensionViewManager(
   () => mainWindow,
   nativeViewCoordinator,
@@ -4232,11 +4244,14 @@ function registerIpcHandlers(): void {
   handleTabsIpc(BROWSER_HOST_GET_STATE_CHANNEL, async () => browserHostManager.getState());
 
   ipcMain.removeHandler(BROWSER_HOST_SET_SHORTCUTS_CHANNEL);
-  handleTabsIpc(BROWSER_HOST_SET_SHORTCUTS_CHANNEL, (event, rules: unknown, terminalOpen: unknown) => {
-    if (event.sender !== mainWindow?.webContents) return;
-    const keybindings = Schema.decodeUnknownSync(ResolvedKeybindingsConfig)(rules);
-    browserHostManager.setShortcuts(keybindings, terminalOpen === true);
-  });
+  handleTabsIpc(
+    BROWSER_HOST_SET_SHORTCUTS_CHANNEL,
+    (event, rules: unknown, terminalOpen: unknown) => {
+      if (event.sender !== mainWindow?.webContents) return;
+      const keybindings = Schema.decodeUnknownSync(ResolvedKeybindingsConfig)(rules);
+      browserHostManager.setShortcuts(keybindings, terminalOpen === true);
+    },
+  );
 
   ipcMain.removeHandler(BROWSER_HOST_GET_SESSION_STATE_CHANNEL);
   handleTabsIpc(BROWSER_HOST_GET_SESSION_STATE_CHANNEL, async (_event, input: unknown) => {
@@ -4253,15 +4268,112 @@ function registerIpcHandlers(): void {
     );
   });
 
+  function parseRemoteEnvironmentIdInput(value: unknown): EnvironmentId | null {
+    return typeof value === "string" && value.trim().length > 0
+      ? (value.trim() as EnvironmentId)
+      : null;
+  }
+
+  function parseRemoteTargetInput(value: unknown): {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly port: number;
+    readonly terminalId?: string | undefined;
+  } | null {
+    if (typeof value !== "object" || value === null) return null;
+    const candidate = value as Record<string, unknown>;
+    const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
+    const threadId =
+      typeof candidate.threadId === "string" && candidate.threadId.trim().length > 0
+        ? (candidate.threadId.trim() as ThreadId)
+        : null;
+    const port = candidate.port;
+    if (
+      !environmentId ||
+      !threadId ||
+      typeof port !== "number" ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65_535
+    ) {
+      return null;
+    }
+    const terminalId =
+      typeof candidate.terminalId === "string" && candidate.terminalId.trim().length > 0
+        ? candidate.terminalId.trim()
+        : undefined;
+    return {
+      environmentId,
+      threadId,
+      port,
+      ...(terminalId ? { terminalId } : {}),
+    };
+  }
+
   ipcMain.removeHandler("desktop:browser-readiness");
   handleTabsIpc("desktop:browser-readiness", (_event, input) => {
     if (!input || typeof input.url !== "string") throw new Error("Invalid readiness probe.");
+    const remoteEnvironmentId = parseRemoteEnvironmentIdInput(
+      (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+    );
+    const remoteTarget = parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget);
     return probeBrowserReadiness(
       input.url,
       typeof input.timeoutMs === "number" && Number.isFinite(input.timeoutMs)
         ? input.timeoutMs
         : 2500,
+      undefined,
+      remoteEnvironmentId || remoteTarget
+        ? {
+            remoteEnvironmentId,
+            remoteTarget,
+            probeRemote: (probeInput) => loopbackTunnel.probeReadiness(probeInput),
+          }
+        : undefined,
     );
+  });
+
+  ipcMain.removeHandler(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL);
+  handleTabsIpc(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL, async (event, input: unknown) => {
+    if (
+      typeof input !== "object" ||
+      input === null ||
+      typeof (input as { requestId?: unknown }).requestId !== "string"
+    ) {
+      return;
+    }
+    const rawEndpoint = (input as { endpointUrl?: unknown }).endpointUrl;
+    loopbackTunnel.respondAccess(
+      {
+        requestId: (input as { requestId: string }).requestId,
+        endpointUrl: typeof rawEndpoint === "string" && rawEndpoint.length > 0 ? rawEndpoint : null,
+      },
+      event.sender.id,
+    );
+  });
+
+  ipcMain.removeHandler(PREVIEW_TUNNEL_INVALIDATE_CHANNEL);
+  handleTabsIpc(PREVIEW_TUNNEL_INVALIDATE_CHANNEL, async (_event, input: unknown) => {
+    if (typeof input !== "object" || input === null) return;
+    const candidate = input as Record<string, unknown>;
+    const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
+    if (!environmentId) return;
+    const threadId =
+      typeof candidate.threadId === "string" && candidate.threadId.trim().length > 0
+        ? (candidate.threadId.trim() as ThreadId)
+        : undefined;
+    const port =
+      typeof candidate.port === "number" &&
+      Number.isInteger(candidate.port) &&
+      candidate.port >= 1 &&
+      candidate.port <= 65_535
+        ? candidate.port
+        : undefined;
+    await loopbackTunnel.invalidate({
+      environmentId,
+      ...(threadId ? { threadId } : {}),
+      ...(port !== undefined ? { port } : {}),
+    });
   });
 
   for (const [channel, action] of [
@@ -4323,6 +4435,10 @@ function registerIpcHandlers(): void {
           ? (input as { taskId: string }).taskId
           : undefined,
       temporaryAgentTab: (input as { temporaryAgentTab?: unknown }).temporaryAgentTab === true,
+      remoteEnvironmentId: parseRemoteEnvironmentIdInput(
+        (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+      ),
+      remoteTarget: parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget),
       waitForLoad: (input as { waitForLoad?: unknown }).waitForLoad !== false,
     });
   });
@@ -4365,6 +4481,13 @@ function registerIpcHandlers(): void {
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
       url: safeUrl,
+      remoteEnvironmentId: parseRemoteEnvironmentIdInput(
+        (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+      ),
+      remoteTarget:
+        "remoteTarget" in input
+          ? parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget)
+          : undefined,
     });
   });
 
@@ -5735,6 +5858,12 @@ app.on("before-quit", (event) => {
       await browserHostManager.flushAndShutdownSessions();
     } catch (err: any) {
       writeDesktopLogHeader(`Browser session flush failed: ${err?.message}`);
+    }
+
+    try {
+      await loopbackTunnel.dispose();
+    } catch (err: any) {
+      writeDesktopLogHeader(`Preview loopback tunnel cleanup failed: ${err?.message}`);
     }
 
     try {
