@@ -96,6 +96,17 @@ describe("i18n runtime and English fallback", () => {
 
       const catalog = getI18nSnapshot().translations[locale];
       expect(catalog).toBeDefined();
+      for (const label of [
+        "Annotate browser preview",
+        "Attach to chat",
+        "Comment",
+        "Describe what should change…",
+        "Dictated text is too long",
+        "Open full editor",
+        "Open the full editor to set up voice input.",
+      ]) {
+        expect(catalog?.[label], label).toEqual(expect.any(String));
+      }
       const templates = [
         ["Mode and access: {mode}, {access}", { mode: "MODE", access: "ACCESS" }],
         ["{mode} — click to change", { mode: "MODE" }],
