@@ -8,12 +8,14 @@ import type {
   IssueListInput,
   IssueReactionInput,
   IssueScopeRef,
+  IssueTemplate,
   IssueTemplateList,
   IssueUpdateInput,
 } from "@tabs/contracts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 import { isForgejoRepositorySlug } from "@tabs/shared/threadIssueLinks";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -33,6 +35,7 @@ import {
   ForgejoIssueTemplate,
   ForgejoTimelineEntry,
   ISSUE_STATES,
+  MAX_FORGEJO_TEMPLATES,
   forgejoIssueComment,
   forgejoIssueEvent,
   forgejoIssueSummary,
@@ -52,7 +55,7 @@ export const FORGEJO_ISSUE_CAPABILITIES = {
   assignees: true,
   reactions: true,
   templates: true,
-  yamlForms: false,
+  yamlForms: true,
   linkedPullRequests: true,
   closingPullRequestDetection: false,
   events: true,
@@ -74,6 +77,8 @@ function parsePage(cursor: string | undefined): number | null {
   if (cursor === undefined) return 1;
   return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
 }
+
+const decodeForgejoIssueTemplate = Schema.decodeUnknownOption(ForgejoIssueTemplate);
 
 export function forgejoIssues(
   forgejo: Pick<ForgejoCli.ForgejoCli["Service"], "api">,
@@ -408,9 +413,9 @@ export function forgejoIssues(
     }),
 
     templates: Effect.fn("ForgejoIssues.templates")(function* () {
-      const [templates, blankIssuesEnabled] = yield* Effect.all(
+      const [rawTemplates, blankIssuesEnabled] = yield* Effect.all(
         [
-          readArray(`${repoPath(scope.scope)}/issue_templates`, ForgejoIssueTemplate).pipe(
+          readArray(`${repoPath(scope.scope)}/issue_templates`, Schema.Unknown).pipe(
             Effect.orElseSucceed(() => []),
           ),
           // A repository with no config leaves the blank issue where Forgejo puts it.
@@ -421,8 +426,16 @@ export function forgejoIssues(
         ],
         { concurrency: 2 },
       );
+      const templates: IssueTemplate[] = [];
+      for (const rawTemplate of rawTemplates) {
+        if (templates.length >= MAX_FORGEJO_TEMPLATES) break;
+        const decoded = decodeForgejoIssueTemplate(rawTemplate);
+        if (Option.isNone(decoded)) continue;
+        const converted = forgejoIssueTemplate(decoded.value);
+        if (converted !== null) templates.push(converted);
+      }
       return {
-        templates: templates.flatMap((template) => forgejoIssueTemplate(template) ?? []),
+        templates,
         blankIssuesEnabled,
       } satisfies IssueTemplateList;
     }),

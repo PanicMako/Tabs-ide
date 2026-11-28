@@ -1009,6 +1009,94 @@ it("browses, creates, edits, comments on, and closes Forgejo issues in the dialo
   }
 });
 
+it("prefills a Forgejo YAML issue form template when blank issues are disabled", async () => {
+  const forgejo = {
+    projectId,
+    tracker: "forgejo",
+    host: "codeberg.org",
+    scope: "acme/web",
+  } as const;
+  const createdIssue: IssueDetail = {
+    ...issue,
+    ...forgejo,
+    key: "23",
+    displayKey: "#23",
+    title: "[Bug]: Composer drops draft",
+    url: "https://codeberg.org/acme/web/issues/23",
+    labels: ["bug", "needs-triage"],
+    assignees: ["theo"],
+    body: "### Steps to reproduce\n\nRequired.",
+    states: [
+      { name: "Open", category: "open" },
+      { name: "Closed", category: "closed" },
+    ],
+    nextCommentCursor: null,
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.issues.trackers.mockResolvedValue([forgejo]);
+  api.issues.list.mockResolvedValue({ entries: [], errors: [], nextCursor: null });
+  api.issues.detail.mockResolvedValue(createdIssue);
+  api.issues.templates.mockResolvedValue({
+    blankIssuesEnabled: false,
+    templates: [
+      {
+        key: "bug_report.yml",
+        name: "Bug report",
+        about: "Report broken behavior.",
+        title: "[Bug]: ",
+        body: "### Steps to reproduce\n\nRequired.",
+        labels: ["bug", "needs-triage"],
+        assignees: ["theo"],
+      },
+    ],
+  });
+  api.issues.create.mockResolvedValue({ key: "23", displayKey: "#23", url: createdIssue.url });
+
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="Forgejo YAML project"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: "New issue" }).click();
+    await expect.element(page.getByRole("button", { name: "Blank issue" })).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /Bug report/ }).click();
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.element(title).toHaveValue("[Bug]: ");
+    await expect
+      .element(page.getByRole("textbox", { name: "Description" }))
+      .toHaveValue("### Steps to reproduce\n\nRequired.");
+    await expect.element(page.getByLabelText("Labels")).toHaveValue("bug, needs-triage");
+    await expect.element(page.getByLabelText("Assignees")).toHaveValue("theo");
+    await title.fill("[Bug]: Composer drops draft");
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect
+      .element(page.getByRole("heading", { name: "[Bug]: Composer drops draft" }))
+      .toBeVisible();
+    expect(api.issues.create).toHaveBeenCalledWith({
+      ...forgejo,
+      title: "[Bug]: Composer drops draft",
+      body: "### Steps to reproduce\n\nRequired.",
+      labels: ["bug", "needs-triage"],
+      assignees: ["theo"],
+    });
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
 it("opens, edits, reacts to, and creates Azure Boards work items in the owning project", async () => {
   const azureScope = {
     projectId,

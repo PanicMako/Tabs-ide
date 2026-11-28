@@ -10,11 +10,30 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { parse as parseYaml } from "yaml";
 import {
   ForgejoComment,
   ForgejoLabel,
   ForgejoUser,
 } from "../pullRequest/forgejoPullRequestJson.ts";
+import {
+  IssueFormField,
+  IssueTemplateNames,
+  flattenIssueFormBody,
+  normalizeIssueTemplateNames,
+} from "./GitHubIssueTemplates.ts";
+
+export const MAX_FORGEJO_TEMPLATES = 50;
+const MAX_YAML_TEMPLATE_BYTES = 65_536;
+const MAX_YAML_ALIAS_COUNT = 25;
+const MAX_FORM_FIELDS = 100;
+const MAX_FORM_OPTIONS = 100;
+const MAX_TEMPLATE_NAME_LENGTH = 256;
+const MAX_TEMPLATE_ABOUT_LENGTH = 4_096;
+const MAX_TEMPLATE_TITLE_LENGTH = 1_024;
+const MAX_TEMPLATE_BODY_LENGTH = 65_536;
+const MAX_TEMPLATE_LABELS = 50;
+const MAX_TEMPLATE_ASSIGNEES = 25;
 
 export const ForgejoIssue = Schema.Struct({
   number: Schema.Int,
@@ -65,13 +84,29 @@ export const ForgejoIssueTemplate = Schema.Struct({
   about: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   content: Schema.optional(Schema.NullOr(Schema.String)),
-  labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  assignees: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  body: Schema.optional(Schema.NullOr(Schema.Union([Schema.Array(Schema.Unknown), Schema.String]))),
+  labels: Schema.optional(Schema.NullOr(IssueTemplateNames)),
+  assignees: Schema.optional(Schema.NullOr(IssueTemplateNames)),
+  ref: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export const ForgejoIssueConfig = Schema.Struct({
-  blank_issues_enabled: Schema.optional(Schema.Boolean),
+  blank_issues_enabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
+
+const decodeFormFields = Schema.decodeUnknownSync(Schema.Array(IssueFormField));
+const decodeYamlForm = Schema.decodeUnknownSync(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    about: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    labels: Schema.optionalKey(Schema.NullOr(IssueTemplateNames)),
+    assignees: Schema.optionalKey(Schema.NullOr(IssueTemplateNames)),
+    body: Schema.Array(IssueFormField),
+  }),
+);
+const utf8Encoder = new TextEncoder();
 
 function toIsoUtc(value: string): string {
   return Option.match(DateTime.make(value), { onNone: () => value, onSome: DateTime.formatIso });
@@ -167,19 +202,88 @@ export function forgejoIssueEvent(
   }
 }
 
-/** Only markdown templates carry a body; a YAML form is a questionnaire this cannot flatten. */
+/** Flatten markdown and YAML issue form templates into the shared single-draft template shape. */
 export function forgejoIssueTemplate(
   template: typeof ForgejoIssueTemplate.Type,
 ): IssueTemplate | null {
   const key = template.file_name.trim();
-  if (key.length === 0 || !/\.md$/i.test(key)) return null;
-  return {
-    key,
-    name: template.name?.trim() || key,
-    about: template.about ?? "",
-    title: template.title ?? "",
-    body: (template.content ?? "").slice(0, 65_536),
-    labels: (template.labels ?? []).map((label) => label.trim()).filter(Boolean),
-    assignees: (template.assignees ?? []).map((assignee) => assignee.trim()).filter(Boolean),
-  };
+  if (key.length === 0) return null;
+  const baseName = key.slice(Math.max(key.lastIndexOf("/"), key.lastIndexOf("\\")) + 1);
+  if (/^config\.ya?ml$/i.test(baseName)) return null;
+
+  if (/\.md$/i.test(key)) {
+    return {
+      key,
+      name: (template.name?.trim() || key).slice(0, MAX_TEMPLATE_NAME_LENGTH),
+      about: (template.about ?? "").slice(0, MAX_TEMPLATE_ABOUT_LENGTH),
+      title: (template.title ?? "").slice(0, MAX_TEMPLATE_TITLE_LENGTH),
+      body: (template.content ?? "").slice(0, MAX_TEMPLATE_BODY_LENGTH),
+      labels: normalizeIssueTemplateNames(template.labels, MAX_TEMPLATE_LABELS),
+      assignees: normalizeIssueTemplateNames(template.assignees, MAX_TEMPLATE_ASSIGNEES),
+    };
+  }
+
+  if (!/\.ya?ml$/i.test(key)) return null;
+
+  if (Array.isArray(template.body)) {
+    const name = (template.name?.trim() ?? "").slice(0, MAX_TEMPLATE_NAME_LENGTH);
+    if (!name) return null;
+    try {
+      const fields = decodeFormFields(template.body.slice(0, MAX_FORM_FIELDS));
+      return {
+        key,
+        name,
+        about: (template.about ?? "").slice(0, MAX_TEMPLATE_ABOUT_LENGTH),
+        title: (template.title ?? "").slice(0, MAX_TEMPLATE_TITLE_LENGTH),
+        body: flattenIssueFormBody(fields, {
+          maxFields: MAX_FORM_FIELDS,
+          maxOptions: MAX_FORM_OPTIONS,
+          maxLength: MAX_TEMPLATE_BODY_LENGTH,
+        }),
+        labels: normalizeIssueTemplateNames(template.labels, MAX_TEMPLATE_LABELS),
+        assignees: normalizeIssueTemplateNames(template.assignees, MAX_TEMPLATE_ASSIGNEES),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const rawYaml = typeof template.body === "string" ? template.body : template.content;
+  if (
+    typeof rawYaml !== "string" ||
+    rawYaml.trim().length === 0 ||
+    rawYaml.length > MAX_YAML_TEMPLATE_BYTES ||
+    utf8Encoder.encode(rawYaml).byteLength > MAX_YAML_TEMPLATE_BYTES
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = parseYaml(rawYaml, { maxAliasCount: MAX_YAML_ALIAS_COUNT });
+    const form = decodeYamlForm(parsed);
+    const rawName = form.name !== undefined && form.name !== null ? form.name : template.name;
+    const name = (rawName?.trim() ?? "").slice(0, MAX_TEMPLATE_NAME_LENGTH);
+    if (!name) return null;
+    return {
+      key,
+      name,
+      about: (form.about ?? form.description ?? template.about ?? "").slice(
+        0,
+        MAX_TEMPLATE_ABOUT_LENGTH,
+      ),
+      title: (form.title ?? template.title ?? "").slice(0, MAX_TEMPLATE_TITLE_LENGTH),
+      body: flattenIssueFormBody(form.body, {
+        maxFields: MAX_FORM_FIELDS,
+        maxOptions: MAX_FORM_OPTIONS,
+        maxLength: MAX_TEMPLATE_BODY_LENGTH,
+      }),
+      labels: normalizeIssueTemplateNames(form.labels ?? template.labels, MAX_TEMPLATE_LABELS),
+      assignees: normalizeIssueTemplateNames(
+        form.assignees ?? template.assignees,
+        MAX_TEMPLATE_ASSIGNEES,
+      ),
+    };
+  } catch {
+    return null;
+  }
 }

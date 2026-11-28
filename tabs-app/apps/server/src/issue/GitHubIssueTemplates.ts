@@ -2,31 +2,44 @@ import { TrimmedNonEmptyString, type IssueTemplate, type IssueTemplateList } fro
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
 
-const Names = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
-const FormOption = Schema.Union([
+export const IssueTemplateNames = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
+export const IssueFormOption = Schema.Union([
   Schema.String,
-  Schema.Struct({ label: Schema.String, required: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({
+    label: Schema.String,
+    required: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  }),
 ]);
-const FormField = Schema.Struct({
-  type: Schema.String,
-  id: Schema.optionalKey(Schema.String),
+export const IssueFormField = Schema.Struct({
+  type: TrimmedNonEmptyString,
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  render: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  visible: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   attributes: Schema.optionalKey(
-    Schema.Struct({
-      label: Schema.optionalKey(Schema.String),
-      description: Schema.optionalKey(Schema.String),
-      value: Schema.optionalKey(Schema.String),
-      placeholder: Schema.optionalKey(Schema.String),
-      render: Schema.optionalKey(Schema.String),
-      multiple: Schema.optionalKey(Schema.Boolean),
-      default: Schema.optionalKey(Schema.Union([Schema.Int, Schema.Array(Schema.Int)])),
-      options: Schema.optionalKey(Schema.Array(FormOption)),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        value: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        placeholder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        render: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        multiple: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        default: Schema.optionalKey(
+          Schema.NullOr(Schema.Union([Schema.Int, Schema.Array(Schema.Int)])),
+        ),
+        options: Schema.optionalKey(Schema.NullOr(Schema.Array(IssueFormOption))),
+      }),
+    ),
   ),
   validations: Schema.optionalKey(
-    Schema.Struct({
-      required: Schema.optionalKey(Schema.Boolean),
-      accept: Schema.optionalKey(Schema.String),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        required: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        accept: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        is_number: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        regex: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
+    ),
   ),
 });
 const decodeForm = Schema.decodeUnknownSync(
@@ -34,9 +47,9 @@ const decodeForm = Schema.decodeUnknownSync(
     name: TrimmedNonEmptyString,
     description: Schema.String,
     title: Schema.optionalKey(Schema.String),
-    labels: Schema.optionalKey(Names),
-    assignees: Schema.optionalKey(Names),
-    body: Schema.Array(FormField),
+    labels: Schema.optionalKey(IssueTemplateNames),
+    assignees: Schema.optionalKey(IssueTemplateNames),
+    body: Schema.Array(IssueFormField),
   }),
 );
 const decodeConfig = Schema.decodeUnknownSync(
@@ -79,26 +92,43 @@ export const ISSUE_TEMPLATES_QUERY = `query TabsIssueTemplates($owner: String!, 
   }
 }`;
 
-function names(value: string | readonly string[] | undefined): string[] {
-  return (typeof value === "string" ? value.split(",") : (value ?? []))
-    .map((name) => name.trim())
-    .filter(Boolean);
+export function normalizeIssueTemplateNames(
+  value: string | readonly string[] | null | undefined,
+  maxCount?: number,
+): string[] {
+  const normalized = [
+    ...new Set(
+      (typeof value === "string" ? value.split(",") : (value ?? []))
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  ];
+  return maxCount === undefined ? normalized : normalized.slice(0, maxCount);
 }
 
-function fieldMarkdown(field: typeof FormField.Type): string {
+export function issueFormFieldMarkdown(
+  field: typeof IssueFormField.Type,
+  bounds?: { readonly maxOptions?: number },
+): string {
   const attributes = field.attributes;
   if (field.type === "markdown") return attributes?.value ?? "";
 
-  const sections = [`### ${attributes?.label ?? field.id ?? field.type}`];
+  const heading = attributes?.label?.trim() || field.id?.trim() || field.type;
+  const sections = [`### ${heading}`];
   if (attributes?.description) sections.push(attributes.description);
   if (field.validations?.required) sections.push("Required.");
+  if (field.validations?.is_number) sections.push("Must be a number.");
+  if (field.validations?.regex) sections.push(`Pattern: ${field.validations.regex}`);
   if (attributes?.placeholder) {
     sections.push(`Example:\n> ${attributes.placeholder.trim().replaceAll("\n", "\n> ")}`);
   }
-  if (attributes?.render) sections.push(`Format: ${attributes.render}`);
+  const render = attributes?.render ?? field.render;
+  if (render) sections.push(`Format: ${render}`);
   if (field.validations?.accept) sections.push(`Accepted files: ${field.validations.accept}`);
 
-  const options = attributes?.options ?? [];
+  const rawOptions = attributes?.options ?? [];
+  const options =
+    bounds?.maxOptions === undefined ? rawOptions : rawOptions.slice(0, bounds.maxOptions);
   if (field.type === "checkboxes") {
     sections.push(
       options
@@ -126,6 +156,27 @@ function fieldMarkdown(field: typeof FormField.Type): string {
   return sections.filter(Boolean).join("\n\n");
 }
 
+export function flattenIssueFormBody(
+  fields: readonly (typeof IssueFormField.Type)[],
+  bounds?: {
+    readonly maxFields?: number;
+    readonly maxOptions?: number;
+    readonly maxLength?: number;
+  },
+): string {
+  const limited = bounds?.maxFields === undefined ? fields : fields.slice(0, bounds.maxFields);
+  const body = limited
+    .map((field) =>
+      issueFormFieldMarkdown(
+        field,
+        bounds?.maxOptions === undefined ? undefined : { maxOptions: bounds.maxOptions },
+      ),
+    )
+    .filter(Boolean)
+    .join("\n\n");
+  return bounds?.maxLength === undefined ? body : body.slice(0, bounds.maxLength);
+}
+
 export function readGitHubIssueTemplates(repository: GitHubTemplateRepository): IssueTemplateList {
   const templates = new Map<string, IssueTemplate>();
   for (const template of repository.issueTemplates ?? []) {
@@ -138,8 +189,12 @@ export function readGitHubIssueTemplates(repository: GitHubTemplateRepository): 
       about: template.about ?? "",
       title: template.title ?? "",
       body: template.body ?? "",
-      labels: names(template.labels?.nodes?.flatMap((node) => node?.name ?? [])),
-      assignees: names(template.assignees.nodes?.flatMap((node) => node?.login ?? [])),
+      labels: normalizeIssueTemplateNames(
+        template.labels?.nodes?.flatMap((node) => node?.name ?? []),
+      ),
+      assignees: normalizeIssueTemplateNames(
+        template.assignees.nodes?.flatMap((node) => node?.login ?? []),
+      ),
     });
   }
 
@@ -165,9 +220,9 @@ export function readGitHubIssueTemplates(repository: GitHubTemplateRepository): 
         name: form.name,
         about: form.description,
         title: form.title ?? "",
-        body: form.body.map(fieldMarkdown).filter(Boolean).join("\n\n"),
-        labels: names(form.labels),
-        assignees: names(form.assignees),
+        body: flattenIssueFormBody(form.body),
+        labels: normalizeIssueTemplateNames(form.labels),
+        assignees: normalizeIssueTemplateNames(form.assignees),
       });
     } catch {
       // One invalid issue form should not prevent opening other templates.

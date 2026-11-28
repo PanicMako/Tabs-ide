@@ -1,9 +1,10 @@
-import { ProjectId } from "@tabs/contracts";
+import { IssueTemplateList, ProjectId } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/unstable/http/HttpClient";
 import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse";
+import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { describe, expect, it, vi } from "vitest";
 import * as ForgejoCli from "../sourceControl/ForgejoCli.ts";
@@ -175,7 +176,7 @@ describe("Forgejo issues", () => {
       assignees: true,
       reactions: true,
       templates: true,
-      yamlForms: false,
+      yamlForms: true,
       linkedPullRequests: true,
       closingPullRequestDetection: false,
       events: true,
@@ -451,6 +452,277 @@ describe("Forgejo issues", () => {
       Effect.runPromise(driver.setReaction({ ...reaction, subjectId: "8" })),
     ).rejects.toThrow("does not belong to the selected Forgejo issue");
     expect(mutations).toEqual(["repos/acme/web/issues/comments/7/reactions"]);
+  });
+
+  it("flattens Forgejo YAML issue forms (API body and raw YAML), skips invalid entries, and bounds parsing", async () => {
+    const encodeTemplateList = Schema.encodeSync(IssueTemplateList);
+    const createdCalls: Array<unknown> = [];
+    const yamlContent = `name: Feature request
+about: Suggest a product enhancement.
+title: "[Feature]: "
+labels: "enhancement, needs-triage"
+assignees: [theo, julius]
+body:
+  - type: markdown
+    attributes:
+      value: Search open feature requests before filing.
+  - type: input
+    id: summary
+    attributes:
+      label: Short summary
+      placeholder: Allow saving views
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Surface
+      multiple: true
+      options: [Desktop, Web]
+      default: [0]
+`;
+    const aliasBomb = [
+      "name: Alias bomb",
+      "about: Should fail alias cap",
+      "body:",
+      "  - type: markdown",
+      "    attributes:",
+      "      value: &a0 lol",
+      ...Array.from(
+        { length: 30 },
+        (_, index) => `  - type: markdown\n    attributes:\n      value: *a0 # ${index}`,
+      ),
+    ].join("\n");
+    const oversizedYaml = `name: Oversized\nabout: Huge\nbody:\n  - type: markdown\n    attributes:\n      value: "${"x".repeat(70_000)}"\n`;
+
+    const { driver } = fixture((input) => {
+      const [route] = input.path.split("?");
+      if (input.method === "POST" && route === "repos/acme/web/issues") {
+        createdCalls.push(input.body);
+        return { stdout: encode(ISSUE) };
+      }
+      if (route === "repos/acme/web/labels") {
+        return {
+          stdout: encode([
+            { id: 3, name: "bug", color: "d73a4a" },
+            { id: 9, name: "needs-triage", color: "fbca04" },
+          ]),
+          stderr: "link: \n",
+        };
+      }
+      if (route === "repos/acme/web/issue_config") {
+        return { stdout: encode({ blank_issues_enabled: false }) };
+      }
+      if (route === "repos/acme/web/issue_templates") {
+        return {
+          stdout: encode([
+            { file_name: ".forgejo/issue_template/config.yml", name: "Config" },
+            {
+              file_name: "bug_report.yml",
+              name: "Bug report",
+              about: "Report broken behavior.",
+              title: "[Bug]: ",
+              labels: ["bug", "needs-triage", "bug"],
+              assignees: ["octocat", "theo"],
+              content: "",
+              body: [
+                {
+                  type: "markdown",
+                  visible: ["form"],
+                  attributes: { value: "Search existing issues first." },
+                },
+                {
+                  type: "checkboxes",
+                  attributes: {
+                    label: "Before submitting",
+                    options: [{ label: "I searched existing issues.", required: true }],
+                  },
+                },
+                {
+                  type: "dropdown",
+                  attributes: {
+                    label: "Area",
+                    description: "Which part is affected?",
+                    options: ["Web", "Server"],
+                    default: 1,
+                  },
+                  validations: { required: true },
+                },
+                {
+                  type: "textarea",
+                  attributes: {
+                    label: "Steps to reproduce",
+                    placeholder: "Start the app.",
+                    render: "shell",
+                  },
+                },
+                {
+                  type: "input",
+                  attributes: { label: "Issue number", value: "42" },
+                  validations: { is_number: true, regex: "^\\d+$" },
+                },
+                {
+                  type: "upload",
+                  attributes: { label: "Supporting files", description: "Redact secrets." },
+                  validations: { accept: ".png,.log" },
+                },
+              ],
+            },
+            {
+              file_name: "feature.yaml",
+              content: yamlContent,
+            },
+            {
+              file_name: "blank_name.yml",
+              name: "   ",
+              body: [{ type: "markdown", attributes: { value: "Ignored" } }],
+            },
+            {
+              file_name: "malformed_fields.yml",
+              name: "Malformed",
+              body: [{ type: "" }],
+            },
+            {
+              file_name: "alias_bomb.yml",
+              content: aliasBomb,
+            },
+            {
+              file_name: "oversized.yml",
+              content: oversizedYaml,
+            },
+            {
+              file_name: 123,
+            },
+          ]),
+        };
+      }
+      throw new Error(`unexpected path ${input.path}`);
+    });
+
+    const result = await Effect.runPromise(driver.templates());
+    expect(encodeTemplateList(result)).toEqual(result);
+    expect(result.blankIssuesEnabled).toBe(false);
+    expect(result.templates).toHaveLength(2);
+    expect(result.templates[0]).toEqual({
+      key: "bug_report.yml",
+      name: "Bug report",
+      about: "Report broken behavior.",
+      title: "[Bug]: ",
+      labels: ["bug", "needs-triage"],
+      assignees: ["octocat", "theo"],
+      body: `Search existing issues first.
+
+### Before submitting
+
+- [ ] I searched existing issues. (required)
+
+### Area
+
+Which part is affected?
+
+Required.
+
+Choose one:
+
+- Web
+- Server (default)
+
+### Steps to reproduce
+
+Example:
+> Start the app.
+
+Format: shell
+
+### Issue number
+
+Must be a number.
+
+Pattern: ^\\d+$
+
+42
+
+### Supporting files
+
+Redact secrets.
+
+Accepted files: .png,.log`,
+    });
+    expect(result.templates[1]).toEqual({
+      key: "feature.yaml",
+      name: "Feature request",
+      about: "Suggest a product enhancement.",
+      title: "[Feature]: ",
+      labels: ["enhancement", "needs-triage"],
+      assignees: ["theo", "julius"],
+      body: `Search open feature requests before filing.
+
+### Short summary
+
+Required.
+
+Example:
+> Allow saving views
+
+### Surface
+
+Choose one or more:
+
+- Desktop (default)
+- Web`,
+    });
+
+    const template = result.templates[0]!;
+    await Effect.runPromise(
+      driver.create({
+        ...scope,
+        title: `${template.title}Crash on paste`,
+        body: template.body,
+        labels: template.labels,
+        assignees: template.assignees,
+      }),
+    );
+    expect(createdCalls).toEqual([
+      {
+        title: "[Bug]: Crash on paste",
+        body: template.body,
+        labels: [3, 9],
+        assignees: ["octocat", "theo"],
+      },
+    ]);
+  });
+
+  it("caps Forgejo templates, fields, options, labels, assignees, and body length", async () => {
+    const { driver } = fixture((input) => {
+      const [route] = input.path.split("?");
+      if (route === "repos/acme/web/issue_config") return { stdout: "{}" };
+      if (route === "repos/acme/web/issue_templates") {
+        const manyTemplates = Array.from({ length: 60 }, (_, index) => ({
+          file_name: `template_${index}.yml`,
+          name: `Template ${index}`,
+          labels: Array.from({ length: 60 }, (__, l) => `label-${l}`),
+          assignees: Array.from({ length: 40 }, (__, a) => `user-${a}`),
+          body: Array.from({ length: 120 }, (__, f) => ({
+            type: "checkboxes",
+            attributes: {
+              label: `Field ${f}`,
+              options: Array.from({ length: 120 }, (___, o) => `opt-${o}`),
+            },
+          })),
+        }));
+        return { stdout: encode(manyTemplates) };
+      }
+      throw new Error(`unexpected path ${input.path}`);
+    });
+
+    const result = await Effect.runPromise(driver.templates());
+    expect(result.blankIssuesEnabled).toBe(true);
+    expect(result.templates).toHaveLength(50);
+    expect(result.templates[0]?.labels).toHaveLength(50);
+    expect(result.templates[0]?.assignees).toHaveLength(25);
+    expect(result.templates[0]?.body.length).toBeLessThanOrEqual(65_536);
+    expect(result.templates[0]?.body).not.toContain("opt-100");
+    expect(result.templates[0]?.body).not.toContain("Field 100");
   });
 
   it("reuses same-host ForgejoCli credentials and never sends credentials on cross-host redirects", async () => {
