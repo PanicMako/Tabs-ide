@@ -131,6 +131,7 @@ interface PullRequestRow {
     | "bitbucket"
     | "forgejo"
     | "gitcafe"
+    | "tanstack-source"
     | "cursor-origin"
     | "unknown";
   isDraft: boolean;
@@ -229,6 +230,8 @@ function formatProviderName(provider: PullRequestRow["provider"]): string {
       return "Bitbucket";
     case "forgejo":
       return "Forgejo";
+    case "tanstack-source":
+      return "TanStack Source";
     case "gitcafe":
       return "GitCafe";
     case "cursor-origin":

@@ -1,5 +1,9 @@
 import type { RepositoryIdentity, ThreadLinkedPullRequest } from "@tabs/contracts";
-import { canonicalRepositoryKey } from "./sourceControl.ts";
+import {
+  canonicalRepositoryKey,
+  TANSTACK_SOURCE_HOST,
+  tanStackSourceRepositoryPath,
+} from "./sourceControl.ts";
 
 /**
  * A change request named the way a thread link names one: the host below which the repository
@@ -56,6 +60,14 @@ export function parseChangeRequestUrl(
   if (provider === "cursor-origin" && (host === "cursor.com" || host === "www.cursor.com")) {
     const match = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u.exec(url.pathname);
     if (match) return claim("origin.cursor.com", match);
+  }
+
+  if ((!provider || provider === "tanstack-source") && url.host === TANSTACK_SOURCE_HOST) {
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    const match = /^\/(?:@|%40)?([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/iu.exec(url.pathname);
+    const link = claim(host, match);
+    const repository = link === null ? null : tanStackSourceRepositoryPath(link.repository);
+    return link === null || repository === null ? null : { ...link, repository };
   }
 
   // GitHub, and any Enterprise install: /{owner}/{repo}/pull/{n}
@@ -126,6 +138,15 @@ export function changeRequestUrlFor(
     }
     case "cursor-origin":
       return `https://cursor.com/codebase/${repository}/pull/${number}`;
+    case "tanstack-source": {
+      const path = tanStackSourceRepositoryPath(repository);
+      return host.toLowerCase() === TANSTACK_SOURCE_HOST &&
+        path !== null &&
+        Number.isSafeInteger(number) &&
+        number > 0
+        ? `https://${TANSTACK_SOURCE_HOST}/@${path}/pull/${number}`
+        : null;
+    }
     case "gitcafe":
       return `https://${host}/${repository}/pulls/${number}`;
     case "gitlab":

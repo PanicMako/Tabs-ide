@@ -9,6 +9,7 @@ export const SourceControlProviderKind = Schema.Literals([
   "bitbucket",
   "forgejo",
   "gitcafe",
+  "tanstack-source",
   "cursor-origin",
   "unknown",
 ]);

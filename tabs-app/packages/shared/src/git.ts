@@ -9,7 +9,11 @@ import type {
 } from "@tabs/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
-import { detectSourceControlProviderFromRemoteUrl } from "./sourceControl.ts";
+import {
+  detectSourceControlProviderFromRemoteUrl,
+  parseTanStackSourceRemote,
+  TANSTACK_SOURCE_HOST,
+} from "./sourceControl.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "tabs";
 // Canonical form is `tabs/<8 hex>`. `tabs-<8 hex>` is the fallback when a plain `tabs`
@@ -168,6 +172,9 @@ function azureDevOpsRepositoryKey(host: string, segments: ReadonlyArray<string>)
  * Normalize a git remote URL into a stable comparison key.
  */
 export function normalizeGitRemoteUrl(value: string): string {
+  const tanStackRepository = parseTanStackSourceRemote(value);
+  if (tanStackRepository !== null)
+    return `${TANSTACK_SOURCE_HOST}/${tanStackRepository.toLowerCase()}`;
   const normalized = value
     .trim()
     .replace(/\/+$/g, "")

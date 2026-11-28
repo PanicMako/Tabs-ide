@@ -17,6 +17,7 @@ import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
 import * as GitCafeSourceControlProvider from "./GitCafeSourceControlProvider.ts";
+import * as TanStackSourceSourceControlProvider from "./TanStackSourceSourceControlProvider.ts";
 import * as OriginSourceControlProvider from "./OriginSourceControlProvider.ts";
 import * as SourceControlProvider from "./SourceControlProvider.ts";
 import {
@@ -312,6 +313,8 @@ export const make = Effect.gen(function* () {
   const forgejoDiscovery = yield* ForgejoSourceControlProvider.makeDiscovery;
   const gitcafe = yield* GitCafeSourceControlProvider.make;
   const gitcafeDiscovery = yield* GitCafeSourceControlProvider.makeDiscovery;
+  const tanStack = yield* TanStackSourceSourceControlProvider.make;
+  const tanStackDiscovery = yield* TanStackSourceSourceControlProvider.makeDiscovery;
   const origin = yield* OriginSourceControlProvider.make;
   const originDiscovery = yield* OriginSourceControlProvider.makeDiscovery;
   const bitbucket = yield* BitbucketSourceControlProvider.make;
@@ -340,6 +343,7 @@ export const make = Effect.gen(function* () {
     },
     { kind: "forgejo", provider: forgejo, discovery: forgejoDiscovery },
     { kind: "gitcafe", provider: gitcafe, discovery: gitcafeDiscovery },
+    { kind: "tanstack-source", provider: tanStack, discovery: tanStackDiscovery },
     { kind: "cursor-origin", provider: origin, discovery: originDiscovery },
   ]);
 });

@@ -69,6 +69,7 @@ import {
   CURSOR_ORIGIN_WEB_BASE_URL,
   originRepositoryFromRemote,
 } from "./sourceControl/originPullRequests.ts";
+import * as TanStackSourceApi from "./sourceControl/TanStackSourceApi.ts";
 import * as GitCafeApi from "./sourceControl/GitCafeApi.ts";
 import * as GitCafeCredentials from "./sourceControl/GitCafeCredentials.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
@@ -305,6 +306,7 @@ const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.p
       GitLabCli.layer,
       ForgejoCli.layer,
       OriginCli.layer.pipe(Layer.provide(Layer.mergeAll(FetchHttpClient.layer, VcsProcess.layer))),
+      TanStackSourceApi.layer,
       GitCafeApi.layer.pipe(
         Layer.provideMerge(GitCafeCredentials.layer),
         Layer.provide(Layer.mergeAll(FetchHttpClient.layer, VcsProcess.layer)),

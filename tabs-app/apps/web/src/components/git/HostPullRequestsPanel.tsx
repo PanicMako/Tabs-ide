@@ -42,6 +42,7 @@ const FILTERS: ReadonlyArray<{ value: StateFilter; label: string }> = [
 export const HOST_PULL_REQUEST_PROVIDERS: ReadonlySet<string> = new Set([
   "forgejo",
   "gitcafe",
+  "tanstack-source",
   "cursor-origin",
 ]);
 
@@ -50,6 +51,7 @@ export function isHostPullRequestProvider(provider: string | null | undefined): 
 }
 
 function hostLabel(provider: string): string {
+  if (provider === "tanstack-source") return "TanStack Source";
   return provider === "gitcafe"
     ? "GitCafe"
     : provider === "cursor-origin"

@@ -1386,6 +1386,10 @@ const PROVIDER_REQUIREMENT: Partial<
       "Azure CLI (`az`) with the Azure DevOps extension is required. Install `az`, then run `az extension add --name azure-devops`.",
     unauthenticated: "Azure CLI is not signed in. Run `az login` and retry.",
   },
+  "tanstack-source": {
+    missing: "Set SRC_TOKEN on the Tabs server or install the src CLI and run `src auth login --web`.",
+    unauthenticated: "TanStack Source rejected the server credential. Check SRC_TOKEN or sign in again with `src auth login --web`.",
+  },
   bitbucket: {
     missing:
       "Bitbucket needs API credentials on the server. Add them in Settings → Source Control.",
