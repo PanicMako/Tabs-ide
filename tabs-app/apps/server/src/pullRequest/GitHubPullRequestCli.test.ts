@@ -4993,3 +4993,163 @@ it.effect("reads and merges token-only PR activity and review-thread pages", () 
     }
   }),
 );
+
+it.effect("revalidates normal desktop checks with the owning token without gh", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    let savedToken: string | undefined;
+    const settings = Layer.mock(ServerSettingsService.ServerSettingsService)({
+      getSettings: Effect.sync(() => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        sourceControlHosts: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+          github: {
+            hosts: {},
+            tokens: savedToken === undefined ? {} : { [host]: savedToken },
+          },
+        },
+      })),
+    });
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(settings),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-env",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const input = { cwd: "/repo", repository: "acme/web", host, number: 7 };
+    const api = `https://${host}/api/v3/repos/acme/web`;
+    let sha = "a".repeat(40);
+    let repositoryId = 1;
+    let checkStatus = "SUCCESS";
+    let laterPage = 1;
+    let probeStatus: number | undefined;
+    let reads = 0;
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      const token = savedToken ?? "test-env";
+      const headers = new Headers(request.headers);
+      expect(headers.get("authorization")).toBe(`bearer ${token}`);
+      expect(request.redirect).toBe("manual");
+      if (url === `https://${host}/api/graphql`) {
+        reads++;
+        return Response.json(
+          coreResponse({
+            isCrossRepository: false,
+            headRefOid: sha,
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: sha,
+                    statusCheckRollup: {
+                      contexts: {
+                        nodes: [
+                          {
+                            __typename: "CheckRun",
+                            name: "Build",
+                            status: "COMPLETED",
+                            conclusion: checkStatus,
+                          },
+                        ],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+        );
+      }
+      const pull = url === `${api}/pulls/7`;
+      if (pull && probeStatus !== undefined) return new Response(null, { status: probeStatus });
+      const first = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=1`;
+      const second = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=2`;
+      const status = url === `${api}/commits/${sha}/status?per_page=100&page=1`;
+      expect(pull || first || second || status).toBe(true);
+      const etag = pull
+        ? `"${token}-${sha}-${repositoryId}"`
+        : `"${token}-${sha}-${second ? laterPage : 0}"`;
+      const prior = headers.get("if-none-match");
+      if (prior === etag) return new Response(null, { status: 304 });
+      return Response.json(
+        pull
+          ? { head: { sha, repo: { id: repositoryId } }, base: { repo: { id: repositoryId } } }
+          : {},
+        {
+          headers: {
+            etag,
+            // Only the next-page relation is used. Requests stay on the approved origin.
+            ...(first ? { link: '<https://other.test/never-follow>; rel="next"' } : {}),
+          },
+        },
+      );
+    });
+    const priorEtags = () =>
+      fetch.mock.calls
+        .filter(([url]) => url.startsWith(api))
+        .map(([, request]) => new Headers(request.headers).get("if-none-match"));
+    const poll = () => provider.getChangeRequestChecks!(input);
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect((yield* poll()).checks[0]?.status).toBe("success");
+      expect(priorEtags()).toEqual([null, null, null, null]);
+      fetch.mockClear();
+      expect((yield* poll()).checks[0]?.status).toBe("success");
+      expect(priorEtags()).toHaveLength(4);
+      expect(priorEtags().every((etag) => etag?.startsWith('"test-env-'))).toBe(true);
+      expect(reads).toBe(1);
+
+      laterPage++;
+      checkStatus = "FAILURE";
+      expect((yield* poll()).checks[0]?.status).toBe("failure");
+      expect(reads).toBe(2);
+
+      repositoryId++;
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags().slice(1)).toEqual([null, null, null]);
+      expect(reads).toBe(3);
+
+      sha = "b".repeat(40);
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags().slice(1)).toEqual([null, null, null]);
+      expect(reads).toBe(4);
+
+      savedToken = "test-saved";
+      fetch.mockClear();
+      yield* provider.withChecksCredential!(input, (fingerprint) => {
+        expect(fingerprint).toBe(GitHubCredentials.fingerprintGitHubToken("test-saved"));
+        return poll();
+      });
+      expect(priorEtags()).toEqual([null, null, null, null]);
+      expect(reads).toBe(5);
+
+      savedToken = "test-unsolicited-304";
+      probeStatus = 304;
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags()).toEqual([null]);
+      expect(reads).toBe(6);
+
+      probeStatus = 404;
+      fetch.mockClear();
+      yield* poll();
+      yield* poll();
+      expect(priorEtags()).toEqual([null]);
+      expect(reads).toBe(8);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);

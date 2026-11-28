@@ -203,6 +203,8 @@ export async function githubRestResponse(
   input: BoundedGitHubRequest & {
     readonly path: string;
     readonly accept?: "application/vnd.github.diff" | undefined;
+    readonly ifNoneMatch?: string | undefined;
+    readonly discardSuccessBody?: boolean | undefined;
   },
 ) {
   const host = normalizeGitHubHost(input.host);
@@ -218,7 +220,11 @@ export async function githubRestResponse(
   }
 
   return githubApiResponse(`${restBase(host)}/${input.path}`, input, {
-    headers: { accept: input.accept ?? "application/vnd.github+json" },
+    headers: {
+      accept: input.accept ?? "application/vnd.github+json",
+      ...(input.ifNoneMatch === undefined ? {} : { "if-none-match": input.ifNoneMatch }),
+    },
+    discardSuccessBody: input.discardSuccessBody,
   });
 }
 
@@ -229,10 +235,12 @@ async function githubApiResponse(
     readonly method?: "POST";
     readonly body?: string;
     readonly headers: Record<string, string>;
+    readonly discardSuccessBody?: boolean | undefined;
   },
 ) {
+  const { discardSuccessBody, ...init } = request;
   const response = await fetch(url, {
-    ...request,
+    ...init,
     headers: {
       authorization: `bearer ${input.token}`,
       "user-agent": "tabs-git",
@@ -241,6 +249,16 @@ async function githubApiResponse(
     redirect: "manual",
     signal: AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs)]),
   });
+  if (response.ok && discardSuccessBody === true) {
+    void response.body?.cancel().catch(() => {});
+    return {
+      status: response.status,
+      headers: response.headers,
+      truncated: false,
+      text: "",
+      invalidUtf8: false,
+    };
+  }
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
   let bytes = 0;

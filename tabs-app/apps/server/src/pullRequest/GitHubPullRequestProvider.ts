@@ -372,6 +372,11 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    withChecksCredential: (input, use) =>
+      cli
+        .withTokenReadCredential(input, (fingerprint) => use(fingerprint).pipe(Effect.result))
+        .pipe(Effect.mapError(fail("getChangeRequestChecks")), Effect.flatMap(Effect.fromResult)),
+
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
         Effect.map(({ state, checks }) => ({ state, checks })),

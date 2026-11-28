@@ -450,6 +450,15 @@ export interface SupportedProject {
   readonly remote: string;
 }
 
+function projectRef<I extends PullRequestRef>(input: I, project: SupportedProject) {
+  return {
+    ...input,
+    projectId: project.project.id,
+    host: project.host,
+    repository: project.repository,
+  };
+}
+
 /**
  * What the workspace has, split by whether this build can read it. Hosts with no
  * implementation are counted rather than dropped, so their projects are explained in the
@@ -696,6 +705,9 @@ function withRateLimitBackoff(
     ...(api.getChangeRequestPreview === undefined
       ? {}
       : { getChangeRequestPreview: wrap("getChangeRequestPreview", api.getChangeRequestPreview) }),
+    ...(api.withChecksCredential === undefined
+      ? {}
+      : { withChecksCredential: api.withChecksCredential }),
     ...(api.getChangeRequestChecks === undefined
       ? {}
       : { getChangeRequestChecks: wrap("getChangeRequestChecks", api.getChangeRequestChecks) }),
@@ -1088,13 +1100,7 @@ export const make = Effect.gen(function* () {
   const canonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
     I extends PullRequestRef,
   >(input: I) {
-    const project = yield* requireProject(input);
-    return {
-      ...input,
-      projectId: project.project.id,
-      host: project.host,
-      repository: project.repository,
-    };
+    return projectRef(input, yield* requireProject(input));
   });
 
   const canonicalSyncKey = Effect.fn("PullRequestService.canonicalSyncKey")(function* (
@@ -3871,7 +3877,25 @@ export const make = Effect.gen(function* () {
     changeBreakdown: credentialCached((input) =>
       Cache.get(changeBreakdownCache, refCacheKey(input)),
     ),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: Effect.fn("PullRequestService.checks")(function* (input) {
+      const project = yield* requireProject(input);
+      const credential = yield* routingCredential;
+      const ref = projectRef(input, project);
+      const read = (fingerprint: string | null) =>
+        Cache.get(
+          checksCache,
+          refCacheKey(fingerprint === null ? ref : { ...ref, [credentialNamespace]: fingerprint }),
+        );
+      if (credential !== null || project.api.withChecksCredential === undefined) {
+        return yield* read(credential?.credentialFingerprint ?? null);
+      }
+      return yield* project.api
+        .withChecksCredential(
+          { cwd: project.project.workspaceRoot, host: project.host },
+          (fingerprint) => read(fingerprint).pipe(Effect.result),
+        )
+        .pipe(Effect.mapError(toPullRequestError("checks")), Effect.flatMap(Effect.fromResult));
+    }),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),

@@ -4860,6 +4860,38 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
   }),
 );
 
+it.effect("reads GitHub checks again after the workspace credential changes", () =>
+  Effect.gen(function* () {
+    let canRead = true;
+    let calls = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakeProvider("github", {
+          withChecksCredential: (_input, use) =>
+            Effect.suspend(() => use(canRead ? "broad" : "restricted")),
+          getChangeRequestChecks: () =>
+            Effect.suspend(() => {
+              calls++;
+              return canRead
+                ? Effect.succeed(hostedChangeRequest("private checks"))
+                : Effect.fail(requestFailed);
+            }),
+        }),
+      ],
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = service.checks(reference);
+    const results = yield* Effect.all([check, check], { concurrency: 2 });
+    assert.isTrue(results.every((value) => value !== null));
+    assert.strictEqual(calls, 1);
+    canRead = false;
+    const rejected = yield* Effect.flip(check);
+    assert.instanceOf(rejected, PullRequestOperationError);
+    assert.strictEqual(calls, 2);
+  }),
+);
+
 it.effect("rejects mismatched routing credentials before use and preserves action errors", () =>
   Effect.gen(function* () {
     let operations = 0;

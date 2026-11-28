@@ -459,6 +459,12 @@ export interface PullRequestProviderApi {
     }>;
   }) => Effect.Effect<ReadonlyArray<ProviderChangeRequestStat>, PullRequestProviderError>;
 
+  /** Pins the current token before checks cache lookup; null preserves the legacy CLI path. */
+  readonly withChecksCredential?: <A, E, R>(
+    input: { readonly cwd: string; readonly host: string },
+    use: (fingerprint: string | null) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | PullRequestProviderError, R>;
+
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<PullRequestChecks, PullRequestProviderError>;

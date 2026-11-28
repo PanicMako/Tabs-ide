@@ -342,6 +342,14 @@ export interface GitHubRepositoryCloneUrls {
   readonly sshUrl: string;
 }
 
+type GitHubExecuteOutput = VcsProcess.VcsProcessOutput & {
+  readonly conditionalResponse?: {
+    readonly status: number;
+    readonly etag: string | undefined;
+    readonly hasNextPage: boolean;
+  };
+};
+
 export class GitHubCli extends Context.Service<
   GitHubCli,
   {
@@ -361,6 +369,10 @@ export class GitHubCli extends Context.Service<
         readonly host: string;
         readonly path: string;
         readonly accept?: "application/vnd.github.diff";
+        readonly conditional?: {
+          readonly etag?: string | undefined;
+          readonly headersOnly: boolean;
+        };
       };
       /** Explicit token read for a caller that has already pinned its host credential. */
       readonly graphqlRead?: {
@@ -369,7 +381,7 @@ export class GitHubCli extends Context.Service<
         readonly variables: Readonly<Record<string, unknown>>;
         readonly ignoreMissingPath?: string | undefined;
       };
-    }) => Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError>;
+    }) => Effect.Effect<GitHubExecuteOutput, GitHubCliError>;
 
     readonly listOpenPullRequests: (input: {
       readonly cwd: string;
@@ -911,10 +923,11 @@ export const make = Effect.gen(function* () {
     target: NonNullable<typeof input.restRead | typeof input.graphqlRead>,
     token: string,
     credentialFingerprint: string,
-  ): Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError> =>
+  ): Effect.Effect<GitHubExecuteOutput, GitHubCliError> =>
     Effect.gen(function* () {
       const context = { command: "gh" as const, cwd: input.cwd, cause: undefined };
       const key = { provider: "github" as const, host: target.host };
+      const conditional = "path" in target ? target.conditional : undefined;
       const allowPaused = input.allowReserve ?? (yield* AllowGitHubReserve);
       const lease = yield* limits.check(key, { allowPaused });
       const response = yield* Effect.tryPromise({
@@ -932,7 +945,13 @@ export const make = Effect.gen(function* () {
                 query: target.query,
                 variables: target.variables,
               })
-            : githubRestResponse({ ...request, path: target.path, accept: target.accept });
+            : githubRestResponse({
+                ...request,
+                path: target.path,
+                accept: target.accept,
+                ifNoneMatch: conditional?.etag,
+                discardSuccessBody: conditional?.headersOnly,
+              });
         },
         catch: () => new GitHubCliCommandError(context),
       });
@@ -972,7 +991,7 @@ export const make = Effect.gen(function* () {
       ) {
         return yield* new GitHubPullRequestNotFoundError(context);
       }
-      if (status < 200 || status >= 300) {
+      if ((status < 200 || status >= 300) && !(status === 304 && conditional?.etag)) {
         return yield* new GitHubCliCommandError({ ...context, httpStatus: status });
       }
       if (
@@ -989,6 +1008,15 @@ export const make = Effect.gen(function* () {
         stdoutTruncated: response.truncated,
         stdoutInvalidUtf8: response.invalidUtf8,
         stderrTruncated: false,
+        ...(conditional === undefined
+          ? {}
+          : {
+              conditionalResponse: {
+                status,
+                etag: headers.get("etag")?.trim(),
+                hasNextPage: /\brel="next"/i.test(headers.get("link") ?? ""),
+              },
+            }),
       };
     }).pipe(
       directRequests.withPermit,

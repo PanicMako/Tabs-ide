@@ -10,12 +10,23 @@ import type { GitHubPullRequestDetail } from "./gitHubPullRequestJson.ts";
 import type { GitHubPullRequestCliError } from "./GitHubPullRequestCli.ts";
 import type { ProviderRepositoryRef } from "./PullRequestProvider.ts";
 
-const decodeHeadSchema = Schema.Struct({
-  head: Schema.Struct({ sha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40,64}$/)) }),
-  base: Schema.Struct({ repo: Schema.Struct({ id: PositiveInt }) }),
+const HeadSha = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40,64}$/));
+const RepositoryIdentity = Schema.Struct({ id: PositiveInt });
+const Base = Schema.Struct({ repo: RepositoryIdentity });
+const CliHead = Schema.Struct({
+  head: Schema.Struct({ sha: HeadSha }),
+  base: Base,
   headRepositoryId: Schema.NullOr(PositiveInt),
 });
-const decodeHead = Schema.decodeUnknownEffect(Schema.fromJsonString(decodeHeadSchema));
+const decodeCliHead = Schema.decodeUnknownEffect(Schema.fromJsonString(CliHead));
+const decodeRestHead = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      head: Schema.Struct({ sha: HeadSha, repo: Schema.NullOr(RepositoryIdentity) }),
+      base: Base,
+    }),
+  ),
+);
 
 type Validator = { etag: string | undefined; next: boolean };
 
@@ -26,7 +37,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
       Effect.sync(() => ({
         gate: Semaphore.makeUnsafe(1),
         validators: new Map<string, Validator>(),
-        head: null as Schema.Schema.Type<typeof decodeHeadSchema> | null,
+        head: null as typeof CliHead.Type | null,
         value: null as PullRequestChecks | null,
         readAt: 0,
         supported: true,
@@ -77,6 +88,11 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                     ...(previous?.etag ? ["-H", `If-None-Match: ${previous.etag}`] : []),
                   ],
                   acceptNotModified: true,
+                  restRead: {
+                    host: input.host,
+                    path: endpoint,
+                    conditional: { etag: previous?.etag, headersOnly: !head },
+                  },
                 })
                 .pipe(
                   Effect.catchTags({
@@ -85,30 +101,53 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                         entry.supported = ![404, 405, 501].includes(error.httpStatus ?? 0);
                         return null;
                       }),
+                    GitHubPullRequestNotFoundError: () =>
+                      Effect.sync(() => {
+                        entry.supported = false;
+                        return null;
+                      }),
                   }),
                 );
               if (result === null) {
                 entry.value = null;
                 return null;
               }
-              if (result.stdoutTruncated || result.stdoutInvalidUtf8) return yield* fail();
-              const split = result.stdout.search(/\r?\n\r?\n/);
+              const response = result.conditionalResponse;
+              const split = response === undefined ? result.stdout.search(/\r?\n\r?\n/) : -1;
               const headers = split < 0 ? result.stdout : result.stdout.slice(0, split);
-              const status = /^HTTP\/\S+ (\d+)/.exec(headers)?.[1];
-              if (status === "304" && previous) return previous.next;
-              if (status !== "200") return yield* fail();
+              const status = response?.status ?? Number(/^HTTP\/\S+ (\d+)/.exec(headers)?.[1]);
+              const complete = !result.stdoutTruncated && !result.stdoutInvalidUtf8;
+              if (status === 304 && previous?.etag && complete) return previous.next;
               entry.value = null;
+              if (status !== 200 || !complete) return yield* fail();
               if (head) {
-                const decoded = yield* decodeHead(result.stdout.slice(split).trim()).pipe(
-                  Effect.mapError(fail),
-                );
-                if (entry.head?.head.sha !== decoded.head.sha) entry.validators.clear();
+                const decoded = yield* (
+                  response === undefined
+                    ? decodeCliHead(result.stdout.slice(split).trim())
+                    : decodeRestHead(result.stdout).pipe(
+                        Effect.map(({ head, base }) => ({
+                          head: { sha: head.sha },
+                          base,
+                          headRepositoryId: head.repo?.id ?? null,
+                        })),
+                      )
+                ).pipe(Effect.mapError(fail));
+                if (
+                  entry.head?.head.sha !== decoded.head.sha ||
+                  entry.head.headRepositoryId !== decoded.headRepositoryId ||
+                  entry.head.base.repo.id !== decoded.base.repo.id
+                ) {
+                  entry.validators.clear();
+                }
                 entry.head = decoded;
               }
-              const validator = {
-                etag: /^etag:\s*(.+)$/im.exec(headers)?.[1]?.trim(),
-                next: /^link:.*rel="next"/im.test(headers),
-              };
+              const validator =
+                response === undefined
+                  ? {
+                      etag: /^etag:\s*(.+)$/im.exec(headers)?.[1]?.trim(),
+                      next: /^link:.*rel="next"/im.test(headers),
+                    }
+                  : { etag: response.etag, next: response.hasNextPage };
               entry.validators.set(endpoint, validator);
               return validator.next;
             });

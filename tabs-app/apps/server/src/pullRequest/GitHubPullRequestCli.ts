@@ -535,6 +535,10 @@ export class GitHubPullRequestCli extends Context.Service<
         readonly credentialFingerprint: string;
       }) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | GitHubPullRequestCliError, R>;
+    readonly withTokenReadCredential: <A, E, R>(
+      input: { readonly cwd: string; readonly host: string },
+      use: (fingerprint: string | null) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | GitHubCli.GitHubCliError, R>;
     readonly getRoutingIdentity: (input: {
       readonly cwd: string;
       readonly host: string;
@@ -1235,11 +1239,10 @@ export const make = Effect.gen(function* () {
   const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
   const processEnvironment = yield* HostProcessEnvironment;
   const revalidateChecks = yield* makeChecksRevalidator;
-  const withTokenReads = <A, E, R>(
-    input: { readonly cwd: string; readonly host: string },
-    direct: Effect.Effect<A, E, R>,
-    legacy: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E | GitHubCli.GitHubCliError, R> =>
+  const withTokenReadCredential: GitHubPullRequestCli["Service"]["withTokenReadCredential"] = (
+    input,
+    use,
+  ) =>
     Effect.gen(function* () {
       const host = GitHubCredentials.normalizeGitHubHost(input.host);
       const pinned = yield* GitHubCli.PinnedGitHubCredential;
@@ -1280,8 +1283,8 @@ export const make = Effect.gen(function* () {
               credentialFingerprint: GitHubCredentials.fingerprintGitHubToken(env.token),
             };
       });
-      if (selected === null) return yield* legacy;
-      return yield* direct.pipe(
+      if (selected === null) return yield* use(null);
+      return yield* use(selected.credentialFingerprint).pipe(
         Effect.provideService(GitHubCli.PinnedGitHubCredential, selected),
         Effect.provideService(
           SourceControlRateLimit.CredentialScope,
@@ -1289,6 +1292,11 @@ export const make = Effect.gen(function* () {
         ),
       );
     });
+  const withTokenReads = <A, E, R>(
+    input: { readonly cwd: string; readonly host: string },
+    direct: Effect.Effect<A, E, R>,
+    legacy: Effect.Effect<A, E, R>,
+  ) => withTokenReadCredential(input, (fingerprint) => (fingerprint === null ? legacy : direct));
   const routingIdentities = new Map<
     string,
     {
@@ -2406,7 +2414,16 @@ export const make = Effect.gen(function* () {
 
   return GitHubPullRequestCli.of({
     withVerifiedCredential,
-    revalidateChecks,
+    withTokenReadCredential,
+    revalidateChecks: (input, read) =>
+      withTokenReads(
+        input,
+        revalidateChecks(
+          { ...input, host: GitHubCredentials.normalizeGitHubHost(input.host) },
+          read,
+        ),
+        read,
+      ),
     getRoutingIdentity,
     getViewerLogin: (input) =>
       getRoutingIdentity(input).pipe(Effect.map((identity) => identity.viewer)),
