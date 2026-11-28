@@ -774,6 +774,9 @@ export function inheritedConversationMessages(
       id: item.messageId,
       role: item.type === "user_message" ? "user" : "assistant",
       text: item.text,
+      ...(item.type === "user_message" && item.inputIntent
+        ? { inputIntent: item.inputIntent }
+        : {}),
       createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
       streaming,
       ...(streaming ? {} : { completedAt: toIsoDate(item.completedAt ?? item.updatedAt) }),
@@ -1267,15 +1270,22 @@ export function applyThreadProjection(
       .filter((run) => run.contextStartRunId === run.id)
       .map((run) => run.userMessageId),
   );
+  const userInputIntents = new Map(
+    (projection.visibleTurnItems ?? []).flatMap(({ item }) =>
+      item.type === "user_message" ? [[item.messageId, item.inputIntent] as const] : [],
+    ),
+  );
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
       const attachments = mapChatAttachments(message.attachments);
+      const inputIntent = userInputIntents.get(message.id);
       return {
         id: message.id,
         ...(message.runId === null ? {} : { runId: message.runId }),
         role: message.role,
         text: message.text,
+        ...(inputIntent === undefined ? {} : { inputIntent }),
         ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,

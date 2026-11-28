@@ -6,6 +6,7 @@ import type {
   OrchestrationLatestTurn,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
+  OrchestrationV2UserMessageInputIntent,
   OrchestrationProposedPlanId,
   OrchestrationSessionStatus,
   OrchestrationThreadActivity,
@@ -87,6 +88,7 @@ export interface ChatMessage {
   completedAt?: string | undefined;
   streaming: boolean;
   freshContext?: boolean;
+  inputIntent?: OrchestrationV2UserMessageInputIntent;
 }
 
 export interface ProposedPlan {

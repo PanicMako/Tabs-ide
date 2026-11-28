@@ -233,6 +233,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Remote Browser isolation.** The desktop reserves its remote partition namespace and binds each remote tab and its popups to the same isolated session. Elevated permissions are denied in remote partitions, independently of local browser profile approvals. A failed proxy setup closes the replacement view and leaves the previous tab usable. The Browser host and loopback tunnel suites passed 66 tests, and the WebSocket bridge passed 68 tests.
 - **Conversation localization.** Nine locale catalogs cover the composer toolbar, permission labels, Background work, command output, dictation and its offscreen controls, and side and docked conversation actions. Thirteen integrated locale tests and ten Chromium component tests passed.
 - **GitHub reads with a token.** A host-qualified repository lookup, issue and comment reads, PR viewer verification and PR diffs can use the owning environment’s token when `gh` is absent. Direct REST reads have response bounds and stop at redirects. Repository shorthand and CLI sign-in still use `gh`. The focused GitHub and issue suites passed 185 tests with unmocked fetch blocked.
+- **Steering replies in Zen.** The timeline retains a distinct answer to a steer or a queued message promoted to a steer, even while the main response is active. The steering intent carries through normal and inherited conversation projections. Seventeen focused timeline and projection tests passed.
 
 ## Still differs
 

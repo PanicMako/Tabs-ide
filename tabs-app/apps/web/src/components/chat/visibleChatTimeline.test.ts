@@ -9,7 +9,12 @@ function work(id: string, tone: "tool" | "error" | "info"): TimelineEntry {
   return { kind: "work", id, createdAt, entry: { id, createdAt, tone, label: id } };
 }
 
-function message(id: string, role: "user" | "assistant", runId?: RunId): TimelineEntry {
+function message(
+  id: string,
+  role: "user" | "assistant",
+  runId?: RunId,
+  inputIntent?: "steer" | "promoted_queued_to_steer",
+): TimelineEntry {
   return {
     kind: "message",
     id,
@@ -21,6 +26,7 @@ function message(id: string, role: "user" | "assistant", runId?: RunId): Timelin
       createdAt,
       streaming: false,
       ...(runId === undefined ? {} : { runId }),
+      ...(inputIntent === undefined ? {} : { inputIntent }),
     },
   };
 }
@@ -129,6 +135,32 @@ describe("visibleChatTimeline", () => {
         },
       };
       expect(visibleChatTimeline([artifact], activities, visibility)).toEqual([artifact]);
+    },
+  );
+
+  it.each(["steer", "promoted_queued_to_steer"] as const)(
+    "keeps an adjacent answer to a %s while the main response is active",
+    (intent) => {
+      const run = RunId.make("steered-run");
+      const prompt = message("prompt", "user");
+      const steer = message("steer", "user", run, intent);
+      const answer = message("answer", "assistant", run);
+      const main = message("main", "assistant", run);
+      const unrelatedWork = work("command", "tool");
+      expect(visibleChatTimeline([prompt, steer, answer, main], [], "zen", { runId: run })).toEqual(
+        [prompt, steer, answer],
+      );
+      expect(visibleChatTimeline([prompt, steer, answer, main], [], "zen")).toEqual([
+        prompt,
+        steer,
+        answer,
+        main,
+      ]);
+      expect(visibleChatTimeline([prompt, steer, answer, unrelatedWork, main], [], "zen")).toEqual([
+        prompt,
+        steer,
+        main,
+      ]);
     },
   );
 });

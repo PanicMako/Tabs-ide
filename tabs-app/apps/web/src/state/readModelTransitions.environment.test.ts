@@ -104,7 +104,7 @@ describe("environment-scoped read model mutations", () => {
       pendingBackgroundTasks,
     });
   });
-  it("keeps queued and deleted-from-queue messages out of the conversation", () => {
+  it("keeps delivered steering intent and excludes undelivered messages", () => {
     const state = makeState();
     const timestamp = "2026-01-01T00:00:00.000Z";
     const message = (id: string, text: string) => ({
@@ -132,6 +132,16 @@ describe("environment-scoped read model mutations", () => {
         message("sent", "Already sent"),
         message("later", "Send this tomorrow"),
         message("deleted", "Removed from the queue"),
+      ],
+      visibleTurnItems: [
+        {
+          visibility: "local",
+          item: {
+            type: "user_message",
+            messageId: "sent",
+            inputIntent: "promoted_queued_to_steer",
+          },
+        },
       ],
       runs: [
         {
@@ -162,7 +172,9 @@ describe("environment-scoped read model mutations", () => {
       checkpoints: [],
     } as unknown as OrchestrationV2ThreadProjection;
     const thread = applyThreadProjection(state, projection, remoteEnvironment).threads[1]!;
-    expect(thread.messages.map((entry) => entry.id)).toEqual(["sent"]);
+    expect(thread.messages).toMatchObject([
+      { id: "sent", inputIntent: "promoted_queued_to_steer" },
+    ]);
     expect(thread.queuedRuns).toMatchObject([
       {
         userMessageId: "later",

@@ -39,7 +39,13 @@ describe("inheritedConversationMessages", () => {
   it("brings a side chat's starting conversation over from its parent, in order", () => {
     const messages = inheritedConversationMessages(
       [
-        row("inherited", { id: "i1", type: "user_message", messageId: "m1", text: "Plan it" }),
+        row("inherited", {
+          id: "i1",
+          type: "user_message",
+          messageId: "m1",
+          inputIntent: "steer",
+          text: "Plan it",
+        }),
         row("inherited", { id: "i2", type: "reasoning", text: "thinking", streaming: false }),
         row("inherited", {
           id: "i3",
@@ -57,6 +63,7 @@ describe("inheritedConversationMessages", () => {
       ["assistant", "Here is the plan"],
     ]);
     expect(messages[1]?.completedAt).toBe("2026-11-20T07:00:05.000Z");
+    expect(messages[0]?.inputIntent).toBe("steer");
   });
 
   it("leaves the fork's own messages to the projection's messages", () => {
