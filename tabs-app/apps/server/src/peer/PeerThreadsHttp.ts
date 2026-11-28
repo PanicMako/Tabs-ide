@@ -27,6 +27,7 @@ import {
   type PeerThreadSummary,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ThreadShell,
 } from "@tabs/contracts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { createHash } from "node:crypto";
@@ -56,6 +57,7 @@ import {
   OLDER_THREAD_USER_TURN_LIMIT,
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "../orchestration-v2/WireProjection.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import { PEER_LINK_SUBJECT, PeerLinks } from "./PeerLinks.ts";
@@ -96,6 +98,43 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
     const projects = yield* ProjectStore.ProjectStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
     const fetchPeer = yield* FetchHttpClient.Fetch;
+    const environment = yield* ServerEnvironment;
+    const localEnvironmentId = yield* environment.getEnvironmentId;
+
+    const getHiddenThreadTags = Effect.gen(function* () {
+      const current = yield* settings.getSettings.pipe(
+        Effect.mapError(failed("Could not load peer settings.")),
+      );
+      return new Set(current.hideTaggedThreads ? current.hiddenThreadTags : []);
+    });
+
+    const computeIsTagHidden = (
+      startThread: OrchestrationV2ThreadShell,
+      hiddenTags: ReadonlySet<string>,
+    ) =>
+      Effect.gen(function* () {
+        if (hiddenTags.size === 0) return false;
+        let current: OrchestrationV2ThreadShell | null = startThread;
+        const visited = new Set<string>();
+        while (current && visited.size < 64) {
+          if (visited.has(current.id)) break;
+          visited.add(current.id);
+          if (current.tags?.some((tag) => hiddenTags.has(tag))) {
+            return true;
+          }
+          const followsParent: boolean =
+            current.lineage?.relationshipToParent === "subagent" ||
+            current.lineage?.sideChat === true;
+          const nextId: ThreadId | undefined = followsParent
+            ? (current.lineage?.parentThreadId ?? undefined)
+            : current.delegatedFrom?.environmentId === localEnvironmentId
+              ? current.delegatedFrom.threadId
+              : undefined;
+          if (!nextId) break;
+          current = yield* threads.getThreadShell(nextId).pipe(Effect.orElseSucceed(() => null));
+        }
+        return false;
+      });
 
     const relay = <A>(
       environmentId: EnvironmentId,
@@ -198,28 +237,37 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       const owned = yield* Effect.forEach(ids, (id) => threads.getThreadShell(id), {
         concurrency: 8,
       }).pipe(Effect.mapError(failed("Could not load linked threads.")));
+      const hiddenTags = yield* getHiddenThreadTags;
+      const validThreads = owned.filter(
+        (thread): thread is OrchestrationV2ThreadShell =>
+          thread !== null && thread.deletedAt === null,
+      );
+      const threadSummaries = yield* Effect.forEach(
+        validThreads,
+        (thread) =>
+          Effect.gen(function* () {
+            const isTagHidden = yield* computeIsTagHidden(thread, hiddenTags);
+            return {
+              threadId: thread.id,
+              title: thread.title,
+              status: thread.status,
+              updatedAt: thread.updatedAt,
+              projectTitle: byId.get(thread.projectId)?.title ?? "Project",
+              isTagHidden,
+              isSubagent: thread.lineage?.relationshipToParent === "subagent",
+              isSideChat: thread.lineage?.sideChat === true,
+            } satisfies PeerThreadSummary;
+          }),
+        { concurrency: 8 },
+      );
       return {
         canOperate,
         projects: canOperate
           ? projectShells.map(({ id, title }) => ({ projectId: id, title }))
           : [],
-        threads: owned
-          .flatMap((thread): PeerThreadSummary[] =>
-            thread && thread.deletedAt === null
-              ? [
-                  {
-                    threadId: thread.id,
-                    title: thread.title,
-                    status: thread.status,
-                    updatedAt: thread.updatedAt,
-                    projectTitle: byId.get(thread.projectId)?.title ?? "Project",
-                  },
-                ]
-              : [],
-          )
-          .toSorted(
-            (left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
-          ),
+        threads: threadSummaries.toSorted(
+          (left, right) => right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
+        ),
       } satisfies PeerThreadManifest;
     });
 
@@ -615,10 +663,13 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           const session = yield* allowPeer("read");
           yield* verifyRead(session.sessionId, query.threadId);
           const snapshot = yield* bounded(query.threadId);
+          const thread = yield* loadThread(query.threadId);
+          const hiddenTags = yield* getHiddenThreadTags;
+          const isTagHidden = yield* computeIsTagHidden(thread, hiddenTags);
           const canOperate =
             session.scopes.has(AuthPeerOperateScope) &&
             (yield* owns(session.sessionId, query.threadId));
-          return { ...snapshot, canOperate };
+          return { ...snapshot, canOperate, isTagHidden };
         }),
       )
       .handle("receiveHistory", ({ query }) =>

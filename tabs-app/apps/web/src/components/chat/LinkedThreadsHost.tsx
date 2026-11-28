@@ -346,6 +346,7 @@ function LinkedThreadView({
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const visibility = useAtomValue(threadTagVisibilityAtom);
   const snapshot = useQuery({
     queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, target.threadId],
     queryFn: ({ signal }) => getPeerThreadSnapshot(target, signal),
@@ -354,8 +355,13 @@ function LinkedThreadView({
   });
 
   const refreshSnapshot = snapshot.refetch;
+  const isHidden =
+    snapshot.data?.isTagHidden === true ||
+    !visibility.allowsLinkedRow(target.threadId, target.environmentId);
+  const shouldStream = snapshot.data !== undefined && !isHidden;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live updates come from a server stream, with one reconnect timer for the open thread
   useEffect(() => {
+    if (!shouldStream) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let backoff = 750;
@@ -409,7 +415,7 @@ function LinkedThreadView({
       controller.abort();
       if (retry !== undefined) clearTimeout(retry);
     };
-  }, [environmentId, threadId, viaEnvironmentId, refreshSnapshot]);
+  }, [environmentId, threadId, viaEnvironmentId, refreshSnapshot, shouldStream]);
 
   const current = live ?? snapshot.data;
   const projection = current?.projection;
@@ -435,6 +441,14 @@ function LinkedThreadView({
       run.status === "starting" ||
       run.status === "preparing",
   );
+
+  if (isHidden && !snapshot.isPending) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
+        This thread is hidden by tag preferences.
+      </div>
+    );
+  }
 
   return (
     <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -761,8 +775,12 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
     refetchInterval: 12_000,
     retry: 0,
   });
-  const visibleRows = manifest.data?.threads.filter((thread) =>
-    visibility.allowsLinkedRow(thread.threadId, target.environmentId),
+  const visibleRows = manifest.data?.threads.filter(
+    (thread) =>
+      thread.isSubagent !== true &&
+      thread.isSideChat !== true &&
+      thread.isTagHidden !== true &&
+      visibility.allowsLinkedRow(thread.threadId, target.environmentId),
   );
   const previousAction = useRef<{
     readonly fingerprint: string;

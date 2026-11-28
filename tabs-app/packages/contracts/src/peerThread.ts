@@ -65,6 +65,9 @@ export const PeerThreadSummary = Schema.Struct({
   status: OrchestrationV2ThreadShell.fields.status,
   updatedAt: OrchestrationV2ThreadShell.fields.updatedAt,
   projectTitle: Schema.String,
+  isTagHidden: Schema.optional(Schema.Boolean),
+  isSubagent: Schema.optional(Schema.Boolean),
+  isSideChat: Schema.optional(Schema.Boolean),
 });
 export type PeerThreadSummary = typeof PeerThreadSummary.Type;
 
@@ -78,6 +81,7 @@ export type PeerThreadManifest = typeof PeerThreadManifest.Type;
 export const PeerThreadSnapshot = Schema.Struct({
   ...OrchestrationV2ThreadBoundedSnapshot.fields,
   canOperate: Schema.Boolean,
+  isTagHidden: Schema.optional(Schema.Boolean),
 });
 
 export const PeerThreadLiveUpdate = Schema.Union([

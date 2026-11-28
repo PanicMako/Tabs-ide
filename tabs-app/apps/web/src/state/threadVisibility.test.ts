@@ -32,6 +32,7 @@ vi.mock("../wsTransport", () => ({
   WsTransport: class {
     onOpen = fake.onOpen;
     dispose = fake.dispose;
+    getOpenConnectionGeneration = () => 1;
   },
 }));
 vi.mock("../stores/messageQueueStore", () => ({
