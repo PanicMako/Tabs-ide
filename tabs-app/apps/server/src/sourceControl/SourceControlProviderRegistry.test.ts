@@ -104,6 +104,7 @@ function makeRegistry(input: {
         Layer.mock(GitCafeApi.GitCafeApi)({}),
         Layer.mock(GitCafeCredentials.GitCafeCredentials)({ cliEnv: () => Effect.succeed({}) }),
         Layer.mock(TanStackSourceApi.TanStackSourceApi)({
+          discoverAccounts: Effect.succeed([]),
           request: () =>
             Effect.fail(
               new TanStackSourceApi.TanStackSourceApiError({

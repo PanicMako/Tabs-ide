@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { FetchHttpClient } from "effect/unstable/http";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { ProjectId } from "@tabs/contracts";
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as TanStackSourceApi from "../sourceControl/TanStackSourceApi.ts";
 import { VcsProcess } from "../vcs/VcsProcess.ts";
 import { tanStackSourceIssues } from "./TanStackSourceIssues.ts";
@@ -321,6 +324,8 @@ describe("TanStack Source issue driver", () => {
           Object.assign(fakeFetch, { preconnect: () => undefined }),
         ),
         Effect.provide(FetchHttpClient.layer),
+        Effect.provide(Layer.mock(SecretResolver)({})),
+        Effect.provide(ServerSettings.layerTest()),
         Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
         Effect.provideService(
           VcsProcess,

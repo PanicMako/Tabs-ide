@@ -1,4 +1,4 @@
-import type { SecretProviderId, ServerConfig, ServerSettings } from "@tabs/contracts";
+import type { NativeApi, SecretProviderId, ServerConfig, ServerSettings } from "@tabs/contracts";
 import { builtInSecretProviderDefinitions } from "@tabs/shared/secretProviders/registry";
 import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 
@@ -73,4 +73,28 @@ export function encodeSourceControlTokenForEnvironment(
   return owner
     ? encodeStoredReference({ provider: owner[0] as SecretProviderId, reference: trimmed })
     : trimmed;
+}
+
+export async function readPinnedSourceControlConfig(
+  api: Pick<NativeApi["server"], "getConfig">,
+  environmentId: string,
+  isCurrentConnection: () => boolean,
+): Promise<ServerConfig | null> {
+  const owner = await api.getConfig();
+  return owner.environment.environmentId === environmentId && isCurrentConnection() ? owner : null;
+}
+
+/** Prevent a known reference format from being saved as a literal token. */
+export function prepareSourceControlTokenForEnvironment(
+  draft: string,
+  secretProviders: ServerSettings["secretProviders"],
+): string | null {
+  const trimmed = draft.trim();
+  const token = encodeSourceControlTokenForEnvironment(trimmed, secretProviders);
+  return token === trimmed &&
+    builtInSecretProviderDefinitions.definitions.some((definition) =>
+      definition.isReference(trimmed),
+    )
+    ? null
+    : token;
 }

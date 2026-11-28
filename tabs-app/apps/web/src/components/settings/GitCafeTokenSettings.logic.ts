@@ -1,7 +1,8 @@
 import type { GitCafeSettings, NativeApi } from "@tabs/contracts";
-import { builtInSecretProviderDefinitions } from "@tabs/shared/secretProviders/registry";
-
-import { encodeSourceControlTokenForEnvironment } from "./sourceControlEnvironmentSettings";
+import {
+  prepareSourceControlTokenForEnvironment,
+  readPinnedSourceControlConfig,
+} from "./sourceControlEnvironmentSettings";
 
 type SettingsApi = Pick<NativeApi["server"], "getConfig" | "updateSettings">;
 
@@ -12,18 +13,17 @@ export async function saveGitCafeToken(input: {
   readonly field: keyof GitCafeSettings;
   readonly draft: string;
 }) {
-  const owner = await input.api.getConfig();
-  if (owner.environment.environmentId !== input.environmentId || !input.isCurrentConnection()) {
-    return { ok: false, reason: "connection-changed" } as const;
-  }
-  const draft = input.draft.trim();
-  const token = encodeSourceControlTokenForEnvironment(draft, owner.settings.secretProviders);
-  if (
-    token === draft &&
-    builtInSecretProviderDefinitions.definitions.some((definition) => definition.isReference(draft))
-  ) {
-    return { ok: false, reason: "missing-secret-provider" } as const;
-  }
+  const owner = await readPinnedSourceControlConfig(
+    input.api,
+    input.environmentId,
+    input.isCurrentConnection,
+  );
+  if (owner === null) return { ok: false, reason: "connection-changed" } as const;
+  const token = prepareSourceControlTokenForEnvironment(
+    input.draft,
+    owner.settings.secretProviders,
+  );
+  if (token === null) return { ok: false, reason: "missing-secret-provider" } as const;
   const saved = await input.api.updateSettings({ gitcafe: { [input.field]: token } });
   return { ok: true, settings: saved.gitcafe } as const;
 }

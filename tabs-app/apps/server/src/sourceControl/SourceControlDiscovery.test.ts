@@ -57,6 +57,7 @@ const layerSourceControlProviderRegistryTest = (input: {
         Layer.mock(GitCafeApi.GitCafeApi)({}),
         Layer.mock(GitCafeCredentials.GitCafeCredentials)({ cliEnv: () => Effect.succeed({}) }),
         Layer.mock(TanStackSourceApi.TanStackSourceApi)({
+          discoverAccounts: Effect.succeed([]),
           request: () =>
             Effect.fail(
               new TanStackSourceApi.TanStackSourceApiError({
@@ -2146,6 +2147,8 @@ it.effect("sends an environment token only to the Source API and disables redire
       Object.assign(fakeFetch, { preconnect: () => undefined }),
     ),
     Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
     Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
     Effect.provideService(
       VcsProcess.VcsProcess,
@@ -2171,6 +2174,8 @@ it.effect("uses the Source CLI when SRC_TOKEN belongs to another host", () => {
       Object.assign(fakeFetch, { preconnect: () => undefined }),
     ),
     Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
     Effect.provideService(HostProcessEnvironment, {
       SRC_TOKEN: "other-token",
       SRC_HOST: "other.test",
@@ -2432,6 +2437,8 @@ it.effect("sends Source API mutations with JSON bodies and handles 403 vs 401 cl
       Object.assign(fakeFetch, { preconnect: () => undefined }),
     ),
     Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
     Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
     Effect.provideService(
       VcsProcess.VcsProcess,

@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -45,18 +46,22 @@ export const makeDiscovery = Effect.gen(function* () {
     type: "api",
     label: "TanStack Source",
     installHint: Api.TANSTACK_SOURCE_SIGN_IN,
-    probeAuth: Api.read(api, "/user", Json.User).pipe(
-      Effect.match({
-        onSuccess: ({ username }) =>
-          providerAuth({ status: "authenticated", account: username, host: TANSTACK_SOURCE_HOST }),
-        onFailure: ({ reason, detail }) =>
-          providerAuth({
-            status: reason === "unauthenticated" ? "unauthenticated" : "unknown",
+    probeAuth: Effect.gen(function* () {
+      const accounts = yield* api.discoverAccounts ?? Effect.succeed([]);
+      const viewer = yield* Effect.result(Api.read(api, "/user", Json.User));
+      const auth = Result.isSuccess(viewer)
+        ? providerAuth({
+            status: "authenticated",
+            account: viewer.success.username,
             host: TANSTACK_SOURCE_HOST,
-            detail,
-          }),
-      }),
-    ),
+          })
+        : providerAuth({
+            status: viewer.failure.reason === "unauthenticated" ? "unauthenticated" : "unknown",
+            host: TANSTACK_SOURCE_HOST,
+            detail: viewer.failure.detail,
+          });
+      return accounts.length ? { ...auth, accounts } : auth;
+    }),
   } satisfies SourceControlApiDiscoverySpec;
 });
 

@@ -162,11 +162,19 @@ export const SourceControlProviderAuthStatus = Schema.Literals([
 ]);
 export type SourceControlProviderAuthStatus = typeof SourceControlProviderAuthStatus.Type;
 
+export const SourceControlProviderAuthAccount = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  account: TrimmedNonEmptyString,
+  active: Schema.Boolean,
+});
+export type SourceControlProviderAuthAccount = typeof SourceControlProviderAuthAccount.Type;
+
 export const SourceControlProviderAuth = Schema.Struct({
   status: SourceControlProviderAuthStatus,
   account: Schema.Option(TrimmedNonEmptyString),
   host: Schema.Option(TrimmedNonEmptyString),
   detail: Schema.Option(TrimmedNonEmptyString),
+  accounts: Schema.optionalKey(Schema.Array(SourceControlProviderAuthAccount)),
 });
 export type SourceControlProviderAuth = typeof SourceControlProviderAuth.Type;
 

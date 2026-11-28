@@ -26,6 +26,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
+import { TanStackSourceSettings } from "./TanStackSourceSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { useServerConfig } from "~/state/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
@@ -169,6 +170,7 @@ export function SourceControlSettingsPanel({
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
         {accounts}
+        <TanStackSourceSettings />
         <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-muted-foreground">
             {t("Scanning environment...")}
@@ -194,6 +196,7 @@ export function SourceControlSettingsPanel({
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
         {accounts}
+        <TanStackSourceSettings />
         <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-destructive">
             {t("Failed to scan environment: {error}", {
@@ -247,6 +250,7 @@ export function SourceControlSettingsPanel({
       <SourceControlWritingSettings />
       <RemoteCloneProviderSettings />
       {accounts}
+      <TanStackSourceSettings />
       <SettingsSection title={t("Version Control")} headerAction={scanButton}>
         {vcs.map((item) => {
           const Icon = VCS_ICONS[item.system as keyof typeof VCS_ICONS];

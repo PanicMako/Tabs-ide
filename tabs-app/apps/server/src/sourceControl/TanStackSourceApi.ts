@@ -1,4 +1,11 @@
+import { stripVTControlCharacters } from "node:util";
+import {
+  VcsProcessExitError,
+  VcsProcessTimeoutError,
+  type SourceControlProviderAuthAccount,
+} from "@tabs/contracts";
 import { HostProcessEnvironment, HostProcessWorkingDirectory } from "@tabs/shared/hostProcess";
+import { parseStoredReference } from "@tabs/shared/secretProviders/storedReference";
 import { TANSTACK_SOURCE_HOST } from "@tabs/shared/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -13,13 +20,16 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
 
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 const ORIGIN = `https://${TANSTACK_SOURCE_HOST}`;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_PROBLEM_TEXT = 300;
 export const TANSTACK_SOURCE_SIGN_IN =
-  "Set SRC_TOKEN on the server or install the src CLI and run src auth login --web.";
+  "Save a TanStack Source token in Settings, set SRC_TOKEN on the server, or install the src CLI and run src auth login --web.";
 
 export class TanStackSourceApiError extends Schema.TaggedError<TanStackSourceApiError>()(
   "TanStackSourceApiError",
@@ -44,12 +54,13 @@ export class TanStackSourceApi extends Context.Service<
     readonly request: (
       input: string | TanStackSourceApiRequest,
     ) => Effect.Effect<string, TanStackSourceApiError>;
+    readonly discoverAccounts?: Effect.Effect<ReadonlyArray<SourceControlProviderAuthAccount>>;
   }
 >()("tabs/sourceControl/TanStackSourceApi") {}
 
 const fail = (detail: string) => new TanStackSourceApiError({ reason: "failed", detail });
-const authFailure = () =>
-  new TanStackSourceApiError({ reason: "unauthenticated", detail: TANSTACK_SOURCE_SIGN_IN });
+const authFailure = (detail: string = TANSTACK_SOURCE_SIGN_IN) =>
+  new TanStackSourceApiError({ reason: "unauthenticated", detail });
 
 const decodeProblem = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -71,37 +82,155 @@ function validToken(value: string | undefined): Redacted.Redacted<string> | null
   return token && /^[!-~]+$/u.test(token) ? Redacted.make(token) : null;
 }
 
+function parseCliAccounts(text: string): ReadonlyArray<SourceControlProviderAuthAccount> {
+  const accounts = new Map<string, SourceControlProviderAuthAccount>();
+  let account: string | undefined;
+  for (const line of stripVTControlCharacters(text).split(/\r?\n/u)) {
+    const login = /^\s*\u2713\s+Logged in to (\S+) account ([a-z0-9_][a-z0-9_.-]*)(?:\s|$)/iu.exec(
+      line,
+    );
+    if (login?.[1]?.toLowerCase() === TANSTACK_SOURCE_HOST && login[2]) {
+      account = login[2];
+      if (!accounts.has(account)) {
+        accounts.set(account, { host: TANSTACK_SOURCE_HOST, account, active: false });
+      }
+    } else if (account && /^\s*-\s+Active account:\s+true\s*$/u.test(line)) {
+      accounts.set(account, { host: TANSTACK_SOURCE_HOST, account, active: true });
+    } else if (!/^\s*-/u.test(line)) {
+      account = undefined;
+    }
+  }
+  return [...accounts.values()];
+}
+
 export const make = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
   const env = yield* HostProcessEnvironment;
   const cwd = yield* HostProcessWorkingDirectory;
   const http = yield* HttpClient.HttpClient;
 
+  const settings = yield* ServerSettingsService;
+  const resolver = yield* SecretResolver;
+
+  // Read on each operation so disabling the host or changing a credential takes effect immediately.
+  const readHostSettings = settings.getSettings.pipe(
+    Effect.map((current) => current.sourceControlHosts["tanstack-source"]),
+    Effect.mapError(() => fail("Could not read TanStack Source settings on this environment.")),
+  );
+  const enabledHostSettings = readHostSettings.pipe(
+    Effect.filterOrFail(
+      ({ hosts }) => hosts[TANSTACK_SOURCE_HOST]?.enabled !== false,
+      () => authFailure("TanStack Source is turned off for this environment in Settings."),
+    ),
+  );
+  const cliEnv = { ...env, SRC_TOKEN: "", SRC_HOST: TANSTACK_SOURCE_HOST, SRC_NO_TELEMETRY: "1" };
   const cliToken = yield* Cache.makeWith(
-    (_key: string) =>
-      process
+    (account: string) => {
+      const missing = () =>
+        authFailure(
+          account
+            ? "The TanStack Source account pinned in Settings has no usable src login. Sign in to that account on this environment or change the pin."
+            : TANSTACK_SOURCE_SIGN_IN,
+        );
+      return process
         .run({
           operation: "TanStackSource.authToken",
           command: "src",
-          args: ["auth", "token", "--hostname", TANSTACK_SOURCE_HOST],
+          args: [
+            "auth",
+            "token",
+            "--hostname",
+            TANSTACK_SOURCE_HOST,
+            ...(account ? ["--user", account] : []),
+          ],
           cwd,
-          env: { ...env, SRC_TOKEN: "", SRC_HOST: TANSTACK_SOURCE_HOST, SRC_NO_TELEMETRY: "1" },
+          env: cliEnv,
           timeoutMs: 10_000,
           maxOutputBytes: 8_192,
         })
         .pipe(
-          Effect.mapError(() => authFailure()),
+          Effect.mapError((error) => {
+            if (error instanceof VcsProcessTimeoutError) {
+              return fail("The src CLI timed out while reading its TanStack Source login.");
+            }
+            if (
+              error instanceof VcsProcessExitError &&
+              error.failureKind !== "authentication" &&
+              error.exitCode !== 1
+            ) {
+              return fail("The src CLI could not read its TanStack Source login.");
+            }
+            return missing();
+          }),
           Effect.flatMap((output) => {
             const token = validToken(output.stdout);
             return token === null || output.stdoutTruncated || output.stdoutInvalidUtf8
-              ? Effect.fail(authFailure())
+              ? Effect.fail(missing())
               : Effect.succeed(token);
           }),
-        ),
+        );
+    },
     {
-      capacity: 1,
+      capacity: 8,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.seconds(5)),
     },
+  );
+
+  const credential = Effect.gen(function* () {
+    const { hosts, tokens } = yield* enabledHostSettings;
+    const saved = tokens[TANSTACK_SOURCE_HOST]?.trim();
+    if (saved) {
+      const reference = parseStoredReference(saved);
+      const rawToken = reference
+        ? yield* requireSettingsSecret(resolver, reference).pipe(
+            Effect.mapError((error) => authFailure(error.message)),
+          )
+        : saved;
+      const token = validToken(rawToken);
+      if (token === null) {
+        return yield* authFailure("The TanStack Source token saved in Settings is invalid.");
+      }
+      return { token, source: "settings" } as const;
+    }
+    const envHost = env.SRC_HOST?.trim().toLowerCase() || TANSTACK_SOURCE_HOST;
+    const configured = envHost === TANSTACK_SOURCE_HOST ? validToken(env.SRC_TOKEN) : null;
+    if (configured) return { token: configured, source: "env" } as const;
+
+    const account = hosts[TANSTACK_SOURCE_HOST]?.account || "";
+    if (account && !/^[a-z0-9_][a-z0-9_.-]*$/iu.test(account)) {
+      return yield* authFailure("The TanStack Source CLI account pinned in Settings is invalid.");
+    }
+    const token = yield* Cache.get(cliToken, account);
+    return { token, source: "cli", account } as const;
+  });
+
+  const discoverAccounts = enabledHostSettings.pipe(
+    // A rescan should see a CLI login switched or renewed since the last API request.
+    Effect.tap(({ hosts }) =>
+      Cache.invalidate(cliToken, hosts[TANSTACK_SOURCE_HOST]?.account || ""),
+    ),
+    Effect.andThen(() =>
+      process.run({
+        operation: "TanStackSource.authStatus",
+        command: "src",
+        args: ["auth", "status", "--hostname", TANSTACK_SOURCE_HOST],
+        cwd,
+        env: cliEnv,
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+        maxOutputBytes: 16_384,
+      }),
+    ),
+    Effect.map((output) =>
+      output.stdoutTruncated ||
+      output.stderrTruncated ||
+      output.stdoutInvalidUtf8 ||
+      output.stderrInvalidUtf8
+        ? []
+        : parseCliAccounts(`${output.stdout}
+${output.stderr}`),
+    ),
+    Effect.orElseSucceed(() => []),
   );
 
   const readText = (stream: Stream.Stream<Uint8Array, unknown>) =>
@@ -142,9 +271,8 @@ export const make = Effect.gen(function* () {
       url.hash !== ""
     )
       return yield* fail("Invalid TanStack Source API path.");
-    const envHost = env.SRC_HOST?.trim().toLowerCase() || TANSTACK_SOURCE_HOST;
-    const configured = envHost === TANSTACK_SOURCE_HOST ? validToken(env.SRC_TOKEN) : null;
-    const token = configured ?? (yield* Cache.get(cliToken, TANSTACK_SOURCE_HOST));
+    const selected = yield* credential;
+    const { token } = selected;
 
     const base = HttpClientRequest.make(method)(url).pipe(
       HttpClientRequest.bearerToken(Redacted.value(token)),
@@ -165,8 +293,20 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(() => fail("Could not reach TanStack Source.")));
 
     if (reply.status === 401) {
-      if (configured === null) yield* Cache.invalidate(cliToken, TANSTACK_SOURCE_HOST);
-      return yield* authFailure();
+      if (selected.source === "settings") {
+        return yield* authFailure(
+          "TanStack Source refused the token saved in Settings. Replace or remove it.",
+        );
+      }
+      if (selected.source === "env") {
+        return yield* authFailure("TanStack Source refused SRC_TOKEN on this environment.");
+      }
+      yield* Cache.invalidate(cliToken, selected.account);
+      return yield* authFailure(
+        selected.account
+          ? "TanStack Source refused the pinned src login. Sign in again or change the pin in Settings."
+          : TANSTACK_SOURCE_SIGN_IN,
+      );
     }
 
     const text = reply.status === 204 || reply.status === 205 ? "" : yield* readText(reply.stream);
@@ -203,6 +343,7 @@ export const make = Effect.gen(function* () {
   });
 
   return TanStackSourceApi.of({
+    discoverAccounts,
     request: (input) =>
       request(input).pipe(
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
