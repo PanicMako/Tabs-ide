@@ -322,7 +322,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
-import { prepareDesktopTriage } from "./diagnostics/TriageSession.ts";
+import * as TriageService from "./diagnostics/TriageSession.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
@@ -2366,6 +2366,7 @@ const layerWsRpc = (
         const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const sessions = yield* SessionStore.SessionStore;
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
+        const triage = yield* TriageService.TriageService;
         const hostResources = yield* HostResources.HostResources;
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
@@ -3990,7 +3991,7 @@ const layerWsRpc = (
               },
             ),
           [WS_METHODS.serverPrepareTriage]: () =>
-            observeRpcEffect(WS_METHODS.serverPrepareTriage, prepareDesktopTriage(config), {
+            observeRpcEffect(WS_METHODS.serverPrepareTriage, triage.prepare(), {
               "rpc.aggregate": "server",
             }),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>

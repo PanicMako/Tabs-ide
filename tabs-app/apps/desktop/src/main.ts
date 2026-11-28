@@ -9,7 +9,11 @@ import {
 } from "./installerCleanup";
 import { generateCommitDraft } from "./commitDraftClient";
 import { extensionHostVersion } from "./extensionHostVersion";
-import { writeBackendBootstrap } from "./backendBootstrap";
+import {
+  formatAboutCommitHash,
+  resolveBackendCommitHash,
+  writeBackendBootstrap,
+} from "./backendBootstrap";
 import { waitForBackendListener } from "./backendReadiness";
 import { createStartupWindowReveal } from "./startupWindowReveal";
 import { officialExchangeTrust } from "./officialExchangeTrust";
@@ -534,8 +538,6 @@ if (tabsDataResetRequested && dataRecovery?.ownsStores) {
     console.error("[data-reset] failed during startup", error);
   }
 }
-const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
-const COMMIT_HASH_DISPLAY_LENGTH = 12;
 const LOG_DIR = Path.join(STATE_DIR, "logs");
 const DEV_DESKTOP_LOG_PATH = Path.join(STATE_DIR, "desktop-dev.log");
 const DESKTOP_PREFERENCES_PATH = Path.join(STATE_DIR, "desktop-preferences.json");
@@ -928,6 +930,8 @@ function backendChildEnv(): NodeJS.ProcessEnv {
   if (shellEnvironmentHydrated) env.TABS_DESKTOP_SHELL_ENV_READY = "1";
   else delete env.TABS_DESKTOP_SHELL_ENV_READY;
   env.NODE_COMPILE_CACHE ??= Path.join(STATE_DIR, "node-compile-cache");
+  const backendCommitHash = resolveBackendCommitHashForChild();
+  if (backendCommitHash) env.TABS_COMMIT_HASH = backendCommitHash;
   delete env.TABS_PORT;
   delete env.TABS_AUTH_TOKEN;
   delete env.TABS_MODE;
@@ -1262,18 +1266,7 @@ function readAppUpdateYml(): Record<string, string> | null {
   }
 }
 
-function normalizeCommitHash(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!COMMIT_HASH_PATTERN.test(trimmed)) {
-    return null;
-  }
-  return trimmed.slice(0, COMMIT_HASH_DISPLAY_LENGTH).toLowerCase();
-}
-
-function resolveEmbeddedCommitHash(): string | null {
+function readEmbeddedCommitHashRaw(): unknown {
   const packageJsonPath = Path.join(resolveAppRoot(), "package.json");
   if (!FS.existsSync(packageJsonPath)) {
     return null;
@@ -1282,10 +1275,18 @@ function resolveEmbeddedCommitHash(): string | null {
   try {
     const raw = FS.readFileSync(packageJsonPath, "utf8");
     const parsed = JSON.parse(raw) as { tabsCommitHash?: unknown };
-    return normalizeCommitHash(parsed.tabsCommitHash);
+    return parsed.tabsCommitHash ?? null;
   } catch {
     return null;
   }
+}
+
+function resolveBackendCommitHashForChild(): string | null {
+  return resolveBackendCommitHash({
+    envCommitHash: process.env.TABS_COMMIT_HASH,
+    embeddedCommitHash: app.isPackaged ? readEmbeddedCommitHashRaw() : null,
+    isPackaged: app.isPackaged,
+  });
 }
 
 function resolveAboutCommitHash(): string | null {
@@ -1293,7 +1294,7 @@ function resolveAboutCommitHash(): string | null {
     return aboutCommitHashCache;
   }
 
-  const envCommitHash = normalizeCommitHash(process.env.TABS_COMMIT_HASH);
+  const envCommitHash = formatAboutCommitHash(process.env.TABS_COMMIT_HASH);
   if (envCommitHash) {
     aboutCommitHashCache = envCommitHash;
     return aboutCommitHashCache;
@@ -1305,7 +1306,7 @@ function resolveAboutCommitHash(): string | null {
     return aboutCommitHashCache;
   }
 
-  aboutCommitHashCache = resolveEmbeddedCommitHash();
+  aboutCommitHashCache = formatAboutCommitHash(readEmbeddedCommitHashRaw());
 
   return aboutCommitHashCache;
 }

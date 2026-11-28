@@ -182,6 +182,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import * as TriageService from "./diagnostics/TriageSession.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
@@ -743,7 +744,11 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = Layer.mergeAll(TestingRuntime.layer, WorkflowRuntime.layer).pipe(
+const layerRuntimeDependencies = Layer.mergeAll(
+  TestingRuntime.layer,
+  WorkflowRuntime.layer,
+  TriageService.layer,
+).pipe(
   Layer.provideMerge(WorkflowAgentThreads.layer),
   Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
   Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),

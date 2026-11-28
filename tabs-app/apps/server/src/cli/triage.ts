@@ -17,15 +17,24 @@ import { isCommandAvailable, resolveSpawnCommand } from "@tabs/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/unstable/cli";
 
 import * as ServerConfig from "../config.ts";
+import {
+  prefetchTriageSource,
+  resolveTriageRevisionMetadata,
+  type TriageSourcePrefetchOptions,
+  writeTriageSession,
+} from "../diagnostics/TriageSession.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { baseDirFlag } from "./config.ts";
-import { writeTriageSession } from "../diagnostics/TriageSession.ts";
 import { buildTriageLaunchPrompt } from "./triagePrompt.ts";
 
 interface TriageAgent {
@@ -134,6 +143,45 @@ const runInteractiveSession = (input: {
     child.once("exit", (code, signal) => resume(Effect.succeed(code ?? (signal === null ? 0 : 1))));
   });
 
+const cliGitLayer = GitVcsDriver.layer.pipe(
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(ProcessRunner.layer),
+);
+
+/** Writes a CLI triage session, optionally prefetching version-matched Tabs source. */
+export const prepareCliTriageSession = Effect.fn("triage.prepareCliSession")(function* (input: {
+  readonly baseDir: string;
+  readonly paths: ServerConfig.ServerDerivedPaths;
+  readonly prefetchSource: boolean;
+  readonly prefetchOptions?: TriageSourcePrefetchOptions | undefined;
+}) {
+  const revisionMetadata = resolveTriageRevisionMetadata(input.prefetchOptions);
+  const sourceClone = input.prefetchSource
+    ? yield* Effect.gen(function* () {
+        const existingGit = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+        const prefetch = prefetchTriageSource({
+          baseDir: input.baseDir,
+          options: input.prefetchOptions,
+        });
+        return Option.isSome(existingGit)
+          ? yield* prefetch
+          : yield* prefetch.pipe(Effect.provide(cliGitLayer));
+      })
+    : undefined;
+
+  return yield* writeTriageSession({
+    baseDir: input.baseDir,
+    paths: input.paths,
+    entry: {
+      kind: "cli",
+      launchedAs: "Tabs CLI",
+      server: yield* describeServerProcess(input.paths.serverRuntimeStatePath),
+    },
+    sourceClone,
+    revisionMetadata,
+  });
+});
+
 const agentFlag = Flag.choice("agent", ["claude", "codex"]).pipe(
   Flag.withDescription("Agent CLI to use. Default: ask when both are installed."),
   Flag.optional,
@@ -144,10 +192,16 @@ const modelFlag = Flag.string("model").pipe(
   Flag.optional,
 );
 
+const prefetchSourceFlag = Flag.boolean("prefetch-source").pipe(
+  Flag.withDescription("Prefetch the Tabs source for this version into the source cache."),
+  Flag.withDefault(false),
+);
+
 export const triageCommand = Command.make("triage", {
   baseDir: baseDirFlag,
   agent: agentFlag,
   model: modelFlag,
+  prefetchSource: prefetchSourceFlag,
 }).pipe(
   Command.withDescription(
     "Investigate a Tabs problem on this machine with claude or codex, and help file a good issue.",
@@ -155,25 +209,23 @@ export const triageCommand = Command.make("triage", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       // Triage is a user-facing feature: always the userdata state, never dev.
-      // --base-dir wins; T3CODE_HOME is its documented env equivalent (same
-      // precedence as `t3 pair`).
+      // --base-dir wins; TABS_HOME (and legacy T3CODE_HOME) is its documented env equivalent.
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
-      const envHome = yield* Config.string("T3CODE_HOME").pipe(Config.option);
-      const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
+      const envTabsHome = yield* Config.string("TABS_HOME").pipe(Config.option);
+      const envT3Home = yield* Config.string("T3CODE_HOME").pipe(Config.option);
+      const baseDir = yield* resolveBaseDir(
+        explicitBaseDir ?? Option.getOrUndefined(Option.orElse(envTabsHome, () => envT3Home)),
+      );
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
       const {
         contextFilePath,
         directory: scratchDir,
         promptFilePath,
-      } = yield* writeTriageSession({
+      } = yield* prepareCliTriageSession({
         baseDir,
         paths,
-        entry: {
-          kind: "cli",
-          launchedAs: "Tabs CLI",
-          server: yield* describeServerProcess(paths.serverRuntimeStatePath),
-        },
+        prefetchSource: flags.prefetchSource,
       });
 
       const installed: Array<TriageAgent> = [];
