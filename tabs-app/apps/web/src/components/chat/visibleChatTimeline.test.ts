@@ -14,7 +14,7 @@ function message(
   role: "user" | "assistant",
   runId?: RunId,
   inputIntent?: "steer" | "promoted_queued_to_steer",
-): TimelineEntry {
+): Extract<TimelineEntry, { kind: "message" }> {
   return {
     kind: "message",
     id,
@@ -163,4 +163,22 @@ describe("visibleChatTimeline", () => {
       ]);
     },
   );
+
+  it("preserves an explicit final answer across a superseding steer", () => {
+    const run = RunId.make("superseded-run");
+    const prompt = message("prompt", "user");
+    const commentary = message("working", "assistant", run);
+    const originalAnswer = message("original answer", "assistant", run);
+    originalAnswer.message.assistantPhase = "final_answer";
+    const steer = message("steer", "user", run, "steer");
+    const main = message("later answer", "assistant", run);
+    const timeline = [prompt, commentary, originalAnswer, steer, main];
+
+    expect(visibleChatTimeline(timeline, [], "zen", { runId: run })).toEqual([
+      prompt,
+      originalAnswer,
+      steer,
+    ]);
+    expect(visibleChatTimeline(timeline, [], "zen")).toEqual([prompt, originalAnswer, steer, main]);
+  });
 });

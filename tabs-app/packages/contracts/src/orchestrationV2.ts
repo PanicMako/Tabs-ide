@@ -1444,6 +1444,9 @@ export const OrchestrationV2UserMessageInputIntent = Schema.Literals([
 export type OrchestrationV2UserMessageInputIntent =
   typeof OrchestrationV2UserMessageInputIntent.Type;
 
+const OrchestrationV2AssistantMessagePhase = Schema.Literals(["commentary", "final_answer"]);
+export type OrchestrationV2AssistantMessagePhase = typeof OrchestrationV2AssistantMessagePhase.Type;
+
 const OrchestrationV2TurnItemBaseFields = {
   toolNonExecutionKind: Schema.optional(Schema.String),
   toolSurface: Schema.optional(ToolActivitySurface),
@@ -1538,6 +1541,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     messageId: MessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    phase: Schema.optionalKey(OrchestrationV2AssistantMessagePhase),
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -2399,6 +2403,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     messageId: MessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    phase: Schema.optionalKey(OrchestrationV2AssistantMessagePhase),
     streaming: Schema.Boolean,
   }),
   Schema.Struct({

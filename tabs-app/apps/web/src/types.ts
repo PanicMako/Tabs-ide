@@ -4,6 +4,7 @@ import type {
   IssueRef,
   ModelSelection,
   OrchestrationLatestTurn,
+  OrchestrationV2AssistantMessagePhase,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2UserMessageInputIntent,
@@ -89,6 +90,7 @@ export interface ChatMessage {
   streaming: boolean;
   freshContext?: boolean;
   inputIntent?: OrchestrationV2UserMessageInputIntent;
+  assistantPhase?: OrchestrationV2AssistantMessagePhase;
 }
 
 export interface ProposedPlan {

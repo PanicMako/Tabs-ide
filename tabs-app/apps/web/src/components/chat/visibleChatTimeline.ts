@@ -65,17 +65,24 @@ export function visibleChatTimeline(
       const { message } = entry;
       if (message.role === "user" && !isSteer(entry)) hasUnscopedReply = false;
       if (message.role === "assistant" && !retainedReplies?.has(entry.id)) {
+        const confirmedReply = message.assistantPhase === "final_answer" && !message.streaming;
         if (
+          !confirmedReply &&
           index > liveResponseBoundary &&
           (message.runId === undefined || activeResponse?.runId === null)
         ) {
           continue;
         }
         if (message.runId !== undefined) {
-          if (activeResponse?.runId === message.runId || assistantRuns.has(message.runId)) continue;
+          if (
+            !confirmedReply &&
+            (activeResponse?.runId === message.runId || assistantRuns.has(message.runId))
+          ) {
+            continue;
+          }
           assistantRuns.add(message.runId);
         } else {
-          if (hasUnscopedReply) continue;
+          if (!confirmedReply && hasUnscopedReply) continue;
           hasUnscopedReply = true;
         }
       }

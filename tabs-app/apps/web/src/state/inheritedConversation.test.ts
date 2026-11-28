@@ -52,6 +52,7 @@ describe("inheritedConversationMessages", () => {
           type: "assistant_message",
           messageId: "m2",
           text: "Here is the plan",
+          phase: "final_answer",
           streaming: false,
         }),
         row("synthetic", { id: "fork", type: "fork" }),
@@ -63,6 +64,7 @@ describe("inheritedConversationMessages", () => {
       ["assistant", "Here is the plan"],
     ]);
     expect(messages[1]?.completedAt).toBe("2026-11-20T07:00:05.000Z");
+    expect(messages[1]?.assistantPhase).toBe("final_answer");
     expect(messages[0]?.inputIntent).toBe("steer");
   });
 

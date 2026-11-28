@@ -48,6 +48,7 @@ import { resolveSpawnCommand } from "@tabs/shared/shell";
 import type {
   ChatAttachment,
   OrchestrationV2AppThread,
+  OrchestrationV2AssistantMessagePhase,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   ModelSelection,
@@ -3099,6 +3100,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           context: ActiveCodexTurnContext,
           item: { readonly id: string; readonly text: string },
           completed: boolean,
+          phase?: OrchestrationV2AssistantMessagePhase,
         ) =>
           Effect.gen(function* () {
             const updatedAt = yield* DateTime.now;
@@ -3165,6 +3167,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               type: "assistant_message",
               messageId,
               text: item.text,
+              ...(phase === undefined ? {} : { phase }),
               streaming: !completed,
             };
             return { node, message, turnItem };
@@ -3261,6 +3264,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           }
         });
 
+        const completedAgentMessagePhases = new Map<string, OrchestrationV2AssistantMessagePhase>();
         const agentMessageDeltas = yield* makeProviderTextDeltaCoalescer({
           flushIntervalMs: CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS,
           emit: (update) =>
@@ -3295,6 +3299,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 context,
                 { id: update.itemId, text: update.text },
                 update.completed,
+                update.completed ? completedAgentMessagePhases.get(update.itemId) : undefined,
               );
               yield* emitProviderEvent({
                 type: "node.updated",
@@ -4896,11 +4901,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             const completedTextsBefore =
               (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
               new Set<string>();
-            const text = yield* agentMessageDeltas.complete({
-              turnId: payload.turnId,
-              itemId: payload.item.id,
-              finalText: payload.item.text,
-            });
+            const { id, phase, text: finalText } = payload.item;
+            if (phase != null) completedAgentMessagePhases.set(id, phase);
+            const text = yield* agentMessageDeltas
+              .complete({ turnId: payload.turnId, itemId: id, finalText })
+              .pipe(Effect.ensuring(Effect.sync(() => completedAgentMessagePhases.delete(id))));
             yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
               const itemIds = current.get(payload.turnId);
               if (itemIds === undefined || !itemIds.has(payload.item.id)) {
