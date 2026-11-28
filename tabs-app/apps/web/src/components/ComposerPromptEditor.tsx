@@ -5,8 +5,9 @@ import "./composerMarkdownPresentation.css";
 import { formatSelection, markdownFormatForKey } from "~/lib/composerMarkdownFormat";
 import { composerMarkdownBlockEdit } from "~/lib/composerMarkdownBlocks";
 import {
-  composerMarkdownControls,
   composerMarkdownCodeBlocks,
+  composerMarkdownControls,
+  composerMarkdownFormatEnd,
   composerMarkdownMarks,
   composerMarkdownStyleRuns,
   MANAGED_MARKDOWN_STYLE,
@@ -896,6 +897,19 @@ function ComposerMarkdownFormatPlugin() {
         const selection = $getSelection();
         if (!$isRangeSelection(selection)) return false;
         event.preventDefault();
+        if (selection.isCollapsed()) {
+          const source = $getRoot().getTextContent();
+          const caret = getExpandedAbsoluteOffsetForPoint(
+            selection.anchor.getNode(),
+            selection.anchor.offset,
+          );
+          const formatEnd = composerMarkdownFormatEnd(source, caret, format);
+          if (formatEnd !== undefined) {
+            $setSelectionAtComposerOffset(collapseExpandedComposerCursor(source, formatEnd));
+            return true;
+          }
+        }
+
         const edit = formatSelection(selection.getTextContent(), format);
         selection.insertText(edit.text);
         if (edit.caretBack > 0) {

@@ -2,11 +2,14 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { collectComposerPromptInlineTokens } from "../composer-editor-mentions";
+import type { MarkdownFormat } from "./composerMarkdownFormat";
 
 type Range = { start: number; end: number };
 type MarkdownNode = {
   type: string;
-  position?: { start: { offset?: number | undefined }; end: { offset?: number | undefined } };
+  position?:
+    | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
+    | undefined;
   children?: readonly MarkdownNode[];
   depth?: number | undefined;
   checked?: boolean | null | undefined;
@@ -182,6 +185,28 @@ export function composerMarkdownMarks(source: string): readonly Mark[] {
     }
   }
   return marks;
+}
+
+/** Finds the position just outside an inline format whose closing marker is at the caret. */
+export function composerMarkdownFormatEnd(
+  source: string,
+  caret: number,
+  format: MarkdownFormat,
+): number | undefined {
+  const style =
+    format === "bold"
+      ? inlineStyles.strong
+      : format === "italic"
+        ? inlineStyles.emphasis
+        : codeStyle;
+  return composerMarkdownMarks(source).find(
+    (mark) =>
+      "content" in mark &&
+      mark.style === style &&
+      mark.fenceInfo === undefined &&
+      mark.content.end === caret &&
+      mark.range.end > caret,
+  )?.range.end;
 }
 
 export function composerMarkdownStyleRuns(
