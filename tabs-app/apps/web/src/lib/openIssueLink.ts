@@ -1,7 +1,10 @@
 import type { EnvironmentId, IssueRef, IssueScopeRef, ProjectId } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
 import {
+  AZURE_DEVOPS_ISSUE_HOST,
+  azureDevOpsIssueScopeFromRemote,
   isForgejoHost,
+  parseAzureDevOpsIssueUrl,
   parseForgejoIssuePath,
   parseGitLabIssuePath,
 } from "@tabs/shared/threadIssueLinks";
@@ -31,6 +34,14 @@ export function parseIssueLink(value: string): IssueLinkTarget | null {
     url.password
   )
     return null;
+  const azure = parseAzureDevOpsIssueUrl(url);
+  if (azure)
+    return {
+      tracker: "azure-devops",
+      host: AZURE_DEVOPS_ISSUE_HOST,
+      scope: azure.scope,
+      url: url.href,
+    };
   const gitlab = parseGitLabIssuePath(url.pathname);
   if (gitlab) {
     return url.protocol === "https:"
@@ -83,6 +94,13 @@ export async function resolveIssueLink(
     if (target.tracker === "linear") return true;
     if (!project.repositoryIdentity) return false;
     const identity = project.repositoryIdentity;
+    if (target.tracker === "azure-devops") {
+      return (
+        azureDevOpsIssueScopeFromRemote(identity.locator.remoteUrl)?.toLowerCase() ===
+        target.scope.toLowerCase()
+      );
+    }
+
     const url = new URL(target.url);
     const targetRepository = `${url.hostname}/${target.scope.toLowerCase()}`;
     const mountedRepository =

@@ -277,7 +277,11 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
     const trigger = page.getByRole("button", { name: "Project issues" });
     await trigger.click();
     await expect
-      .element(page.getByText("Add a GitHub, GitLab, or Forgejo remote, or connect a Linear team."))
+      .element(
+        page.getByText(
+          "Add a GitHub, GitLab, Forgejo, or Azure DevOps remote, or connect a Linear team.",
+        ),
+      )
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
@@ -743,7 +747,7 @@ it("binds additional verified Linear teams and switches between bound teams in t
   try {
     await page.getByRole("button", { name: "Issue tracker settings" }).click();
     await page.getByRole("combobox", { name: "Issue tracker account" }).click();
-    await userEvent.keyboard("{End}{Enter}");
+    await page.getByRole("option", { name: /Linear/ }).click();
     await page.getByRole("combobox", { name: "Issue tracker team" }).click();
     await page.getByRole("option", { name: "Frontend (WEB)" }).click();
 
@@ -998,6 +1002,77 @@ it("browses, creates, edits, comments on, and closes Forgejo issues in the dialo
       key: "18",
       body: "Confirmed on Forgejo.",
     });
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("opens an Azure Boards work item and changes its state in the owning project", async () => {
+  const azureScope = {
+    projectId,
+    tracker: "azure-devops",
+    host: "dev.azure.com",
+    scope: "examples/tools",
+  } as const;
+  const azureRef = { ...azureScope, key: "14" };
+  const azureIssue: IssueDetail = {
+    ...issue,
+    ...azureRef,
+    title: "Azure work item",
+    url: "https://dev.azure.com/examples/tools/_workitems/edit/14",
+    displayKey: "#14",
+    states: [
+      { name: "Active", category: "open" },
+      { name: "Done", category: "closed" },
+    ],
+    state: { name: "Active", category: "open" },
+    nextCommentCursor: null,
+  };
+  api.issues.trackers.mockResolvedValue([azureScope]);
+  api.issues.list.mockResolvedValue({ entries: [azureIssue], nextCursor: null, errors: [] });
+  api.issues.detail.mockResolvedValue(azureIssue);
+  api.issues.setState.mockResolvedValue(undefined);
+  api.issues.resolveUrl.mockResolvedValue(azureRef);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="Azure Boards"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await expect.element(page.getByRole("button", { name: /Azure work item/ })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "New issue" })).toBeDisabled();
+    await page.getByRole("button", { name: "Open by URL" }).click();
+    const legacy = "https://examples.visualstudio.com/tools/_workitems/edit/14";
+    await page.getByRole("textbox", { name: "Issue URL" }).fill(legacy);
+    await page.getByRole("button", { name: "Open issue" }).click();
+    await expect.element(page.getByRole("heading", { name: azureIssue.title })).toBeVisible();
+    expect(api.issues.resolveUrl).toHaveBeenCalledWith({ projectId, url: legacy });
+    expect(api.issues.detail).toHaveBeenCalledWith(azureRef);
+    await expect.element(page.getByRole("button", { name: "Open in Azure DevOps" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Edit", exact: true }))
+      .not.toBeInTheDocument();
+    await page.getByRole("combobox", { name: "Issue status" }).click();
+    await page.getByRole("option", { name: "Done", exact: true }).click();
+    await expect
+      .poll(() => api.issues.setState.mock.lastCall?.[0])
+      .toEqual({
+        ...azureRef,
+        state: "Done",
+      });
   } finally {
     await view.unmount();
     client.clear();

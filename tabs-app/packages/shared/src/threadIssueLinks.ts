@@ -1,4 +1,56 @@
 import type { IssueLink, IssueRef } from "@tabs/contracts";
+import { normalizeGitRemoteUrl } from "./git.ts";
+import { canonicalRepositoryKey } from "./sourceControl.ts";
+
+export const AZURE_DEVOPS_ISSUE_HOST = "dev.azure.com";
+
+function azureDevOpsScope(organization: string, project: string): string | null {
+  if (!/^[a-z0-9][a-z0-9-]{0,49}$/i.test(organization)) return null;
+  if (
+    !project ||
+    project.length > 128 ||
+    project.trim() !== project ||
+    project.startsWith("@") ||
+    project.startsWith("-") ||
+    project === "." ||
+    project === ".." ||
+    /[\u0000-\u001f\u007f/\\]/u.test(project)
+  )
+    return null;
+  return `${organization}/${project}`;
+}
+
+function decodedAzureScope(organization: string, project: string): string | null {
+  try {
+    return azureDevOpsScope(organization, decodeURIComponent(project));
+  } catch {
+    return null;
+  }
+}
+
+/** Azure Boards scopes are projects, even when the Git project selects a particular repository. */
+export function azureDevOpsIssueScopeFromRemote(remoteUrl: string): string | null {
+  const remote = canonicalRepositoryKey(normalizeGitRemoteUrl(remoteUrl));
+  const match = /^dev\.azure\.com\/([^/]+)\/([^/]+)\/_git\/[^/]+$/i.exec(remote);
+  return match?.[1] && match[2] ? decodedAzureScope(match[1], match[2]) : null;
+}
+
+export function parseAzureDevOpsIssueUrl(url: URL): { scope: string; key: string } | null {
+  if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+  const modern = url.hostname === AZURE_DEVOPS_ISSUE_HOST;
+  const legacy = /^([a-z0-9][a-z0-9-]{0,49})\.visualstudio\.com$/i.exec(url.hostname);
+  if (!modern && !legacy) return null;
+  const match = modern
+    ? /^\/([^/]+)\/([^/]+)\/_workitems\/edit\/([1-9]\d{0,9})\/?$/i.exec(url.pathname)
+    : /^\/(?:defaultcollection\/)?([^/]+)\/_workitems\/edit\/([1-9]\d{0,9})\/?$/i.exec(
+        url.pathname,
+      );
+  const organization = modern ? match?.[1] : legacy?.[1];
+  const project = modern ? match?.[2] : match?.[1];
+  const key = modern ? match?.[3] : match?.[2];
+  const scope = organization && project ? decodedAzureScope(organization, project) : null;
+  return scope && key ? { scope, key } : null;
+}
 
 /** GitLab issue URLs use a separator after the full namespace, including subgroups. */
 export function parseGitLabIssuePath(pathname: string): { scope: string; key: string } | null {

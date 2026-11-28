@@ -23,24 +23,30 @@ import {
 } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
 import {
+  AZURE_DEVOPS_ISSUE_HOST,
+  azureDevOpsIssueScopeFromRemote,
   isForgejoHost,
   isForgejoRepositorySlug,
   isGitLabProjectPath,
+  parseAzureDevOpsIssueUrl,
   parseForgejoIssuePath,
   parseGitLabIssuePath,
 } from "@tabs/shared/threadIssueLinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as AzureDevOpsCli from "../sourceControl/AzureDevOpsCli.ts";
 import * as ForgejoCli from "../sourceControl/ForgejoCli.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import { azureDevOpsIssues } from "./AzureDevOpsIssues.ts";
 import { forgejoIssues } from "./ForgejoIssues.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
 import { gitlabIssues } from "./GitLabIssues.ts";
@@ -94,6 +100,8 @@ const make = Effect.gen(function* () {
   const gh = yield* GitHubCli.GitHubCli;
   const glab = yield* GitLabCli.GitLabCli;
   const forgejo = yield* ForgejoCli.ForgejoCli;
+  const azure = yield* AzureDevOpsCli.AzureDevOpsCli;
+  const fileSystem = yield* FileSystem.FileSystem;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
 
   const projectRoot = Effect.fn("IssueService.projectRoot")(function* (projectId: ProjectId) {
@@ -144,9 +152,24 @@ const make = Effect.gen(function* () {
     if (
       context?.provider.kind !== "github" &&
       context?.provider.kind !== "gitlab" &&
-      context?.provider.kind !== "forgejo"
+      context?.provider.kind !== "forgejo" &&
+      context?.provider.kind !== "azure-devops"
     )
       return null;
+    if (context.provider.kind === "azure-devops") {
+      const projectScope = azureDevOpsIssueScopeFromRemote(context.remoteUrl);
+      if (!projectScope) return null;
+      return {
+        scope: {
+          projectId,
+          tracker: "azure-devops",
+          host: AZURE_DEVOPS_ISSUE_HOST,
+          scope: projectScope,
+        } satisfies IssueScopeRef,
+        baseUrl: context.provider.baseUrl,
+        basePath: "",
+      };
+    }
     const identity = normalizeGitRemoteUrl(context.remoteUrl);
     if (context.provider.kind === "gitlab") {
       const projectPath = identity.slice(identity.indexOf("/") + 1);
@@ -265,23 +288,27 @@ const make = Effect.gen(function* () {
     const scope = yield* repositoryScope(projectId, cwd);
     if (scope === null || (tracker !== undefined && scope.tracker !== tracker)) {
       const message =
-        tracker === "gitlab"
-          ? "Add a GitLab remote to browse this project's GitLab issues."
-          : tracker === "forgejo"
-            ? "Add a Forgejo remote to browse this project's Forgejo issues."
-            : tracker === "github"
-              ? "Add a GitHub remote to browse this project's GitHub issues."
-              : "Add a GitHub, GitLab, or Forgejo remote or connect Linear to browse this project's issues.";
+        tracker === "azure-devops"
+          ? "Add an Azure DevOps remote to browse this project's work items."
+          : tracker === "gitlab"
+            ? "Add a GitLab remote to browse this project's GitLab issues."
+            : tracker === "forgejo"
+              ? "Add a Forgejo remote to browse this project's Forgejo issues."
+              : tracker === "github"
+                ? "Add a GitHub remote to browse this project's GitHub issues."
+                : "Add a GitHub, GitLab, Azure DevOps, or Forgejo remote or connect Linear to browse this project's issues.";
       return yield* issueError(message);
     }
     return {
       scope,
       api:
-        scope.tracker === "gitlab"
-          ? gitlabIssues(glab, cwd, scope)
-          : scope.tracker === "forgejo"
-            ? forgejoIssues(forgejo, cwd, scope)
-            : githubIssues(gh, cwd, scope),
+        scope.tracker === "azure-devops"
+          ? azureDevOpsIssues(azure, fileSystem, cwd, scope)
+          : scope.tracker === "gitlab"
+            ? gitlabIssues(glab, cwd, scope)
+            : scope.tracker === "forgejo"
+              ? forgejoIssues(forgejo, cwd, scope)
+              : githubIssues(gh, cwd, scope),
     };
   });
 
@@ -330,6 +357,19 @@ const make = Effect.gen(function* () {
       });
       if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password)
         return yield* issueError("Enter a valid issue URL.");
+      const azureIssue = parseAzureDevOpsIssueUrl(url);
+      if (azureIssue) {
+        const cwd = yield* projectRoot(projectId);
+        const scope = yield* repositoryScope(projectId, cwd);
+        if (
+          scope?.tracker !== "azure-devops" ||
+          scope.scope.toLowerCase() !== azureIssue.scope.toLowerCase()
+        ) {
+          return yield* issueError("This work item belongs to a different Azure DevOps project.");
+        }
+        yield* azureDevOpsIssues(azure, fileSystem, cwd, scope).verify(azureIssue.key);
+        return { ...scope, key: azureIssue.key };
+      }
       const [owner, name, resource, number] = url.pathname.split("/").slice(1);
       const gitlab = parseGitLabIssuePath(url.pathname);
       if (gitlab) {

@@ -234,6 +234,9 @@ export function IssueDetailView({
             <div className="flex flex-wrap items-center gap-2">
               <TrackerSelect
                 label="Issue status"
+                disabled={
+                  action.isPending || (issue.tracker === "azure-devops" && issue.states.length < 2)
+                }
                 value={issue.state.name}
                 options={issue.states.map((state) => ({ value: state.name, label: state.name }))}
                 onChange={(state) => {
@@ -244,18 +247,20 @@ export function IssueDetailView({
                     });
                 }}
               />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={editing || action.isPending}
-                onClick={() => {
-                  action.reset();
-                  setEditing(true);
-                }}
-              >
-                Edit
-              </Button>
+              {selected.tracker !== "azure-devops" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={editing || action.isPending}
+                  onClick={() => {
+                    action.reset();
+                    setEditing(true);
+                  }}
+                >
+                  Edit
+                </Button>
+              )}
             </div>
             {(issue.assignees.length > 0 || issue.labels.length > 0) && (
               <dl className="grid gap-1 break-words text-sm text-muted-foreground">

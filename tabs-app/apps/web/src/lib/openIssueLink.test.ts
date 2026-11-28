@@ -78,6 +78,27 @@ describe("issue link navigation", () => {
       expect(parseIssueLink(url)).toBeNull();
   });
 
+  it("normalizes Azure Boards project links across legacy and modern hosts", () => {
+    for (const url of [
+      "https://dev.azure.com/tabs/Platform%20Tools/_workitems/edit/184",
+      "https://tabs.visualstudio.com/DefaultCollection/Platform%20Tools/_workitems/edit/184",
+    ]) {
+      expect(parseIssueLink(url)).toMatchObject({
+        tracker: "azure-devops",
+        host: "dev.azure.com",
+        scope: "tabs/Platform Tools",
+      });
+    }
+    for (const url of [
+      "http://dev.azure.com/tabs/Platform/_workitems/edit/184",
+      "https://dev.azure.com/tabs/%40file/_workitems/edit/184",
+      "https://dev.azure.com/tabs/Platform%2FTools/_workitems/edit/184",
+      "https://dev.azure.com.evil.test/tabs/Platform/_workitems/edit/184",
+    ]) {
+      expect(parseIssueLink(url)).toBeNull();
+    }
+  });
+
   it("tries the clicked pane first and resolves another project only in the same environment", async () => {
     const target = parseIssueLink("https://github.com/acme/bugs/issues/42")!;
     const origin = makeProject("origin");

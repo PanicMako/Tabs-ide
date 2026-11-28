@@ -25,7 +25,13 @@ export function issueLinkLabel(ref: IssueRef): string {
 }
 
 export function trackerName(tracker: IssueScopeRef["tracker"]): string {
-  return { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", linear: "Linear" }[tracker];
+  return {
+    github: "GitHub",
+    gitlab: "GitLab",
+    forgejo: "Forgejo",
+    "azure-devops": "Azure DevOps",
+    linear: "Linear",
+  }[tracker];
 }
 
 export function splitIssueNames(value: string): string[] {

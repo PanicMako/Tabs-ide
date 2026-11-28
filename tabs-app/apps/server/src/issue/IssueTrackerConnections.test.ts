@@ -1,3 +1,4 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { createHash } from "node:crypto";
 import {
   AuthOrchestrationOperateScope,
@@ -24,6 +25,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { SecretStoreRemoveError, ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { AzureDevOpsCli } from "../sourceControl/AzureDevOpsCli.ts";
 import { ForgejoCli } from "../sourceControl/ForgejoCli.ts";
 import { GitHubCli } from "../sourceControl/GitHubCli.ts";
 import { GitLabCli } from "../sourceControl/GitLabCli.ts";
@@ -82,6 +84,8 @@ function fixture() {
               },
             }),
         }),
+        NodeFileSystem.layer,
+        Layer.mock(AzureDevOpsCli)({}),
         Layer.mock(GitHubCli)({}),
         Layer.mock(GitLabCli)({}),
         Layer.mock(ForgejoCli)({}),
@@ -828,6 +832,8 @@ it("routes Forgejo remotes, resolves subpath/ported Forgejo URLs, and rejects Fo
               },
             }),
         }),
+        NodeFileSystem.layer,
+        Layer.mock(AzureDevOpsCli)({}),
         Layer.mock(GitHubCli)({}),
         Layer.mock(GitLabCli)({}),
         Layer.mock(ForgejoCli)({ api: forgejoApi }),

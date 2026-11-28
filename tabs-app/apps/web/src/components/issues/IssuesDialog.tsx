@@ -596,7 +596,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             ref={newIssueButton}
             type="button"
             size="sm"
-            disabled={!scope || create.isPending}
+            disabled={!scope || scope.tracker === "azure-devops" || create.isPending}
             onClick={() => {
               create.reset();
               setCreationTeam(null);
@@ -694,7 +694,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {scope && !allLinearTeams && (
+              {scope && scope.tracker !== "azure-devops" && !allLinearTeams && (
                 <>
                   <IssueCandidatePicker
                     key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}
@@ -766,7 +766,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </p>
             ) : !scope && !trackers.error ? (
               <p className="p-4 text-sm text-muted-foreground">
-                Add a GitHub, GitLab, or Forgejo remote, or connect a Linear team.
+                Add a GitHub, GitLab, Forgejo, or Azure DevOps remote, or connect a Linear team.
               </p>
             ) : !list.error && entries.length === 0 ? (
               <p role="status" className="p-4 text-sm text-muted-foreground">

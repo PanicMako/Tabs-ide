@@ -646,6 +646,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(
       layerSourceControlProviderRegistry,
+      AzureDevOpsCli.layer,
       GitHubCli.layer,
       GitLabCli.layer,
       ForgejoCli.layer,
