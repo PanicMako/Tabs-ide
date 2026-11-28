@@ -16,6 +16,7 @@ import { renderSvgToIcoFile, renderSvgToPngFile } from "./lib/icon-assets.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { updateMacUpdateMetadata } from "./lib/mac-update-artifact.ts";
 import { sanitizeMacAppSymlinks } from "./lib/mac-symlink-sanitizer.ts";
+import { resolveServerRuntimeDependencies } from "./lib/server-runtime-dependencies.ts";
 import { resolveNativeDependencyTarget } from "./lib/native-dependency-target.ts";
 import { splitTargets, validateBuildTarget } from "./lib/desktop-targets.ts";
 import { resolveAppxIdentity } from "./lib/windows-appx.ts";
@@ -1535,25 +1536,9 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     });
   }
 
-  // Drop bundled server dependencies: workspace packages (effect-acp,
-  // effect-codex-app-server) and packages bundled into the server output by
-  // tsdown (e.g. @pierre/diffs). They must not appear in the staged
-  // package.json — the staged install has no workspace and would fail to resolve them.
-  const externalServerDependencies = Object.fromEntries(
-    Object.entries(serverDependencies).filter(
-      ([name, spec]) =>
-        name !== "@pierre/diffs" &&
-        name !== "@muse-code/sdk" &&
-        (typeof spec !== "string" || !spec.startsWith("workspace:")),
-    ),
-  );
   const resolvedServerDependencies = yield* Effect.try({
     try: () =>
-      resolveCatalogDependencies(
-        externalServerDependencies,
-        rootPackageJson.workspaces.catalog,
-        "apps/server",
-      ),
+      resolveServerRuntimeDependencies(serverDependencies, rootPackageJson.workspaces.catalog),
     catch: (cause) =>
       new BuildScriptError({
         message: "Could not resolve production dependencies from apps/server/package.json.",

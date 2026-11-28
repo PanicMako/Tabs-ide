@@ -19,10 +19,11 @@ import {
 } from "@tabs/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { PINNED_RUNTIME_VERSIONS_DIR, pinnedRuntimeExecutableName } from "./serviceProtocol.ts";
 
 /**
  * A pinned runtime is an exact Tabs server release archive unpacked into
- * <baseDir>/runtime/versions/<version>: the self-contained executable, the
+ * <baseDir>/runtime/tabs-server-versions/<version>: the self-contained executable, the
  * web client, and the native packages beside it. The boot service points its
  * unit or launch agent at the executable, and server self-update installs the
  * target version here before switching over. The runtime never depends on a
@@ -52,7 +53,7 @@ export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
 }
 
 export function pinnedRuntimeVersionsDir(path: Path.Path, baseDir: string): string {
-  return path.join(baseDir, PINNED_RUNTIME_DIR, "tabs-server-versions");
+  return path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_VERSIONS_DIR);
 }
 
 export function pinnedRuntimePaths(
@@ -64,7 +65,7 @@ export function pinnedRuntimePaths(
   const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir), version);
   return {
     versionDir,
-    entryPath: path.join(versionDir, platform === "win32" ? "tabs.exe" : "tabs"),
+    entryPath: path.join(versionDir, pinnedRuntimeExecutableName(platform)),
     sentinelPath: path.join(versionDir, ".install-complete"),
   };
 }

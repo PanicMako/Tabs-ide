@@ -6,8 +6,8 @@ import * as NodeOS from "node:os";
 const checkIsSea = (): boolean => {
   try {
     // Dynamic lookup so environments without node:sea (e.g. Bun) don't fail module load
-    const req = typeof require !== "undefined" ? require : null;
-    return Boolean(req?.("node:sea")?.isSea?.());
+    const sea = process.getBuiltinModule?.("node:sea") as typeof import("node:sea") | undefined;
+    return sea?.isSea() ?? false;
   } catch {
     return false;
   }

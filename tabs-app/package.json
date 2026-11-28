@@ -44,6 +44,8 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "build:contracts": "turbo run build --filter=@tabs/contracts",
+    "dist:server:archive": "node scripts/build-server-archive.ts",
+    "smoke:server:archive": "node scripts/smoke-server-archive.ts",
     "dist:desktop:artifact": "bun scripts/build-desktop-artifact.ts",
     "dist:desktop:dmg": "bun scripts/build-desktop-artifact.ts --platform mac --target dmg",
     "dist:desktop:dmg:arm64": "bun scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64",
