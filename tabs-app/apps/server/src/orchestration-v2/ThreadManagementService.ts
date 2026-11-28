@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
+  type ProviderInstanceId,
   RunId,
   type ScheduledTaskId,
   ThreadId,
@@ -35,6 +36,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { readMcpProviderSession } from "../mcp/McpProviderSession.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 
@@ -349,6 +352,86 @@ export class ThreadManagementService extends Context.Service<
   ThreadManagementService,
   ThreadManagementServiceShape
 >()("t3/orchestration-v2/ThreadManagementService") {}
+
+export class ThreadBackgroundWaitError extends Schema.TaggedError<ThreadBackgroundWaitError>()(
+  "ThreadBackgroundWaitError",
+  {
+    reason: Schema.Literals(["unavailable", "unsupported", "unmatched", "failed"]),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unavailable":
+        return "The calling thread has no matching live provider session.";
+      case "unsupported":
+        return "This provider cannot wait on background tasks.";
+      case "unmatched":
+        return "None of those task IDs are pending on the calling thread.";
+      case "failed":
+        return "Could not update the calling thread’s background wait.";
+    }
+  }
+}
+
+export const awaitBackgroundTasks = Effect.fn("ThreadManagementService.awaitBackgroundTasks")(
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly mcpCredentialId: string;
+    readonly taskIds: ReadonlyArray<string>;
+    readonly awaited: boolean;
+  }) {
+    const threads = yield* ThreadManagementService;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const unavailable = (cause?: unknown) =>
+      new ThreadBackgroundWaitError({
+        reason: "unavailable",
+        ...(cause === undefined ? {} : { cause }),
+      });
+    const records = yield* threads
+      .getThreadRecords(input.threadId, ["providerThreads"])
+      .pipe(Effect.mapError(unavailable));
+    const providerThread = records.providerThreads.find(
+      (candidate) =>
+        candidate.id === records.thread.activeProviderThreadId &&
+        candidate.appThreadId === input.threadId &&
+        candidate.providerInstanceId === input.providerInstanceId,
+    );
+    if (records.thread.deletedAt !== null || providerThread?.providerSessionId == null) {
+      return yield* unavailable();
+    }
+    const runtime = yield* sessions
+      .get(providerThread.providerSessionId)
+      .pipe(Effect.mapError(unavailable));
+    const credential = readMcpProviderSession(input.threadId);
+    if (
+      Option.isNone(runtime) ||
+      credential?.providerSessionId !== input.mcpCredentialId ||
+      credential.providerInstanceId !== input.providerInstanceId ||
+      runtime.value.instanceId !== providerThread.providerInstanceId ||
+      runtime.value.driver !== providerThread.driver ||
+      runtime.value.providerSessionId !== providerThread.providerSessionId
+    ) {
+      return yield* unavailable();
+    }
+    if (runtime.value.awaitBackgroundTasks === undefined) {
+      return yield* new ThreadBackgroundWaitError({ reason: "unsupported" });
+    }
+    const taskIds = [...new Set(input.taskIds)];
+    const { matched } = yield* runtime.value
+      .awaitBackgroundTasks({ providerThread, taskIds, awaited: input.awaited })
+      .pipe(
+        Effect.timeout("15 seconds"),
+        Effect.mapError((cause) => new ThreadBackgroundWaitError({ reason: "failed", cause })),
+      );
+    if (input.awaited && matched.length === 0) {
+      return yield* new ThreadBackgroundWaitError({ reason: "unmatched" });
+    }
+    const matchedIds = new Set(matched);
+    return { matched, unmatched: taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+  },
+);
 
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (

@@ -286,6 +286,8 @@ function unimplemented(detail: string) {
 function makeProviderAdapter(
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly driver?: ProviderDriverKind;
+    readonly supportsBackgroundWait?: boolean;
     readonly failEventStream?: boolean;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
     readonly mcpConfigs?: Ref.Ref<
@@ -303,7 +305,7 @@ function makeProviderAdapter(
 ): ProviderAdapterV2Shape {
   return {
     instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    driver: options.driver ?? CODEX_DRIVER,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -348,7 +350,7 @@ function makeProviderAdapter(
 
         return {
           instanceId: ProviderInstanceId.make("codex"),
-          driver: CODEX_DRIVER,
+          driver: options.driver ?? CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
           events: options.failEventStream
@@ -360,6 +362,9 @@ function makeProviderAdapter(
                 }),
               )
             : Stream.fromQueue(events),
+          ...(options.supportsBackgroundWait
+            ? { awaitBackgroundTasks: () => Effect.succeed({ matched: [] }) }
+            : {}),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -408,6 +413,8 @@ function makeProviderAdapter(
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly driver?: ProviderDriverKind;
+  readonly supportsBackgroundWait?: boolean;
   readonly idleTimeoutMs: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -436,6 +443,10 @@ function layerTest(input: {
         : layerTestEventSink;
   const layerRegistry = ProviderAdapterRegistry.layerSingle(
     makeProviderAdapter(input.state, {
+      ...(input.driver === undefined ? {} : { driver: input.driver }),
+      ...(input.supportsBackgroundWait === undefined
+        ? {}
+        : { supportsBackgroundWait: input.supportsBackgroundWait }),
       failEventStream: input.failEventStream ?? false,
       ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
       ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
@@ -1523,6 +1534,59 @@ it.effect(
             serverSettingsLayer: ServerSettings.layerTest({
               enableAgentBrowserAccess: false,
             }).pipe(Layer.orDie),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each([false, true])(
+  "matches background waiting to the OpenCode runtime selected during open: %s",
+  (supportsBackgroundWait) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-opencode-background-wait");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const initial = (yield* Ref.get(mcpConfigs))[0]!;
+        const current = McpProviderSession.readMcpProviderSession(threadId)!;
+        assert.equal(current.capabilities?.has("background-wait"), supportsBackgroundWait);
+        const token = (record: McpProviderSession.McpProviderSessionConfig) =>
+          record.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.equal(
+          (yield* registry.resolve(token(initial))) === undefined,
+          supportsBackgroundWait,
+        );
+        assert.equal(
+          (yield* registry.resolve(token(current)))?.capabilities.has("background-wait"),
+          supportsBackgroundWait,
+        );
+        yield* manager.close(providerSessionId);
+        assert.isUndefined(yield* registry.resolve(token(current)));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            driver: ProviderDriverKind.make("opencode"),
+            supportsBackgroundWait,
           }),
         ),
       );

@@ -99,6 +99,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -1128,7 +1129,10 @@ export function makeClaudeQueryOptions(input: {
       preset: "claude_code" as const,
       append:
         buildRuntimeInstructions({ harness: "Claude Code" }) +
-        (input.mcpServers === undefined ? "" : T3_CODE_ORCHESTRATION_INSTRUCTIONS),
+        (input.mcpServers === undefined ? "" : T3_CODE_ORCHESTRATION_INSTRUCTIONS) +
+        (input.mcpServers?.["t3-code"] === undefined
+          ? ""
+          : "\n\nIf you start a background command or Monitor whose result you need, call `t3_background_wait` with its task ID before ending the turn. Load deferred MCP tools with ToolSearch if needed. Leave long-lived servers and watchers unmarked."),
     },
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
@@ -1153,6 +1157,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__list_scheduled_tasks",
   "mcp__t3-code__t3_thread_list",
   "mcp__t3-code__t3_thread_wait",
+  "mcp__t3-code__t3_background_wait",
   "mcp__t3-code__t3_pending_request_list",
   "mcp__t3-code__t3_pending_request_read",
   "mcp__t3-code__t3_thread_configuration",
@@ -3354,6 +3359,7 @@ export function makeClaudeAdapterV2(
         const pendingBackgroundTasksByNativeThread = yield* Ref.make(
           new Map<string, Map<string, OrchestrationV2PendingBackgroundTask>>(),
         );
+        const backgroundRosterPublishLock = yield* Semaphore.make(1);
         // Wake eligibility is separate from the Waiting roster. It survives
         // empty background_tasks_changed levels (SDK: empty level can precede
         // task_notification) and is consumed when the first idle notification
@@ -3774,7 +3780,7 @@ export function makeClaudeAdapterV2(
             taskId,
           );
 
-        const emitProviderThreadRoster = Effect.fnUntraced(function* (input: {
+        const writeProviderThreadRoster = Effect.fnUntraced(function* (input: {
           readonly nativeThreadId: string;
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly status?: OrchestrationV2ProviderThread["status"];
@@ -3801,6 +3807,9 @@ export function makeClaudeAdapterV2(
             providerThread,
           });
         });
+
+        const emitProviderThreadRoster = (input: Parameters<typeof writeProviderThreadRoster>[0]) =>
+          backgroundRosterPublishLock.withPermit(writeProviderThreadRoster(input));
 
         /** Applies one root frame's goal signal and writes any change onto the provider thread. */
         const trackClaudeGoal = Effect.fnUntraced(function* (input: {
@@ -3857,9 +3866,17 @@ export function makeClaudeAdapterV2(
               if (tasks.length === 0) {
                 updated.delete(nativeThreadId);
               } else {
+                const previous = rosterForNativeThread(current, nativeThreadId);
                 updated.set(
                   nativeThreadId,
-                  new Map(tasks.map((task) => [task.taskId, task] as const)),
+                  new Map(
+                    tasks.map((task) => [
+                      task.taskId,
+                      previous.get(task.taskId)?.awaited === true
+                        ? { ...task, awaited: true }
+                        : task,
+                    ]),
+                  ),
                 );
               }
               return updated;
@@ -3883,7 +3900,10 @@ export function makeClaudeAdapterV2(
           Effect.gen(function* () {
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               const roster = new Map(rosterForNativeThread(current, nativeThreadId));
-              roster.set(task.taskId, task);
+              roster.set(
+                task.taskId,
+                roster.get(task.taskId)?.awaited === true ? { ...task, awaited: true } : task,
+              );
               return new Map(current).set(nativeThreadId, roster);
             });
             yield* rememberOpaqueTasks([task]);
@@ -5425,13 +5445,13 @@ export function makeClaudeAdapterV2(
                   driver: CLAUDE_PROVIDER,
                   providerThread,
                 });
-              }),
-              emitProviderEvent(terminalEvent),
+                yield* emitProviderEvent(terminalEvent);
+                yield* Ref.update(activeTurn, (current) =>
+                  current?.providerTurnId === input.context.providerTurnId ? null : current,
+                );
+              }).pipe(backgroundRosterPublishLock.withPermit),
             ],
             { concurrency: 1 },
-          );
-          yield* Ref.update(activeTurn, (current) =>
-            current?.providerTurnId === input.context.providerTurnId ? null : current,
           );
           yield* Ref.update(interruptedTurns, (current) => {
             const next = new Set(current);
@@ -7920,6 +7940,59 @@ export function makeClaudeAdapterV2(
           );
         });
 
+        const awaitBackgroundTasks: NonNullable<
+          ProviderAdapter.ProviderAdapterV2SessionRuntime["awaitBackgroundTasks"]
+        > = Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(
+          function* ({ providerThread, taskIds, awaited }) {
+            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (nativeThreadId == null || providerThread.providerSessionId !== session.id) {
+              return { matched: [] };
+            }
+            const live = yield* Ref.get(queryContext);
+            const owner = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
+            if (
+              live?.nativeThreadId !== nativeThreadId ||
+              live.stopping ||
+              owner?.id !== providerThread.id ||
+              owner.appThreadId !== providerThread.appThreadId
+            ) {
+              return { matched: [] };
+            }
+            const { matched, changed } = yield* Ref.modify(
+              pendingBackgroundTasksByNativeThread,
+              (current) => {
+                const roster = rosterForNativeThread(current, nativeThreadId);
+                const next = new Map(roster);
+                const matched: string[] = [];
+                let changed = false;
+                for (const taskId of new Set(taskIds)) {
+                  const task = next.get(taskId);
+                  if (task === undefined) continue;
+                  matched.push(taskId);
+                  if ((task.awaited === true) === awaited) continue;
+                  const { awaited: _previous, ...rest } = task;
+                  next.set(taskId, awaited ? { ...rest, awaited: true } : rest);
+                  changed = true;
+                }
+                return [
+                  { matched, changed },
+                  changed ? new Map(current).set(nativeThreadId, next) : current,
+                ] as const;
+              },
+            );
+            if (changed) {
+              const active = yield* Ref.get(activeTurn);
+              yield* writeProviderThreadRoster({
+                nativeThreadId,
+                providerThread: owner,
+                status: active?.input.providerThread.id === owner.id ? "active" : "idle",
+              });
+            }
+            return { matched };
+          },
+          (effect) => backgroundRosterPublishLock.withPermit(Effect.uninterruptible(effect)),
+        );
+
         const stopSubagent: NonNullable<
           ProviderAdapter.ProviderAdapterV2SessionRuntime["stopSubagent"]
         > = Effect.fn("ClaudeAdapterV2.stopSubagent")(function* ({ providerThread, task, taskId }) {
@@ -8319,6 +8392,7 @@ export function makeClaudeAdapterV2(
           steerTurn,
           interruptTurn,
           stopTask,
+          awaitBackgroundTasks,
           stopSubagent,
           respondToRuntimeRequest: Effect.fn("ClaudeAdapterV2.respondToRuntimeRequest")(
             function* (requestInput) {

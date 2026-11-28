@@ -524,6 +524,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        backgroundWaitAvailable: boolean,
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? Effect.sync((): PreparedMcpCredential => {
@@ -546,6 +547,7 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
+                if (backgroundWaitAvailable) capabilities.add("background-wait");
                 const existing = McpProviderSession.readMcpProviderSession(threadId);
                 if (existing !== undefined) {
                   // Reserve before the async resolve so a release cannot
@@ -557,10 +559,11 @@ export const layerWithOptions = (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
-                    // A flipped browser-access setting must not survive through
-                    // credential reuse: rotate so the new scope reflects it.
+                    // A reused credential must reflect the current access settings
+                    // and the provider's tool capabilities.
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
-                    resolved.capabilities.has("device") === deviceToolsAvailable
+                    resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("background-wait") === backgroundWaitAvailable
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
@@ -1384,7 +1387,13 @@ export const layerWithOptions = (
               attachThread(input),
             );
             if (attached) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const current = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+              if (current === undefined) return;
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                current.runtime.awaitBackgroundTasks !== undefined,
+              );
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -2027,17 +2036,24 @@ export const layerWithOptions = (
                 maxRuntimeMode === undefined
                   ? input.runtimePolicy
                   : { ...input.runtimePolicy, maxRuntimeMode };
-              const prepared = yield* prepareMcpSession(
+              const preOpenBackgroundWait =
+                adapter.driver === "claudeAgent" ||
+                (adapter.driver === "opencode" &&
+                  McpProviderSession.readMcpProviderSession(input.threadId)?.capabilities?.has(
+                    "background-wait",
+                  ) === true);
+              let prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                preOpenBackgroundWait,
               );
-              const mcpCredentialId = prepared.mcpCredentialId;
               // The reservation from prepare protects the credential (which
               // eager adapters bake into the provider process during
               // openSession) from racing releases until this session's entry
               // is recorded below. Dropped exactly once on every path.
-              let reservationDropped = mcpCredentialId === undefined;
+              let reservationDropped = prepared.mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
+                const { mcpCredentialId } = prepared;
                 if (!reservationDropped && mcpCredentialId !== undefined) {
                   reservationDropped = true;
                   dropMcpCredentialReservation(input.threadId, mcpCredentialId);
@@ -2084,7 +2100,7 @@ export const layerWithOptions = (
                         // process and must survive this open's failure.
                         Effect.andThen(
                           prepared.issued
-                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            ? clearMcpSession(input.threadId, prepared.mcpCredentialId)
                             : Effect.void,
                         ),
                       ),
@@ -2113,6 +2129,26 @@ export const layerWithOptions = (
                     }),
                   ),
               );
+              // OpenCode selects the runtime version during open and installs its
+              // MCP client during turn preparation, so its capability can be exact.
+              const runtimeBackgroundWait = runtime.awaitBackgroundTasks !== undefined;
+              if (adapter.driver === "opencode" && preOpenBackgroundWait !== runtimeBackgroundWait) {
+                const replacement = yield* prepareMcpSession(
+                  input.threadId,
+                  input.modelSelection.instanceId,
+                  runtimeBackgroundWait,
+                ).pipe(
+                  Effect.onInterrupt(() =>
+                    dropReservation.pipe(
+                      Effect.andThen(Scope.close(sessionScope, Exit.void).pipe(Effect.ignore)),
+                    ),
+                  ),
+                );
+                yield* dropReservation;
+                prepared = replacement;
+                reservationDropped = prepared.mcpCredentialId === undefined;
+              }
+              const { mcpCredentialId } = prepared;
               const eventSubscribers = yield* Ref.make<ReadonlyMap<number, LiveSessionSubscriber>>(
                 new Map(),
               );

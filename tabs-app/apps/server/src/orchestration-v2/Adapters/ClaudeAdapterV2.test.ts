@@ -3702,6 +3702,102 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         event.type === "provider_thread.updated",
     );
 
+  it.effect("persists an explicit wait for a current Claude task until release or completion", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const wait = harness.runtime.awaitBackgroundTasks!;
+        const snapshot = () =>
+          providerThreadRosterEvents(harness.events).at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [];
+        const watcher = {
+          task_id: "long-lived-watcher",
+          task_type: "local_bash",
+          description: "Watch for changes",
+        };
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-explicit-wait"),
+            text: "Run the build in the background.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...wakeTaskStarted,
+            ...watcher,
+            tool_use_id: "watcher-tool",
+            uuid: "00000000-0000-4000-8000-000000000223",
+          }),
+        );
+        yield* awaitUntil(() => snapshot().length === 2, "live tasks");
+
+        const mark = {
+          providerThread: harness.providerThread,
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        };
+        assert.deepEqual(
+          yield* wait({
+            ...mark,
+            providerThread: { ...mark.providerThread, appThreadId: ThreadId.make("other-thread") },
+          }),
+          { matched: [] },
+        );
+        assert.deepEqual(
+          yield* wait({ ...mark, taskIds: ["unknown", WAKE_TASK_ID, WAKE_TASK_ID] }),
+          {
+            matched: [WAKE_TASK_ID],
+          },
+        );
+        yield* awaitUntil(() => snapshot()[0]?.awaited === true, "wait published");
+
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "background_tasks_changed",
+            tasks: [
+              { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Compiling" },
+              watcher,
+            ],
+            uuid: "00000000-0000-4000-8000-000000000224",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* awaitUntil(() => snapshot()[0]?.description === "Compiling", "refreshed task");
+        assert.isTrue(snapshot()[0]?.awaited);
+        assert.isUndefined(snapshot()[1]?.awaited);
+
+        assert.deepEqual(yield* wait({ ...mark, awaited: false }), { matched: [WAKE_TASK_ID] });
+        yield* awaitUntil(() => snapshot()[0]?.awaited === undefined, "wait released");
+        assert.equal(snapshot()[0]?.taskId, WAKE_TASK_ID);
+        assert.deepEqual(yield* wait(mark), { matched: [WAKE_TASK_ID] });
+        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* awaitUntil(() => harness.terminalEvents().length === 1, "root settle");
+        assert.isTrue(snapshot()[0]?.awaited);
+
+        assert.deepEqual(yield* wait({ ...mark, awaited: false }), { matched: [WAKE_TASK_ID] });
+        yield* awaitUntil(() => snapshot()[0]?.awaited === undefined, "settled wait released");
+        assert.equal(
+          providerThreadRosterEvents(harness.events).at(-1)?.providerThread.status,
+          "idle",
+        );
+        assert.deepEqual(yield* wait(mark), { matched: [WAKE_TASK_ID] });
+        yield* awaitUntil(() => snapshot()[0]?.awaited === true, "settled wait restored");
+
+        yield* harness.offerAndWait(wakeNotification);
+        yield* awaitUntil(() => snapshot().length === 1, "finished task removed");
+        assert.equal(snapshot()[0]?.taskId, watcher.task_id);
+        assert.isUndefined(snapshot()[0]?.awaited);
+        assert.deepEqual(yield* wait(mark), { matched: [] });
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
+
   it.effect(
     "uses task_started as an incremental roster fallback and clears on empty snapshot",
     () =>
