@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { ChildProcessSpawner } from "effect/unstable/process";
 import {
   PositiveInt,
   SourceControlProviderError,
@@ -13,6 +14,7 @@ import {
 import { isSshRemoteUrl } from "@tabs/shared/sourceControl";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitCafeApi from "./GitCafeApi.ts";
+import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
 import * as SourceControlProvider from "./SourceControlProvider.ts";
 import {
@@ -89,7 +91,7 @@ export const discovery = {
       detail: `GitCafe authentication status could not be read. Run \`cafe auth login --host https://${AUTH_HOST}/api\`.`,
     });
   },
-  installHint: `Install the GitCafe CLI with \`bun install -g @gitcafe/cli\`, then run \`cafe auth login --host https://${AUTH_HOST}/api\`, or set CAFE_TOKEN on the server.`,
+  installHint: `Install the GitCafe CLI with \`bun install -g @gitcafe/cli\`, then run \`cafe auth login --host https://${AUTH_HOST}/api\`, save a token in Settings, or set CAFE_TOKEN on the server.`,
 } satisfies SourceControlCliDiscoverySpec;
 
 export const parseAuth = discovery.parseAuth;
@@ -505,12 +507,64 @@ export const make = Effect.gen(function* () {
 
 export const makeDiscovery = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
+  const credentials = yield* GitCafeCredentials.GitCafeCredentials;
   return {
     type: "managed-cli",
     kind: discovery.kind,
     label: discovery.label,
     installHint: discovery.installHint,
-    probe: (cwd: string) => probeSourceControlProvider({ cwd, spec: discovery, process }),
+    probe: Effect.fn("GitCafeSourceControlProvider.discovery")(function* (cwd: string) {
+      const resolveEnv = yield* Effect.cached(credentials.cliEnv(AUTH_HOST).pipe(Effect.result));
+      const item = yield* probeSourceControlProvider({
+        cwd,
+        spec: discovery,
+        process: {
+          run: (input) => {
+            if (input.operation !== "source-control.discovery.auth") return process.run(input);
+            return resolveEnv.pipe(
+              Effect.flatMap((env) => {
+                if (Result.isFailure(env)) {
+                  // Keep the version result but skip CLI auth for an unreadable saved secret.
+                  return Effect.succeed({
+                    exitCode: ChildProcessSpawner.ExitCode(1),
+                    stdout: "",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
+                return env.success.CAFE_TOKEN === undefined
+                  ? process.run(input)
+                  : process.run({ ...input, env: { ...input.env, ...env.success } });
+              }),
+            );
+          },
+        },
+      });
+      if (item.status !== "available") return item;
+      const env = yield* resolveEnv;
+      if (Result.isFailure(env)) {
+        return {
+          ...item,
+          auth: providerAuth({
+            status: "unauthenticated",
+            host: AUTH_HOST,
+            detail: env.failure.message,
+          }),
+        };
+      }
+      const token = env.success.CAFE_TOKEN;
+      if (token === undefined) return item;
+      const excludesToken = (value: string) => !value.includes(token);
+      return {
+        ...item,
+        auth: {
+          ...item.auth,
+          account: Option.filter(item.auth.account, excludesToken),
+          detail: Option.filter(item.auth.detail, excludesToken),
+        },
+      };
+    }),
     refineUnknownRemote: () => Effect.succeed(null),
   } satisfies SourceControlManagedCliDiscoverySpec;
 });

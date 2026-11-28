@@ -1,6 +1,7 @@
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
 import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 import { detectSourceControlProviderFromRemoteUrl } from "@tabs/shared/sourceControl";
 import * as TanStackSourcePullRequestProvider from "../pullRequest/TanStackSourcePullRequestProvider.ts";
 import * as TanStackSourceSourceControlProvider from "./TanStackSourceSourceControlProvider.ts";
@@ -15,9 +16,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http";
-import { VcsProcessSpawnError } from "@tabs/contracts";
+import { SecretProviderId, VcsProcessSpawnError } from "@tabs/contracts";
 
 import * as ServerConfig from "../config.ts";
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -26,6 +29,8 @@ import * as GitHubCli from "./GitHubCli.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as ForgejoCli from "./ForgejoCli.ts";
 import * as GitCafeApi from "./GitCafeApi.ts";
+import * as GitCafeCredentials from "./GitCafeCredentials.ts";
+import * as GitCafeSourceControlProvider from "./GitCafeSourceControlProvider.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as OriginCli from "./OriginCli.ts";
 import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
@@ -50,6 +55,7 @@ const layerSourceControlProviderRegistryTest = (input: {
         Layer.mock(GitLabCli.GitLabCli)({}),
         Layer.mock(ForgejoCli.ForgejoCli)({ listLogins: () => Effect.succeed([]) }),
         Layer.mock(GitCafeApi.GitCafeApi)({}),
+        Layer.mock(GitCafeCredentials.GitCafeCredentials)({ cliEnv: () => Effect.succeed({}) }),
         Layer.mock(TanStackSourceApi.TanStackSourceApi)({
           request: () =>
             Effect.fail(
@@ -719,6 +725,9 @@ Logged in to gitlab.com as gitlab-user
       ) {
         return Effect.succeed(processOutput("azure-user@example.com\n"));
       }
+      if (input.command === "cafe") {
+        assert.isUndefined(input.env);
+      }
       return Effect.fail(
         new VcsProcessSpawnError({
           operation: input.operation,
@@ -820,6 +829,155 @@ Logged in to gitlab.com as gitlab-user
     );
   }).pipe(Effect.provide(layerTest));
 });
+
+const gitCafeReference = encodeStoredReference({
+  provider: SecretProviderId.make("fixture"),
+  reference: "op://vault/item/token",
+});
+
+function probeGitCafe(input: {
+  readonly token: string;
+  readonly readToken?: () => string | undefined;
+  readonly run: VcsProcess.VcsProcess["Service"]["run"];
+}) {
+  const process = Layer.succeed(VcsProcess.VcsProcess, { run: input.run });
+  const settings = ServerSettings.ServerSettingsService.layerTest({
+    gitcafe: { token: input.token, stagingToken: "fixture-staging-token" },
+  });
+  const resolver = Layer.mock(SecretResolver)({
+    read: () => Effect.sync(() => [input.readToken?.()]),
+    label: () => Effect.succeed("Test vault"),
+  });
+  const credentials = GitCafeCredentials.layer.pipe(
+    Layer.provide(Layer.mergeAll(process, settings, resolver)),
+  );
+  return GitCafeSourceControlProvider.makeDiscovery.pipe(
+    Effect.flatMap((discovery) => discovery.probe("/repo")),
+    Effect.provide(Layer.merge(process, credentials)),
+  );
+}
+
+it.effect("uses the saved GitCafe token only for auth status on git.cafe", () =>
+  Effect.gen(function* () {
+    const saved = "fixture-saved-token";
+    for (const token of [saved, gitCafeReference]) {
+      const operations: string[] = [];
+      const item = yield* probeGitCafe({
+        token,
+        readToken: () => saved,
+        run: (input) => {
+          operations.push(input.operation);
+          assert.strictEqual(input.command, "cafe");
+          if (input.operation === "source-control.discovery.probe") {
+            assert.deepStrictEqual(input.args, ["--version"]);
+            assert.isUndefined(input.env);
+            return Effect.succeed(processOutput("cafe version test"));
+          }
+          assert.deepStrictEqual(input.env, {
+            CAFE_HOST: "https://git.cafe/api",
+            CAFE_TOKEN: saved,
+          });
+          assert.deepStrictEqual(input.args, [
+            "--host",
+            "https://git.cafe/api",
+            "--no-input",
+            "--no-update-check",
+            "auth",
+            "status",
+            "--json",
+          ]);
+          assert.isUndefined(input.stdin);
+          return Effect.succeed(
+            processOutput(
+              encodeJson({ schemaVersion: 1, data: { host: "git.cafe", username: "saved-user" } }),
+            ),
+          );
+        },
+      });
+      assert.deepStrictEqual(operations, [
+        "source-control.discovery.probe",
+        "source-control.discovery.auth",
+      ]);
+      assert.strictEqual(item.status, "available");
+      assert.deepStrictEqual(item.auth, {
+        status: "authenticated",
+        account: Option.some("saved-user"),
+        host: Option.some("git.cafe"),
+        detail: Option.none(),
+      });
+      assert.notInclude(encodeJson(item), saved);
+    }
+  }),
+);
+
+it.effect("does not expose a saved GitCafe token echoed in auth errors", () =>
+  Effect.gen(function* () {
+    const token = "fixture-rejected-token";
+    const item = yield* probeGitCafe({
+      token,
+      run: (input) =>
+        Effect.succeed(
+          input.operation === "source-control.discovery.probe"
+            ? processOutput("cafe version test")
+            : processOutput("", {
+                exitCode: ChildProcessSpawner.ExitCode(1),
+                stderr: encodeJson({
+                  schemaVersion: 1,
+                  error: {
+                    code: "AUTHENTICATION_REQUIRED",
+                    status: 401,
+                    message: `Rejected ${token}`,
+                  },
+                }),
+              }),
+        ),
+    });
+    assert.strictEqual(item.auth.status, "unauthenticated");
+    assert.deepStrictEqual(item.auth.detail, Option.none());
+    assert.notInclude(encodeJson(item), token);
+  }),
+);
+
+it.effect("skips GitCafe auth status when the saved token reference is unreadable", () =>
+  Effect.gen(function* () {
+    const item = yield* probeGitCafe({
+      token: gitCafeReference,
+      run: (input) => {
+        assert.strictEqual(input.operation, "source-control.discovery.probe");
+        assert.isUndefined(input.env);
+        return Effect.succeed(processOutput("cafe version test"));
+      },
+    });
+    assert.strictEqual(item.status, "available");
+    assert.deepStrictEqual(item.version, Option.some("cafe version test"));
+    assert.strictEqual(item.auth.status, "unauthenticated");
+    assert.deepStrictEqual(item.auth.host, Option.some("git.cafe"));
+    assert.include(Option.getOrThrow(item.auth.detail), "Test vault");
+    assert.notInclude(encodeJson(item), "op://");
+  }),
+);
+
+it.effect("reports a missing GitCafe CLI without resolving a saved token", () =>
+  Effect.gen(function* () {
+    const item = yield* probeGitCafe({
+      token: gitCafeReference,
+      readToken: () => assert.fail("The saved token should only be read for auth status."),
+      run: (input) => {
+        assert.strictEqual(input.operation, "source-control.discovery.probe");
+        return Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: new Error("cafe not found"),
+          }),
+        );
+      },
+    });
+    assert.strictEqual(item.status, "missing");
+    assert.strictEqual(item.auth.status, "unknown");
+  }),
+);
 
 it.effect("discovers Forgejo accounts and retains the server port", () =>
   Effect.gen(function* () {

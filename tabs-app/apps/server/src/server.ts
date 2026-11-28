@@ -64,6 +64,7 @@ import * as GitHubCli from "./sourceControl/GitHubCli.ts";
 import * as GitHubRepositorySignIn from "./sourceControl/GitHubRepositorySignIn.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
+import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OriginCli from "./sourceControl/OriginCli.ts";
 import {
   CURSOR_ORIGIN_WEB_BASE_URL,
@@ -748,6 +749,7 @@ const layerRuntimeDependencies = Layer.mergeAll(TestingRuntime.layer, WorkflowRu
   Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),
   Layer.provideMerge(PeerLinks.layer),
   Layer.provideMerge(PeerThreadOwnership.layer),
+  Layer.provideMerge(SourceControlDiscovery.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
   // Misc.
   Layer.provideMerge(layerBackground),
