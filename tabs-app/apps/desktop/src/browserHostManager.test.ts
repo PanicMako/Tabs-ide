@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { WebContentsView } from "electron";
 
@@ -53,6 +54,7 @@ vi.mock("electron", () => ({
 import {
   BrowserHostManager,
   configurePartitionSession,
+  defaultPermissionMediator,
   hasReturnedToAuthenticationOrigin,
   isLikelyAuthenticationUrl,
   normalizeBrowserCookieDomain,
@@ -767,6 +769,14 @@ describe("BrowserHostManager artifacts", () => {
   });
 });
 
+function mockPermissionSession() {
+  return {
+    cookies: { on: vi.fn(), flushStore: vi.fn(async () => undefined) },
+    setPermissionRequestHandler: vi.fn(),
+    setPermissionCheckHandler: vi.fn(),
+  };
+}
+
 describe("configurePartitionSession", () => {
   it("configures a partition once without forging Chromium client hints", () => {
     const flushStore = vi.fn().mockResolvedValue(undefined);
@@ -796,6 +806,33 @@ describe("configurePartitionSession", () => {
 
     cookieChanged?.();
     expect(flushStore).toHaveBeenCalledOnce();
+  });
+
+  it("keeps remote guest and popup permissions independent of local approval decisions", () => {
+    const local = mockPermissionSession();
+    const remote = mockPermissionSession();
+    const origin = "http://localhost:4000";
+    defaultPermissionMediator.recordDecision(origin, "camera", true, "default");
+    try {
+      configurePartitionSession(local as never);
+      configurePartitionSession(remote as never, true);
+      const localCheck = local.setPermissionCheckHandler.mock.calls[0]![0];
+      const remoteCheck = remote.setPermissionCheckHandler.mock.calls[0]![0];
+      const remoteRequest = remote.setPermissionRequestHandler.mock.calls[0]![0];
+      const decision = vi.fn();
+
+      expect(localCheck(undefined, "camera", origin)).toBe(true);
+      expect(remoteCheck(undefined, "camera", origin)).toBe(false);
+      remoteRequest({ id: 991 }, "camera", decision, { requestingUrl: origin });
+      expect(decision).toHaveBeenLastCalledWith(false);
+      remoteRequest(undefined, "clipboard-sanitized-write", decision, { requestingUrl: origin });
+      expect(decision).toHaveBeenLastCalledWith(true);
+      expect(() => configurePartitionSession(remote as never)).toThrow(
+        "different permission scope",
+      );
+    } finally {
+      defaultPermissionMediator.revokeDecision("default", origin, "camera");
+    }
   });
 });
 
@@ -1609,7 +1646,7 @@ describe("browser partition shutdown flushing", () => {
 });
 
 describe("opening a browser that is shown on screen", () => {
-  function managerWithView() {
+  function managerWithView(tunnel?: ConstructorParameters<typeof BrowserHostManager>[2]) {
     const webContents = {
       id: 7,
       isDestroyed: () => false,
@@ -1618,6 +1655,7 @@ describe("opening a browser that is shown on screen", () => {
       getTitle: () => "",
       canGoBack: () => false,
       canGoForward: () => false,
+      close: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       loadURL: vi.fn(async () => undefined),
       debugger: { on: vi.fn(), isAttached: () => false },
@@ -1638,9 +1676,8 @@ describe("opening a browser that is shown on screen", () => {
     vi.mocked(WebContentsView).mockImplementation(function MockView() {
       return { webContents, setBackgroundColor: vi.fn(), setBounds: vi.fn() } as never;
     });
-    const manager = new BrowserHostManager(() => null);
+    const manager = new BrowserHostManager(() => null, undefined, tunnel);
     for (const method of [
-      "registerSessionEvents",
       "observeAutomationNetwork",
       "observeProfileSession",
       "recordPartition",
@@ -1651,8 +1688,156 @@ describe("opening a browser that is shown on screen", () => {
     const loadUrl = vi
       .spyOn(manager as any, "loadUrl")
       .mockImplementation(() => new Promise<void>((resolve) => (finishLoad = resolve)));
-    return { manager, loadUrl, finish: () => finishLoad?.() };
+    return { manager, loadUrl, webContents, finish: () => finishLoad?.() };
   }
+
+  const environmentId = EnvironmentId.make("ssh:remote");
+  const remoteTarget = {
+    environmentId,
+    threadId: ThreadId.make("remote-thread"),
+    terminalId: "remote-terminal",
+    port: 4000,
+  };
+  const localInput = { projectId: "p", initialUrl: "", waitForLoad: false };
+
+  it("keeps the remote namespace unavailable to caller-selected partitions", async () => {
+    const { manager, loadUrl, webContents } = managerWithView();
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        partition: "tabs-remote-browser:some-partition",
+      }),
+    ).rejects.toThrow("assigned by the desktop host");
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        partition: "persist:tabs-remote-browser:some-partition",
+      }),
+    ).rejects.toThrow("assigned by the desktop host");
+    expect(loadUrl).not.toHaveBeenCalled();
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+    await manager.ensureSession({ ...localInput, profileId: "work" });
+    expect(vi.mocked(WebContentsView).mock.lastCall?.[0]?.webPreferences?.partition).toBe(
+      "persist:tabs-browser:profile:work",
+    );
+    expect(webContents.loadURL).toHaveBeenLastCalledWith("about:blank");
+  });
+
+  it("requires a valid remote binding and tunnel before allowing any remote navigation", async () => {
+    const { manager, loadUrl, webContents } = managerWithView();
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        remoteEnvironmentId: EnvironmentId.make("ssh:different"),
+        remoteTarget,
+      }),
+    ).rejects.toThrow("different environment");
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        initialUrl: "http://localhost:4000/",
+        remoteEnvironmentId: environmentId,
+        remoteTarget,
+      }),
+    ).rejects.toThrow("tunnel is unavailable");
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+
+    await manager.ensureSession(localInput);
+    await expect(
+      manager.navigate({
+        projectId: "p",
+        remoteTarget,
+        url: "http://localhost:4000/",
+      }),
+    ).rejects.toThrow("tunnel is unavailable");
+    expect(loadUrl).not.toHaveBeenCalled();
+  });
+
+  it("waits for the remote tunnel and closes an unconfigured view if setup fails", async () => {
+    const bind = vi.fn(async () => {
+      throw new Error("Proxy setup failed");
+    });
+    const { manager, loadUrl, webContents } = managerWithView({
+      configureRemotePartition: bind,
+    } as never);
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        initialUrl: "http://localhost:4000/",
+        remoteEnvironmentId: environmentId,
+        remoteTarget,
+      }),
+    ).rejects.toThrow("Proxy setup failed");
+    expect(bind).toHaveBeenCalledWith(
+      webContents.session,
+      expect.stringMatching(/^tabs-remote-browser:/u),
+      { environmentId, target: remoteTarget },
+    );
+    expect(webContents.close).toHaveBeenCalledWith({ waitForBeforeUnload: false });
+    expect(loadUrl).not.toHaveBeenCalled();
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+  });
+
+  it("preserves the active tab when preparing a replacement remote view fails", async () => {
+    const bind = vi.fn().mockRejectedValue(new Error("Proxy setup failed"));
+    const { manager, loadUrl, webContents, finish } = managerWithView({
+      configureRemotePartition: bind,
+    } as never);
+    await manager.ensureSession(localInput);
+    const replacement = {
+      ...webContents,
+      close: vi.fn(),
+      loadURL: vi.fn(),
+      session: { ...webContents.session },
+    };
+    vi.mocked(WebContentsView).mockImplementationOnce(function ReplacementView() {
+      return { webContents: replacement } as never;
+    });
+
+    await expect(
+      manager.navigate({ projectId: "p", remoteTarget, url: "http://localhost:4000/" }),
+    ).rejects.toThrow("Proxy setup failed");
+
+    expect(bind).toHaveBeenCalledOnce();
+    expect(replacement.close).toHaveBeenCalledOnce();
+    expect(replacement.loadURL).not.toHaveBeenCalled();
+    expect(webContents.close).not.toHaveBeenCalled();
+    expect(loadUrl).not.toHaveBeenCalled();
+    const localUrl = "https://example.test/";
+    const navigation = manager.navigate({ projectId: "p", url: localUrl });
+    finish();
+    await navigation;
+    expect(loadUrl).toHaveBeenCalledExactlyOnceWith(expect.any(Object), localUrl);
+  });
+
+  it("keeps OAuth popups in the tab's verified remote partition", async () => {
+    const bind = vi.fn(async () => undefined);
+    const { manager, webContents } = managerWithView({ configureRemotePartition: bind } as never);
+    await manager.ensureSession({
+      ...localInput,
+      remoteEnvironmentId: environmentId,
+      remoteTarget,
+    });
+    const partition = vi.mocked(WebContentsView).mock.lastCall?.[0]?.webPreferences?.partition;
+    expect(partition).toMatch(/^tabs-remote-browser:/u);
+    expect(bind).toHaveBeenCalledWith(webContents.session, partition, {
+      environmentId,
+      target: remoteTarget,
+    });
+    expect(bind.mock.invocationCallOrder[0]).toBeLessThan(
+      webContents.loadURL.mock.invocationCallOrder[0]!,
+    );
+    const decideWindow = webContents.setWindowOpenHandler.mock.calls[0]![0];
+    expect(
+      decideWindow({
+        disposition: "new-window",
+        url: "https://github.com/login/oauth/authorize?client_id=test",
+      }),
+    ).toMatchObject({
+      action: "allow",
+      overrideBrowserWindowOptions: { webPreferences: { partition, sandbox: true } },
+    });
+  });
 
   it("is ready to attach before a slow first page finishes loading", async () => {
     const { manager, loadUrl, finish } = managerWithView();

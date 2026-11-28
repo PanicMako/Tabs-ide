@@ -345,6 +345,19 @@ describe("LoopbackTunnel", () => {
     denied.socket.destroy();
   });
 
+  it("refuses to configure sessions after the tunnel is disposed", async () => {
+    const tunnel = new DesktopLoopbackTunnel({ getWindow: () => null });
+    const { session, setProxy } = createFakeSession();
+    await tunnel.dispose();
+    await expect(
+      tunnel.configureRemotePartition(session, "remote-part", {
+        environmentId: envRemote,
+        target: null,
+      }),
+    ).rejects.toThrow("tunnel is unavailable");
+    expect(setProxy).not.toHaveBeenCalled();
+  });
+
   it("tunnels authorized thread port over WebSocket, probes readiness, and tears down on invalidate", async () => {
     const wss = await startFakeTunnelWsServer();
     cleanups.push(() => wss.close());

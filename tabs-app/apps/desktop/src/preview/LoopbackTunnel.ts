@@ -339,7 +339,7 @@ export class DesktopLoopbackTunnel {
       readonly target: DesktopPreviewTunnelTarget | null;
     },
   ): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed) throw new Error("Remote browser tunnel is unavailable.");
 
     this.installUnspecifiedRedirect(session);
 
@@ -367,6 +367,7 @@ export class DesktopLoopbackTunnel {
       }
       entry = await opening;
     }
+    if (this.disposed) throw new Error("Remote browser tunnel is unavailable.");
     if (
       entry.session !== session ||
       entry.environmentId !== config.environmentId ||

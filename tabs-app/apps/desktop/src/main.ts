@@ -4316,8 +4316,17 @@ function registerIpcHandlers(): void {
       : null;
   }
 
+  function parseBrowserRemoteEnvironmentIdInput(value: unknown): EnvironmentId | null {
+    if (value == null) return null;
+    const environmentId = parseRemoteEnvironmentIdInput(value);
+    if (!environmentId) throw new Error("Invalid remote browser environment.");
+    return environmentId;
+  }
+
   function parseRemoteTargetInput(value: unknown): DesktopPreviewTunnelTarget | null {
-    if (typeof value !== "object" || value === null) return null;
+    if (value == null) return null;
+    const invalidTarget = new Error("Invalid remote browser target.");
+    if (typeof value !== "object" || Array.isArray(value)) throw invalidTarget;
     const candidate = value as Record<string, unknown>;
     const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
     const threadId =
@@ -4333,26 +4342,27 @@ function registerIpcHandlers(): void {
       port < 1 ||
       port > 65_535
     ) {
-      return null;
+      throw invalidTarget;
     }
     const terminalId =
       typeof candidate.terminalId === "string" && candidate.terminalId.trim().length > 0
         ? candidate.terminalId.trim()
         : undefined;
+    if (candidate.terminalId !== undefined && !terminalId) throw invalidTarget;
     const target = { environmentId, threadId, port, ...(terminalId ? { terminalId } : {}) };
     const pid = candidate.pid;
     if (pid === undefined && candidate.companionPorts === undefined) return target;
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1 || !terminalId) {
-      return null;
+      throw invalidTarget;
     }
     if (candidate.companionPorts === undefined) return { ...target, pid };
     if (!Array.isArray(candidate.companionPorts) || candidate.companionPorts.length > 65_534) {
-      return null;
+      throw invalidTarget;
     }
     const ports = new Set([port]);
     const companions: Array<{ port: number; pid: number }> = [];
     for (const value of candidate.companionPorts as unknown[]) {
-      if (typeof value !== "object" || value === null) return null;
+      if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalidTarget;
       const { port: companionPort, pid: companionPid } = value as Record<string, unknown>;
       if (
         typeof companionPort !== "number" ||
@@ -4364,7 +4374,7 @@ function registerIpcHandlers(): void {
         !Number.isSafeInteger(companionPid) ||
         companionPid <= 1
       ) {
-        return null;
+        throw invalidTarget;
       }
       ports.add(companionPort);
       companions.push({ port: companionPort, pid: companionPid });
@@ -4376,7 +4386,7 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler("desktop:browser-readiness");
   handleTabsIpc("desktop:browser-readiness", (_event, input) => {
     if (!input || typeof input.url !== "string") throw new Error("Invalid readiness probe.");
-    const remoteEnvironmentId = parseRemoteEnvironmentIdInput(
+    const remoteEnvironmentId = parseBrowserRemoteEnvironmentIdInput(
       (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
     );
     const remoteTarget = parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget);
@@ -4498,7 +4508,7 @@ function registerIpcHandlers(): void {
           ? (input as { taskId: string }).taskId
           : undefined,
       temporaryAgentTab: (input as { temporaryAgentTab?: unknown }).temporaryAgentTab === true,
-      remoteEnvironmentId: parseRemoteEnvironmentIdInput(
+      remoteEnvironmentId: parseBrowserRemoteEnvironmentIdInput(
         (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
       ),
       remoteTarget: parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget),
@@ -4544,7 +4554,7 @@ function registerIpcHandlers(): void {
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
       url: safeUrl,
-      remoteEnvironmentId: parseRemoteEnvironmentIdInput(
+      remoteEnvironmentId: parseBrowserRemoteEnvironmentIdInput(
         (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
       ),
       remoteTarget:
