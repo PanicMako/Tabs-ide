@@ -1775,6 +1775,8 @@ export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,
+  // Defined only for assistant items belonging to a superseded attempt.
+  supersededReply: Schema.optionalKey(Schema.Boolean),
   item: OrchestrationV2TurnItem,
 });
 export type OrchestrationV2ProjectedTurnItem = typeof OrchestrationV2ProjectedTurnItem.Type;

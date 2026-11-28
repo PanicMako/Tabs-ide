@@ -91,6 +91,7 @@ export interface ChatMessage {
   freshContext?: boolean;
   inputIntent?: OrchestrationV2UserMessageInputIntent;
   assistantPhase?: OrchestrationV2AssistantMessagePhase;
+  supersededReply?: boolean;
 }
 
 export interface ProposedPlan {

@@ -220,15 +220,25 @@ it("waits for nested work and retains the report across monitor acknowledgements
       "result_available",
     );
   }
-  assert.equal(
-    delegatedTaskProgress({
-      ...projection,
-      providerThreads: [
-        { pendingBackgroundTasks: [{ taskId: "background-audit", kind: "command" }] },
-      ],
-    }).state,
-    "waiting_for_children",
-  );
+  for (const awaited of [false, true]) {
+    assert.equal(
+      delegatedTaskProgress({
+        ...projection,
+        providerThreads: [
+          {
+            pendingBackgroundTasks: [
+              {
+                taskId: "background-audit",
+                kind: "command",
+                ...(awaited ? { awaited: true as const } : {}),
+              },
+            ],
+          },
+        ],
+      }).state,
+      awaited ? "waiting_for_children" : "result_available",
+    );
+  }
   const pending = {
     ...run,
     id: RunId.make("followup"),

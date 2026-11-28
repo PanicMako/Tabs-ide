@@ -9,6 +9,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
   NodeId,
   PlanId,
   ProjectId,
@@ -382,6 +383,156 @@ it.effect("limits recent feedback records in memory", () =>
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect("limits recent feedback records in SQLite", () => boundedFeedbackHistory);
+
+  it.effect("classifies superseded replies across inherited and bounded history", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("zen-replies");
+      const {
+        thread,
+        runs: [run],
+      } = yield* store.getThreadProjection(threadId);
+      assert.isDefined(run);
+      const runId = run!.id;
+      const before = DateTime.makeUnsafe("2026-11-01T00:00:03Z");
+      const cut = DateTime.makeUnsafe("2026-11-01T00:00:04Z");
+      const providerThreadId = ProviderThreadId.make("provider-thread:zen-replies");
+      yield* store.apply({
+        id: EventId.make("event:zen-replies:run-completed"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: cut,
+        payload: { ...run!, status: "completed", completedAt: cut },
+      });
+
+      const expected = new Map<TurnItemId, boolean>();
+      for (const [index, reason] of ["reply", "cut-off", "followed-by-work"].entries()) {
+        const rootNodeId = NodeId.make(`root:zen:${reason}`);
+        const messageNodeId = NodeId.make(`node:zen:${reason}`);
+        const id = TurnItemId.make(`item:zen:${reason}`);
+        yield* store.apply({
+          id: EventId.make(`event:zen:attempt:${reason}`),
+          type: "run-attempt.created",
+          threadId,
+          runId,
+          occurredAt: cut,
+          payload: {
+            id: RunAttemptId.make(`attempt:zen:${reason}`),
+            runId,
+            attemptOrdinal: index + 1,
+            rootNodeId,
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId: null,
+            status: "superseded",
+            reason: index === 0 ? "initial" : "steering_restart",
+            startedAt: before,
+            completedAt: cut,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:zen:node:${reason}`),
+          type: "node.updated",
+          threadId,
+          runId,
+          occurredAt: before,
+          payload: {
+            id: messageNodeId,
+            threadId,
+            runId,
+            parentNodeId: rootNodeId,
+            rootNodeId,
+            kind: "assistant_message",
+            status: "completed",
+            countsForRun: true,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: before,
+            completedAt: before,
+          },
+        });
+        const item = {
+          id,
+          threadId,
+          runId,
+          nodeId: messageNodeId,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: (index + 1) * 10,
+          status: "completed",
+          title: null,
+          startedAt: before,
+          completedAt: reason === "cut-off" ? cut : before,
+          updatedAt: cut,
+          type: "assistant_message",
+          messageId: MessageId.make(`message:zen:${reason}`),
+          text: reason,
+          streaming: false,
+        } satisfies OrchestrationV2TurnItem;
+        const applyItem = (payload: OrchestrationV2TurnItem) =>
+          store.apply({
+            id: EventId.make(`event:${payload.id}`),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            occurredAt: cut,
+            payload,
+          });
+        yield* applyItem(item);
+        if (reason === "followed-by-work") {
+          yield* applyItem({
+            ...item,
+            id: TurnItemId.make("item:zen:later-command"),
+            ordinal: item.ordinal + 1,
+            nodeId: rootNodeId,
+            type: "command_execution",
+            input: "check output",
+          });
+        }
+        expected.set(id, reason === "reply");
+      }
+
+      const forkId = ThreadId.make("thread:zen-replies-fork");
+      yield* store.apply({
+        id: EventId.make("event:zen-replies:fork"),
+        type: "thread.created",
+        threadId: forkId,
+        occurredAt: cut,
+        payload: { ...thread, id: forkId, forkedFrom: { type: "run", threadId, runId } },
+      });
+      for (const id of [threadId, forkId]) {
+        const { visibleTurnItems } = yield* store.getThreadProjection(id);
+        for (const [itemId, isReply] of expected) {
+          assert.strictEqual(
+            visibleTurnItems.find((row) => row.sourceItemId === itemId)?.supersededReply,
+            isReply,
+          );
+        }
+      }
+      const anchorItemId = TurnItemId.make("item:zen:followed-by-work");
+      const older = yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: 1,
+        anchorThreadId: threadId,
+        anchorItemId,
+      });
+      assert.isFalse(
+        older.projection.visibleTurnItems.some(
+          (row) => row.sourceItemId === "item:zen:later-command",
+        ),
+      );
+      assert.strictEqual(
+        older.projection.visibleTurnItems.find((row) => row.sourceItemId === anchorItemId)
+          ?.supersededReply,
+        false,
+      );
+    }),
+  );
 
   it.effect("finds old literal Unicode messages and bounds match lists and context", () =>
     Effect.gen(function* () {
@@ -4918,6 +5069,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
           description: "Watching pull request #7",
           kind: "monitor",
+          awaited: true,
         },
       ]);
       assert.equal(yield* phase, "running");
@@ -4950,7 +5102,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         lastRunOrdinal: 1,
         handoffIds: [],
         forkedFrom: null,
-        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" as const }],
+        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" as const, awaited: true as const }],
         createdAt: completedAt,
         updatedAt: completedAt,
       };

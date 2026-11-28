@@ -1,10 +1,16 @@
 import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2TurnItem,
   EnvironmentId,
+  MessageId,
+  NodeId,
   ProjectId,
+  RunId,
   ThreadId,
+  TurnItemId,
 } from "@tabs/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vitest";
 
 import type { Project, Thread } from "../types";
@@ -53,6 +59,95 @@ function makeProject(environmentId: EnvironmentId, id: string, expanded = false)
 }
 
 describe("environment-scoped read model mutations", () => {
+  it("classifies a live supersession and respects a bounded page's server decision", () => {
+    const before = DateTime.makeUnsafe("2026-01-01T01:00:00Z");
+    const cut = DateTime.makeUnsafe("2026-01-01T01:00:01Z");
+    const runId = RunId.make("run");
+    const messageId = MessageId.make("assistant");
+    const assistant = {
+      id: TurnItemId.make("assistant-item"),
+      messageId,
+      threadId,
+      type: "assistant_message",
+      runId,
+      nodeId: NodeId.make("message-node"),
+      ordinal: 1,
+      startedAt: before,
+      completedAt: before,
+      updatedAt: before,
+      status: "completed",
+      text: "First answer",
+      streaming: false,
+      title: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+    } satisfies OrchestrationV2TurnItem;
+    const row = { visibility: "local", item: assistant };
+    const projection = {
+      thread: {
+        id: threadId,
+        projectId: ProjectId.make("project-1"),
+        title: "Steered",
+        modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
+        createdAt: before,
+      },
+      updatedAt: cut,
+      messages: [
+        {
+          id: "assistant",
+          role: "assistant",
+          runId: "run",
+          text: "First answer",
+          createdAt: before,
+          updatedAt: before,
+          streaming: false,
+        },
+      ],
+      attempts: [
+        {
+          id: "attempt",
+          runId: "run",
+          rootNodeId: "old-root",
+          status: "superseded",
+          completedAt: cut,
+        },
+      ],
+      nodes: [{ id: "message-node", rootNodeId: "old-root" }],
+      turnItems: [assistant],
+      visibleTurnItems: [row],
+      runs: [],
+      plans: [],
+      providerThreads: [],
+      checkpoints: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const read = (input: OrchestrationV2ThreadProjection) =>
+      applyThreadProjection(makeState(), input, remoteEnvironment).threads[1]!.messages[0];
+    expect(read(projection)?.supersededReply).toBe(true);
+    expect(
+      read({
+        ...projection,
+        visibleTurnItems: [{ ...projection.visibleTurnItems[0]!, supersededReply: false }],
+      })?.supersededReply,
+    ).toBe(false);
+    expect(
+      read({
+        ...projection,
+        turnItems: [
+          ...projection.turnItems,
+          {
+            ...assistant,
+            id: TurnItemId.make("tool"),
+            ordinal: 2,
+            type: "command_execution",
+            input: "verify",
+          },
+        ],
+      })?.supersededReply,
+    ).toBe(false);
+  });
+
   it("keeps the owning shell's background work when applying a bounded projection", () => {
     const timestamp = "2026-01-01T00:00:00.000Z";
     const pendingBackgroundTasks = [{ taskId: "remote-task", kind: "command" }];

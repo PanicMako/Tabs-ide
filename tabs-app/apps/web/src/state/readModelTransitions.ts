@@ -22,6 +22,7 @@ import {
   isListedThreadLineage,
 } from "@tabs/contracts";
 import { resolveModelSlugForProvider } from "@tabs/shared/model";
+import { supersededAssistantReplies } from "@tabs/shared/orchestrationV2Timeline";
 import { type ChatMessage, type Project, type Thread, type QueuedRunItem } from "../types";
 import { activitiesFromTurnItems, mergeTurnItemActivities } from "./turnItemActivities";
 
@@ -750,13 +751,23 @@ function mapChatAttachments(
 }
 
 function messageTurnItemMetadata(
-  item: OrchestrationV2TurnItem | undefined,
-): Pick<ChatMessage, "inputIntent" | "assistantPhase"> {
-  if (item?.type === "user_message" && item.inputIntent !== undefined) {
+  row: OrchestrationV2ProjectedTurnItem | undefined,
+  liveReplies?: ReturnType<typeof supersededAssistantReplies>,
+): Pick<ChatMessage, "inputIntent" | "assistantPhase" | "supersededReply"> {
+  if (row === undefined) return {};
+  const { item } = row;
+  if (item.type === "user_message" && item.inputIntent !== undefined) {
     return { inputIntent: item.inputIntent };
   }
-  if (item?.type === "assistant_message" && item.phase !== undefined) {
-    return { assistantPhase: item.phase };
+  if (item.type === "assistant_message") {
+    // A bounded page can omit later output. An explicit rejection from the
+    // server takes precedence over an inference from the loaded rows.
+    const supersededReply =
+      row.supersededReply === false ? false : (liveReplies?.get(item.id) ?? row.supersededReply);
+    return {
+      ...(item.phase === undefined ? {} : { assistantPhase: item.phase }),
+      ...(supersededReply === undefined ? {} : { supersededReply }),
+    };
   }
   return {};
 }
@@ -786,7 +797,7 @@ export function inheritedConversationMessages(
       id: item.messageId,
       role: item.type === "user_message" ? "user" : "assistant",
       text: item.text,
-      ...messageTurnItemMetadata(item),
+      ...messageTurnItemMetadata(row),
       createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
       streaming,
       ...(streaming ? {} : { completedAt: toIsoDate(item.completedAt ?? item.updatedAt) }),
@@ -1280,12 +1291,17 @@ export function applyThreadProjection(
       .filter((run) => run.contextStartRunId === run.id)
       .map((run) => run.userMessageId),
   );
-  const messageTurnItems = new Map<string, OrchestrationV2TurnItem>();
-  for (const { item } of projection.visibleTurnItems ?? []) {
-    if (item.type === "user_message" || item.type === "assistant_message") {
-      messageTurnItems.set(item.messageId, item);
+  const messageTurnItems = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  for (const row of projection.visibleTurnItems ?? []) {
+    if (row.item.type === "user_message" || row.item.type === "assistant_message") {
+      messageTurnItems.set(row.item.messageId, row);
     }
   }
+  const liveSupersededReplies = supersededAssistantReplies(
+    projection.turnItems ?? [],
+    projection.attempts ?? [],
+    projection.nodes ?? [],
+  );
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
@@ -1295,7 +1311,7 @@ export function applyThreadProjection(
         ...(message.runId === null ? {} : { runId: message.runId }),
         role: message.role,
         text: message.text,
-        ...messageTurnItemMetadata(messageTurnItems.get(message.id)),
+        ...messageTurnItemMetadata(messageTurnItems.get(message.id), liveSupersededReplies),
         ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,

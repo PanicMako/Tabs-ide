@@ -55,6 +55,16 @@ describe("inheritedConversationMessages", () => {
           phase: "final_answer",
           streaming: false,
         }),
+        {
+          ...row("inherited", {
+            id: "i4",
+            type: "assistant_message",
+            messageId: "m3",
+            text: "The prototype is ready",
+            streaming: false,
+          }),
+          supersededReply: true,
+        },
         row("synthetic", { id: "fork", type: "fork" }),
       ],
       new Set(),
@@ -62,10 +72,12 @@ describe("inheritedConversationMessages", () => {
     expect(messages.map((message) => [message.role, message.text])).toEqual([
       ["user", "Plan it"],
       ["assistant", "Here is the plan"],
+      ["assistant", "The prototype is ready"],
     ]);
     expect(messages[1]?.completedAt).toBe("2026-11-20T07:00:05.000Z");
     expect(messages[1]?.assistantPhase).toBe("final_answer");
     expect(messages[0]?.inputIntent).toBe("steer");
+    expect(messages[2]?.supersededReply).toBe(true);
   });
 
   it("leaves the fork's own messages to the projection's messages", () => {

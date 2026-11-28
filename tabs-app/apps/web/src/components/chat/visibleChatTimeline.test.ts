@@ -181,4 +181,25 @@ describe("visibleChatTimeline", () => {
     ]);
     expect(visibleChatTimeline(timeline, [], "zen")).toEqual([prompt, originalAnswer, steer, main]);
   });
+
+  it("shows the recovered unphased reply and hides superseded commentary in Zen", () => {
+    const run = RunId.make("superseded-run");
+    const prompt = message("prompt", "user");
+    const answer = message("older answer", "assistant", run);
+    answer.message.supersededReply = true;
+    const cutOff = message("cut off", "assistant", run);
+    cutOff.message.supersededReply = false;
+    const steer = message("steer", "user", run, "steer");
+    const main = message("later answer", "assistant", run);
+    const entries = [prompt, answer, cutOff, steer, main];
+
+    expect(visibleChatTimeline(entries, [], "zen", { runId: run })).toEqual([
+      prompt,
+      answer,
+      steer,
+    ]);
+    expect(visibleChatTimeline(entries, [], "zen")).toEqual([prompt, answer, steer, main]);
+    expect(visibleChatTimeline([prompt, cutOff], [], "zen")).toEqual([prompt]);
+    expect(visibleChatTimeline(entries, [], "showAll")).toBe(entries);
+  });
 });

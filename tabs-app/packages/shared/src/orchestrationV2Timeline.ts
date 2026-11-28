@@ -1,9 +1,11 @@
 import type {
+  OrchestrationV2ExecutionNode,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@tabs/contracts";
+import * as DateTime from "effect/DateTime";
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status">;
 type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId" | "status">;
@@ -109,4 +111,84 @@ export function createOrchestrationV2TurnItemVisibility(input: {
       !interruptRuns.has(item.runId)
     );
   };
+}
+
+/** These rows do not count as provider output for recovering an unphased reply. */
+export const nonOutputTurnItemTypes: readonly OrchestrationV2TurnItem["type"][] = [
+  "user_message",
+  "notification",
+  "system_notice",
+  "checkpoint",
+  "proposed_plan",
+  "fork",
+  "handoff",
+  "run_interrupt_request",
+  "run_interrupt_result",
+  "secret_request",
+  "feedback_request",
+  "subagent",
+];
+const nonOutputTypes = new Set(nonOutputTurnItemTypes);
+
+type AssistantTurnItem = Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>;
+
+export function isSupersededAssistantReply(
+  item: AssistantTurnItem,
+  supersededAt: number,
+  isLastOutput: boolean,
+): boolean {
+  if (item.streaming) return false;
+  if (item.phase !== undefined) return item.phase === "final_answer";
+  // A provider can close a partial message at the same moment as the attempt.
+  return (
+    item.status === "completed" &&
+    isLastOutput &&
+    item.completedAt != null &&
+    DateTime.toEpochMillis(item.completedAt) < supersededAt
+  );
+}
+
+/** Classify local output using node identity, including tool output hidden by Zen. */
+export function supersededAssistantReplies(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+  nodes: ReadonlyArray<OrchestrationV2ExecutionNode>,
+): ReadonlyMap<OrchestrationV2TurnItem["id"], boolean> {
+  const attemptsByRoot = new Map(
+    attempts
+      .filter((attempt) => attempt.status === "superseded")
+      .map((attempt) => [attempt.rootNodeId, attempt]),
+  );
+  const replies = new Map<OrchestrationV2TurnItem["id"], boolean>();
+  if (attemptsByRoot.size === 0) return replies;
+  const rootByNode = new Map(nodes.map((node) => [node.id, node.rootNodeId]));
+  const lastByAttempt = new Map<OrchestrationV2RunAttempt["id"], OrchestrationV2TurnItem>();
+  const assistantItems: Array<readonly [AssistantTurnItem, OrchestrationV2RunAttempt]> = [];
+  for (const item of items) {
+    if (item.nodeId == null || item.runId == null || nonOutputTypes.has(item.type)) continue;
+    const attempt =
+      attemptsByRoot.get(item.nodeId) ??
+      attemptsByRoot.get(rootByNode.get(item.nodeId) ?? item.nodeId);
+    if (attempt?.runId !== item.runId) continue;
+    const previous = lastByAttempt.get(attempt.id);
+    if (
+      previous === undefined ||
+      item.ordinal > previous.ordinal ||
+      (item.ordinal === previous.ordinal && item.id > previous.id)
+    ) {
+      lastByAttempt.set(attempt.id, item);
+    }
+    if (item.type === "assistant_message") assistantItems.push([item, attempt]);
+  }
+  for (const [item, attempt] of assistantItems) {
+    replies.set(
+      item.id,
+      isSupersededAssistantReply(
+        item,
+        attempt.completedAt === null ? Number.NaN : DateTime.toEpochMillis(attempt.completedAt),
+        lastByAttempt.get(attempt.id) === item,
+      ),
+    );
+  }
+  return replies;
 }

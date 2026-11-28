@@ -22,7 +22,7 @@ function steerReplies(entries: ReadonlyArray<TimelineEntry>): ReadonlySet<string
     if (entry.kind === "message" && entry.message.role === "user") {
       awaitingReply = isSteer(entry);
     } else if (reply && awaitingReply) {
-      if (!entry.message.streaming) candidate = entry.id;
+      if (!entry.message.streaming && entry.message.supersededReply !== false) candidate = entry.id;
       awaitingReply = false;
     }
   }
@@ -64,8 +64,11 @@ export function visibleChatTimeline(
     if (visibility === "zen" && entry.kind === "message") {
       const { message } = entry;
       if (message.role === "user" && !isSteer(entry)) hasUnscopedReply = false;
+      if (message.role === "assistant" && message.supersededReply === false) continue;
       if (message.role === "assistant" && !retainedReplies?.has(entry.id)) {
-        const confirmedReply = message.assistantPhase === "final_answer" && !message.streaming;
+        const confirmedReply =
+          (message.assistantPhase === "final_answer" || message.supersededReply === true) &&
+          !message.streaming;
         if (
           !confirmedReply &&
           index > liveResponseBoundary &&

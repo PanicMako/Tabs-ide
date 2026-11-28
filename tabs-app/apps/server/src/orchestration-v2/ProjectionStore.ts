@@ -69,7 +69,10 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2SupersededInterrupt,
+  isSupersededAssistantReply,
   isOrchestrationV2TurnItemVisible,
+  nonOutputTurnItemTypes,
+  supersededAssistantReplies,
 } from "@tabs/shared/orchestrationV2Timeline";
 import {
   derivePendingBackgroundWork,
@@ -1356,6 +1359,17 @@ function localVisibleTurnItems(
   projection: OrchestrationV2ThreadProjection,
 ): Array<OrchestrationV2ProjectedTurnItem> {
   return activeLocalTurnItems(projection);
+}
+
+function annotateSupersededReplies(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  replies: ReadonlyMap<TurnItemId, boolean>,
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+  if (replies.size === 0) return rows;
+  return rows.map((row) => {
+    const supersededReply = replies.get(row.sourceItemId);
+    return supersededReply === undefined ? row : { ...row, supersededReply };
+  });
 }
 
 function inheritedVisibleTurnItemsFromLocalItems(
@@ -4131,8 +4145,80 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       }).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    const readSupersededReplyAnnotations = Effect.fnUntraced(function* (
+      rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+    ) {
+      const assistants = new Map(
+        rows.flatMap(({ item }) =>
+          item.type === "assistant_message" && item.runId !== null && item.nodeId !== null
+            ? [[item.id, item] as const]
+            : [],
+        ),
+      );
+      if (assistants.size === 0) return rows;
+      // A history page can end at the candidate reply. The later-output check
+      // uses the whole attempt while limiting candidate IDs to this projection.
+      const superseded = yield* sql<{
+        readonly item_id: TurnItemId;
+        readonly superseded_at: string | null;
+        readonly is_last_output: number;
+      }>`
+        SELECT item.turn_item_id AS item_id,
+          json_extract(attempt.payload_json, '$.completedAt') AS superseded_at,
+          CASE WHEN item.status = 'completed'
+            AND json_type(item.payload_json, '$.phase') IS NULL
+            AND NOT EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_turn_items AS later
+              LEFT JOIN orchestration_v2_projection_nodes AS later_node
+                ON later_node.node_id = later.node_id
+              WHERE later.run_id = item.run_id
+                AND later.thread_id = item.thread_id
+                AND later.ordinal >= item.ordinal
+                AND (later.ordinal > item.ordinal OR later.turn_item_id > item.turn_item_id)
+                AND (later.node_id = attempt.root_node_id OR later_node.root_node_id = attempt.root_node_id)
+                AND later.type NOT IN (SELECT value FROM json_each(${encodeIdList(nonOutputTurnItemTypes)}))
+            ) THEN 1 ELSE 0 END AS is_last_output
+        FROM json_each(${encodeIdList([...assistants.keys()])}) AS requested
+        JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = requested.value
+        LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+        JOIN orchestration_v2_projection_run_attempts AS attempt
+          ON attempt.run_id = item.run_id
+          AND attempt.thread_id = item.thread_id
+          AND (attempt.root_node_id = item.node_id OR attempt.root_node_id = node.root_node_id)
+          AND attempt.status = 'superseded'
+      `;
+      const replies = new Map(
+        superseded.map(({ item_id, superseded_at, is_last_output }) => [
+          item_id,
+          isSupersededAssistantReply(
+            assistants.get(item_id)!,
+            superseded_at === null ? Number.NaN : Date.parse(superseded_at),
+            is_last_output === 1,
+          ),
+        ]),
+      );
+      return annotateSupersededReplies(rows, replies);
+    });
+
+    const withSupersededReplyAnnotations = (projection: OrchestrationV2ThreadProjection) => {
+      if (
+        !projection.attempts.some((attempt) => attempt.status === "superseded") &&
+        !projection.visibleTurnItems.some((row) => row.visibility === "inherited")
+      ) {
+        return Effect.succeed(projection);
+      }
+      return readSupersededReplyAnnotations(projection.visibleTurnItems).pipe(
+        Effect.map((visibleTurnItems) => ({ ...projection, visibleTurnItems })),
+      );
+    };
+
     const getThreadProjection: ProjectionStoreV2Shape["getThreadProjection"] = (threadId) =>
-      readProjection(threadId, new Set());
+      sql
+        .withTransaction(
+          readProjection(threadId, new Set()).pipe(Effect.flatMap(withSupersededReplyAnnotations)),
+        )
+        .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getRuntimeRecoveryProjection: ProjectionStoreV2Shape["getRuntimeRecoveryProjection"] = (
       threadId,
@@ -5240,7 +5326,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               }),
             );
             return {
-              items,
+              items: yield* readSupersededReplyAnnotations(items),
               totalItems: index.visible.length,
               hasMore: matching.length > page.length,
             };
@@ -5461,7 +5547,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 };
               }),
             );
-            return { items };
+            return { items: yield* readSupersededReplyAnnotations(items) };
           }),
         );
       },
@@ -5497,7 +5583,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),
               ...(historyAnchor === undefined ? {} : { historyAnchor }),
-            });
+            }).pipe(Effect.flatMap(withSupersededReplyAnnotations));
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT MAX(sequence) AS snapshot_sequence
               FROM orchestration_events
@@ -7050,7 +7136,25 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           if (!projection) {
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           }
-          return projection;
+          const replies = new Map<TurnItemId, boolean>();
+          const sourceThreads = new Set(
+            projection.visibleTurnItems.map((row) => row.item.threadId),
+          );
+          for (const sourceThreadId of sourceThreads) {
+            const source = existing.get(sourceThreadId);
+            if (source === undefined) continue;
+            for (const [id, isReply] of supersededAssistantReplies(
+              source.turnItems,
+              source.attempts,
+              source.nodes,
+            )) {
+              replies.set(id, isReply);
+            }
+          }
+          return {
+            ...projection,
+            visibleTurnItems: annotateSupersededReplies(projection.visibleTurnItems, replies),
+          };
         }),
       getTurnStartContext: (threadId, runId) =>
         service.getThreadProjection(threadId).pipe(
