@@ -9,6 +9,7 @@ import {
   remoteEnvironmentConfigsAtom,
 } from "~/connection/environmentApiRegistry";
 import { useUpdateSettings } from "../../hooks/useSettings";
+import { useT } from "../../i18n/I18nProvider";
 import { useServerConfig } from "../../state/settings";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -36,6 +37,7 @@ export function BitbucketTokenSettings({
   readOnly = false,
   onPrimaryChanged,
 }: BitbucketTokenSettingsProps = {}) {
+  const t = useT();
   const primary = useServerConfig();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
   const { updateSettings: updatePrimarySettings } = useUpdateSettings();
@@ -84,7 +86,7 @@ export function BitbucketTokenSettings({
       if (selectedEnvironment.isPrimary) {
         const ok = await updatePrimarySettings(patch);
         if (!ok) {
-          setSaveError("Could not save Bitbucket settings on the server.");
+          setSaveError(t("Could not save Bitbucket settings on the server."));
           return false;
         }
         onPrimaryChanged?.();
@@ -96,7 +98,7 @@ export function BitbucketTokenSettings({
 
       const api = connectedEnvironmentApi(selectedEnvironment.environmentId);
       if (!api) {
-        setSaveError("The environment disconnected before Bitbucket settings could be saved.");
+        setSaveError(t("The environment disconnected before Bitbucket settings could be saved."));
         return false;
       }
       const owner = await api.server.getConfig();
@@ -104,7 +106,7 @@ export function BitbucketTokenSettings({
         owner.environment.environmentId !== selectedEnvironment.environmentId ||
         connectedEnvironmentApi(selectedEnvironment.environmentId) !== api
       ) {
-        setSaveError("The Bitbucket environment changed before the settings could be saved.");
+        setSaveError(t("The Bitbucket environment changed before the settings could be saved."));
         return false;
       }
       const saved = await api.server.updateSettings(patch);
@@ -122,8 +124,8 @@ export function BitbucketTokenSettings({
     } catch (error) {
       setSaveError(
         error instanceof Error && /settings:write|permission|forbidden/i.test(error.message)
-          ? "This connection needs permission to write settings."
-          : "Could not save Bitbucket settings on this environment.",
+          ? t("This connection needs permission to write settings.")
+          : t("Could not save Bitbucket settings on this environment."),
       );
       return false;
     } finally {
@@ -134,7 +136,7 @@ export function BitbucketTokenSettings({
   const saveEmail = async () => {
     const plan = planBitbucketEmailSave(emailDraft, savedEmail);
     if (!plan.ok) {
-      setEmailError(plan.error);
+      setEmailError(t(plan.error));
       return;
     }
     setEmailError(null);
@@ -173,7 +175,7 @@ export function BitbucketTokenSettings({
     label: entry.label,
   }));
   if (!selectedEnvironment && selectedEnvironmentId) {
-    environmentOptions.push({ value: selectedEnvironmentId, label: "Disconnected environment" });
+    environmentOptions.push({ value: selectedEnvironmentId, label: t("Disconnected environment") });
   }
 
   return (
@@ -182,18 +184,20 @@ export function BitbucketTokenSettings({
       description={
         !isSelectedConnected
           ? activeEnvironmentId
-            ? "This environment is disconnected. Reconnect it to view or update Bitbucket credentials."
-            : "Connect an environment to manage Bitbucket credentials."
+            ? t(
+                "This environment is disconnected. Reconnect it to view or update Bitbucket credentials.",
+              )
+            : t("Connect an environment to manage Bitbucket credentials.")
           : undefined
       }
     >
       {showEnvironmentRow ? (
         <SettingsRow
-          title="Environment"
-          description="Choose which connected server stores these Bitbucket settings."
+          title={t("Environment")}
+          description={t("Choose which connected server stores these Bitbucket settings.")}
           control={
             <SimpleSelect
-              aria-label="Bitbucket environment"
+              aria-label={t("Bitbucket environment")}
               value={activeEnvironmentId ?? ""}
               onValueChange={(value) => setSelectedEnvironmentId(value)}
               disabled={saving}
@@ -204,11 +208,11 @@ export function BitbucketTokenSettings({
       ) : null}
 
       <SettingsRow
-        title="Access token"
+        title={t("Access token")}
         description={
           hasAccess
-            ? "Saved on the server. It is never shown again. It wins over an API token."
-            : "Optional. A repository or workspace access token, or an op:// reference."
+            ? t("Saved on the server. It is never shown again. It wins over an API token.")
+            : t("Optional. A repository or workspace access token, or an op:// reference.")
         }
         control={
           readOnly ? null : hasAccess ? (
@@ -218,11 +222,11 @@ export function BitbucketTokenSettings({
               disabled={controlsDisabled}
               onClick={() => void applyPatch({ bitbucket: { accessToken: "" } })}
             >
-              Remove token
+              {t("Remove token")}
             </Button>
           ) : (
             <form
-              aria-label="Bitbucket access token settings"
+              aria-label={t("Bitbucket access token settings")}
               className="flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -232,8 +236,8 @@ export function BitbucketTokenSettings({
               <Input
                 type="password"
                 autoComplete="off"
-                aria-label="Bitbucket access token"
-                placeholder="Paste token or op:// reference"
+                aria-label={t("Bitbucket access token")}
+                placeholder={t("Paste token or op:// reference")}
                 value={accessDraft}
                 disabled={controlsDisabled}
                 onChange={(event) => {
@@ -247,7 +251,7 @@ export function BitbucketTokenSettings({
                 type="submit"
                 disabled={controlsDisabled || accessDraft.trim().length === 0}
               >
-                Save
+                {t("Save")}
               </Button>
             </form>
           )
@@ -255,16 +259,18 @@ export function BitbucketTokenSettings({
       />
 
       <SettingsRow
-        title="Atlassian account email"
+        title={t("Atlassian account email")}
         description={
           savedEmail
-            ? `Saved as ${savedEmail}. Used with an API token when no access token is set.`
-            : "Optional. Required alongside a Bitbucket API token for Basic authentication."
+            ? t("Saved as {email}. Used with an API token when no access token is set.", {
+                email: savedEmail,
+              })
+            : t("Optional. Required alongside a Bitbucket API token for Basic authentication.")
         }
         control={
           readOnly ? null : (
             <form
-              aria-label="Atlassian account email settings"
+              aria-label={t("Atlassian account email settings")}
               className="flex items-center gap-2"
               noValidate
               onSubmit={(event) => {
@@ -275,7 +281,7 @@ export function BitbucketTokenSettings({
               <Input
                 type="email"
                 autoComplete="off"
-                aria-label="Atlassian account email"
+                aria-label={t("Atlassian account email")}
                 aria-invalid={emailError !== null}
                 placeholder="name@company.com"
                 value={emailDraft}
@@ -295,7 +301,7 @@ export function BitbucketTokenSettings({
                   disabled={controlsDisabled}
                   onClick={() => void clearEmail()}
                 >
-                  Clear
+                  {t("Clear")}
                 </Button>
               ) : null}
               <Button
@@ -303,7 +309,7 @@ export function BitbucketTokenSettings({
                 type="submit"
                 disabled={controlsDisabled || emailDraft.trim() === savedEmail}
               >
-                Save
+                {t("Save")}
               </Button>
             </form>
           )
@@ -317,13 +323,15 @@ export function BitbucketTokenSettings({
       </SettingsRow>
 
       <SettingsRow
-        title="API token"
+        title={t("API token")}
         description={
           hasApi
             ? savedEmail
-              ? `Saved on the server for ${savedEmail}. It is never shown again.`
-              : "Saved on the server. Set an Atlassian account email above to use it."
-            : "Optional. Paired with your Atlassian account email, or an op:// reference."
+              ? t("Saved on the server for {email}. It is never shown again.", {
+                  email: savedEmail,
+                })
+              : t("Saved on the server. Set an Atlassian account email above to use it.")
+            : t("Optional. Paired with your Atlassian account email, or an op:// reference.")
         }
         control={
           readOnly ? null : hasApi ? (
@@ -333,11 +341,11 @@ export function BitbucketTokenSettings({
               disabled={controlsDisabled}
               onClick={() => void applyPatch({ bitbucket: { apiToken: "" } })}
             >
-              Remove token
+              {t("Remove token")}
             </Button>
           ) : (
             <form
-              aria-label="Bitbucket API token settings"
+              aria-label={t("Bitbucket API token settings")}
               className="flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -347,8 +355,8 @@ export function BitbucketTokenSettings({
               <Input
                 type="password"
                 autoComplete="off"
-                aria-label="Bitbucket API token"
-                placeholder="Token or op:// reference"
+                aria-label={t("Bitbucket API token")}
+                placeholder={t("Token or op:// reference")}
                 value={apiDraft}
                 disabled={controlsDisabled}
                 onChange={(event) => {
@@ -362,7 +370,7 @@ export function BitbucketTokenSettings({
                 type="submit"
                 disabled={controlsDisabled || apiDraft.trim().length === 0}
               >
-                Save
+                {t("Save")}
               </Button>
             </form>
           )

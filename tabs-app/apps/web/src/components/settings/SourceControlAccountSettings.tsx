@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { remoteEnvironmentConfigsAtom } from "~/connection/environmentApiRegistry";
 import { useConfirm } from "~/hooks/useConfirm";
+import { useT } from "~/i18n/I18nProvider";
 import {
   gitEnvironmentQueryOptions,
   gitHubLogoutMutationOptions,
@@ -29,6 +30,7 @@ export function SourceControlAccountSettings({
   readonly onUseTerminal: (() => void) | undefined;
   readonly onPrimaryAccountChanged: () => void;
 }) {
+  const t = useT();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const environments = primary ? [primary, ...remotes.values()] : [...remotes.values()];
@@ -45,22 +47,24 @@ export function SourceControlAccountSettings({
   if (!config && selectedId !== null) {
     environmentOptions.push({
       value: selectedId,
-      label: "Disconnected environment",
+      label: t("Disconnected environment"),
       disabled: true,
     });
   }
   const isPrimary = config?.environment.environmentId === primary?.environment.environmentId;
   return (
     <SettingsSection
-      title="GitHub accounts"
-      description="Switching GitHub CLI accounts affects every project using the same GitHub host on this environment."
+      title={t("GitHub accounts")}
+      description={t(
+        "Switching GitHub CLI accounts affects every project using the same GitHub host on this environment.",
+      )}
     >
       <SettingsRow
-        title="Environment"
+        title={t("Environment")}
         description=""
         control={
           <SimpleSelect
-            aria-label="GitHub account environment"
+            aria-label={t("GitHub account environment")}
             options={environmentOptions}
             value={selectedId ?? config?.environment.environmentId ?? ""}
             onValueChange={setSelectedId}
@@ -77,7 +81,7 @@ export function SourceControlAccountSettings({
         />
       ) : (
         <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
-          The selected environment is disconnected.
+          {t("The selected environment is disconnected.")}
         </p>
       )}
     </SettingsSection>
@@ -93,6 +97,7 @@ function GitHubHostAccounts({
   readonly onUseTerminal: (() => void) | undefined;
   readonly refreshDiscovery: (() => void) | undefined;
 }) {
+  const t = useT();
   const environmentId: EnvironmentId = config.environment.environmentId;
   const queryClient = useQueryClient();
   const options = { cwd: config.cwd, environmentId, queryClient };
@@ -126,7 +131,10 @@ function GitHubHostAccounts({
     if (action === "sign-out") {
       if (
         !(await confirm(
-          `Sign this account out of GitHub CLI on ${account.host} in ${config.environment.label}?`,
+          t("Sign this account out of GitHub CLI on {host} in {environment}?", {
+            host: account.host,
+            environment: config.environment.label,
+          }),
         ))
       )
         return;
@@ -137,15 +145,19 @@ function GitHubHostAccounts({
       setStatus({
         error: false,
         message:
-          action === "switch" ? "Active GitHub account updated." : "Signed out of GitHub CLI.",
+          action === "switch"
+            ? t("Active GitHub account updated.")
+            : t("Signed out of GitHub CLI."),
       });
     } catch {
       setStatus({
         error: true,
         message:
           action === "switch"
-            ? "Could not switch the GitHub CLI account. Check authentication on this environment."
-            : "Could not sign out of GitHub CLI. Check authentication on this environment.",
+            ? t(
+                "Could not switch the GitHub CLI account. Check authentication on this environment.",
+              )
+            : t("Could not sign out of GitHub CLI. Check authentication on this environment."),
       });
     }
   };
@@ -154,7 +166,9 @@ function GitHubHostAccounts({
     <>
       <SettingsRow
         title="GitHub CLI"
-        description="Refresh after signing in or switching accounts from a terminal on this environment."
+        description={t(
+          "Refresh after signing in or switching accounts from a terminal on this environment.",
+        )}
         control={
           <Button
             size="sm"
@@ -166,21 +180,21 @@ function GitHubHostAccounts({
               accountChanged();
             }}
           >
-            Refresh accounts
+            {t("Refresh accounts")}
           </Button>
         }
       />
       {query.isPending ? (
         <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
-          Loading GitHub accounts…
+          {t("Loading GitHub accounts…")}
         </p>
       ) : query.isError ? (
         <p role="alert" className="px-5 py-4 text-sm text-destructive">
-          Could not load GitHub accounts for this environment.
+          {t("Could not load GitHub accounts for this environment.")}
         </p>
       ) : !github?.cliInstalled ? (
         <p className="px-5 py-4 text-sm text-muted-foreground">
-          Install GitHub CLI on this environment to manage accounts.
+          {t("Install GitHub CLI on this environment to manage accounts.")}
         </p>
       ) : (
         [...byHost].map(([host, accounts]) => (
@@ -188,7 +202,7 @@ function GitHubHostAccounts({
             key={host}
             title={host}
             description={
-              accounts.length > 0 ? "GitHub CLI accounts" : "No stored GitHub CLI accounts."
+              accounts.length > 0 ? t("GitHub CLI accounts") : t("No stored GitHub CLI accounts.")
             }
             control={
               host === defaultHost && (
@@ -201,7 +215,7 @@ function GitHubHostAccounts({
                     setSignInOpen(true);
                   }}
                 >
-                  {accounts.length > 0 ? "Add GitHub account" : "Sign in to GitHub"}
+                  {accounts.length > 0 ? t("Add GitHub account") : t("Sign in to GitHub")}
                 </Button>
               )
             }
@@ -214,11 +228,11 @@ function GitHubHostAccounts({
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <RedactedSensitiveText
                     value={account.login}
-                    ariaLabel="Toggle GitHub account name visibility"
-                    revealTooltip="Reveal GitHub account"
-                    hideTooltip="Hide GitHub account"
+                    ariaLabel={t("Toggle GitHub account name visibility")}
+                    revealTooltip={t("Reveal GitHub account")}
+                    hideTooltip={t("Hide GitHub account")}
                   />
-                  {account.active && <span>Active</span>}
+                  {account.active && <span>{t("Active")}</span>}
                 </div>
                 <div className="flex items-center gap-2">
                   {!account.active && (
@@ -228,7 +242,7 @@ function GitHubHostAccounts({
                       disabled={busy}
                       onClick={() => void changeAccount(account, "switch")}
                     >
-                      Make active
+                      {t("Make active")}
                     </Button>
                   )}
                   <Button
@@ -237,7 +251,7 @@ function GitHubHostAccounts({
                     disabled={busy}
                     onClick={() => void changeAccount(account, "sign-out")}
                   >
-                    Sign out
+                    {t("Sign out")}
                   </Button>
                 </div>
               </div>
@@ -261,7 +275,7 @@ function GitHubHostAccounts({
             setSignInOpen(false);
             void invalidateAfterAccountChange(queryClient, environmentId);
             accountChanged();
-            setStatus({ error: false, message: "Signed in to GitHub." });
+            setStatus({ error: false, message: t("Signed in to GitHub.") });
           }}
           onUseTerminal={
             onUseTerminal &&

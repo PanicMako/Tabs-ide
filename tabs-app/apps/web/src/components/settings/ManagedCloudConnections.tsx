@@ -12,6 +12,7 @@ import { registerRelayConnection, removeManualConnection } from "~/connection/ma
 import { connectEnvironmentApi } from "~/connection/environmentApiRegistry";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
+import { useT } from "~/i18n/I18nProvider";
 import { ServerVersionStatus } from "./ServerVersionStatus";
 import { ConnectedEnvironmentManagedPolicy } from "./EnvironmentManagedPolicy";
 
@@ -21,6 +22,7 @@ interface CloudRow {
 }
 
 export function ManagedCloudConnections() {
+  const t = useT();
   const { isLoaded, isSignedIn } = useAuth();
   const clerk = useClerk();
   const [rows, setRows] = useState<ReadonlyArray<CloudRow>>([]);
@@ -48,7 +50,7 @@ export function ManagedCloudConnections() {
   if (!isLoaded)
     return (
       <p className="px-5 py-4 text-xs text-muted-foreground" role="status">
-        Loading account…
+        {t("Loading account…")}
       </p>
     );
   if (!isSignedIn) {
@@ -60,11 +62,11 @@ export function ManagedCloudConnections() {
             Tabs Connect
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Sign in to discover environments linked to your account.
+            {t("Sign in to discover environments linked to your account.")}
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={() => clerk.openSignIn()}>
-          <LogInIcon className="size-4" /> Sign in
+          <LogInIcon className="size-4" /> {t("Sign in")}
         </Button>
       </div>
     );
@@ -77,13 +79,13 @@ export function ManagedCloudConnections() {
           <UserButton />
           <div>
             <p className="text-[13px] font-semibold">Tabs Connect</p>
-            <p className="text-xs text-muted-foreground">Account-linked environments</p>
+            <p className="text-xs text-muted-foreground">{t("Account-linked environments")}</p>
           </div>
         </div>
         <Button
           size="icon-sm"
           variant="ghost"
-          aria-label="Refresh Tabs Connect environments"
+          aria-label={t("Refresh Tabs Connect environments")}
           disabled={loading}
           onClick={() => void refresh()}
         >
@@ -101,7 +103,7 @@ export function ManagedCloudConnections() {
       ) : null}
       {!loading && !error && rows.length === 0 ? (
         <p className="border-t border-border/60 px-5 py-4 text-xs text-muted-foreground">
-          No linked environments.
+          {t("No linked environments.")}
         </p>
       ) : null}
       {rows.map(({ environment, status }) => (
@@ -113,10 +115,10 @@ export function ManagedCloudConnections() {
             <p className="truncate text-[13px] font-semibold">{environment.label}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {status?.status === "online"
-                ? "Online"
+                ? t("Online")
                 : status?.status === "offline"
-                  ? "Offline"
-                  : "Status unavailable"}{" "}
+                  ? t("Offline")
+                  : t("Status unavailable")}{" "}
               · {environment.endpoint.providerKind.replaceAll("_", " ")}
             </p>
             <ServerVersionStatus environmentId={environment.environmentId} />
@@ -137,14 +139,16 @@ export function ManagedCloudConnections() {
                   await connectEnvironmentApi(environment.environmentId);
                   toastManager.add({
                     type: "success",
-                    title: "Environment connected",
-                    description: `${environment.label} is ready through Tabs Connect.`,
+                    title: t("Environment connected"),
+                    description: t("{label} is ready through Tabs Connect.", {
+                      label: environment.label,
+                    }),
                   });
                 } catch (cause) {
                   await removeManualConnection(environment.environmentId).catch(() => undefined);
                   toastManager.add({
                     type: "error",
-                    title: "Could not connect environment",
+                    title: t("Could not connect environment"),
                     description: cause instanceof Error ? cause.message : String(cause),
                   });
                 } finally {
@@ -152,12 +156,12 @@ export function ManagedCloudConnections() {
                 }
               }}
             >
-              {busyId === environment.environmentId ? "Connecting…" : "Connect"}
+              {busyId === environment.environmentId ? t("Connecting…") : t("Connect")}
             </Button>
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={`Deregister ${environment.label}`}
+              aria-label={t("Deregister {label}", { label: environment.label })}
               disabled={busyId !== null}
               onClick={async () => {
                 setBusyId(environment.environmentId);
@@ -168,7 +172,7 @@ export function ManagedCloudConnections() {
                 } catch (cause) {
                   toastManager.add({
                     type: "error",
-                    title: "Could not deregister environment",
+                    title: t("Could not deregister environment"),
                     description: cause instanceof Error ? cause.message : String(cause),
                   });
                 } finally {

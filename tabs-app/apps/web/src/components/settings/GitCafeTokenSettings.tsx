@@ -8,6 +8,7 @@ import {
   remoteEnvironmentConfigsAtom,
 } from "~/connection/environmentApiRegistry";
 import { ensureNativeApi } from "~/nativeApi";
+import { useT } from "../../i18n/I18nProvider";
 import { patchServerSettings, useServerConfig } from "../../state/settings";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -21,6 +22,7 @@ import {
 } from "./sourceControlEnvironmentSettings";
 
 export function GitCafeTokenSettings({ readOnly = false }: { readonly readOnly?: boolean } = {}) {
+  const t = useT();
   const primary = useServerConfig();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
   const environments = resolveSourceControlEnvironments(primary, remotes);
@@ -36,23 +38,23 @@ export function GitCafeTokenSettings({ readOnly = false }: { readonly readOnly?:
     label,
   }));
   if (!selected && selectedId) {
-    options.push({ value: selectedId, label: "Disconnected environment" });
+    options.push({ value: selectedId, label: t("Disconnected environment") });
   }
 
   return (
     <SettingsSection
       title="GitCafe"
       description={
-        connected ? undefined : "Connect the environment to manage its GitCafe credentials."
+        connected ? undefined : t("Connect the environment to manage its GitCafe credentials.")
       }
     >
       {environments.length > 1 || selectedId !== null ? (
         <SettingsRow
-          title="Environment"
-          description="Choose which connected server stores these GitCafe tokens."
+          title={t("Environment")}
+          description={t("Choose which connected server stores these GitCafe tokens.")}
           control={
             <SimpleSelect
-              aria-label="GitCafe environment"
+              aria-label={t("GitCafe environment")}
               value={activeId ?? ""}
               options={options}
               onValueChange={setSelectedId}
@@ -86,6 +88,7 @@ function GitCafeTokenRow({
   readonly host: string;
   readonly readOnly: boolean;
 }) {
+  const t = useT();
   const { environmentId, isPrimary, config } = environment;
   const hasToken = (config.settings.gitcafe?.[field] ?? "").length > 0;
   const [draft, setDraft] = useState("");
@@ -99,7 +102,7 @@ function GitCafeTokenRow({
     try {
       const api = isPrimary ? ensureNativeApi() : connectedEnvironmentApi(environmentId);
       if (!api) {
-        setError("This environment disconnected before the token could be saved.");
+        setError(t("This environment disconnected before the token could be saved."));
         return;
       }
       const isCurrentConnection = () =>
@@ -114,8 +117,8 @@ function GitCafeTokenRow({
       if (!result.ok) {
         setError(
           result.reason === "missing-secret-provider"
-            ? "Configure a secret provider on this environment to use this reference."
-            : "This environment changed before the token could be saved.",
+            ? t("Configure a secret provider on this environment to use this reference.")
+            : t("This environment changed before the token could be saved."),
         );
         return;
       }
@@ -132,8 +135,8 @@ function GitCafeTokenRow({
     } catch (cause) {
       setError(
         cause instanceof Error && /settings:write|permission|forbidden/i.test(cause.message)
-          ? "This connection needs permission to write settings."
-          : "Could not save the token on this environment.",
+          ? t("This connection needs permission to write settings.")
+          : t("Could not save the token on this environment."),
       );
     } finally {
       setSaving(false);
@@ -142,11 +145,11 @@ function GitCafeTokenRow({
 
   return (
     <SettingsRow
-      title={`Access token for ${host}`}
+      title={t("Access token for {host}", { host })}
       description={
         hasToken
-          ? "Saved on the server. It is never shown again."
-          : "Optional. Used before CAFE_TOKEN and the cafe login for this host."
+          ? t("Saved on the server. It is never shown again.")
+          : t("Optional. Used before CAFE_TOKEN and the cafe login for this host.")
       }
       status={
         error ? (
@@ -160,11 +163,11 @@ function GitCafeTokenRow({
           <Button
             size="sm"
             variant="outline"
-            aria-label={`Remove token for ${host}`}
+            aria-label={t("Remove token for {host}", { host })}
             disabled={saving}
             onClick={() => void save("")}
           >
-            Remove token
+            {t("Remove token")}
           </Button>
         ) : (
           <form
@@ -177,15 +180,15 @@ function GitCafeTokenRow({
             <Input
               type="password"
               autoComplete="off"
-              aria-label={`GitCafe access token for ${host}`}
-              placeholder="Paste token or op:// reference"
+              aria-label={t("GitCafe access token for {host}", { host })}
+              placeholder={t("Paste token or op:// reference")}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               disabled={saving}
               className="w-52"
             />
             <Button size="sm" type="submit" disabled={saving || draft.trim().length === 0}>
-              Save
+              {t("Save")}
             </Button>
           </form>
         )

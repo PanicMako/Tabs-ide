@@ -4,10 +4,12 @@ import { ensureNativeApi } from "../../nativeApi";
 import { Button } from "../ui/button";
 import { SimpleSelect } from "../ui/simple-select";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import { renderMessageSlot, useT } from "../../i18n/I18nProvider";
 import { DebouncedSettingsInput } from "./DebouncedSettingsInput";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
 export function CommitDraftSettings() {
+  const t = useT();
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const [catalog, setCatalog] = useState<ListTextGeneratorModelsResult | null>(null);
@@ -20,29 +22,31 @@ export function CommitDraftSettings() {
       setCatalog(await ensureNativeApi().server.listTextGeneratorModels({ id: "ollama" }));
     } catch {
       setCatalog(null);
-      setError("This server could not list installed models.");
+      setError(t("This server could not list installed models."));
     } finally {
       setLoading(false);
     }
   };
   const status = loading
-    ? "Looking for installed models…"
+    ? t("Looking for installed models…")
     : (error ??
       (catalog?.available === false
-        ? "Start Ollama on the server to list its installed models."
+        ? t("Start Ollama on the server to list its installed models.")
         : catalog?.models.length === 0
-          ? "Ollama has no eligible installed models."
+          ? t("Ollama has no eligible installed models.")
           : catalog?.truncated
-            ? "Showing the first 250 installed models."
+            ? t("Showing the first 250 installed models.")
             : ""));
   return (
-    <SettingsSection title="Local Git generation">
+    <SettingsSection title={t("Local Git generation")}>
       <SettingsRow
-        title="Git writing model"
-        description="Runs through Ollama on this computer. The default qwen3:1.7b model is about 1.4 GB and needs no API key. Commit messages, pull request drafts and diff summaries run locally without OpenRouter."
+        title={t("Git writing model")}
+        description={t(
+          "Runs through Ollama on this computer. The default qwen3:1.7b model is about 1.4 GB and needs no API key. Commit messages, pull request drafts and diff summaries run locally without OpenRouter.",
+        )}
         control={
           <DebouncedSettingsInput
-            aria-label="Local Git generation model"
+            aria-label={t("Local Git generation model")}
             value={settings.commitDraftLocalModel}
             onPersist={(commitDraftLocalModel) =>
               updateSettings({
@@ -61,29 +65,32 @@ export function CommitDraftSettings() {
             fontWeight: "var(--font-supporting-weight, 400)" as React.CSSProperties["fontWeight"],
           }}
         >
-          Start Ollama, then download the model once with{" "}
-          <code className="font-mono text-[11px] bg-muted/60 px-1 py-0.5 rounded border border-border/40">
-            ollama pull qwen3:1.7b
-          </code>
-          . These preferences apply across your workspaces. Generation never stages or commits
-          files.
+          {renderMessageSlot(
+            t(
+              "Start Ollama, then download the model once with {command}. These preferences apply across your workspaces. Generation never stages or commits files.",
+            ),
+            "command",
+            <code className="font-mono text-[11px] bg-muted/60 px-1 py-0.5 rounded border border-border/40">
+              ollama pull qwen3:1.7b
+            </code>,
+          )}
         </p>
       </SettingsRow>
       <SettingsRow
-        title="Installed Ollama models"
-        description="Choose a downloaded model for local Git generation."
+        title={t("Installed Ollama models")}
+        description={t("Choose a downloaded model for local Git generation.")}
         status={<span role="status">{status}</span>}
         control={
           <div className="flex flex-wrap items-center gap-2">
             {catalog && catalog.models.length > 0 ? (
               <SimpleSelect
-                aria-label="Installed Ollama model"
+                aria-label={t("Installed Ollama model")}
                 value={settings.commitDraftLocalModel}
                 onValueChange={(commitDraftLocalModel) =>
                   void updateSettings({ commitDraftLocalModel })
                 }
                 options={catalog.models.map(({ id, name }) => ({ value: id, label: name }))}
-                placeholder="Choose a model"
+                placeholder={t("Choose a model")}
               />
             ) : null}
             <Button
@@ -93,7 +100,7 @@ export function CommitDraftSettings() {
               disabled={loading}
               onClick={() => void load()}
             >
-              {catalog ? "Refresh models" : "Find installed models"}
+              {catalog ? t("Refresh models") : t("Find installed models")}
             </Button>
           </div>
         }

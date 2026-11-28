@@ -3,6 +3,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@tabs/contracts/settings";
 
 import { appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
+import { SUPPORTED_LOCALES } from "./locales";
 import { getActiveLocale, m, msg, resolveMessage } from "./messages";
 import {
   applyLanguageSetting,
@@ -10,6 +11,9 @@ import {
   getLatestLocaleReadyPromise,
   resetI18nForTesting,
 } from "./runtime";
+
+const placeholdersOf = (text: string) =>
+  [...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((match) => match[1]).toSorted();
 
 describe("i18n runtime and English fallback", () => {
   const originalWindow = (globalThis as any).window;
@@ -81,5 +85,47 @@ describe("i18n runtime and English fallback", () => {
 
     expect(getActiveLocale()).toBe("pt-BR");
     expect(m(msg("Settings"))).toBe("Configurações");
+  });
+
+  it("keeps all nine locale catalogs in key and placeholder parity for Settings Connections and Source Control", async () => {
+    const nonEnglishLocales = SUPPORTED_LOCALES.filter((locale) => locale !== "en");
+    const catalogs = await Promise.all(
+      nonEnglishLocales.map(async (locale) => {
+        const mod = (await import(`./translations/${locale}.json`)) as {
+          default: Record<string, string>;
+        };
+        return [locale, mod.default] as const;
+      }),
+    );
+
+    const expectedKeys = Object.keys(catalogs[0]![1]).toSorted();
+
+    for (const [locale, catalog] of catalogs) {
+      expect(Object.keys(catalog).toSorted(), `key parity for ${locale}`).toEqual(expectedKeys);
+      for (const [source, translation] of Object.entries(catalog)) {
+        expect(
+          translation.trim().length,
+          `non-empty translation for ${locale}:${source}`,
+        ).toBeGreaterThan(0);
+        expect(placeholdersOf(translation), `placeholders for ${locale}:${source}`).toEqual(
+          placeholdersOf(source),
+        );
+      }
+    }
+
+    appAtomRegistry.set(clientSettingsAtom, { ...DEFAULT_CLIENT_SETTINGS, language: "ja" });
+    applyLanguageSetting();
+    await getLatestLocaleReadyPromise();
+
+    expect(m(msg("Version Control"))).toBe("バージョン管理");
+    expect(m(msg("Atlassian account email"))).toBe("Atlassian アカウントのメールアドレス");
+    expect(m(msg("GitCafe access token"))).toBe("GitCafe アクセストークン");
+    expect(m(msg("Message box"))).toBe("メッセージ欄");
+    expect(m(msg("Linked environments"))).toBe("リンクされた環境");
+    expect(
+      m(msg("Authenticated as {account}. Pull request and issue integrations are enabled."), {
+        account: "octocat",
+      }),
+    ).toBe("octocat として認証済みです。プルリクエストとイシューの連携が有効です。");
   });
 });

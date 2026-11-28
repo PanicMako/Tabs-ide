@@ -12,6 +12,7 @@ import {
 import { ensureNativeApi } from "~/nativeApi";
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { toastManager } from "~/components/ui/toast";
+import { renderMessageSlot, useT } from "~/i18n/I18nProvider";
 
 const input = { provider: "github", host: "github.com" } as const;
 
@@ -26,6 +27,7 @@ export function GitHubRepositorySignInDialog({
   readonly onComplete: () => void;
   readonly onUseTerminal: (() => void) | undefined;
 }) {
+  const t = useT();
   const [prompt, setPrompt] = useState<SourceControlSignInPrompt | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -54,14 +56,14 @@ export function GitHubRepositorySignInDialog({
       })
       .catch((error: unknown) => {
         if (active) {
-          setFailure(error instanceof Error ? error.message : "GitHub sign-in failed.");
+          setFailure(error instanceof Error ? error.message : t("GitHub sign-in failed."));
         }
       });
     return () => {
       active = false;
       if (flowId !== null) void cancel(flowId);
     };
-  }, [attempt, environmentId]);
+  }, [attempt, environmentId, t]);
 
   return (
     <Dialog
@@ -72,9 +74,9 @@ export function GitHubRepositorySignInDialog({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>Sign in to GitHub</DialogTitle>
+          <DialogTitle>{t("Sign in to GitHub")}</DialogTitle>
           <DialogDescription>
-            Use a device code to sign GitHub CLI in on this environment.
+            {t("Use a device code to sign GitHub CLI in on this environment.")}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 px-5 pb-5">
@@ -95,37 +97,41 @@ export function GitHubRepositorySignInDialog({
                       () =>
                         toastManager.add({
                           type: "error",
-                          title: "Could not copy the device code",
+                          title: t("Could not copy the device code"),
                         }),
                     );
                   }}
                 >
-                  {copied ? "Copied" : "Copy code"}
+                  {copied ? t("Copied") : t("Copy code")}
                 </Button>
               </div>
               <p role="status" className="text-sm text-muted-foreground">
-                Enter this code on GitHub, then return here. Sign-in completes automatically.
+                {t("Enter this code on GitHub, then return here. Sign-in completes automatically.")}
               </p>
             </>
           ) : (
             <p role="status" className="text-sm text-muted-foreground">
-              Requesting a device code…
+              {t("Requesting a device code…")}
             </p>
           )}
           {!onUseTerminal && (
             <p className="text-sm text-muted-foreground">
-              You can also run <code>gh auth login</code> in a terminal on this environment.
+              {renderMessageSlot(
+                t("You can also run {command} in a terminal on this environment."),
+                "command",
+                <code>gh auth login</code>,
+              )}
             </p>
           )}
         </div>
         <DialogFooter>
           {onUseTerminal && (
             <Button variant="ghost" onClick={onUseTerminal}>
-              Use terminal
+              {t("Use terminal")}
             </Button>
           )}
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </Button>
           {failure ? (
             <Button
@@ -136,7 +142,7 @@ export function GitHubRepositorySignInDialog({
                 setAttempt((value) => value + 1);
               }}
             >
-              Try again
+              {t("Try again")}
             </Button>
           ) : prompt ? (
             <Button
@@ -146,12 +152,12 @@ export function GitHubRepositorySignInDialog({
                   .catch(() => {
                     toastManager.add({
                       type: "error",
-                      title: "Could not open the GitHub device page",
+                      title: t("Could not open the GitHub device page"),
                     });
                   });
               }}
             >
-              Open GitHub
+              {t("Open GitHub")}
             </Button>
           ) : null}
         </DialogFooter>

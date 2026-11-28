@@ -39,3 +39,17 @@ export function useT(): MessageResolver {
     [catalog, locale],
   );
 }
+
+/** Replaces a single `{slot}` placeholder inside a translated string with a React node. */
+export function renderMessageSlot(template: string, slot: string, node: ReactNode): ReactNode {
+  const token = `{${slot}}`;
+  const index = template.indexOf(token);
+  if (index === -1) return template;
+  return (
+    <>
+      {template.slice(0, index)}
+      {node}
+      {template.slice(index + token.length)}
+    </>
+  );
+}

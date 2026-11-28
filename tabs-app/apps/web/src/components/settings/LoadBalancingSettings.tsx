@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { useT } from "~/i18n/I18nProvider";
 import {
   connectedEnvironmentIds,
   environmentConfig,
@@ -12,6 +13,7 @@ import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
 /** Spread new conversations across the machines you have connected. */
 export function LoadBalancingSettings() {
+  const t = useT();
   const enabled = useSettings((settings) => settings.loadBalancingEnabled);
   const weights = useSettings((settings) => settings.loadBalancingWeights) as Record<
     string,
@@ -34,19 +36,23 @@ export function LoadBalancingSettings() {
 
   return (
     <SettingsSection
-      title="Spread new conversations"
-      description="When a new conversation starts on a project that exists on more than one machine, pick the machine for you in proportion to these weights. You can still choose a machine yourself in the composer."
+      title={t("Spread new conversations")}
+      description={t(
+        "When a new conversation starts on a project that exists on more than one machine, pick the machine for you in proportion to these weights. You can still choose a machine yourself in the composer.",
+      )}
     >
       <SettingsRow
-        title="Choose the machine for me"
-        description="Only new conversations with no attachments, branch or worktree chosen yet."
+        title={t("Choose the machine for me")}
+        description={t(
+          "Only new conversations with no attachments, branch or worktree chosen yet.",
+        )}
         control={
           <Switch
             checked={enabled}
             onCheckedChange={(checked) =>
               updateSettings({ loadBalancingEnabled: Boolean(checked) })
             }
-            aria-label="Choose the machine for new conversations"
+            aria-label={t("Choose the machine for new conversations")}
           />
         }
       />
@@ -55,14 +61,14 @@ export function LoadBalancingSettings() {
             <SettingsRow
               key={machine.id}
               title={machine.label}
-              description="0 keeps this machine out of the rotation, 100 is the most."
+              description={t("0 keeps this machine out of the rotation, 100 is the most.")}
               control={
                 <Input
                   type="number"
                   min={0}
                   max={100}
                   className="w-20"
-                  aria-label={`Weight for ${machine.label}`}
+                  aria-label={t("Weight for {machine}", { machine: machine.label })}
                   value={weightFor(weights, machine.id)}
                   onChange={(event) => {
                     const next = Math.min(100, Math.max(0, Math.round(Number(event.target.value))));
