@@ -15,6 +15,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SourceControlRateLimit from "../sourceControl/SourceControlRateLimit.ts";
 import * as GitHubGraphQlBudget from "../sourceControl/githubGraphQlBudget.ts";
 import * as GitHubPullRequestCli from "./GitHubPullRequestCli.ts";
+import { make as makeGitHubPullRequestProvider } from "./GitHubPullRequestProvider.ts";
 import { BASE_COMPARISON_GRAPHQL_QUERY } from "./gitHubPullRequestJson.ts";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@tabs/contracts";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
@@ -4838,6 +4839,155 @@ it.effect("pages direct PR detail checks and rejects a head change without gh", 
       expect(changed._tag).toBe("GitHubPullRequestReadError");
       expect(forbiddenProcess).not.toHaveBeenCalled();
       expect(fetch).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect("reads and merges token-only PR activity and review-thread pages", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const timestamp = "2026-07-02T00:00:00Z";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-enterprise",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const comment = (id: string, createdAt = timestamp) => ({
+      id,
+      createdAt,
+      body: id,
+      author: { login: "reviewer" },
+    });
+    const pageInfo = (cursor: string | null) => ({
+      hasNextPage: cursor !== null,
+      endCursor: cursor,
+    });
+    const rawCommit = (oid: string, parents: number) => ({
+      oid,
+      id: `node-${oid}`,
+      messageHeadline: oid,
+      committedDate: timestamp,
+      parents: { totalCount: parents },
+      authors: { nodes: [{ name: "Author", user: { login: "author" } }] },
+    });
+    const activity = (pullRequest: unknown) =>
+      Response.json({ data: { repository: { pullRequest } } });
+    const fetch = vi.fn(async (url: string, options: RequestInit) => {
+      expect(url).toBe(`https://${host}/api/graphql`);
+      expect(options.headers).toMatchObject({ authorization: "bearer test-enterprise" });
+      const { query, variables } = JSON.parse(String(options.body));
+      if (query.includes("query PullRequestCommitStats")) {
+        expect(variables.ids).toEqual(["node-regular"]);
+        return Response.json({ data: { nodes: [{ oid: "regular", additions: 5, deletions: 2 }] } });
+      }
+      if (query.includes("query PullRequestActivity")) {
+        if (variables.head) {
+          expect(variables).toMatchObject({
+            withComments: true,
+            commentsAfter: null,
+            withReviews: true,
+            reviewsAfter: null,
+          });
+          return activity({
+            author: { login: "author" },
+            commits: {
+              nodes: [{ commit: rawCommit("regular", 1) }, { commit: rawCommit("merge", 2) }],
+            },
+            comments: {
+              nodes: [comment("first"), { ...comment("minimized"), isMinimized: true }],
+              pageInfo: pageInfo("comments-next"),
+            },
+            reviews: {
+              nodes: [{ id: "approved", submittedAt: timestamp, state: "APPROVED" }],
+              pageInfo: pageInfo(null),
+            },
+          });
+        }
+        expect(variables).toMatchObject({
+          withComments: true,
+          commentsAfter: "comments-next",
+          withReviews: false,
+          reviewsAfter: null,
+        });
+        return activity({
+          // A repeated boundary is reported as truncated, without re-reading it indefinitely.
+          comments: {
+            nodes: [comment("second", "2026-07-03T00:00:00Z")],
+            pageInfo: pageInfo("comments-next"),
+          },
+        });
+      }
+      if (query.includes("reviewThreads(first")) {
+        expect(variables.cursor).toBeNull();
+        return activity({
+          reviewThreads: {
+            nodes: [
+              {
+                id: "thread",
+                path: "src/main.ts",
+                line: 7,
+                comments: {
+                  nodes: [comment("inline")],
+                  totalCount: 2,
+                  pageInfo: pageInfo("inline-next"),
+                },
+              },
+            ],
+            pageInfo: pageInfo(null),
+          },
+          commits: {
+            nodes: [{ commit: rawCommit("regular", 1) }, { commit: rawCommit("merge", 2) }],
+          },
+        });
+      }
+      expect(variables).toMatchObject({ threadId: "thread", cursor: "inline-next" });
+      return Response.json({
+        data: {
+          repository: { pullRequest: { id: "pr" } },
+          node: {
+            pullRequest: { id: "pr" },
+            comments: { nodes: [comment("inline-page")], pageInfo: pageInfo(null) },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = { cwd: "/repo", host, repository: "acme/web", number: 7 };
+      const activity = yield* provider.getChangeRequestActivity(input);
+      expect(activity.comments.map((item) => item.id)).toEqual([
+        "first",
+        "approved",
+        "inline",
+        "second",
+      ]);
+      expect(activity).toMatchObject({
+        commentsTruncated: true,
+        reviewThreadsTruncated: false,
+        commentCount: 5,
+        reviewThreads: [{ id: "thread", nextCommentsCursor: "inline-next" }],
+      });
+      expect(activity.commits[0]).toMatchObject({ oid: "regular", additions: 5, deletions: 2 });
+      expect(activity.commits[1]).not.toHaveProperty("additions");
+      const more = yield* provider.getReviewThreadComments!({
+        ...input,
+        threadId: "thread",
+        cursor: "inline-next",
+      });
+      expect(more.comments.map((item) => item.id)).toEqual(["inline-page"]);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(5);
     } finally {
       vi.unstubAllGlobals();
     }

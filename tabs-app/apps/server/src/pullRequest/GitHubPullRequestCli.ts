@@ -56,6 +56,8 @@ import {
   buildSetFilesViewedGraphQlMutation,
   decodeActorAvatarsJson,
   decodePullRequestActivityJson,
+  decodePullRequestActivityPageJson,
+  decodePullRequestActivityCommitStatsJson,
   decodePullRequestDetailJson,
   decodePullRequestCoreJson,
   decodePullRequestCoreWithChecksJson,
@@ -100,6 +102,8 @@ import {
   pullRequestSearchGraphQlQuery,
   PULL_REQUEST_SEARCH_MAX_ROWS,
   PULL_REQUEST_ACTIVITY_JSON_FIELDS,
+  PULL_REQUEST_ACTIVITY_GRAPHQL_QUERY,
+  PULL_REQUEST_COMMIT_STATS_GRAPHQL_QUERY,
   BASE_COMPARISON_GRAPHQL_QUERY,
   decodeBaseComparisonJson,
   PULL_REQUEST_DETAIL_JSON_FIELDS,
@@ -2720,8 +2724,8 @@ export const make = Effect.gen(function* () {
       });
     },
 
-    getPullRequestActivity: (input) =>
-      github
+    getPullRequestActivity: (input) => {
+      const legacy = github
         .execute({
           cwd: input.cwd,
           args: [
@@ -2747,7 +2751,83 @@ export const make = Effect.gen(function* () {
                   }),
                 );
           }),
-        ),
+        );
+      const direct = Effect.gen(function* () {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const target = { cwd: input.cwd, host: input.host, operation: "getPullRequestActivity" };
+        const remarks = new Map<string, GitHubPullRequestActivity["comments"][number]>();
+        type Page = Result.Result.Success<ReturnType<typeof decodePullRequestActivityPageJson>>;
+        const commentCursors = new Set<string>();
+        const reviewCursors = new Set<string>();
+        let commentsAfter: string | null = null;
+        let reviewsAfter: string | null = null;
+        let truncated = false;
+        const advance = (info: Page["commentsPage"], visited: Set<string>): string | null => {
+          if (info?.hasNextPage === false) return null;
+          const cursor = info?.endCursor?.trim();
+          if (!cursor || visited.has(cursor)) {
+            truncated = true;
+            return null;
+          }
+          visited.add(cursor);
+          return cursor;
+        };
+        const readPage = (head: boolean) =>
+          Effect.gen(function* () {
+            const withComments = head || commentsAfter !== null;
+            const withReviews = head || reviewsAfter !== null;
+            const page = yield* graphqlRead({
+              ...target,
+              query: PULL_REQUEST_ACTIVITY_GRAPHQL_QUERY,
+              directVariables: {
+                owner,
+                name,
+                number: input.number,
+                head,
+                withComments,
+                commentsAfter,
+                withReviews,
+                reviewsAfter,
+              },
+              decode: decodePullRequestActivityPageJson,
+            });
+            for (const remark of page.comments) remarks.set(remark.id, remark);
+            if (withComments) commentsAfter = advance(page.commentsPage, commentCursors);
+            if (withReviews) reviewsAfter = advance(page.reviewsPage, reviewCursors);
+            return page;
+          });
+        const first = yield* readPage(true);
+        const laterPages = Effect.gen(function* () {
+          for (let index = 1; index < PULL_REQUEST_READ_MAX_PAGES; index += 1) {
+            if (commentsAfter === null && reviewsAfter === null) return;
+            yield* readPage(false);
+          }
+        });
+        const emptyStats = new Map<
+          string,
+          { readonly additions: number; readonly deletions: number }
+        >();
+        const stats =
+          first.nonMergeCommitIds.length === 0
+            ? Effect.succeed(emptyStats)
+            : graphqlRead({
+                ...target,
+                query: PULL_REQUEST_COMMIT_STATS_GRAPHQL_QUERY,
+                directVariables: { ids: first.nonMergeCommitIds },
+                decode: decodePullRequestActivityCommitStatsJson,
+              }).pipe(Effect.orElseSucceed(() => emptyStats));
+        const [, commitStats] = yield* Effect.all([laterPages, stats], { concurrency: 2 });
+        return {
+          author: first.author,
+          comments: [...remarks.values()].toSorted((left, right) =>
+            left.createdAt.localeCompare(right.createdAt),
+          ),
+          commits: first.commits.map((commit) => ({ ...commit, ...commitStats.get(commit.oid) })),
+          truncated: truncated || commentsAfter !== null || reviewsAfter !== null,
+        } satisfies GitHubPullRequestActivity;
+      });
+      return withTokenReads(input, direct, legacy);
+    },
 
     getPullRequestFileStats: Effect.fn("GitHubPullRequestCli.getPullRequestFileStats")(
       function* (input): Effect.fn.Return<ProviderFileStats, GitHubPullRequestCliError> {
@@ -2860,20 +2940,36 @@ export const make = Effect.gen(function* () {
 
     getReviewThreadComments: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return graphqlRead({
+      const read = {
         cwd: input.cwd,
         host: input.host,
         operation: "getReviewThreadComments",
-        variables: [
-          ["-f", `owner=${owner}`],
-          ["-f", `name=${name}`],
-          ["-F", `number=${input.number}`],
-          ["-f", `threadId=${input.threadId}`],
-          cursorVariable(input.cursor),
-        ],
         query: REVIEW_THREAD_COMMENTS_GRAPHQL_QUERY,
         decode: decodeReviewThreadCommentsJson,
-      }).pipe(
+      };
+      return withTokenReads(
+        input,
+        graphqlRead({
+          ...read,
+          directVariables: {
+            owner,
+            name,
+            number: input.number,
+            threadId: input.threadId,
+            cursor: input.cursor,
+          },
+        }),
+        graphqlRead({
+          ...read,
+          variables: [
+            ["-f", `owner=${owner}`],
+            ["-f", `name=${name}`],
+            ["-F", `number=${input.number}`],
+            ["-f", `threadId=${input.threadId}`],
+            cursorVariable(input.cursor),
+          ],
+        }),
+      ).pipe(
         Effect.flatMap(({ belongsToPullRequest, comments, nextCursor }) =>
           belongsToPullRequest
             ? Effect.succeed({ comments, nextCursor })
@@ -2888,120 +2984,129 @@ export const make = Effect.gen(function* () {
       );
     },
 
-    listReviewThreadComments: (input) =>
-      Effect.gen(function* () {
-        const { owner, name } = parseRepositorySelector(input.repository);
-        const threadPage = (
-          cursor: string | null,
-        ): Effect.Effect<GitHubReviewThreadPage, GitHubPullRequestCliError> =>
-          graphqlRead({
-            cwd: input.cwd,
-            host: input.host,
-            operation: "listReviewThreadComments",
-            variables: [
-              ["-f", `owner=${owner}`],
-              ["-f", `name=${name}`],
-              ["-F", `number=${input.number}`],
-              cursorVariable(cursor),
-            ],
-            query: REVIEW_THREADS_GRAPHQL_QUERY,
-            decode: decodeReviewThreadsJson,
-          });
-        const entries: GitHubReviewThreadEntry[] = [];
-        const avatarsByLogin = new Map<string, string>();
-        const botLogins = new Set<string>();
-        const commitStats = new Map<
-          string,
-          { readonly additions: number; readonly deletions: number }
-        >();
-        let reviewers: ReadonlyArray<PullRequestActor> = [];
-        let reactions: GitHubReviewThreadPage["reactions"] = [];
-        const reactionsById = new Map<string, ReadonlyArray<PullRequestReaction>>();
-        const editedAtById = new Map<string, string>();
-        let commits: GitHubReviewThreadPage["commits"] = [];
-        let viewer: GitHubReviewThreadPage["viewer"] = { canUpdate: true, didAuthor: false };
-        const dismissalsByReviewId = new Map<string, string>();
-        let dismissalCursor: string | null = null;
-        let cursor: string | null = null;
-        let page = 0;
-        do {
-          const read: GitHubReviewThreadPage = yield* threadPage(cursor);
-          entries.push(...read.threads);
-          for (const login of read.botLogins) botLogins.add(login);
-          for (const [login, avatarUrl] of read.avatarsByLogin)
-            avatarsByLogin.set(login, avatarUrl);
-          // The roster, the commits and the viewer's standing travel with every page, and the
-          // first one already carries all of them.
-          if (page === 0) {
-            reviewers = read.reviewers;
-            reactions = read.reactions;
-            for (const [id, entry] of read.reactionsById) reactionsById.set(id, entry);
-            for (const [id, editedAt] of read.editedAtById) editedAtById.set(id, editedAt);
-            commits = read.commits;
-            viewer = read.viewer;
+    listReviewThreadComments: (input) => {
+      const readWith = (direct: boolean) =>
+        Effect.gen(function* () {
+          const { owner, name } = parseRepositorySelector(input.repository);
+          const threadPage = (
+            cursor: string | null,
+          ): Effect.Effect<GitHubReviewThreadPage, GitHubPullRequestCliError> =>
+            graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "listReviewThreadComments",
+              ...(direct ? { directVariables: { owner, name, number: input.number, cursor } } : {}),
+              variables: [
+                ["-f", `owner=${owner}`],
+                ["-f", `name=${name}`],
+                ["-F", `number=${input.number}`],
+                cursorVariable(cursor),
+              ],
+              query: REVIEW_THREADS_GRAPHQL_QUERY,
+              decode: decodeReviewThreadsJson,
+            });
+          const entries: GitHubReviewThreadEntry[] = [];
+          const avatarsByLogin = new Map<string, string>();
+          const botLogins = new Set<string>();
+          const commitStats = new Map<
+            string,
+            { readonly additions: number; readonly deletions: number }
+          >();
+          let reviewers: ReadonlyArray<PullRequestActor> = [];
+          let reactions: GitHubReviewThreadPage["reactions"] = [];
+          const reactionsById = new Map<string, ReadonlyArray<PullRequestReaction>>();
+          const editedAtById = new Map<string, string>();
+          let commits: GitHubReviewThreadPage["commits"] = [];
+          let viewer: GitHubReviewThreadPage["viewer"] = { canUpdate: true, didAuthor: false };
+          const dismissalsByReviewId = new Map<string, string>();
+          let dismissalCursor: string | null = null;
+          let cursor: string | null = null;
+          let page = 0;
+          do {
+            const read: GitHubReviewThreadPage = yield* threadPage(cursor);
+            entries.push(...read.threads);
+            for (const login of read.botLogins) botLogins.add(login);
+            for (const [login, avatarUrl] of read.avatarsByLogin)
+              avatarsByLogin.set(login, avatarUrl);
+            // The roster, the commits and the viewer's standing travel with every page, and the
+            // first one already carries all of them.
+            if (page === 0) {
+              reviewers = read.reviewers;
+              reactions = read.reactions;
+              for (const [id, entry] of read.reactionsById) reactionsById.set(id, entry);
+              for (const [id, editedAt] of read.editedAtById) editedAtById.set(id, editedAt);
+              commits = read.commits;
+              viewer = read.viewer;
+              for (const [id, message] of read.dismissalsByReviewId)
+                dismissalsByReviewId.set(id, message);
+              dismissalCursor = read.nextDismissalCursor;
+              for (const [oid, stat] of read.commitStats) commitStats.set(oid, stat);
+            }
+            cursor = read.nextCursor;
+            page += 1;
+          } while (cursor !== null && page < REVIEW_THREAD_PAGES);
+
+          // Almost never entered: the embedded page already holds every dismissal a pull request
+          // ordinarily accrues. Followed so a review whose event fell past that page still finds
+          // its reason.
+          let dismissalPage = 0;
+          while (dismissalCursor !== null && dismissalPage < REVIEW_THREAD_PAGES) {
+            const read: {
+              readonly dismissalsByReviewId: ReadonlyMap<string, string>;
+              readonly nextCursor: string | null;
+            } = yield* graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "listReviewThreadComments",
+              ...(direct
+                ? {
+                    directVariables: { owner, name, number: input.number, cursor: dismissalCursor },
+                  }
+                : {}),
+              variables: [
+                ["-f", `owner=${owner}`],
+                ["-f", `name=${name}`],
+                ["-F", `number=${input.number}`],
+                ["-f", `cursor=${dismissalCursor}`],
+              ],
+              query: REVIEW_DISMISSALS_GRAPHQL_QUERY,
+              decode: decodeReviewDismissalsJson,
+            });
             for (const [id, message] of read.dismissalsByReviewId)
               dismissalsByReviewId.set(id, message);
-            dismissalCursor = read.nextDismissalCursor;
-            for (const [oid, stat] of read.commitStats) commitStats.set(oid, stat);
+            dismissalCursor = read.nextCursor;
+            dismissalPage += 1;
           }
-          cursor = read.nextCursor;
-          page += 1;
-        } while (cursor !== null && page < REVIEW_THREAD_PAGES);
 
-        // Almost never entered: the embedded page already holds every dismissal a pull request
-        // ordinarily accrues. Followed so a review whose event fell past that page still finds
-        // its reason.
-        let dismissalPage = 0;
-        while (dismissalCursor !== null && dismissalPage < REVIEW_THREAD_PAGES) {
-          const read: {
-            readonly dismissalsByReviewId: ReadonlyMap<string, string>;
-            readonly nextCursor: string | null;
-          } = yield* graphqlRead({
-            cwd: input.cwd,
-            host: input.host,
-            operation: "listReviewThreadComments",
-            variables: [
-              ["-f", `owner=${owner}`],
-              ["-f", `name=${name}`],
-              ["-F", `number=${input.number}`],
-              ["-f", `cursor=${dismissalCursor}`],
-            ],
-            query: REVIEW_DISMISSALS_GRAPHQL_QUERY,
-            decode: decodeReviewDismissalsJson,
-          });
-          for (const [id, message] of read.dismissalsByReviewId)
-            dismissalsByReviewId.set(id, message);
-          dismissalCursor = read.nextCursor;
-          dismissalPage += 1;
-        }
-
-        const reviewThreads = entries.map((entry) => ({
-          ...entry.thread,
-          commentCount: entry.commentCount,
-          ...(entry.nextCommentCursor === null
-            ? {}
-            : { nextCommentsCursor: entry.nextCommentCursor }),
-        }));
-        return {
-          comments: reviewThreadConversation(reviewThreads),
-          dismissalsByReviewId,
-          reviewThreads,
-          // GitHub's own count of each thread, so the number the page shows is the host's even
-          // where a bound kept some of the words on GitHub.
-          commentCount: entries.reduce((total, entry) => total + entry.commentCount, 0),
-          truncated: cursor !== null || entries.some((entry) => entry.nextCommentCursor !== null),
-          reviewThreadsTruncated: cursor !== null,
-          reactions,
-          reactionsById,
-          editedAtById,
-          reviewers,
-          avatarsByLogin,
-          botLogins,
-          commitStats,
-          commits,
-          viewer,
-        };
-      }),
+          const reviewThreads = entries.map((entry) => ({
+            ...entry.thread,
+            commentCount: entry.commentCount,
+            ...(entry.nextCommentCursor === null
+              ? {}
+              : { nextCommentsCursor: entry.nextCommentCursor }),
+          }));
+          return {
+            comments: reviewThreadConversation(reviewThreads),
+            dismissalsByReviewId,
+            reviewThreads,
+            // GitHub's own count of each thread, so the number the page shows is the host's even
+            // where a bound kept some of the words on GitHub.
+            commentCount: entries.reduce((total, entry) => total + entry.commentCount, 0),
+            truncated: cursor !== null || entries.some((entry) => entry.nextCommentCursor !== null),
+            reviewThreadsTruncated: cursor !== null,
+            reactions,
+            reactionsById,
+            editedAtById,
+            reviewers,
+            avatarsByLogin,
+            botLogins,
+            commitStats,
+            commits,
+            viewer,
+          };
+        });
+      return withTokenReads(input, readWith(true), readWith(false));
+    },
 
     listActorAvatars: (input) => {
       if (input.ids.length === 0) {

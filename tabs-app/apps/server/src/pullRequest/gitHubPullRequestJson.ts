@@ -383,6 +383,7 @@ const RawCommentSchema = Schema.Struct({
   body: Schema.optional(Schema.String),
   createdAt: Schema.String,
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  isMinimized: Schema.optional(Schema.Boolean),
   /** Only ever present on a GraphQL read; `gh pr view --json` reports no reaction at all. */
   reactionGroups: RawReactionGroupsSchema,
 });
@@ -395,6 +396,7 @@ const RawReviewSchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   submittedAt: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  isMinimized: Schema.optional(Schema.Boolean),
 });
 
 const RawCommitSchema = Schema.Struct({
@@ -455,6 +457,80 @@ const RawPageInfoSchema = Schema.Struct({
   hasNextPage: Schema.optional(Schema.Boolean),
   endCursor: Schema.optional(Schema.NullOr(Schema.String)),
 });
+
+const activityConnection = <Fields extends Schema.Struct.Fields>(node: Schema.Struct<Fields>) =>
+  Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        nodes: Schema.NullOr(Schema.Array(Schema.NullOr(node))),
+        pageInfo: RawPageInfoSchema,
+      }),
+    ),
+  );
+const decodeGraphqlActivity = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.Struct({
+        pullRequest: Schema.Struct({
+          author: Schema.optional(Schema.NullOr(RawActorSchema)),
+          comments: activityConnection(RawCommentSchema),
+          reviews: activityConnection(RawReviewSchema),
+          commits: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                nodes: Schema.NullOr(
+                  Schema.Array(
+                    Schema.NullOr(
+                      Schema.Struct({
+                        commit: Schema.Struct({
+                          id: Schema.String,
+                          oid: Schema.String,
+                          messageHeadline: Schema.String,
+                          committedDate: Schema.String,
+                          parents: Schema.Struct({ totalCount: Schema.Int }),
+                          authors: Schema.Struct({
+                            nodes: Schema.NullOr(
+                              Schema.Array(
+                                Schema.NullOr(
+                                  Schema.Struct({
+                                    name: Schema.optional(Schema.NullOr(Schema.String)),
+                                    email: Schema.optional(Schema.NullOr(Schema.String)),
+                                    user: Schema.optional(
+                                      Schema.NullOr(Schema.Struct({ login: Schema.String })),
+                                    ),
+                                  }),
+                                ),
+                              ),
+                            ),
+                          }),
+                        }),
+                      }),
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      }),
+    }),
+  }),
+);
+const decodeActivityCommitStats = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      nodes: Schema.Array(
+        Schema.NullOr(
+          Schema.Struct({
+            oid: Schema.optional(Schema.String),
+            additions: Schema.optional(Schema.Int),
+            deletions: Schema.optional(Schema.Int),
+          }),
+        ),
+      ),
+    }),
+  }),
+);
 
 /**
  * What GitHub says the viewer may do with a pull request. Both are optional so that an install
@@ -869,6 +945,39 @@ export function decodePullRequestPreviewJson(
 }
 
 export const PULL_REQUEST_ACTIVITY_JSON_FIELDS = "author,comments,reviews,commits";
+
+export const PULL_REQUEST_ACTIVITY_GRAPHQL_QUERY = `query PullRequestActivity(
+  $owner: String!, $name: String!, $number: Int!, $head: Boolean!,
+  $withComments: Boolean!, $commentsAfter: String, $withReviews: Boolean!, $reviewsAfter: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author @include(if: $head) { __typename login avatarUrl ... on User { name } }
+      commits(last: 100) @include(if: $head) {
+        nodes { commit { id oid messageHeadline committedDate
+          parents(first: 1) { totalCount }
+          authors(first: 10) { nodes { name email user { login } } }
+        } }
+      }
+      comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id body createdAt lastEditedAt url isMinimized
+          author { __typename login avatarUrl ... on User { name } }
+        }
+      }
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id body state submittedAt lastEditedAt url isMinimized
+          author { __typename login avatarUrl ... on User { name } }
+        }
+      }
+    }
+  }
+}`;
+
+export const PULL_REQUEST_COMMIT_STATS_GRAPHQL_QUERY = `query PullRequestCommitStats($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on Commit { oid additions deletions } }
+}`;
 
 /** GitHub's own ceiling on a connection page, which is what both thread reads ask for. */
 const GRAPHQL_PAGE_SIZE = 100;
@@ -1320,6 +1429,8 @@ export interface GitHubPullRequestActivity {
   readonly author: PullRequestActor | null;
   readonly comments: ReadonlyArray<PullRequestComment>;
   readonly commits: ReadonlyArray<PullRequestCommit>;
+  /** True when a bounded read leaves comments or reviews unread. */
+  readonly truncated?: boolean;
 }
 
 function trimmed(value: string | null | undefined): string | null {
@@ -1617,19 +1728,21 @@ function toComments(raw: {
   readonly comments?: ReadonlyArray<Schema.Schema.Type<typeof RawCommentSchema>> | undefined;
   readonly reviews?: ReadonlyArray<Schema.Schema.Type<typeof RawReviewSchema>> | undefined;
 }): ReadonlyArray<PullRequestComment> {
-  const issueComments = (raw.comments ?? []).map(
-    (comment): PullRequestComment => ({
-      id: comment.id,
-      kind: "issue-comment",
-      author: toActor(comment.author),
-      body: comment.body ?? "",
-      createdAt: comment.createdAt,
-      editedAt: comment.lastEditedAt ?? null,
-      url: trimmed(comment.url),
-      path: null,
-      reviewState: null,
-    }),
-  );
+  const issueComments = (raw.comments ?? [])
+    .filter((comment) => !comment.isMinimized)
+    .map(
+      (comment): PullRequestComment => ({
+        id: comment.id,
+        kind: "issue-comment",
+        author: toActor(comment.author),
+        body: comment.body ?? "",
+        createdAt: comment.createdAt,
+        editedAt: comment.lastEditedAt ?? null,
+        url: trimmed(comment.url),
+        path: null,
+        reviewState: null,
+      }),
+    );
   // A review with no body is kept only when its state is the event itself — an approval, a
   // request for changes, a dismissal. GitHub also opens a bodiless `COMMENTED` review as the
   // container for line comments, and those comments are read from the review threads, so
@@ -1638,6 +1751,7 @@ function toComments(raw: {
     const submittedAt = trimmed(review.submittedAt);
     const reviewState = trimmed(review.state);
     if (
+      review.isMinimized === true ||
       submittedAt === null ||
       ((review.body ?? "").trim().length === 0 && !isReviewVerdict(reviewState))
     ) {
@@ -2386,6 +2500,55 @@ export function decodePullRequestActivityJson(
   return Result.isSuccess(decoded)
     ? Result.succeed(toActivity(decoded.success))
     : Result.fail(decoded.failure);
+}
+
+export function decodePullRequestActivityPageJson(raw: string) {
+  return Result.map(decodeGraphqlActivity(raw), ({ data }) => {
+    const { author, comments, reviews, commits } = data.repository.pullRequest;
+    const commitNodes = (commits?.nodes ?? []).flatMap((node) => node?.commit ?? []);
+    return {
+      author: toActor(author),
+      comments: toComments({
+        comments: (comments?.nodes ?? []).filter((node) => node !== null),
+        reviews: (reviews?.nodes ?? []).filter((node) => node !== null),
+      }),
+      commits: toCommits(
+        commitNodes.map((commit) => ({
+          ...commit,
+          authors: (commit.authors.nodes ?? []).flatMap((author) =>
+            author === null ? [] : [{ ...author, login: author.user?.login ?? null }],
+          ),
+        })),
+      ),
+      nonMergeCommitIds: commitNodes.flatMap((commit) =>
+        commit.parents.totalCount > 1 ? [] : [commit.id],
+      ),
+      commentsPage: comments?.pageInfo,
+      reviewsPage: reviews?.pageInfo,
+    };
+  });
+}
+
+export function decodePullRequestActivityCommitStatsJson(raw: string) {
+  return Result.map(
+    decodeActivityCommitStats(raw),
+    ({ data }) =>
+      new Map(
+        data.nodes.flatMap((node) =>
+          node?.oid === undefined || node.additions === undefined || node.deletions === undefined
+            ? []
+            : [
+                [
+                  node.oid,
+                  {
+                    additions: Math.max(0, node.additions),
+                    deletions: Math.max(0, node.deletions),
+                  },
+                ] as const,
+              ],
+        ),
+      ),
+  );
 }
 
 export interface GitHubReviewThreadComments {

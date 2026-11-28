@@ -440,8 +440,15 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       ).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
-        Effect.map(
-          ([pullRequest, reviewThreads]): ProviderChangeRequestActivity => ({
+        Effect.map(([pullRequest, reviewThreads]): ProviderChangeRequestActivity => {
+          const activityStats = new Map(
+            pullRequest.commits.flatMap(({ oid, additions, deletions }) =>
+              additions === undefined || deletions === undefined
+                ? []
+                : [[oid, { additions, deletions }] as const],
+            ),
+          );
+          return {
             author: withAvatar(
               pullRequest.author,
               reviewThreads.avatarsByLogin,
@@ -456,6 +463,7 @@ export const make = Effect.gen(function* () {
             ).map((commit) => ({
               ...commit,
               ...reviewThreads.commitStats.get(commit.oid),
+              ...activityStats.get(commit.oid),
               authors: commit.authors?.map(
                 (author) =>
                   withAvatar(
@@ -491,10 +499,8 @@ export const make = Effect.gen(function* () {
                 editedAt: reviewThreads.editedAtById.get(comment.id) ?? comment.editedAt ?? null,
               }))
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
-            // `gh pr view --json comments,reviews` follows GitHub's cursors itself, so those two
-            // are always whole and only the thread walk can stop short of the host.
             commentCount: pullRequest.comments.length + reviewThreads.commentCount,
-            commentsTruncated: reviewThreads.truncated,
+            commentsTruncated: pullRequest.truncated === true || reviewThreads.truncated,
             reviewThreadsTruncated: reviewThreads.reviewThreadsTruncated,
             reviewThreads: reviewThreads.reviewThreads.map((thread) => ({
               ...thread,
@@ -508,8 +514,8 @@ export const make = Effect.gen(function* () {
                 ),
               })),
             })),
-          }),
-        ),
+          };
+        }),
       ),
 
     getReviewThreadComments: (input) =>
