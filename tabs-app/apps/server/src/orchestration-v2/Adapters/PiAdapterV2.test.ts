@@ -37,6 +37,7 @@ import * as IdAllocator from "../IdAllocator.ts";
 import {
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2Event,
+  type ProviderAdapterV2OpenSessionInput,
   type ProviderAdapterV2SessionRuntime,
 } from "../ProviderAdapter.ts";
 import { handoffBudget } from "../ContextHandoffBudget.ts";
@@ -338,6 +339,7 @@ const openRuntime = Effect.fnUntraced(function* (
   threadId = THREAD_ID,
   providerSessionId = SESSION_ID,
   forkFake?: FakePi,
+  publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"],
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake);
   const runtime = yield* adapter.openSession({
@@ -345,6 +347,7 @@ const openRuntime = Effect.fnUntraced(function* (
     providerSessionId,
     modelSelection: modelSelection(model),
     runtimePolicy,
+    ...(publishCommandOutput === undefined ? {} : { publishCommandOutput }),
   });
   const emitted = yield* Queue.unbounded<ProviderAdapterV2Event>();
   yield* runtime.events.pipe(
@@ -1102,6 +1105,125 @@ describe("PiAdapterV2", () => {
         assert.deepEqual(event.turnItem.input, { city: "Berlin" });
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "streams only new Pi bash bytes to the owning command and persists the result once",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const published: Array<{ threadId: ThreadId; itemId: string; chunk: string }> = [];
+        const { runtime, takeEvent } = yield* openRuntime(
+          fake,
+          "default",
+          THREAD_ID,
+          SESSION_ID,
+          undefined,
+          (threadId, itemId, chunk) =>
+            Effect.sync(() => {
+              published.push({ threadId, itemId, chunk });
+            }),
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        const start = (toolCallId: string, command: string) =>
+          fake.emit({
+            type: "tool_execution_start",
+            toolCallId,
+            toolName: "bash",
+            args: { command },
+          });
+        const update = (toolCallId: string, text: string, totalBytes?: number) =>
+          fake.emit({
+            type: "tool_execution_update",
+            toolCallId,
+            toolName: "bash",
+            partialResult: {
+              content: [{ type: "text", text }],
+              ...(totalBytes === undefined ? {} : { details: { truncation: { totalBytes } } }),
+            },
+          });
+        const end = (toolCallId: string, text: string) =>
+          fake.emit({
+            type: "tool_execution_end",
+            toolCallId,
+            toolName: "bash",
+            result: { content: [{ type: "text", text }], details: { exitCode: 0 } },
+          });
+        const takeCommand = Effect.gen(function* () {
+          const event = yield* takeEvent(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "command_execution",
+          );
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "command_execution") {
+            throw new Error("Expected a command item.");
+          }
+          return event.turnItem;
+        });
+        const startNextTurn = (ordinal: number) =>
+          startTurn(
+            runtime,
+            providerThread,
+            "default",
+            [],
+            "Run commands",
+            undefined,
+            ordinal,
+          ).pipe(Effect.andThen(fake.takeRequest("prompt")));
+
+        yield* startNextTurn(1);
+        yield* update("unknown-call", "unowned");
+        yield* start("shell-a", "command a");
+        yield* start("shell-b", "command b");
+        const first = yield* takeCommand;
+        const second = yield* takeCommand;
+        assert.equal(first.input, "command a");
+        assert.equal(second.input, "command b");
+        yield* update("shell-a", "hel");
+        yield* update("shell-b", "other");
+        yield* update("shell-a", "hello");
+        yield* update("shell-a", "hello");
+        yield* update("shell-a", "lo\n\u00e9!", 9);
+        // Only the continuation byte of the last character would be new.
+        yield* update("shell-a", "\u00e9", 10);
+        yield* update("shell-a", "\u00e9!", 11);
+        yield* end("shell-a", "final result");
+        yield* update("shell-a", "late");
+        yield* end("shell-b", "");
+        const firstDone = yield* takeCommand;
+        const secondDone = yield* takeCommand;
+        assert.include(firstDone, {
+          id: first.id,
+          status: "completed",
+          output: "final result",
+          exitCode: 0,
+        });
+        assert.include(secondDone, { id: second.id, status: "completed", output: "other" });
+
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+        yield* startNextTurn(2);
+        yield* start("shell-c", "command c");
+        const third = yield* takeCommand;
+        yield* update("shell-b", "output from earlier turn");
+        yield* end("shell-b", "late end from earlier turn");
+        yield* update("shell-c", "preserve this output");
+        yield* fake.emit({ type: "agent_settled" });
+        const thirdSnapshot = yield* takeCommand;
+        yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.include(thirdSnapshot, { id: third.id, output: "preserve this output" });
+        assert.deepEqual(published, [
+          { threadId: THREAD_ID, itemId: first.id, chunk: "hel" },
+          { threadId: THREAD_ID, itemId: second.id, chunk: "other" },
+          { threadId: THREAD_ID, itemId: first.id, chunk: "lo" },
+          { threadId: THREAD_ID, itemId: first.id, chunk: "\n\u00e9!" },
+          { threadId: THREAD_ID, itemId: first.id, chunk: "!" },
+          { threadId: THREAD_ID, itemId: third.id, chunk: "preserve this output" },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("observes official subagent results without inventing child threads", () =>

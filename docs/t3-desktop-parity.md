@@ -202,13 +202,16 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Standalone server release tracks.** Settings → Connections can discover Stable and Nightly server archives for an eligible, verified direct or SSH connection. Installation requires confirmation and the dialog waits for the owning server to report the selected version. Desktop-only releases show as unavailable. Thirty-seven focused server and CLI tests and three Chromium tests passed. Live switching depends on publishing the standalone archives.
 
+- **Pi command output.** Foreground Bash output streams incrementally to the running command in the owning Pi turn. The persisted work log keeps the final output or the last available snapshot. Fifty-three integrated adapter and output hub tests passed.
+- **Source-host PR pagination.** The desktop host panel carries server cursors into later pages, deduplicates rows, and resets pagination when the filters change. A Chromium fixture verified the load-more path.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
 - Machine policy still needs native deployment verification. The agent permission ceiling relies on trusted provider binaries and their ambient configuration. Linked environments enforce their own policies, and operator-authored workflow code has its own execution boundary. T3 prefetches a version-matched source checkout during triage preparation. The Tabs playbook guides source lookup from the new draft.
 - **Remaining desktop/web/server gaps:**
   - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Verify saved-connection reuse, one-time pairing, and manual fallback across two running desktops.
-  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
+  - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude and Pi, and Zen and restart edge cases.
   - *Issues, PRs, and workflows.* Additional issue hosts, Forgejo YAML issue templates, host and token editors, and TanStack Source mutations and issues. The inspected T3 issue contracts have no general attachment upload.
   - *Projects, server, storage, and preview.* Standalone track switching requires a published Tabs server archive for the target platform. The reference also offers a WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* literal shortcut rule differences. Remote preview uses the selected thread port in Browser. Cross-port previews, shared remote profiles, and Windows remote preview remain open.
@@ -273,7 +276,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 
 Run `bun scripts/compare-t3-contracts.ts /path/to/t3code-main` from `tabs-app`. It reads the TypeScript declarations in both copies. The output covers named WebSocket methods, the static keyboard lists including their spreads, orchestration command type tags, top-level settings, and differences in literal shortcut rules and setting defaults. The shortcut table shows literal rules in their declared order. A dash means the comparator found no literal rule. Computed rules and defaults require source review. An identical name still needs a working UI, compatible inputs, authorization and equivalent outcomes. Differently named paths can provide equivalent behavior, as Tabs' session-wide search illustrates.
 
-The current mechanical comparison reports 259 T3 and 423 Tabs method names, with 244 shared and 15 T3-only. Tabs exposes individual subagent Stop through a dedicated RPC and keeps the durable command internal. Device and Connect-related names remain in the inventory for reproducibility but are excluded from desktop parity conclusions. Tabs uses HTTP peer routes as alternatives to T3 `peerLinks.*` WebSocket RPCs; these are distinct transports with comparable workflows, not missing behavior solely because method names differ. The [earlier comparison](t3-vs-tabs-comparison.md) records previous work on restart handling, providers, 1Password and pull-request hosts.
+The current mechanical comparison reports 259 T3 and 424 Tabs method names, with 244 shared and 15 T3-only. Tabs exposes individual subagent Stop through a dedicated RPC and keeps the durable command internal. Device and Connect-related names remain in the inventory for reproducibility but are excluded from desktop parity conclusions. Tabs uses HTTP peer routes as alternatives to T3 `peerLinks.*` WebSocket RPCs; these are distinct transports with comparable workflows, not missing behavior solely because method names differ. The [earlier comparison](t3-vs-tabs-comparison.md) records previous work on restart handling, providers, 1Password and pull-request hosts.
 
 ## Contract inventory during implementation
 
@@ -281,7 +284,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Named WebSocket methods
 
-259 T3 · 423 Tabs · 244 shared · 15 T3-only
+259 T3 · 424 Tabs · 244 shared · 15 T3-only
 
 - `device.easAccount`, `device.simlockIdentity` (excluded mobile)
 - `guestShare.create` (excluded T3 Connect)
@@ -315,9 +318,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Different literal defaults on shared settings
 
-| Scope | Setting | T3 | Tabs |
-| --- | --- | --- | --- |
-| server | `continueThreadsAfterServerUpdate` | `true` | `true` |
+The comparator found no differences among shared literal defaults.
 
 ### Different literal default shortcut rules
 
