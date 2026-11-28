@@ -1,5 +1,6 @@
 import {
   isProviderAvailable,
+  repositoryGroupingKeyOf,
   type EnvironmentId,
   type ModelSelection,
   type ServerProvider,
@@ -17,6 +18,7 @@ export function findPromptLinkProjects(
   threads: readonly Thread[],
   repository: PromptLinkRepository,
   connected: (environmentId: EnvironmentId) => boolean,
+  match: "checkout" | "pull-request",
 ): PromptLinkProject[] {
   const key = `github.com/${repository.owner}/${repository.name}`.toLowerCase();
   const matches = projects.filter((project): project is PromptLinkProject => {
@@ -24,8 +26,14 @@ export function findPromptLinkProjects(
     return (
       project.environmentId !== undefined &&
       connected(project.environmentId) &&
-      identity?.provider === "github" &&
-      canonicalRepositoryKey(identity.canonicalKey.toLowerCase()) === key
+      identity != null &&
+      (identity.provider === undefined || identity.provider === "github") &&
+      canonicalRepositoryKey(
+        (match === "checkout"
+          ? repositoryGroupingKeyOf(identity)
+          : identity.canonicalKey
+        ).toLowerCase(),
+      ) === key
     );
   });
   const recency = new Map(matches.map((project) => [project, project.updatedAt ?? ""]));

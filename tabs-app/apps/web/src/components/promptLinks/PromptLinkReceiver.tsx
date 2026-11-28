@@ -263,6 +263,7 @@ export function PromptLinkReceiver({ ready }: { readonly ready: boolean }) {
       threads,
       repository,
       (environmentId) => connectedEnvironmentApi(environmentId) !== null,
+      link.kind === "new" ? "checkout" : "pull-request",
     );
     const project = projects[0];
     if (!project) return { type: "clone", link, repository };

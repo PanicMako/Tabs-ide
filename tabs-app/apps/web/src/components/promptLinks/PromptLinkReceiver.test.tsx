@@ -166,7 +166,12 @@ it("opens the matching owning-environment project and selects its available mode
     {
       id: "fork",
       environmentId: "primary",
-      repositoryIdentity: { provider: "github", canonicalKey: "github.com/fork/repo" },
+      repositoryIdentity: {
+        provider: "github",
+        canonicalKey: "github.com/owner/repo",
+        origin: { canonicalKey: "github.com/fork/repo" },
+      },
+      updatedAt: "2099-01-01T00:00:00.000Z",
     },
     {
       id: "match",
@@ -185,6 +190,25 @@ it("opens the matching owning-environment project and selects its available mode
   expect(fixtures.model).toHaveBeenCalledExactlyOnceWith("new-thread", {
     instanceId: "custom-codex",
     model: "model-1",
+  });
+});
+
+it("matches a copied fork link to the checkout's own repository even with an older identity", async () => {
+  fixtures.projects = [
+    {
+      id: "fork",
+      environmentId: "primary",
+      repositoryIdentity: {
+        canonicalKey: "github.com/owner/repo",
+        origin: { canonicalKey: "github.com/fork/repo" },
+      },
+    },
+  ];
+  await mount();
+  await submit("tabs://new?prompt=Review&repo=fork%2Frepo");
+  expect(fixtures.newThread).toHaveBeenCalledExactlyOnceWith("fork", {
+    environmentId: "primary",
+    initialPrompt: "Review",
   });
 });
 
