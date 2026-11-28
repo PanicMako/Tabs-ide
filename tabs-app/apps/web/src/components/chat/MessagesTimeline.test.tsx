@@ -128,6 +128,7 @@ describe("MessagesTimeline", { timeout: 30000 }, () => {
     expect(markup).toContain("Terminal 1 lines 1-5");
     expect(markup).toContain("lucide-terminal");
     expect(markup).toContain("yoo what&#x27;s ");
+    expect(markup).toContain('aria-label="Copy prompt link"');
   });
 
   it("renders context compaction entries in the normal work log", async () => {

@@ -2,6 +2,7 @@
 import { CODE_OSS_EXTENSION_MEDIA, verifyCodeOssExtensionMedia } from "./lib/code-oss-media.ts";
 
 import { spawnSync } from "node:child_process";
+import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
 import { createHash } from "node:crypto";
 import { cpSync, createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -936,6 +937,7 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     appId: "com.tabs.app",
+    protocols: [{ name: "Tabs links", schemes: [PROMPT_LINK_SCHEME] }],
     productName,
     artifactName: "Tabs-${version}-${arch}.${ext}",
     detectUpdateChannel: false,

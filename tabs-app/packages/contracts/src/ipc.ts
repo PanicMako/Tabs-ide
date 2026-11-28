@@ -1870,6 +1870,8 @@ export interface DesktopBridge {
     readonly height?: number;
   }) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
+  takePendingPromptLinks?: () => Promise<string[]>;
+  onPromptLinksPending?: (listener: () => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
   retryUpdateCheck?: () => Promise<DesktopUpdateState>;
   checkForUpdates?: () => Promise<DesktopUpdateState>;

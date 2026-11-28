@@ -1,5 +1,7 @@
 import {
   DEFAULT_MODEL,
+  EnvironmentId,
+  ThreadId,
   type FilesystemBrowseEntry,
   type ResolvedKeybindingsConfig,
   type SourceControlRepositoryInfo,
@@ -75,6 +77,7 @@ import {
 } from "../commandPaletteContext";
 import { environmentApi } from "../connection/environmentApiRegistry";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { composerDraftsAtom, scopedComposerThreadId } from "../state/composerDrafts";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import {
   useSourceControlDiscovery,
@@ -134,6 +137,11 @@ import "./project-source-picker.css";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { ProjectFavicon } from "./Sidebar";
+import {
+  copyPromptLink,
+  draftPromptLinks,
+  openCopiedPromptLink,
+} from "./promptLinks/copyPromptLink";
 import {
   Command,
   CommandDialog,
@@ -372,7 +380,7 @@ function OpenCommandPaletteDialog(props: {
     [allThreads],
   );
 
-  const { handleNewThread } = useHandleNewThread();
+  const { handleNewThread, activeThread, activeDraftThread } = useHandleNewThread();
 
   const [viewStack, setViewStack] = useState<CommandPaletteView[]>([]);
   const currentView = viewStack.at(-1) ?? null;
@@ -429,6 +437,20 @@ function OpenCommandPaletteDialog(props: {
   const params = useParams({ strict: false });
   const currentThreadId = (params as any).threadId ?? null;
   const routeEnvironmentId = (params as any).environmentId ?? null;
+  const promptLinkDraft = useAtomValue(composerDraftsAtom, (state) => {
+    if (!currentThreadId || !routeEnvironmentId || (!activeThread && !activeDraftThread)) {
+      return undefined;
+    }
+    const threadId = ThreadId.makeUnsafe(currentThreadId);
+    const environmentId = EnvironmentId.makeUnsafe(routeEnvironmentId);
+    return (
+      state.draftsByThreadId[scopedComposerThreadId(environmentId, threadId)] ??
+      (environmentId === primaryConfig?.environment.environmentId
+        ? state.draftsByThreadId[threadId]
+        : undefined)
+    );
+  });
+  const promptLinkConfig = useSourceControlEnvironmentConfig(routeEnvironmentId, primaryConfig);
   const { project: currentProject, thread: currentThread } = resolveCommandPaletteWorkspaceContext({
     projects,
     threads,
@@ -918,6 +940,53 @@ function OpenCommandPaletteDialog(props: {
     return session.activePendingTabId ? null : (session.activeProjectId ?? null);
   };
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+
+  const promptLinkProjectId = activeThread?.projectId ?? activeDraftThread?.projectId;
+  const promptLinks = promptLinkDraft
+    ? draftPromptLinks({
+        draft: promptLinkDraft,
+        project: projects.find(
+          (project) =>
+            project.id === promptLinkProjectId && project.environmentId === routeEnvironmentId,
+        ),
+        thread: activeThread,
+        providers: promptLinkConfig?.providers ?? [],
+        defaultModelSelection: promptLinkConfig?.settings.defaultModelSelection ?? null,
+      })
+    : null;
+  if (promptLinks) {
+    const { plain, contextual } = promptLinks;
+    actionItems.push({
+      kind: "action",
+      value: "action:copy-prompt-link",
+      searchTerms: ["copy", "share", "prompt", "link"],
+      title: t("Copy prompt link"),
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => copyPromptLink(plain, t),
+    });
+    if (contextual) {
+      actionItems.push({
+        kind: "action",
+        value: "action:copy-prompt-link-with-context",
+        searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
+        title: t("Copy prompt link with repo and model"),
+        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+        run: () => copyPromptLink(contextual, t),
+      });
+    }
+  }
+
+  const readClipboardText = window.desktopBridge?.readClipboardText;
+  if (readClipboardText) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-copied-prompt-link",
+      searchTerms: ["open", "paste", "clipboard", "prompt", "link"],
+      title: t("Open copied prompt link"),
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => openCopiedPromptLink(readClipboardText, t),
+    });
+  }
 
   if (projects.length > 0) {
     const activeProject = projects.find((p) => p.id === currentProjectId);

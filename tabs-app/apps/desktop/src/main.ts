@@ -2,6 +2,12 @@ import { diskIconPath, windowsIconDetails, updateWindowsIconShortcuts } from "./
 import { installNativeQuickActionsForwarding } from "./nativeQuickActions";
 import { createQuitKeyGate, isQuitChord, type QuitConfirmationMode } from "./quitConfirmation";
 import { isTabsLogoVariant, resolveTabsLogoVariant } from "@tabs/shared/tabsBrand";
+import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
+import {
+  createDesktopPromptLinks,
+  PROMPT_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_PROMPT_LINKS_CHANNEL,
+} from "./desktopPromptLinks";
 import {
   findDownloadedInstaller,
   installedMacApplication,
@@ -631,6 +637,17 @@ let dataRecoveryRestartArgument: string | null = null;
 let desktopProtocolRegistered = false;
 let nativeCodeHostMainBackend: NativeCodeHostMainBackend | null = null;
 const pendingNativeCodeHostURLs: string[] = [];
+let hasCreatedTabsWindow = false;
+const desktopPromptLinks = createDesktopPromptLinks(() => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!hasCreatedTabsWindow || isQuitting) return;
+    mainWindow = createWindow();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send(PROMPT_LINKS_PENDING_CHANNEL);
+});
 
 function forwardNativeCodeHostURL(rawUrl: string): void {
   if (!isNativeCodeHostURL(rawUrl, DESKTOP_SCHEME)) return;
@@ -2828,6 +2845,10 @@ const shutdownPromise = Effect.runPromise(
 );
 
 function registerIpcHandlers(): void {
+  ipcMain.removeHandler(TAKE_PENDING_PROMPT_LINKS_CHANNEL);
+  handleTabsIpc(TAKE_PENDING_PROMPT_LINKS_CHANNEL, (event) =>
+    mainWindow?.webContents === event.sender ? desktopPromptLinks.take() : [],
+  );
   const canCleanInstaller = () =>
     installedMacApplication(
       process.platform,
@@ -5592,6 +5613,7 @@ function createTabsWindow(): BrowserWindow {
 
 function createWindow(): BrowserWindow {
   const window = createTabsWindow();
+  hasCreatedTabsWindow = true;
   installQuitKeyGate(window);
   window.on("close", (event) => {
     const nonPopoutWindowsCount = BrowserWindow.getAllWindows().filter(
@@ -5608,11 +5630,21 @@ function createWindow(): BrowserWindow {
 
 configureAppIdentity();
 
-app.on("open-url", (_event, rawUrl) => forwardNativeCodeHostURL(rawUrl));
+app.on("open-url", (event, rawUrl) => {
+  if (desktopPromptLinks.receive(rawUrl)) {
+    event.preventDefault();
+    return;
+  }
+  forwardNativeCodeHostURL(rawUrl);
+});
+
+for (const rawUrl of findNativeCodeHostURLs(process.argv, DESKTOP_SCHEME)) {
+  desktopPromptLinks.receive(rawUrl);
+}
 
 app.on("second-instance", (_event, commandLine) => {
   for (const rawUrl of findNativeCodeHostURLs(commandLine, DESKTOP_SCHEME)) {
-    forwardNativeCodeHostURL(rawUrl);
+    if (!desktopPromptLinks.receive(rawUrl)) forwardNativeCodeHostURL(rawUrl);
   }
   const targetWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
   if (!targetWindow) {
@@ -6141,6 +6173,9 @@ if (clerkBridge.isPrimaryInstance) {
         ).catch((error) => console.warn(`[editor-cache] Cleanup failed: ${String(error)}`));
       }
       configureAppIdentity();
+      if (app.isPackaged && process.platform === "win32" && process.windowsStore !== true) {
+        app.setAsDefaultProtocolClient(PROMPT_LINK_SCHEME);
+      }
       const disposeNativeQuickActions = installNativeQuickActionsForwarding({
         app,
         getWindows: () =>

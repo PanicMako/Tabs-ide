@@ -40,6 +40,7 @@ import { cn, isPopoutMode, isConversationPopout } from "../lib/utils";
 import { providerQueryKeys } from "../lib/providerReactQuery";
 import { projectQueryKeys } from "../lib/projectReactQuery";
 import { collectActiveTerminalThreadIds } from "../lib/terminalStateCleanup";
+import { PromptLinkReceiver } from "../components/promptLinks/PromptLinkReceiver";
 import { GlobalConfirmDialog } from "../components/GlobalConfirmDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -258,6 +259,7 @@ function FullAppRootView() {
           <SlowRpcRequestToastCoordinator />
           <DesktopProjectBootstrap />
           <FirstRunGate enabled={!isPopoutMode()}>
+            {!isPopoutMode() && <PromptLinkReceiver ready={bootstrapReady} />}
             <CommandPalette>
               <Outlet />
             </CommandPalette>

@@ -56,6 +56,7 @@ import {
   FileTextIcon,
   GlobeIcon,
   HammerIcon,
+  LinkIcon,
   NetworkIcon,
   type LucideIcon,
   SquarePenIcon,
@@ -70,6 +71,8 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ChangedFilesTree } from "./ChangedFilesTree";
 import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { copyPromptLink, sentPromptLink } from "../promptLinks/copyPromptLink";
+import { useT } from "~/i18n/I18nProvider";
 import { UserReadReceipt, seenUserMessageIds } from "./UserReadReceipt";
 import { computeMessageDurationStart, normalizeCompactToolLabel } from "./MessagesTimeline.logic";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";
@@ -168,6 +171,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   threadId,
   routeThreadKey,
 }: MessagesTimelineProps) {
+  const t = useT();
   const citationThreadRef = useMemo(() => {
     if (routeThreadKey) return parseScopedThreadKey(routeThreadKey);
     if (environmentId && threadId) return { environmentId, threadId };
@@ -425,6 +429,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           );
           const displayedUserMessage = deriveDisplayedUserMessageState(row.message.text);
           const terminalContexts = displayedUserMessage.contexts;
+          const promptLink = sentPromptLink(displayedUserMessage.copyText);
           const canRevertAgentWork = revertTurnCountByUserMessageId.has(row.message.id);
           return (
             <UserMessageLayout
@@ -439,6 +444,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         variant="ghost"
                         size="icon-xs"
                       />
+                    )}
+                    {promptLink && (
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={t("Copy prompt link")}
+                        title={t("Copy prompt link")}
+                        className="text-muted-foreground/50 hover:text-foreground motion-reduce:transition-none"
+                        onClick={() => void copyPromptLink(promptLink, t)}
+                      >
+                        <LinkIcon className="size-3" aria-hidden="true" />
+                      </Button>
                     )}
                     {canRevertAgentWork && (
                       <button

@@ -3,6 +3,8 @@ import {
   effectiveBrowserLinkTarget,
   type BrowserLinkTarget,
 } from "@tabs/contracts/settings";
+import { readPromptLinkTarget } from "@tabs/shared/promptLinks";
+import { enqueuePromptLink } from "./components/promptLinks/promptLinkInbox";
 import { openIssueLinkFromEvent } from "./lib/openIssueLink";
 import {
   openPullRequestLink,
@@ -97,8 +99,9 @@ export async function openLink(
     !options.altKey &&
     !options.shiftKey &&
     (options.button ?? 0) === 0 &&
-    appAtomRegistry.get(clientSettingsAtom).pullRequestLinksOpenInApp &&
-    openPullRequestLink(url, options.origin)
+    (enqueuePromptLink(url) ||
+      (appAtomRegistry.get(clientSettingsAtom).pullRequestLinksOpenInApp &&
+        openPullRequestLink(url, options.origin)))
   )
     return "app";
 
@@ -166,7 +169,7 @@ export function anchorLinkForClick(event: MouseEvent, origin: string): string | 
   if (anchor.hasAttribute("download")) return null;
   if (anchor.closest(`[${LINK_TARGET_ATTRIBUTE}="system"]`)) return null;
   const href = anchor.href;
-  if (!isWebUrl(href)) return null;
+  if (!isWebUrl(href)) return readPromptLinkTarget(href) ? href : null;
   const leavesApp = anchor.target === "_blank" || new URL(href).origin !== origin;
   return leavesApp ? href : null;
 }
