@@ -224,6 +224,9 @@ export function githubIssues(
         ...(body === undefined ? {} : { stdin: JSON.stringify(body) }),
         maxOutputBytes: 12_000_000,
         rateLimitHost: scope.host,
+        ...(method === "GET" && body === undefined
+          ? { restRead: { host: scope.host, path: endpoint } }
+          : {}),
       })
       .pipe(
         Effect.mapError((error) => {
@@ -364,7 +367,7 @@ export function githubIssues(
         const link = toLinkedPullRequest(row, true);
         if (link) links.push(link);
       }
-      const next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      const next: string | null = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
       if (!next || seen.has(next)) return links;
       seen.add(next);
       cursor = next;

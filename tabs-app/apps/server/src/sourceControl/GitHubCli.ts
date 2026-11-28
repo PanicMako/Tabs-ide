@@ -1,4 +1,4 @@
-import { directGraphqlFromGhArgs } from "../git/Services/GitHubDirect.ts";
+import { directGraphqlFromGhArgs, githubRestResponse } from "../git/Services/GitHubDirect.ts";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -14,6 +14,7 @@ import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   SettingsSecretUnresolvedError,
@@ -23,6 +24,7 @@ import {
 } from "@tabs/contracts";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { ChildProcessSpawner } from "effect/unstable/process";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -335,6 +337,12 @@ export class GitHubCli extends Context.Service<
       readonly rateLimitHost?: string;
       readonly allowReserve?: boolean;
       readonly acceptNotModified?: boolean;
+      /** Opt-in for an internal, explicit-host GET whose CLI fallback is in args. */
+      readonly restRead?: {
+        readonly host: string;
+        readonly path: string;
+        readonly accept?: "application/vnd.github.diff";
+      };
     }) => Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError>;
 
     readonly listOpenPullRequests: (input: {
@@ -404,6 +412,49 @@ const RawGitHubRepositoryCloneUrlsSchema = Schema.Struct({
 const decodeRawGitHubRepositoryCloneUrls = Schema.decodeEffect(
   Schema.fromJsonString(RawGitHubRepositoryCloneUrlsSchema),
 );
+
+const decodeRestRepository = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      full_name: TrimmedNonEmptyString,
+      html_url: TrimmedNonEmptyString,
+      ssh_url: TrimmedNonEmptyString,
+    }),
+  ),
+);
+
+function explicitGitHubRepository(repository: string) {
+  const value = repository.trim();
+  const url = URL.parse(value);
+  if (
+    url !== null &&
+    (url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.search ||
+      url.hash)
+  )
+    return null;
+  const [host, owner, rawName, ...rest] = (url ? `${url.host}${url.pathname}` : value)
+    .replace(/\/$/, "")
+    .split("/");
+  const name = rawName?.replace(/\.git$/i, "");
+  if (
+    !host ||
+    !GitHubCredentials.isGitHubHost(host) ||
+    !owner ||
+    !/^[a-z0-9-]+$/i.test(owner) ||
+    !name ||
+    !/^[\w.-]+$/.test(name) ||
+    name === "." ||
+    name === ".." ||
+    rest.length > 0
+  ) {
+    return null;
+  }
+  return { host: GitHubCredentials.normalizeGitHubHost(host), path: `repos/${owner}/${name}` };
+}
 
 function normalizeRepositoryCloneUrls(
   raw: Schema.Schema.Type<typeof RawGitHubRepositoryCloneUrlsSchema>,
@@ -601,6 +652,7 @@ export const make = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
   const budget = yield* GitHubGraphQlBudget.GitHubGraphQlBudget;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+  const restRequests = yield* Semaphore.make(4);
   const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
     Effect.flatMap((existing) =>
       Option.isSome(existing) ? Effect.succeed(existing.value) : GitHubCredentials.make,
@@ -715,6 +767,7 @@ export const make = Effect.gen(function* () {
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
     readonly rateLimitHost?: string;
+    readonly restRead?: { readonly host: string };
   }): Effect.Effect<ResolvedInvocationAuth, GitHubCliError> =>
     Effect.gen(function* () {
       const credential = yield* PinnedGitHubCredential;
@@ -789,7 +842,15 @@ export const make = Effect.gen(function* () {
             cause: new GitHubCredentials.GitHubHostDisabledError({ host: candidateHost }),
           });
         }
+        const implicitRepoSelector =
+          input.args[0] === "repo" &&
+          input.args[1] === "view" &&
+          input.args[2] !== undefined &&
+          !input.args[2].startsWith("-") &&
+          (explicitGitHubRepository(input.args[2])?.host !== candidateHost ||
+            !targetsVerifiedHost(input.args, candidateHost));
         if (
+          !implicitRepoSelector &&
           GitHubCredentials.hasExplicitGitHubHostSetting(settings, candidateHost) &&
           (uniqueExplicit.size === 0 ||
             (uniqueExplicit.size === 1 && targetsVerifiedHost(input.args, candidateHost)) ||
@@ -804,10 +865,92 @@ export const make = Effect.gen(function* () {
             credentialFingerprint: resolved.credentialFingerprint,
           };
         }
+        if (input.restRead?.host === candidateHost) {
+          const env = GitHubCredentials.environmentGitHubToken(candidateHost, processEnv);
+          if (env !== undefined) {
+            return {
+              targetHost: candidateHost,
+              token: env.token,
+              credentialFingerprint: GitHubCredentials.fingerprintGitHubToken(env.token),
+            };
+          }
+        }
       }
 
       return candidateHost === undefined ? {} : { targetHost: candidateHost };
     });
+
+  const readRest = (
+    input: Parameters<GitHubCli["Service"]["execute"]>[0],
+    target: NonNullable<typeof input.restRead>,
+    token: string,
+    credentialFingerprint: string,
+  ): Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError> =>
+    Effect.gen(function* () {
+      const context = { command: "gh" as const, cwd: input.cwd, cause: undefined };
+      const key = { provider: "github" as const, host: target.host };
+      const allowPaused = input.allowReserve ?? (yield* AllowGitHubReserve);
+      const lease = yield* limits.check(key, { allowPaused });
+      const response = yield* Effect.tryPromise({
+        try: (signal) =>
+          githubRestResponse({
+            ...target,
+            token,
+            signal,
+            timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+            maxResponseBytes: input.maxOutputBytes ?? VcsProcess.DEFAULT_MAX_OUTPUT_BYTES,
+          }),
+        catch: () => new GitHubCliCommandError(context),
+      });
+      const { status, headers } = response;
+      if (
+        status === 429 ||
+        (status === 403 &&
+          (headers.get("x-ratelimit-remaining") === "0" ||
+            headers.has("retry-after") ||
+            /rate limit|abuse detection mechanism/i.test(response.text)))
+      ) {
+        const now = yield* Clock.currentTimeMillis;
+        const reset = Number(headers.get("x-ratelimit-reset")) * 1_000;
+        const retryAt =
+          SourceControlRateLimit.retryAtFromHeader(headers.get("retry-after") ?? undefined, now) ??
+          (Number.isFinite(reset) && reset > now ? reset : undefined);
+        yield* limits.recordRateLimit({ ...key, lease, retryAt });
+        return yield* new GitHubCliRateLimitError({
+          ...context,
+          ...(retryAt === undefined ? {} : { retryAt }),
+        });
+      }
+      if (status === 401) return yield* new GitHubCliAuthenticationError(context);
+      if (status === 404 && input.args[0] !== "repo") {
+        return yield* new GitHubPullRequestNotFoundError(context);
+      }
+      if (status < 200 || status >= 300) {
+        return yield* new GitHubCliCommandError({ ...context, httpStatus: status });
+      }
+      yield* limits.recordSuccess({ ...key, lease });
+      return {
+        exitCode: ChildProcessSpawner.ExitCode(0),
+        stdout: response.text,
+        stderr: "",
+        stdoutTruncated: response.truncated,
+        stdoutInvalidUtf8: response.invalidUtf8,
+        stderrTruncated: false,
+      };
+    }).pipe(
+      restRequests.withPermit,
+      Effect.provideService(SourceControlRateLimit.CredentialScope, credentialFingerprint),
+      Effect.catchTag("SourceControlRateLimitPausedError", (cause) =>
+        Effect.fail(
+          new GitHubCliRateLimitError({
+            command: "gh",
+            cwd: input.cwd,
+            retryAt: cause.retryAt,
+            cause,
+          }),
+        ),
+      ),
+    );
 
   const runWithResolvedAuth = (
     input: Parameters<GitHubCli["Service"]["execute"]>[0],
@@ -1021,17 +1164,35 @@ export const make = Effect.gen(function* () {
   const execute: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.execute")(
     function* (input) {
       const [command, action] = input.args;
+      const target = input.restRead;
+      if (
+        target !== undefined &&
+        (!GitHubCredentials.isGitHubHost(target.host) ||
+          !targetsVerifiedHost(input.args, target.host))
+      ) {
+        return yield* new GitHubCliCommandError({
+          command: "gh",
+          cwd: input.cwd,
+          cause: new Error("The GitHub read does not target the credential's host."),
+        });
+      }
+      const auth = yield* resolveInvocationAuth(input);
+      if (
+        target !== undefined &&
+        auth.targetHost === target.host &&
+        auth.token !== undefined &&
+        auth.credentialFingerprint !== undefined
+      ) {
+        return yield* readRest(input, target, auth.token, auth.credentialFingerprint);
+      }
       if (
         !(
           (command === "pr" && (action === "list" || action === "view")) ||
           (command === "repo" && action === "view")
         )
       )
-        return yield* executeRaw(input);
+        return yield* runWithResolvedAuth(input, auth);
       const credential = yield* PinnedGitHubCredential;
-      if (credential !== null && !targetsVerifiedHost(input.args, credential.host))
-        return yield* executeRaw(input);
-      const auth = yield* resolveInvocationAuth(input);
       return yield* guardedRead({
         cwd: input.cwd,
         host: (
@@ -1311,26 +1472,45 @@ export const make = Effect.gen(function* () {
           ),
         ),
       ),
-    getRepositoryCloneUrls: (input) =>
-      execute({
-        cwd: input.cwd,
-        args: ["repo", "view", input.repository, "--json", "nameWithOwner,url,sshUrl"],
-      }).pipe(
-        Effect.map((result) => result.stdout.trim()),
-        Effect.flatMap((raw) =>
-          decodeRawGitHubRepositoryCloneUrls(raw).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitHubRepositoryDecodeError({
-                  command: "gh",
-                  cwd: input.cwd,
-                  cause,
-                }),
-            ),
-          ),
+    getRepositoryCloneUrls: (input) => {
+      const args = ["repo", "view", input.repository, "--json", "nameWithOwner,url,sshUrl"];
+      const target = explicitGitHubRepository(input.repository);
+      const explicit = target !== null && targetsVerifiedHost(args, target.host);
+      const read = Effect.gen(function* () {
+        if (explicit) {
+          const auth = yield* resolveInvocationAuth({ cwd: input.cwd, args, restRead: target });
+          if (
+            auth.targetHost === target.host &&
+            auth.token !== undefined &&
+            auth.credentialFingerprint !== undefined
+          ) {
+            const result = yield* readRest(
+              { cwd: input.cwd, args },
+              target,
+              auth.token,
+              auth.credentialFingerprint,
+            );
+            return yield* decodeRestRepository(result.stdout).pipe(
+              Effect.map((repo) => ({
+                nameWithOwner: repo.full_name,
+                url: repo.html_url,
+                sshUrl: repo.ssh_url,
+              })),
+            );
+          }
+        }
+        // The quota probe must also have an explicit host before it can use a saved token.
+        const result = yield* (explicit ? execute : executeRaw)({ cwd: input.cwd, args });
+        return yield* decodeRawGitHubRepositoryCloneUrls(result.stdout).pipe(
+          Effect.map(normalizeRepositoryCloneUrls),
+        );
+      });
+      return read.pipe(
+        Effect.catchTag("SchemaError", (cause) =>
+          Effect.fail(new GitHubRepositoryDecodeError({ command: "gh", cwd: input.cwd, cause })),
         ),
-        Effect.map(normalizeRepositoryCloneUrls),
-      ),
+      );
+    },
     createRepository: (input) =>
       execute({
         cwd: input.cwd,

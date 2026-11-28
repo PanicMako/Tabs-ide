@@ -4610,9 +4610,52 @@ it.effect(
         Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
         Effect.provideService(HostProcessEnvironment, {}),
       );
-      const identity = yield* savedCli.getRoutingIdentity({ cwd: "/repo", host: "github.com" });
-      expect(identity).toEqual({ accountId: "42", viewer: "pinned-login" });
-      expect(apiCalls.map((c) => c.args[0])).toEqual(["api"]);
-      expect(apiCalls[0]?.env?.GH_TOKEN).toBe("ghp_pr_saved");
+      const fetch = vi.fn(async (url: string) => {
+        if (url.endsWith("/user")) return Response.json({ id: 42, login: "pinned-login" });
+        if (url.endsWith("/pulls/7")) return new Response(null, { status: 406 });
+        if (url.endsWith("/pulls/7/files?per_page=100&page=1"))
+          return new Response(pullRequestFiles(1, 1));
+        throw new Error("Unexpected GitHub request");
+      });
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const identity = yield* savedCli.getRoutingIdentity({ cwd: "/repo", host: "github.com" });
+        expect(identity).toEqual({ accountId: "42", viewer: "pinned-login" });
+        expect(fetch).toHaveBeenCalledWith(
+          "https://api.github.com/user",
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer ghp_pr_saved" }),
+            redirect: "manual",
+          }),
+        );
+        const diff = yield* savedCli.getPullRequestDiff({
+          cwd: "/repo",
+          host: "github.com",
+          repository: "acme/web",
+          number: 7,
+        });
+        expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+        expect(diff.nextCursor).toBeNull();
+        expect(fetch).toHaveBeenNthCalledWith(
+          2,
+          "https://api.github.com/repos/acme/web/pulls/7",
+          expect.objectContaining({
+            headers: expect.objectContaining({
+              authorization: "bearer ghp_pr_saved",
+              accept: "application/vnd.github.diff",
+            }),
+          }),
+        );
+        expect(fetch).toHaveBeenNthCalledWith(
+          3,
+          "https://api.github.com/repos/acme/web/pulls/7/files?per_page=100&page=1",
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer ghp_pr_saved" }),
+          }),
+        );
+        expect(apiCalls).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }),
 );

@@ -141,6 +141,20 @@ describe("directGraphqlFromGhArgs", () => {
     expect(mismatch.fetchMock).not.toHaveBeenCalled();
   });
 
+  it("requires a host before using a token for direct GraphQL", async () => {
+    const { result, fetchMock } = await withFetch(
+      () =>
+        directGraphqlFromGhArgs({
+          cwd: "/r",
+          token: "tok",
+          args: ["api", "graphql", "-f", "query=q"],
+        }),
+      '{"data":{}}',
+    );
+    expect(result).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("reads --input - documents from stdin", async () => {
     const { result, fetchMock } = await withFetch(
       () =>

@@ -1,4 +1,5 @@
 import { runProcess } from "../../processRunner";
+import { decodeUtf8 } from "../../stream/collectUint8StreamText.ts";
 import {
   environmentGitHubToken,
   isGitHubHost,
@@ -56,8 +57,12 @@ export function parseGitHubRemote(url: string): GitHubRemote | null {
   return { host: host.toLowerCase(), owner, name };
 }
 
+function githubCloudApiBase(host: string): string | null {
+  return host === "github.com" || host.endsWith(".ghe.com") ? `https://api.${host}` : null;
+}
+
 function endpointFor(host: string): string {
-  return host === "github.com" ? "https://api.github.com/graphql" : `https://${host}/api/graphql`;
+  return `${githubCloudApiBase(host) ?? `https://${host}/api`}/graphql`;
 }
 
 async function runGhAuthToken(host: string, cwd: string, account?: string): Promise<string> {
@@ -152,6 +157,7 @@ export async function githubGraphql(input: {
       "user-agent": "tabs-git",
     },
     body: JSON.stringify({ query: input.query, variables: input.variables }),
+    redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 401) invalidateHostTokens(normalized);
@@ -165,7 +171,70 @@ export async function githubGraphql(input: {
 }
 
 function restBase(host: string): string {
-  return host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
+  return githubCloudApiBase(host) ?? `https://${host}/api/v3`;
+}
+
+/** A REST read with an already resolved credential. Do not follow redirects with that token. */
+export async function githubRestResponse(input: {
+  readonly host: string;
+  readonly token: string;
+  readonly path: string;
+  readonly accept?: "application/vnd.github.diff" | undefined;
+  readonly timeoutMs: number;
+  readonly maxResponseBytes: number;
+  readonly signal: AbortSignal;
+}) {
+  const host = normalizeGitHubHost(input.host);
+  const pathname = input.path.split("?", 1)[0] ?? "";
+  if (
+    !isGitHubHost(host) ||
+    /[#\u0000-\u0020\u007f]/.test(input.path) ||
+    pathname
+      .split("/")
+      .some((segment) => !/^[\w.-]+$/.test(segment) || segment === "." || segment === "..")
+  ) {
+    throw new Error("Invalid GitHub API target.");
+  }
+
+  const response = await fetch(`${restBase(host)}/${input.path}`, {
+    headers: {
+      authorization: `bearer ${input.token}`,
+      accept: input.accept ?? "application/vnd.github+json",
+      "user-agent": "tabs-git",
+    },
+    redirect: "manual",
+    signal: AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs)]),
+  });
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  let truncated = false;
+  if (reader !== undefined) {
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const remaining = input.maxResponseBytes - bytes;
+        if (chunk.value.byteLength > remaining) {
+          chunks.push(chunk.value.subarray(0, remaining));
+          bytes += remaining;
+          truncated = true;
+          void reader.cancel().catch(() => {});
+          break;
+        }
+        chunks.push(chunk.value);
+        bytes += chunk.value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  return {
+    status: response.status,
+    headers: response.headers,
+    truncated,
+    ...decodeUtf8(Buffer.concat(chunks, bytes)),
+  };
 }
 
 /** The parsed JSON of one REST GET, or a thrown error for the caller to fall back on. */
@@ -196,6 +265,7 @@ export async function githubRestGet(input: {
       accept: "application/vnd.github+json",
       "user-agent": "tabs-git",
     },
+    redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 401) invalidateHostTokens(normalized);
@@ -287,7 +357,7 @@ export async function directGraphqlFromGhArgs(input: {
   }
   const targetHost =
     input.targetHost === undefined ? undefined : normalizeGitHubHost(input.targetHost);
-  let host = targetHost ?? "github.com";
+  let host = targetHost;
   let query: string | undefined;
   let variables: Record<string, unknown> = {};
   let usesInput = false;
@@ -332,7 +402,7 @@ export async function directGraphqlFromGhArgs(input: {
       return null;
     }
   }
-  if (query === undefined || !isGitHubHost(host)) return null;
+  if (query === undefined || host === undefined || !isGitHubHost(host)) return null;
   try {
     const body = await githubGraphql({
       cwd: input.cwd,

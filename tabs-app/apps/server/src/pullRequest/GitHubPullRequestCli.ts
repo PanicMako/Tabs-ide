@@ -1252,6 +1252,7 @@ export const make = Effect.gen(function* () {
       const credsOption = Option.getOrUndefined(credentials);
       // Only the digest is retained. Never attach credential lookup output to an error.
       let token: string;
+      let canReadDirectly = pinned !== null;
       if (pinned !== null) {
         if (credsOption !== undefined) {
           const settings = yield* credsOption.settings();
@@ -1288,6 +1289,7 @@ export const make = Effect.gen(function* () {
           }),
         );
         token = Redacted.value(resolved.token);
+        canReadDirectly = resolved.source !== "gh";
       } else {
         token = (yield* github
           .execute({
@@ -1332,6 +1334,7 @@ export const make = Effect.gen(function* () {
                 .execute({
                   cwd: input.cwd,
                   args: ["api", "user", "--hostname", host],
+                  ...(canReadDirectly ? { restRead: { host, path: "user" } } : {}),
                   env: {
                     GH_HOST: host,
                     GH_TOKEN: token,
@@ -1341,7 +1344,10 @@ export const make = Effect.gen(function* () {
                     GH_DEBUG: "",
                   },
                 })
-                .pipe(Effect.mapError(unavailable));
+                .pipe(
+                  Effect.provideService(GitHubCli.PinnedGitHubCredential, credential),
+                  Effect.mapError(unavailable),
+                );
               const identity = yield* decodeRoutingIdentity(response.stdout).pipe(
                 Effect.mapError(unavailable),
               );
@@ -1580,6 +1586,7 @@ export const make = Effect.gen(function* () {
   }): Effect.Effect<GitHubPullRequestDiffSlice, GitHubPullRequestCliError> => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const paging = `per_page=${DIFF_FILES_PAGE_SIZE}&page=${input.page}`;
+    const filesEndpoint = `repos/${owner}/${name}/pulls/${input.number}/files?${paging}`;
     return github
       .execute({
         cwd: input.cwd,
@@ -1588,12 +1595,15 @@ export const make = Effect.gen(function* () {
           "--hostname",
           input.host,
           input.commit === undefined
-            ? `repos/${owner}/${name}/pulls/${input.number}/files?${paging}`
+            ? filesEndpoint
             : `repos/${owner}/${name}/commits/${input.commit}?${paging}`,
           // An empty commit carries no `files` at all, which is a commit with nothing in it
           // rather than an answer that could not be read.
           ...(input.commit === undefined ? [] : ["--jq", ".files // []"]),
         ],
+        ...(input.commit === undefined && SEARCH_REPOSITORY.test(input.repository)
+          ? { restRead: { host: input.host, path: filesEndpoint } }
+          : {}),
         maxOutputBytes: DIFF_MAX_OUTPUT_BYTES,
         timeoutMs: DIFF_TIMEOUT_MS,
       })
@@ -2531,6 +2541,15 @@ export const make = Effect.gen(function* () {
         .execute({
           cwd: input.cwd,
           args: ["pr", "diff", String(input.number), ...repositoryArgs(input), "--color", "never"],
+          ...(SEARCH_REPOSITORY.test(input.repository)
+            ? {
+                restRead: {
+                  host: input.host,
+                  path: `repos/${input.repository}/pulls/${input.number}`,
+                  accept: "application/vnd.github.diff",
+                },
+              }
+            : {}),
           maxOutputBytes: DIFF_MAX_OUTPUT_BYTES,
           timeoutMs: DIFF_TIMEOUT_MS,
         })

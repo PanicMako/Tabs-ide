@@ -232,6 +232,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Source-host PR pagination.** The desktop host panel carries server cursors into later pages, deduplicates rows, and resets pagination when the filters change. A Chromium fixture verified the load-more path.
 - **Remote Browser isolation.** The desktop reserves its remote partition namespace and binds each remote tab and its popups to the same isolated session. Elevated permissions are denied in remote partitions, independently of local browser profile approvals. A failed proxy setup closes the replacement view and leaves the previous tab usable. The Browser host and loopback tunnel suites passed 66 tests, and the WebSocket bridge passed 68 tests.
 - **Conversation localization.** Nine locale catalogs cover the composer toolbar, permission labels, Background work, command output, dictation and its offscreen controls, and side and docked conversation actions. Thirteen integrated locale tests and ten Chromium component tests passed.
+- **GitHub reads with a token.** A host-qualified repository lookup, issue and comment reads, PR viewer verification and PR diffs can use the owning environment’s token when `gh` is absent. Direct REST reads have response bounds and stop at redirects. Repository shorthand and CLI sign-in still use `gh`. The focused GitHub and issue suites passed 185 tests with unmocked fetch blocked.
 
 ## Still differs
 
@@ -277,6 +278,7 @@ The audit compares source behavior, contracts, and focused fixtures; live accoun
 - Open a nested-namespace GitLab project on a connected environment. Search issues, create one, post a comment, and close and reopen it. Save a filtered view and apply it after reopening Issues.
 - Open Issues for a Forgejo project on a connected environment. Test comment reactions, labels, activity, Markdown templates, and links to issues on a custom host or mounted path.
 - Switch or sign out a GitHub CLI account on an intended environment. On a managed host, load provider launch pins and verify the configured command, environment, Settings lock indicators, and restoration after removing policy.
+- With a saved GitHub token on an environment without `gh`, look up a host-qualified repository, open its issues and comments, and load a PR diff. Repeat on a configured Enterprise host with a separate token.
 - Verify Windows `netstat` custom-port preview discovery, macOS/Linux terminal-owned preview Stop, usage-limit fallback model selection on a limited account, and native OS registration/signing/accessibility behavior.
 - Choose Use template in a Codex response and in older Find context. Check that existing draft text is preserved and a second click keeps the same draft.
 - Open a skill chip in a prompt and an assistant reply and use View instructions. Find the displayed skill label in both loaded and older messages.
