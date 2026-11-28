@@ -1,3 +1,4 @@
+import { voiceInputBlocksSubmission } from "@tabs/client-runtime/voice-input";
 import { parseCodexGoalCommand } from "@tabs/shared/codexGoalCommand";
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -248,6 +249,11 @@ import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { useConfirm } from "~/hooks/useConfirm";
 import { WorkspaceProjectScripts } from "./chat/WorkspaceProjectScripts";
 import { ComposerDictationButton } from "./chat/ComposerDictationButton";
+import {
+  finishComposerDictationForSend,
+  useComposerDictationSession,
+} from "../speech/composerDictationSession";
+import { isCommandPaletteOpen } from "../commandPaletteContext";
 import type { Project } from "../types";
 import { workspaceShellActions } from "../state/workspaceShell";
 import BranchToolbar from "./BranchToolbar";
@@ -1228,6 +1234,13 @@ export default function ChatView({
 
   const freshSessionKey = JSON.stringify([environmentId, threadId]);
   const freshSessionArmed = useFreshSessionArmed(freshSessionKey);
+  const dictationDraftKey = environmentId
+    ? scopedComposerThreadId(environmentId, threadId)
+    : threadId;
+  const dictationActive = useComposerDictationSession(
+    (snapshot) =>
+      snapshot.ownerKey === freshSessionKey && voiceInputBlocksSubmission(snapshot.state),
+  );
 
   const onQueueMessage = useCallback(
     async (scheduledFor?: string | null, steer?: boolean) => {
@@ -1243,19 +1256,29 @@ export default function ChatView({
       const modelForQueue = queueModelSelectionRef.current;
       let creationForQueue = queueThreadCreationRef.current;
       const prepareQueuedWorktree = prepareQueuedWorktreeRef.current;
-      const draftKey = environmentId ? scopedComposerThreadId(environmentId, threadId) : threadId;
-      const draftForQueue = useComposerDraftStore.getState().draftsByThreadId[draftKey];
-      const promptForQueue = promptRef.current;
+      const finishing = finishComposerDictationForSend(freshSessionKey);
+      const dictatedText = finishing ? await finishing : undefined;
+      if (dictatedText === null || composerScopeRef.current !== scopeForQueue) return;
+      const draftForQueue = useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey];
+      if (dictatedText !== undefined && draftForQueue?.prompt !== dictatedText) return;
+      const dictatedDraft = dictatedText === undefined ? undefined : draftForQueue;
+      const imagesForQueue = dictatedDraft?.images ?? composerImages;
+      const filesForQueue = dictatedDraft?.files ?? composerFiles;
+      const terminalContextsForQueue = dictatedDraft?.terminalContexts ?? composerTerminalContexts;
+      const previewAnnotationsForQueue =
+        dictatedDraft?.previewAnnotations ?? composerPreviewAnnotations;
+      const reviewCommentsForQueue = dictatedDraft?.reviewComments ?? composerReviewComments;
+      const promptForQueue = dictatedText ?? promptRef.current;
       const {
         trimmedPrompt: trimmed,
         sendableTerminalContexts,
         hasSendableContent,
       } = deriveComposerSendState({
         prompt: promptForQueue,
-        imageCount: composerImages.length,
-        fileCount: composerFiles.length,
-        contextCount: composerPreviewAnnotations.length + composerReviewComments.length,
-        terminalContexts: composerTerminalContexts,
+        imageCount: imagesForQueue.length,
+        fileCount: filesForQueue.length,
+        contextCount: previewAnnotationsForQueue.length + reviewCommentsForQueue.length,
+        terminalContexts: terminalContextsForQueue,
       });
 
       if (!hasSendableContent || ["/clear", "/compact"].includes(trimmed.toLowerCase())) return;
@@ -1275,8 +1298,8 @@ export default function ChatView({
           dataUrl: await readFileAsDataUrl(item.file),
         });
         [attachments, files] = await Promise.all([
-          Promise.all(composerImages.map((img) => persistAttachment(img, "image"))),
-          Promise.all(composerFiles.map((file) => persistAttachment(file, "file"))),
+          Promise.all(imagesForQueue.map((img) => persistAttachment(img, "image"))),
+          Promise.all(filesForQueue.map((file) => persistAttachment(file, "file"))),
         ]);
       } catch {
         persistingDraftRef.current = false;
@@ -1310,11 +1333,11 @@ export default function ChatView({
         threadId,
         environmentId,
         text: appendReviewCommentsToPrompt(
-          composerPreviewAnnotations.reduce(
+          previewAnnotationsForQueue.reduce(
             (text, annotation) => appendPreviewAnnotationPrompt(text, annotation),
             appendTerminalContextsToPrompt(trimmed, sendableTerminalContexts),
           ),
-          composerReviewComments,
+          reviewCommentsForQueue,
         ),
         terminalContextIds: sendableTerminalContexts.map((c) => c.id),
         createdAt: new Date().toISOString(),
@@ -1356,8 +1379,8 @@ export default function ChatView({
       // Leave a newer draft or a newly selected thread intact after serialization.
       if (
         composerScopeRef.current !== scopeForQueue ||
-        useComposerDraftStore.getState().draftsByThreadId[draftKey] !== draftForQueue ||
-        promptRef.current !== promptForQueue
+        useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey] !== draftForQueue ||
+        (dictatedText === undefined && promptRef.current !== promptForQueue)
       )
         return;
       // Reset composer
@@ -1405,6 +1428,7 @@ export default function ChatView({
       composerPreviewAnnotations,
       composerReviewComments,
       composerTerminalContexts,
+      dictationDraftKey,
       enqueueMessage,
       environmentId,
       freshSessionKey,
@@ -3349,6 +3373,27 @@ export default function ChatView({
     },
     [setPrompt],
   );
+  const persistentDictationDraft = useMemo(() => {
+    if (compact || !environmentId) return undefined;
+    return {
+      readText: () => {
+        const store = useComposerDraftStore.getState();
+        const exists =
+          store.draftThreadsByThreadId[dictationDraftKey] ||
+          appAtomRegistry
+            .get(threadsAtom)
+            .some((thread) => thread.id === threadId && thread.environmentId === environmentId);
+        return exists
+          ? ((store.draftsByThreadId[dictationDraftKey] ?? store.draftsByThreadId[threadId])
+              ?.prompt ?? "")
+          : null;
+      },
+      commitText: setPrompt,
+      open: () => {
+        void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+      },
+    };
+  }, [compact, dictationDraftKey, environmentId, navigate, setPrompt, threadId]);
   const setTerminalOpen = useCallback(
     (open: boolean) => {
       if (!activeThreadId) return;
@@ -5080,10 +5125,14 @@ export default function ChatView({
   ]);
 
   const currentPreviewAnnotations = composerPreviewAnnotations;
-  const sendMessage = async (e?: { preventDefault: () => void }, queued?: QueuedMessage) => {
+  const sendMessage = async (
+    e?: { preventDefault: () => void },
+    queued?: QueuedMessage,
+    dictatedDraft?: ReturnType<typeof useComposerDraftStore.getState>["draftsByThreadId"][ThreadId],
+  ) => {
     const composerImages = queued
       ? hydrateImagesFromPersisted(queued.attachments ?? [])
-      : composerImagesRef.current;
+      : (dictatedDraft?.images ?? composerImagesRef.current);
     const composerFiles: ComposerFileAttachment[] = queued
       ? hydrateImagesFromPersisted(queued.files ?? []).map((file) => ({
           type: "file" as const,
@@ -5093,16 +5142,22 @@ export default function ChatView({
           sizeBytes: file.sizeBytes,
           file: file.file,
         }))
-      : composerFilesRef.current;
+      : (dictatedDraft?.files ?? composerFilesRef.current);
     if (
       queued &&
       (composerImages.length !== (queued.attachments?.length ?? 0) ||
         composerFiles.length !== (queued.files?.length ?? 0))
     )
       throw new Error("A queued attachment could not be restored. Reattach it before retrying.");
-    const composerTerminalContexts = queued ? [] : composerTerminalContextsRef.current;
-    const composerPreviewAnnotations = queued ? [] : currentPreviewAnnotations;
-    const composerReviewComments = queued ? [] : composerReviewCommentsRef.current;
+    const composerTerminalContexts = queued
+      ? []
+      : (dictatedDraft?.terminalContexts ?? composerTerminalContextsRef.current);
+    const composerPreviewAnnotations = queued
+      ? []
+      : (dictatedDraft?.previewAnnotations ?? currentPreviewAnnotations);
+    const composerReviewComments = queued
+      ? []
+      : (dictatedDraft?.reviewComments ?? composerReviewCommentsRef.current);
     e?.preventDefault();
     const api = threadApi;
     if (!api || !activeThread) {
@@ -5126,7 +5181,7 @@ export default function ChatView({
       onAdvanceActivePendingUserInput();
       return;
     }
-    const promptForSend = queued?.text ?? promptRef.current;
+    const promptForSend = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
     const {
       trimmedPrompt: trimmed,
       sendableTerminalContexts: sendableComposerTerminalContexts,
@@ -5565,7 +5620,10 @@ export default function ChatView({
         ...(freshContext ? { freshContext: true } : {}),
       });
       if (!queued && freshContext) setFreshSessionArmed(freshSessionKey, false);
-      if (!queued && promptRef.current === promptForSend) {
+      const sameDraft = dictatedDraft
+        ? useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey] === dictatedDraft
+        : promptRef.current === promptForSend;
+      if (!queued && sameDraft) {
         promptRef.current = "";
         clearComposerDraftContent(threadIdForSend);
       }
@@ -5649,7 +5707,15 @@ export default function ChatView({
 
   const onSend = async (e?: { preventDefault: () => void }, queued?: QueuedMessage) => {
     try {
-      return await sendMessage(e, queued);
+      const finishing = !queued && finishComposerDictationForSend(freshSessionKey);
+      if (!finishing) return await sendMessage(e, queued);
+      e?.preventDefault();
+      const startedScope = composerScopeRef.current;
+      const text = await finishing;
+      if (text === null || composerScopeRef.current !== startedScope) return false;
+      const draft = useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey];
+      if (draft?.prompt !== text) return false;
+      return await sendMessage(undefined, undefined, draft);
     } catch (error: unknown) {
       sendInFlightRef.current = false;
       resetSendPhase();
@@ -7042,7 +7108,7 @@ export default function ChatView({
     }
 
     const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = composerMenuOpenRef.current || trigger !== null;
+    const menuIsActive = !dictationActive && (composerMenuOpenRef.current || trigger !== null);
 
     if (menuIsActive) {
       const currentItems = composerMenuItemsRef.current;
@@ -7128,6 +7194,30 @@ export default function ChatView({
     }
     return false;
   };
+  const dictationSubmitKey = useRef(onComposerCommandKey);
+  dictationSubmitKey.current = onComposerCommandKey;
+  useEffect(() => {
+    if (!dictationActive || !isActivePane) return;
+    const handle = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (isTerminalFocused()) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (
+        target !== document.body &&
+        target !== document.documentElement &&
+        (!composerFormRef.current?.contains(target) ||
+          !target.closest('[data-testid="composer-editor"]') ||
+          target.closest("button, input, textarea"))
+      )
+        return;
+      if (!dictationSubmitKey.current("Enter", event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", handle, true);
+    return () => window.removeEventListener("keydown", handle, true);
+  }, [dictationActive, isActivePane]);
   const onToggleWorkGroup = useCallback((groupId: string) => {
     setExpandedWorkGroups((existing) => ({
       ...existing,
@@ -7588,6 +7678,7 @@ export default function ChatView({
           ) : undefined
         }
         disabled={
+          dictationActive ||
           isConnecting ||
           isComposerApprovalState ||
           activePendingIsResponding ||
@@ -7598,8 +7689,10 @@ export default function ChatView({
   );
   const composerDictationSlot = (
     <ComposerDictationButton
-      ownerKey={threadId}
-      draftText={prompt}
+      ownerKey={freshSessionKey}
+      label={activeThread.title}
+      persistentDraft={persistentDictationDraft}
+      {...(!isActivePane ? { targetRef: composerFormRef } : {})}
       projectName={activeProject?.name ?? null}
       disabled={
         isSendBusy ||
@@ -7702,7 +7795,7 @@ export default function ChatView({
         </div>
       )}
       <div className="flex items-center gap-1.5">
-        {composerSendState.hasSendableContent && (
+        {(composerSendState.hasSendableContent || dictationActive) && (
           <div data-slot="joined-control" className="flex items-center">
             <Button
               type="button"
@@ -7739,7 +7832,7 @@ export default function ChatView({
     </div>
   ) : pendingUserInputs.length === 0 ? (
     showPlanFollowUpPrompt ? (
-      prompt.trim().length > 0 ? (
+      prompt.trim().length > 0 || dictationActive ? (
         <Button
           type="submit"
           size="sm"
@@ -7794,7 +7887,7 @@ export default function ChatView({
             isSendBusy ||
             isConnecting ||
             threadDetailLoading ||
-            !composerSendState.hasSendableContent ||
+            (!composerSendState.hasSendableContent && !dictationActive) ||
             Boolean(composerPromptLengthValidationMessage)
           }
           aria-label={

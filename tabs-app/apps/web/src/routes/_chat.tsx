@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
 
+import { ComposerDictationIndicator } from "../components/chat/ComposerDictationIndicator";
 import { PullRequestLinkHost } from "../components/git/PullRequestLinkHost";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { SidebarProvider } from "../components/ui/sidebar";
@@ -39,6 +40,7 @@ function ChatRouteLayout() {
           <div className="flex min-h-0 flex-1 flex-col">
             <Outlet />
           </div>
+          <ComposerDictationIndicator />
           <WorkflowsDialog />
           <PullRequestLinkHost />
         </div>
@@ -49,6 +51,7 @@ function ChatRouteLayout() {
   return (
     <SidebarProvider defaultOpen={false}>
       <WorkspaceShell agentsContent={<Outlet />} settingsContent={<Outlet />} />
+      <ComposerDictationIndicator />
       <TeammatesHost />
       <PullRequestLinkHost />
       <WorkflowsDialog />

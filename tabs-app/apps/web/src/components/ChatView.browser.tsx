@@ -1,3 +1,8 @@
+import { createBrowserVoiceInputPlatform } from "../speech/browserVoiceInput";
+import {
+  cancelComposerDictation,
+  useComposerDictationSession,
+} from "../speech/composerDictationSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
 import { previewTheme, snapshotThemeState, restoreThemeSnapshot } from "../hooks/useTheme";
 import { useWorkspaceActionsState } from "./chat/workspaceActionsState";
@@ -59,6 +64,8 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@tabs/contracts/settings";
 import { hydrateClientSettings, updateClientSettings } from "../state/settings";
 import { scopedComposerThreadId } from "../state/composerDrafts";
+
+vi.mock("../speech/browserVoiceInput", { spy: true });
 
 const THREAD_ID = "thread-browser-test" as ThreadId;
 const SCOPED_THREAD_ID = scopedComposerThreadId(BROWSER_ENVIRONMENT_ID, THREAD_ID);
@@ -944,6 +951,43 @@ async function mountChatView(options: {
   };
 }
 
+function mockDictationTranscription() {
+  worker.use(
+    http.get("*/api/voice/status", () =>
+      HttpResponse.json({
+        supported: true,
+        state: "ready",
+        modelId: "whisper-base",
+        model: "Whisper",
+        size: 1,
+        supportsStreaming: false,
+        supportsTranslation: false,
+        acceleration: "cpu",
+        modelUnloadTimeout: "min_15",
+        gpuDevices: [],
+      }),
+    ),
+  );
+
+  let finish!: (text: string) => void;
+  const transcription = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  const transcribe = vi.fn(() => transcription);
+  vi.mocked(createBrowserVoiceInputPlatform).mockReturnValue({
+    recorder: {
+      uri: "blob:test-dictation",
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    transcriber: { prepare: async () => ({ locale: "en-US", transcribe }) },
+    cancelRecording: () => {},
+    deleteRecording: () => {},
+  });
+  return { finish, transcribe };
+}
+
 describe("ChatView browser behavior (full app)", () => {
   beforeAll(async () => {
     initializeComposerDraftsState();
@@ -1004,7 +1048,91 @@ describe("ChatView browser behavior (full app)", () => {
   });
 
   afterEach(() => {
+    cancelComposerDictation();
+    vi.mocked(createBrowserVoiceInputPlatform).mockRestore();
+    worker.resetHandlers();
     document.body.innerHTML = "";
+  });
+
+  it("finishes dictation before sending the transcript and sends only once", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    await waitForComposerEditor();
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    const send = page.getByRole("button", { name: "Send message", exact: true });
+    await expect.element(send).toBeEnabled();
+    await send.click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await send.click();
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    recording.finish("a dictated request");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({ threadId: THREAD_ID, text: "a dictated request" });
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(1);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("keeps a requested dictation send attached to its original conversation after navigation", async () => {
+    const otherThreadId = "other-dictation-thread" as ThreadId;
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: addThreadToSnapshot(createEmptyThreadSnapshot(), otherThreadId),
+    });
+    await waitForComposerEditor();
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    // A frozen editor can leave focus on the document during dictation.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await mounted.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: otherThreadId },
+    });
+    await expect
+      .element(page.getByRole("group", { name: "Dictation in another conversation" }))
+      .toBeVisible();
+    const nextEditor = await waitForComposerEditor();
+    await userEvent.click(nextEditor);
+    await userEvent.keyboard("an unrelated draft");
+    recording.finish("the original conversation");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({ threadId: THREAD_ID, text: "the original conversation" });
+    expect(mounted.router.state.location.pathname).toContain(otherThreadId);
+    expect(nextEditor.textContent).toContain("an unrelated draft");
+  });
+
+  it("cancels a requested dictation send without submitting the typed draft or late transcript", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("keep this draft");
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    recording.finish("late transcript");
+    await waitForLayout();
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    expect(editor.textContent).toContain("keep this draft");
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
   });
 
   it("hides tagged conversations in the Agents sidebar while their direct routes still work", async () => {

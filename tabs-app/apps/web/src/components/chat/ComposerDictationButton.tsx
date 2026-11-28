@@ -1,6 +1,6 @@
 import type { ResolvedKeybindingsConfig } from "@tabs/contracts";
 import { LoaderIcon, MicIcon, SquareIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 
 import { useComposerDictation, type ComposerDictationInput } from "~/speech/useComposerDictation";
 import { useDictationShortcut } from "~/speech/useDictationShortcut";
@@ -16,7 +16,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 function formatBytes(bytes: number) {
@@ -27,6 +26,7 @@ function formatBytes(bytes: number) {
 type ComposerDictationButtonProps = ComposerDictationInput & {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly terminalOpen: boolean;
+  readonly targetRef?: RefObject<HTMLElement | null>;
 };
 
 /** Labs: the composer microphone, mounted only once Voice input is switched on. */
@@ -43,17 +43,8 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
     disabled: props.disabled ?? false,
     terminalOpen: props.terminalOpen,
     modelPickerOpen: false,
+    ...(props.targetRef ? { targetRef: props.targetRef } : {}),
   });
-
-  const lastError = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- surfaces each new recording failure once as a toast
-  useEffect(() => {
-    const error = dictation.state.phase === "error" ? dictation.state.error : null;
-    if (error && error !== lastError.current) {
-      toastManager.add({ type: "error", title: "Voice input", description: error });
-    }
-    lastError.current = error;
-  }, [dictation.state]);
 
   if (!dictation.available && !dictation.setup.open) return null;
 
@@ -115,6 +106,25 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
             : label}
         </TooltipPopup>
       </Tooltip>
+      {(recording || busy) && (
+        <>
+          <span className="sr-only" role="status">
+            {recording
+              ? "Recording"
+              : phase === "post-processing"
+                ? "Cleaning transcript"
+                : "Transcribing"}
+          </span>
+          {phase === "post-processing" && (
+            <Button type="button" variant="ghost" size="sm" onClick={dictation.skipCleanup}>
+              Use original transcript
+            </Button>
+          )}
+          <Button type="button" variant="ghost" size="sm" onClick={dictation.cancel}>
+            Cancel
+          </Button>
+        </>
+      )}
       <Dialog open={setup.open} onOpenChange={(open) => !open && setup.close()}>
         <DialogPopup className="max-w-md">
           <DialogHeader>
