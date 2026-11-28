@@ -5,10 +5,10 @@
  * platform key, so a rename here is a release-breaking change.
  */
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
-export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
+const CLI_RELEASE_REPOSITORY = "PanicMako/Tabs-ide";
+export const CLI_RELEASE_CHECKSUMS_FILE = "tabs-server-SHA256SUMS";
 /** Overrides the download origin for mirrors and air-gapped installs. */
-export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+export const CLI_RELEASE_BASE_URL_ENV = "TABS_SERVER_RELEASE_BASE_URL";
 
 /**
  * The archives a release attaches. Kept in step with the build_linux_cli
@@ -51,7 +51,7 @@ export function cliArchiveTarCommand(
 }
 
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
-  return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+  return `tabs-server-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
@@ -111,14 +111,24 @@ export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
+    readonly assets?: ReadonlyArray<{ readonly name: string }> | undefined;
   }>,
   channel: CliReleaseChannel,
+  platform: CliArchivePlatformKey,
 ): string | undefined {
   for (const release of releases) {
     if (release.draft) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    if (cliReleaseChannelOf(version) !== channel) continue;
+    const assets = release.assets ?? [];
+    const archive = cliArchiveFileName(version, platform);
+    if (
+      assets.some(({ name }) => name === archive) &&
+      assets.some(({ name }) => name === CLI_RELEASE_CHECKSUMS_FILE)
+    ) {
+      return version;
+    }
   }
   return undefined;
 }

@@ -188,6 +188,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **SSH server bootstrap.** Desktop SSH locates a source-built Tabs CLI on the remote host and checks its package metadata before invocation. Already-running Tabs servers remain available through their Tabs runtime records. New pairing requires the built CLI. Twenty-eight focused local shell and SSH transport tests passed. [SSH setup](../tabs-app/REMOTE.md)
 
+- **Tabs standalone release namespace.** The standalone updater checks the Tabs release repository and requires a matching server archive and checksum asset. Tabs runtime caches and background services have their own names, leaving existing T3 service records alone. Ninety-six focused tests passed with mocked downloads and service commands. Actual track switching requires published Tabs server archives.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
