@@ -1,3 +1,7 @@
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@tabs/shared/Net";
@@ -13,11 +17,12 @@ import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import { SshPasswordPrompt } from "./auth.ts";
+import { remoteStateKey } from "./command.ts";
 import {
   buildRemoteLaunchScript,
   buildRemotePairingScript,
   buildRemoteStopScript,
-  buildRemoteT3RunnerScript,
+  buildRemoteTabsRunnerScript,
   describeReadinessCause,
   issueRemotePairingToken,
   launchOrReuseRemoteServer,
@@ -100,17 +105,14 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 }
 
 describe("ssh tunnel scripts", () => {
-  it("builds the remote t3 runner with npx and npm fallbacks", () => {
-    const script = buildRemoteT3RunnerScript({ nodeEngineRange: TEST_NODE_ENGINE_RANGE });
+  it("builds the remote Tabs runner with a verified local CLI", () => {
+    const script = buildRemoteTabsRunnerScript({ nodeEngineRange: TEST_NODE_ENGINE_RANGE });
 
-    assert.include(script, "T3_NODE_SCRIPT_PATH=''");
-    assert.include(script, 'exec t3 "$@"');
-    assert.include(script, "exec npx --yes 't3@latest' \"$@\"");
-    assert.include(script, "exec npm exec --yes 't3@latest' -- \"$@\"");
-    assert.include(script, "could not install 't3@latest'");
-    assert.include(script, "require_installed_t3_cli npx --yes --package 't3@latest'");
-    assert.include(script, "require_installed_t3_cli npm exec --yes --package 't3@latest'");
-    assert.include(script, "npm produced no t3 executable");
+    assert.include(script, "TABS_CONFIGURED_ENTRY_HEX=''");
+    assert.include(script, 'path.join(directory, "tabs")');
+    assert.include(script, 'exec node "$TABS_ENTRY" "$@"');
+    assert.notInclude(script, "exec t3");
+    assert.notInclude(script, "npm");
     assert.include(script, 'prepend_path_if_dir "$HOME/.local/bin"');
     assert.include(script, `T3_NODE_ENGINE_RANGE='${TEST_NODE_ENGINE_RANGE}'`);
     assert.include(script, "remote_node_satisfies_engine()");
@@ -130,39 +132,13 @@ describe("ssh tunnel scripts", () => {
   });
 
   it("does not hard-code a remote node engine range", () => {
-    const script = buildRemoteT3RunnerScript();
+    const script = buildRemoteTabsRunnerScript();
 
     assert.include(script, "T3_NODE_ENGINE_RANGE=''");
     assert.notInclude(script, TEST_NODE_ENGINE_RANGE);
   });
 
-  it("shell-quotes package specs in the remote t3 runner", () => {
-    const script = buildRemoteT3RunnerScript({
-      packageSpec: "t3@nightly; touch /tmp/t3-owned",
-    });
-
-    assert.include(script, "exec npx --yes 't3@nightly; touch /tmp/t3-owned' \"$@\"");
-    assert.include(script, "exec npm exec --yes 't3@nightly; touch /tmp/t3-owned' -- \"$@\"");
-    assert.include(
-      script,
-      "require_installed_t3_cli npx --yes --package 't3@nightly; touch /tmp/t3-owned'",
-    );
-    assert.notInclude(script, "exec npx --yes t3@nightly; touch /tmp/t3-owned");
-  });
-
-  it("builds the remote t3 runner with a node script override", () => {
-    const script = buildRemoteT3RunnerScript({
-      nodeScriptPath: "/Users/julius/Development/Work/codething-mvp/apps/server/dist/bin.mjs",
-    });
-
-    assert.include(
-      script,
-      "T3_NODE_SCRIPT_PATH='/Users/julius/Development/Work/codething-mvp/apps/server/dist/bin.mjs'",
-    );
-    assert.include(script, 'exec node "$T3_NODE_SCRIPT_PATH" "$@"');
-  });
-
-  it("uses the remote t3 runner for launch and pairing scripts", () => {
+  it("uses the remote Tabs runner for launch and pairing scripts", () => {
     const target = {
       alias: "devbox",
       hostname: "devbox.example.com",
@@ -187,21 +163,20 @@ describe("ssh tunnel scripts", () => {
     );
     assert.include(buildRemoteLaunchScript(), 'kill "$REMOTE_PID" 2>/dev/null || true');
     assert.include(buildRemoteLaunchScript(), "wait_ready");
-    assert.include(buildRemoteLaunchScript(), '"$RUNNER_FILE" serve --host 127.0.0.1');
+    assert.include(buildRemoteLaunchScript(), '"$RUNNER_FILE" serve --no-browser --host 127.0.0.1');
     assert.include(buildRemoteLaunchScript(), '--base-dir "$DEFAULT_SERVER_HOME"');
     assert.notInclude(buildRemoteLaunchScript(), "server-home");
     assert.include(buildRemoteLaunchScript(), "Remote Tabs server did not become ready");
     assert.include(buildRemoteLaunchScript(), 'wait_ready "60000"');
     assert.include(buildRemoteLaunchScript(), 'if [ -s "$LOG_FILE" ]; then');
     assert.include(buildRemoteLaunchScript(), "It wrote nothing to %s");
-    assert.include(buildRemoteLaunchScript({ packageSpec: "t3@nightly" }), "t3@nightly");
+    assert.include(buildRemoteLaunchScript(), '"$RUNNER_FILE" --tabs-ssh-check');
     assert.include(
       buildRemotePairingScript(target),
       '"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json',
     );
     assert.include(buildRemotePairingScript(target), 'PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"');
     assert.notInclude(buildRemotePairingScript(target), "server-home");
-    assert.include(buildRemotePairingScript(target, { packageSpec: "t3@nightly" }), "t3@nightly");
     assert.include(
       buildRemoteStopScript(target),
       'if [ "$REMOTE_MANAGED" != "external" ] && [ -n "$REMOTE_PID" ]',
@@ -219,9 +194,10 @@ describe("ssh tunnel scripts", () => {
     );
     assert.include(
       buildRemoteLaunchScript(),
-      "if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port))",
+      "if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port) || port < 1 || port > 65535)",
     );
-    assert.include(buildRemoteLaunchScript(), 'PID_TO_STOP="${REMOTE_PID:-$DEFAULT_RUNTIME_PID}"');
+    assert.include(buildRemoteLaunchScript(), 'PID_TO_STOP="$REMOTE_PID"');
+    assert.include(buildRemoteLaunchScript(), '[ "$REMOTE_PID" != "$DEFAULT_RUNTIME_PID" ]');
     assert.include(buildRemoteLaunchScript(), 'REMOTE_PORT="$DEFAULT_REMOTE_PORT"');
     assert.include(buildRemoteLaunchScript(), 'rm -f "$PID_FILE"');
     assert.include(buildRemoteLaunchScript(), "printf 'external\\n' >\"$MANAGED_FILE\"");
@@ -446,4 +422,194 @@ describe("ssh tunnel scripts", () => {
       assert.equal(tunnelKillCount, 1);
     }).pipe(Effect.provide(layer), Effect.scoped);
   });
+});
+
+const shellTarget = {
+  alias: "my-host",
+  hostname: "my-host.example",
+  username: null,
+  port: null,
+};
+
+function withShellFixture(
+  run: (fixture: {
+    readonly home: string;
+    readonly bin: string;
+    readonly unexpectedExecution: string;
+    readonly shell: (
+      script: string,
+      args?: ReadonlyArray<string>,
+      env?: Readonly<Record<string, string>>,
+    ) => SpawnSyncReturns<string>;
+  }) => void,
+) {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tabs-ssh-cli-test-"));
+  const bin = NodePath.join(home, "bin");
+  const unexpectedExecution = NodePath.join(home, "unexpected-execution");
+  NodeFS.mkdirSync(bin);
+  const path = [bin, NodePath.dirname(process.execPath), "/usr/bin", "/bin"].join(":");
+  try {
+    for (const name of ["t3", "npm", "npx"]) {
+      NodeFS.writeFileSync(
+        NodePath.join(bin, name),
+        '#!/bin/sh\nprintf "%s\\n" "$0" > "$TABS_TEST_UNEXPECTED"\nexit 1\n',
+        { mode: 0o700 },
+      );
+    }
+    run({
+      home,
+      bin,
+      unexpectedExecution,
+      shell: (script, args = [], env = {}) =>
+        spawnSync("/bin/sh", ["-s", "--", ...args], {
+          input: script,
+          encoding: "utf8",
+          timeout: 5_000,
+          env: {
+            HOME: home,
+            PATH: path,
+            TABS_TEST_UNEXPECTED: unexpectedExecution,
+            TABS_TEST_NODE: process.execPath,
+            ...env,
+          },
+        }),
+    });
+  } finally {
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+function fakeCliPackage(
+  directory: string,
+  manifest: { readonly name: string; readonly repository: string; readonly command: string },
+  code = "console.log(JSON.stringify(process.argv.slice(2)));",
+) {
+  const entry = NodePath.join(directory, "dist", "bin.mjs");
+  NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "package.json"),
+    JSON.stringify({
+      name: manifest.name,
+      repository: { url: manifest.repository },
+      bin: { [manifest.command]: "./dist/bin.mjs" },
+    }),
+  );
+  NodeFS.writeFileSync(entry, "#!/usr/bin/env node\n" + code + "\n", { mode: 0o700 });
+  return entry;
+}
+
+const tabsPackage = {
+  name: "tabs",
+  repository: "https://github.com/pingdotgg/tabs",
+  command: "tabs",
+};
+
+describe.skipIf(process.platform === "win32")("SSH CLI selection in a shell", () => {
+  it("fails before port discovery when the host only has T3 and npm", () =>
+    withShellFixture(({ home, shell, unexpectedExecution }) => {
+      const legacyUserdata = NodePath.join(home, ".t3", "userdata");
+      NodeFS.mkdirSync(legacyUserdata, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(legacyUserdata, "server-runtime.json"),
+        JSON.stringify({ pid: process.pid, port: 3773, origin: "http://127.0.0.1:3773" }),
+      );
+      const result = shell(buildRemoteLaunchScript(), ["default"]);
+      assert.equal(result.status, 1, result.stderr);
+      assert.include(result.stderr, "Build Tabs from source");
+      assert.isFalse(NodeFS.existsSync(unexpectedExecution));
+      assert.isFalse(NodeFS.existsSync(NodePath.join(home, ".t3", "ssh-launch")));
+      assert.isFalse(
+        NodeFS.existsSync(NodePath.join(home, ".tabs", "ssh-launch", "default", "port")),
+      );
+    }));
+
+  it("rejects both an unrelated tabs package and a T3 binary linked as tabs", () =>
+    withShellFixture(({ home, bin, shell, unexpectedExecution }) => {
+      const stamp = 'require("node:fs").writeFileSync(process.env.TABS_TEST_UNEXPECTED, "ran");';
+      const code =
+        'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' +
+        stamp;
+      const tabsCommand = NodePath.join(bin, "tabs");
+      for (const manifest of [
+        { ...tabsPackage, repository: "https://github.com/ltebean/tabs" },
+        { name: "t3", repository: "https://github.com/pingdotgg/t3code", command: "t3" },
+      ]) {
+        const entry = fakeCliPackage(NodePath.join(home, manifest.name), manifest, code);
+        NodeFS.symlinkSync(entry, tabsCommand);
+        const result = shell(buildRemoteTabsRunnerScript(), ["serve"]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.include(result.stderr, "Tabs could not find its server CLI");
+        assert.isFalse(NodeFS.existsSync(unexpectedExecution));
+        NodeFS.unlinkSync(tabsCommand);
+      }
+    }));
+
+  it("runs a source-built CLI linked in the remote user's bin directory", () =>
+    withShellFixture(({ home, bin, shell }) => {
+      const entry = fakeCliPackage(NodePath.join(home, "server"), tabsPackage);
+      const onPath = NodePath.join(bin, "tabs");
+      NodeFS.symlinkSync(entry, onPath);
+      const fromPath = shell(buildRemoteTabsRunnerScript(), ["serve", "--no-browser"]);
+      assert.equal(fromPath.status, 0, fromPath.stderr);
+      assert.deepEqual(JSON.parse(fromPath.stdout), ["serve", "--no-browser"]);
+
+      NodeFS.unlinkSync(onPath);
+      NodeFS.writeFileSync(onPath, "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+      const localBin = NodePath.join(home, ".local", "bin");
+      NodeFS.mkdirSync(localBin, { recursive: true });
+      NodeFS.symlinkSync(entry, NodePath.join(localBin, "tabs"));
+      const fromLocalBin = shell(buildRemoteTabsRunnerScript(), ["serve", "--no-browser"]);
+      assert.equal(fromLocalBin.status, 0, fromLocalBin.stderr);
+      assert.deepEqual(JSON.parse(fromLocalBin.stdout), ["serve", "--no-browser"]);
+    }));
+
+  it("uses the configured CLI and Tabs home for pairing without changing the runner", () =>
+    withShellFixture(({ home, shell }) => {
+      const entry = fakeCliPackage(
+        NodePath.join(home, "source 'path\nSH\nwith spaces"),
+        tabsPackage,
+      );
+      const stateDir = NodePath.join(home, ".tabs", "ssh-launch", remoteStateKey(shellTarget));
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      const launchRunner = NodePath.join(stateDir, "run-tabs.sh");
+      NodeFS.writeFileSync(launchRunner, "existing runner");
+      const baseDir = NodePath.join(home, "another Tabs home");
+      const result = shell(buildRemotePairingScript(shellTarget, { nodeScriptPath: entry }), [], {
+        TABS_HOME: baseDir,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), [
+        "auth",
+        "pairing",
+        "create",
+        "--base-dir",
+        baseDir,
+        "--json",
+      ]);
+      assert.deepEqual(NodeFS.readdirSync(stateDir), ["run-tabs.sh"]);
+      assert.equal(NodeFS.readFileSync(launchRunner, "utf8"), "existing runner");
+    }));
+
+  it("reuses a running Tabs server without a CLI and leaves it running on disconnect", () =>
+    withShellFixture(({ home, bin, shell, unexpectedExecution }) => {
+      const userdata = NodePath.join(home, ".tabs", "userdata");
+      NodeFS.mkdirSync(userdata, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(userdata, "server-runtime.json"),
+        JSON.stringify({ pid: process.pid, port: 3774, origin: "http://localhost:3774" }),
+      );
+      // Mock only the HTTP readiness probe. Runtime discovery still reads the real fixture.
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "node"),
+        '#!/bin/sh\nif [ "$1" = "-" ] && [ "$#" -eq 4 ]; then cat >/dev/null; [ "$2" = "3774" ]; exit; fi\nexec "$TABS_TEST_NODE" "$@"\n',
+        { mode: 0o700 },
+      );
+      const launch = shell(buildRemoteLaunchScript(), [remoteStateKey(shellTarget)]);
+      assert.equal(launch.status, 0, launch.stderr);
+      assert.deepEqual(JSON.parse(launch.stdout), { remotePort: 3774, serverKind: "external" });
+      const stopped = shell(buildRemoteStopScript(shellTarget));
+      assert.equal(stopped.status, 0, stopped.stderr);
+      assert.isTrue(NodeFS.existsSync(NodePath.join(userdata, "server-runtime.json")));
+      assert.isFalse(NodeFS.existsSync(unexpectedExecution));
+    }));
 });

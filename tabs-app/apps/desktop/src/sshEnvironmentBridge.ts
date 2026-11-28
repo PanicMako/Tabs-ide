@@ -85,7 +85,7 @@ export function resolveSshPasswordPrompt(requestId: string, password: string | n
 
 export interface SshEnvironmentBridgeOptions {
   readonly getWindow: () => BrowserWindow | null;
-  readonly cliPackageSpec: string;
+  readonly cliPath?: string | undefined;
 }
 
 export async function createSshEnvironmentBridge(options: SshEnvironmentBridgeOptions) {
@@ -101,7 +101,7 @@ export async function createSshEnvironmentBridge(options: SshEnvironmentBridgeOp
     netServiceLayer,
   );
   const managerLayer = SshEnvironmentManager.layer({
-    resolveCliPackageSpec: () => options.cliPackageSpec,
+    resolveCliRunner: Effect.succeed({ nodeScriptPath: options.cliPath ?? null }),
   }).pipe(Layer.provideMerge(operationLayer));
   const managerContext = await Effect.runPromise(
     Layer.build(managerLayer).pipe(Scope.provide(scope)),

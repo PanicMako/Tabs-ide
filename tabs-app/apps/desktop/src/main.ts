@@ -587,7 +587,7 @@ function broadcastHostPowerSnapshot(): void {
 function getSshEnvironmentBridge(): Promise<SshEnvironmentBridge> {
   sshEnvironmentBridgePromise ??= createSshEnvironmentBridge({
     getWindow: () => mainWindow,
-    cliPackageSpec: `tabs@${app.getVersion()}`,
+    cliPath: process.env.TABS_SSH_REMOTE_CLI,
   });
   return sshEnvironmentBridgePromise;
 }

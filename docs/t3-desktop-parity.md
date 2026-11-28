@@ -186,6 +186,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Linear All teams.** The team picker can search and page across verified project teams using one Linear request per page. Saved views retain the selection. Creating an issue asks which team should receive it, and label and assignee pickers remain team-specific. Twenty-two unit and server tests and ten Chromium tests passed.
 
+- **SSH server bootstrap.** Desktop SSH locates a source-built Tabs CLI on the remote host and checks its package metadata before invocation. Already-running Tabs servers remain available through their Tabs runtime records. New pairing requires the built CLI. Twenty-eight focused local shell and SSH transport tests passed. [SSH setup](../tabs-app/REMOTE.md)
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
