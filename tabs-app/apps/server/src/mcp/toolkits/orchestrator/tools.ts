@@ -131,7 +131,7 @@ const TaskCancelTool = Tool.make("task_cancel", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep this thread Working while selected background commands or monitors run. Use the task IDs reported when they started. Set waiting=false to release a wait without stopping the work. Use this for results you need to continue, such as a build or tests. Leave long-lived servers and watchers unmarked.",
+    "Keep this thread Working while selected background commands or monitors run. Use the task IDs reported when they started. In Antigravity, you can also pass the running command or schedule's item ID from this thread's activity. Set waiting=false to release a wait without stopping the work. Leave long-lived servers and watchers unmarked.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),

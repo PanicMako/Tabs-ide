@@ -2038,6 +2038,7 @@ export const layerWithOptions = (
                   : { ...input.runtimePolicy, maxRuntimeMode };
               const preOpenBackgroundWait =
                 adapter.driver === "claudeAgent" ||
+                adapter.driver === "antigravity" ||
                 (adapter.driver === "opencode" &&
                   McpProviderSession.readMcpProviderSession(input.threadId)?.capabilities?.has(
                     "background-wait",

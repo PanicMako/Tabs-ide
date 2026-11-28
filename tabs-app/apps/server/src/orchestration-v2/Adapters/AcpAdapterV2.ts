@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderCapabilities,
@@ -149,6 +150,7 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 ]);
 const ACP_STEER_DELIVERY_BOUND: Duration.Input = "2 seconds";
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
+const ACP_AWAITED_COMMAND_QUIET_LIMIT_MS = 30 * 60 * 1_000;
 
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;
@@ -524,6 +526,10 @@ export interface AcpAdapterV2Flavor {
    * can project (Grok monitors finish after the root prompt settles).
    */
   readonly deferFinalizeForBackgroundWork?: boolean;
+  /** Exact running native tool calls that this flavor can keep waiting on after prompt settlement. */
+  readonly awaitableBackgroundTool?: (
+    toolCall: AcpToolCallState,
+  ) => "command" | "monitor" | undefined;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   /** Interrupt the local prompt fiber before `session/cancel` (Grok wedged prompts). */
   readonly interruptPromptOnCancel?: boolean;
@@ -1412,6 +1418,7 @@ interface ActiveAcpTurn {
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly awaitedBackgroundToolIds: Set<string>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -1470,6 +1477,7 @@ interface ActiveAcpTurn {
   /** The prompt response's usage counters, captured only for `reportsPerTurnPromptUsage` flavors. */
   promptUsage: EffectAcpSchema.Usage | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
+  backgroundWaitWatchdog?: Fiber.Fiber<void>;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId?: string;
   backgroundFinalizeGeneration: number;
@@ -1726,6 +1734,9 @@ export function makeAcpAdapterV2(
   const { flavor, fileSystem, idAllocator, serverConfig, selfInvocation: self } = options;
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  const awaitableBackgroundTool = flavor.awaitableBackgroundTool;
+  const defersFinalizeForBackgroundWork =
+    flavor.deferFinalizeForBackgroundWork === true || awaitableBackgroundTool !== undefined;
   const postSettleContinuationEnabled =
     flavor.enablePostSettleContinuation === true && continuationRequests !== undefined;
 
@@ -2342,7 +2353,11 @@ export function makeAcpAdapterV2(
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
-            if (promptInactivityTimeoutMillis === undefined) return;
+            if (
+              promptInactivityTimeoutMillis === undefined &&
+              awaitableBackgroundTool === undefined
+            )
+              return;
             if (
               notification !== undefined &&
               !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
@@ -2366,10 +2381,22 @@ export function makeAcpAdapterV2(
               ? notePromptProgress()
               : Effect.void,
           );
+        let failHeldBackgroundTurn: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
+          Effect.void;
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
-            Ref.set(runtimeRestartRequired, true),
+            Effect.gen(function* () {
+              yield* Ref.set(runtimeRestartRequired, true);
+              const context = yield* Ref.get(activeTurn);
+              if (
+                context?.promptSettled &&
+                !context.finalized &&
+                context.awaitedBackgroundToolIds.size > 0
+              ) {
+                yield* failHeldBackgroundTurn(context);
+              }
+            }),
           ).pipe(Effect.asVoid);
         const makeRuntimeInput = (
           runtimeGeneration: number,
@@ -3321,6 +3348,7 @@ export function makeAcpAdapterV2(
           /Monitor\s+["']?[0-9a-f-]{8,}/i.test(text) && /ended/i.test(text);
 
         const hasDeferredBackgroundWork = (context: ActiveAcpTurn): boolean => {
+          if (context.awaitedBackgroundToolIds.size > 0) return true;
           if (context.awaitingBackgroundHydration.size > 0) return true;
           if (context.pendingInjectedReport.size > 0) return true;
           for (const [taskId, toolCallId] of context.toolCallIdsByBackgroundTaskId) {
@@ -3331,6 +3359,9 @@ export function makeAcpAdapterV2(
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running") return true;
           }
+          // This flavor idles native subagents on finalize. Waiting for that
+          // same action here would leave the root permanently unsettled.
+          if (flavor.subagentsIdleOnTurnCompletion === true) return false;
           for (const subagent of context.subagents.values()) {
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) {
               return true;
@@ -3339,11 +3370,49 @@ export function makeAcpAdapterV2(
           return false;
         };
 
+        const publishAwaitedBackgroundTools = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const threads = yield* Ref.get(providerThreadByNativeSessionId);
+          const current = threads.get(context.nativeThreadId);
+          if (current?.id !== context.input.providerThread.id) return;
+          const pendingBackgroundTasks: OrchestrationV2PendingBackgroundTask[] = [];
+          for (const taskId of context.awaitedBackgroundToolIds) {
+            const tool = context.tools.get(taskId);
+            if (tool === undefined) continue;
+            const kind = awaitableBackgroundTool?.(tool);
+            const description = tool.title?.trim();
+            const common = {
+              taskId,
+              awaited: true as const,
+              ...(description ? { description } : {}),
+            };
+            if (kind === "command") {
+              pendingBackgroundTasks.push({
+                ...common,
+                kind,
+                itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${taskId}`),
+                sourceThreadId: context.input.threadId,
+                ...(tool.command === undefined ? {} : { command: tool.command }),
+              });
+            } else if (kind === "monitor") {
+              pendingBackgroundTasks.push({ ...common, kind });
+            }
+          }
+          const providerThread = {
+            ...current,
+            pendingBackgroundTasks,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (known) =>
+            new Map(known).set(context.nativeThreadId, providerThread),
+          );
+          yield* emitProviderEvent({ type: "provider_thread.updated", driver, providerThread });
+        });
+
         // scheduleDeferredFinalize is declared above openSession body start and
         // assigned after finalizeTurn so forked finalize Effect typing stays clean.
         const rearmDeferredFinalize = (context: ActiveAcpTurn) =>
           Effect.gen(function* () {
-            if (!flavor.deferFinalizeForBackgroundWork) return;
+            if (!defersFinalizeForBackgroundWork) return;
             if (!context.promptSettled || context.finalized) return;
             if (hasDeferredBackgroundWork(context)) return;
             yield* scheduleDeferredFinalize(context);
@@ -3826,6 +3895,12 @@ export function makeAcpAdapterV2(
             }
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          if (
+            (status !== "running" || awaitableBackgroundTool?.(toolCall) === undefined) &&
+            context.awaitedBackgroundToolIds.delete(toolCall.toolCallId)
+          ) {
+            yield* publishAwaitedBackgroundTools(context);
+          }
           yield* rearmDeferredFinalize(context);
         });
 
@@ -7025,6 +7100,12 @@ export function makeAcpAdapterV2(
           context.finalized = true;
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
+          if (context.backgroundWaitWatchdog !== undefined) {
+            yield* Fiber.interrupt(context.backgroundWaitWatchdog).pipe(
+              Effect.forkDetach,
+              Effect.asVoid,
+            );
+          }
           if (watchdog !== undefined) {
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
@@ -7108,6 +7189,7 @@ export function makeAcpAdapterV2(
               context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
             contextUsage: context.contextUsage,
             nativeMetadata: context.nativeMetadata,
+            ...(awaitableBackgroundTool === undefined ? {} : { pendingBackgroundTasks: [] }),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -7200,9 +7282,146 @@ export function makeAcpAdapterV2(
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
         });
 
+        failHeldBackgroundTurn = (context) =>
+          Effect.gen(function* () {
+            for (const taskId of context.awaitedBackgroundToolIds) {
+              const tool = context.tools.get(taskId);
+              if (tool !== undefined) yield* emitTool(context, tool, "failed");
+            }
+            yield* finalizeTurn(
+              context,
+              "failed",
+              makeProviderFailure({ class: "transport_error" }),
+            );
+          });
+
+        const watchAwaitedCommandProgress = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          generation: number,
+        ) {
+          if (context.backgroundWaitWatchdog !== undefined || !context.promptSettled) return;
+          const started = yield* Clock.currentTimeMillis;
+          context.backgroundWaitWatchdog = yield* Effect.gen(function* () {
+            while (!context.finalized) {
+              const remaining =
+                Math.max(started, context.lastProgressAt) +
+                ACP_AWAITED_COMMAND_QUIET_LIMIT_MS -
+                (yield* Clock.currentTimeMillis);
+              if (remaining > 0) {
+                yield* Effect.sleep(Duration.millis(remaining));
+                continue;
+              }
+              const decision = yield* runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.gen(function* () {
+                  if (context.finalized || (yield* Ref.get(activeTurn)) !== context) return "stop";
+                  if (
+                    context.lastProgressAt + ACP_AWAITED_COMMAND_QUIET_LIMIT_MS >
+                    (yield* Clock.currentTimeMillis)
+                  )
+                    return "retry";
+                  let removed = false;
+                  for (const taskId of context.awaitedBackgroundToolIds) {
+                    const tool = context.tools.get(taskId);
+                    if (tool !== undefined && awaitableBackgroundTool?.(tool) === "command") {
+                      context.awaitedBackgroundToolIds.delete(taskId);
+                      removed = true;
+                    }
+                  }
+                  delete context.backgroundWaitWatchdog;
+                  if (removed) {
+                    yield* publishAwaitedBackgroundTools(context);
+                    yield* rearmDeferredFinalize(context);
+                  }
+                  return "stop";
+                }),
+              );
+              if (!Option.contains(decision, "retry")) return;
+            }
+          }).pipe(Effect.forkIn(sessionScope));
+        });
+
+        const awaitBackgroundTasks: NonNullable<
+          ProviderAdapter.ProviderAdapterV2SessionRuntime["awaitBackgroundTasks"]
+        > = Effect.fn("AcpAdapterV2.awaitBackgroundTasks")(function* ({
+          providerThread,
+          taskIds,
+          awaited,
+        }) {
+          const generation = yield* Ref.get(runtimeCallbackGeneration);
+          const result = yield* runRuntimeCallbackAtGeneration(
+            generation,
+            Effect.gen(function* () {
+              const context = yield* Ref.get(activeTurn);
+              if (
+                context === null ||
+                context.finalized ||
+                context.interrupted ||
+                (yield* Ref.get(runtimeRestartRequired)) ||
+                (yield* Ref.get(stoppedRunQuarantine)) ||
+                (yield* Ref.get(activeSessionId)) !== context.nativeThreadId ||
+                providerThread.providerSessionId !== input.providerSessionId ||
+                providerThread.providerInstanceId !== options.instanceId ||
+                providerThread.driver !== driver ||
+                providerThread.id !== context.input.providerThread.id ||
+                providerThread.appThreadId !== context.input.threadId ||
+                providerThread.nativeThreadRef?.nativeId !== context.nativeThreadId
+              ) {
+                return [];
+              }
+              const itemIds = new Map<string, string>();
+              for (const tool of context.tools.values()) {
+                if (
+                  toolStatus(tool.status) !== "running" ||
+                  awaitableBackgroundTool?.(tool) === undefined
+                )
+                  continue;
+                const itemId = providerTurnItemId(
+                  `${context.nativeThreadId}:tool:${tool.toolCallId}`,
+                );
+                itemIds.set(itemId, tool.toolCallId);
+              }
+              const matched: string[] = [];
+              let changed = false;
+              for (const taskId of new Set(taskIds)) {
+                const itemOwner = itemIds.get(taskId);
+                const native = context.tools.get(taskId);
+                if (
+                  itemOwner !== undefined &&
+                  native !== undefined &&
+                  itemOwner !== native.toolCallId
+                )
+                  continue;
+                const toolCallId = itemOwner ?? native?.toolCallId;
+                const tool = toolCallId === undefined ? undefined : context.tools.get(toolCallId);
+                if (
+                  toolCallId === undefined ||
+                  tool === undefined ||
+                  toolStatus(tool.status) !== "running" ||
+                  awaitableBackgroundTool?.(tool) === undefined
+                )
+                  continue;
+                matched.push(taskId);
+                const wasAwaited = context.awaitedBackgroundToolIds.has(toolCallId);
+                if (wasAwaited === awaited) continue;
+                changed = true;
+                if (awaited) context.awaitedBackgroundToolIds.add(toolCallId);
+                else context.awaitedBackgroundToolIds.delete(toolCallId);
+              }
+              if (changed) {
+                yield* publishAwaitedBackgroundTools(context);
+                if (awaited) yield* watchAwaitedCommandProgress(context, generation);
+                yield* rearmDeferredFinalize(context);
+              }
+              return matched;
+            }),
+          );
+          return { matched: Option.getOrElse(result, () => []) };
+        });
+
         scheduleDeferredFinalize = (context) =>
           Effect.gen(function* () {
-            if (!flavor.deferFinalizeForBackgroundWork) return;
+            if (!defersFinalizeForBackgroundWork) return;
             if (!context.promptSettled || context.finalized || context.interrupted) return;
             if (hasDeferredBackgroundWork(context)) return;
             context.backgroundFinalizeGeneration += 1;
@@ -7613,6 +7832,7 @@ export function makeAcpAdapterV2(
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               toolStartedAt: new Map(),
+              awaitedBackgroundToolIds: new Set(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
@@ -7742,7 +7962,7 @@ export function makeAcpAdapterV2(
                 // can attach. A provider-authored attach without a matching
                 // request only exists to project deferred carryover terminals,
                 // so it can finish immediately once those terminals are visible.
-                if (continuationWasRequested && flavor.deferFinalizeForBackgroundWork === true) {
+                if (continuationWasRequested && defersFinalizeForBackgroundWork) {
                   if (hasDeferredBackgroundWork(context)) {
                     yield* rearmDeferredFinalize(context);
                   } else {
@@ -7840,12 +8060,22 @@ export function makeAcpAdapterV2(
                     // prompt RPC returns. Defer finalize so their later updates and
                     // wake-turn traffic still project onto this run.
                     if (
-                      flavor.deferFinalizeForBackgroundWork === true &&
+                      defersFinalizeForBackgroundWork &&
                       !context.interrupted &&
+                      (status === "completed" || flavor.deferFinalizeForBackgroundWork === true) &&
                       hasDeferredBackgroundWork(context)
                     ) {
+                      if (
+                        context.awaitedBackgroundToolIds.size > 0 &&
+                        (yield* Ref.get(runtimeRestartRequired))
+                      ) {
+                        yield* failHeldBackgroundTurn(context);
+                        return;
+                      }
                       context.promptSettled = true;
                       context.promptSettledStatus = status;
+                      if (context.awaitedBackgroundToolIds.size > 0)
+                        yield* watchAwaitedCommandProgress(context, promptGeneration);
                       // The agent finished this prompt's reply. Background work
                       // holds the run open, not the text it already sent.
                       yield* closeTextStreams(context);
@@ -7971,6 +8201,7 @@ export function makeAcpAdapterV2(
           providerSessionId: input.providerSessionId,
           providerSession,
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          ...(awaitableBackgroundTool === undefined ? {} : { awaitBackgroundTasks }),
           ...(postSettleContinuationEnabled
             ? {
                 hasPendingBackgroundWork: Effect.gen(function* () {

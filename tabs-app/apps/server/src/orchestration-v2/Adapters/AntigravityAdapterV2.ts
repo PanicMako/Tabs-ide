@@ -41,6 +41,7 @@ import {
   extractAntigravityUserInputQuestion,
   makeAntigravityReadRepair,
   makeAntigravityUserInputResponse,
+  isAntigravityOpenCommand,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import type { IdAllocatorV2 } from "../IdAllocator.ts";
@@ -270,6 +271,21 @@ export function makeAntigravityAcpAdapterFlavor(
       };
     },
     normalizeToolCall: normalizeAntigravityToolCall,
+    awaitableBackgroundTool: (tool) => {
+      if (tool.title === "Run schedule" || tool.title === "Running schedule") return "monitor";
+      const command = tool.data.rawInput;
+      if (
+        isAntigravityOpenCommand(tool) &&
+        !(
+          typeof command === "object" &&
+          command !== null &&
+          "IsDaemon" in command &&
+          command.IsDaemon === true
+        )
+      ) {
+        return "command";
+      }
+    },
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     buildAttachmentPrompt: ({
       text,

@@ -1540,9 +1540,13 @@ it.effect(
     }),
 );
 
-it.effect.each([false, true])(
-  "matches background waiting to the OpenCode runtime selected during open: %s",
-  (supportsBackgroundWait) =>
+it.effect.each([
+  ["opencode", false],
+  ["opencode", true],
+  ["antigravity", true],
+] as const)(
+  "matches the %s credential to runtime support for background waiting: %s",
+  ([driver, supportsBackgroundWait]) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -1554,7 +1558,7 @@ it.effect.each([false, true])(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-opencode-background-wait");
+        const threadId = ThreadId.make(`thread-${driver}-background-wait`);
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
@@ -1566,12 +1570,13 @@ it.effect.each([false, true])(
 
         const initial = (yield* Ref.get(mcpConfigs))[0]!;
         const current = McpProviderSession.readMcpProviderSession(threadId)!;
+        assert.equal(initial.capabilities?.has("background-wait"), driver === "antigravity");
         assert.equal(current.capabilities?.has("background-wait"), supportsBackgroundWait);
         const token = (record: McpProviderSession.McpProviderSessionConfig) =>
           record.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.equal(
           (yield* registry.resolve(token(initial))) === undefined,
-          supportsBackgroundWait,
+          driver === "opencode" && supportsBackgroundWait,
         );
         assert.equal(
           (yield* registry.resolve(token(current)))?.capabilities.has("background-wait"),
@@ -1585,7 +1590,7 @@ it.effect.each([false, true])(
             state,
             idleTimeoutMs: 1_000,
             mcpConfigs,
-            driver: ProviderDriverKind.make("opencode"),
+            driver: ProviderDriverKind.make(driver),
             supportsBackgroundWait,
           }),
         ),

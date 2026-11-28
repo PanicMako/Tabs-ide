@@ -71,6 +71,21 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.isTrue(flavor.subagentsIdleOnTurnCompletion);
   });
 
+  it("distinguishes waitable native commands and schedules from daemons", () => {
+    const command = {
+      toolCallId: "native-command",
+      kind: "execute",
+      title: "Run command",
+      status: "inProgress" as const,
+      data: { rawInput: { CommandLine: "sleep 1" } },
+    };
+    const classify = flavor.awaitableBackgroundTool!;
+    assert.equal(classify(command), "command");
+    assert.isUndefined(classify({ ...command, data: { rawInput: { IsDaemon: true } } }));
+    assert.isUndefined(classify({ ...command, status: "completed" }));
+    assert.equal(classify({ ...command, kind: "other", title: "Running schedule" }), "monitor");
+  });
+
   it("maps runtime modes to the agent's native permission modes", () => {
     const mode = (runtimeMode: "approval-required" | "auto-accept-edits" | "full-access") =>
       flavor.sessionModeForPolicy?.(
