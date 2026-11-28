@@ -15,6 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CONTINUE_PROMPT,
@@ -316,6 +317,7 @@ it.effect.each([
         assert.deepEqual(committed!.effects[0]?.request, {
           type: "provider-runtime.continue",
           sourceRunId: runId,
+          processLossCount: 1,
         });
     }),
 );
@@ -614,10 +616,13 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
   }),
 );
 
-const continuationTexts = (projection: OrchestrationV2ThreadProjection) =>
+const continuationTexts = (
+  projection: OrchestrationV2ThreadProjection,
+  processLossCount?: number,
+) =>
   Effect.gen(function* () {
     const texts: Array<string> = [];
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+    yield* continueRestartedRun({ threadId, sourceRunId: runId, processLossCount }).pipe(
       Effect.provide(
         Layer.merge(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -925,12 +930,12 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
     yield* recovery.prepareForShutdown;
     assert.deepEqual(
       writes.map((write) => write.effects[0]?.request),
-      [{ type: "provider-runtime.continue", sourceRunId: runId }],
+      [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 0 }],
     );
   }),
 );
 
-it.effect("stops continuing a run the server keeps crashing on", () =>
+it.effect("uses the process-loss count and retains the retry limit for legacy requests", () =>
   Effect.gen(function* () {
     const cut = cutMidTurn();
     const [source] = cut.runs;
@@ -960,6 +965,12 @@ it.effect("stops continuing a run the server keeps crashing on", () =>
       runs: chained,
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, []);
+    const preparedUpgrade = yield* continuationTexts({ ...cut, runs: chained }, 0);
+    assert.deepEqual(preparedUpgrade, [CONTINUE_PROMPT]);
+    const thirdProcessLoss = yield* continuationTexts(cut, 3);
+    const fourthProcessLoss = yield* continuationTexts(cut, 4);
+    assert.deepEqual(thirdProcessLoss, [CONTINUE_PROMPT]);
+    assert.deepEqual(fourthProcessLoss, []);
     // The same shape with a shorter chain still continues, so the empty result is the guard.
     const shortChain = yield* continuationTexts({
       ...cut,
@@ -970,5 +981,57 @@ it.effect("stops continuing a run the server keeps crashing on", () =>
         ),
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(shortChain, [CONTINUE_PROMPT]);
+  }),
+);
+
+it.effect("startup carries the prior process-loss count into a persisted continuation", () =>
+  Effect.gen(function* () {
+    const priorRunId = RunId.make("run:prior-cut");
+    const projection = makeProjection();
+    const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () =>
+              Effect.succeed({
+                ...projection,
+                runs: [{ ...projection.runs[0]!, restartContinuationOfRunId: priorRunId }],
+              }),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) =>
+              Effect.sync(() => {
+                commits.push(input);
+                return { committed: true, cancelledEffectCount: 0 } as never;
+              }),
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            get: (effectId) => {
+              assert.equal(effectId, `effect:restart-continuation:${priorRunId}`);
+              return Effect.succeed(
+                Option.some({
+                  request: {
+                    type: "provider-runtime.continue",
+                    sourceRunId: priorRunId,
+                    processLossCount: 2,
+                  },
+                } as EffectOutbox.OrchestrationEffectV2),
+              );
+            },
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+    yield* recovery.reconcile("startup");
+    assert.deepEqual(commits[0]?.effects[0]?.request, {
+      type: "provider-runtime.continue",
+      sourceRunId: runId,
+      processLossCount: 3,
+    });
   }),
 );

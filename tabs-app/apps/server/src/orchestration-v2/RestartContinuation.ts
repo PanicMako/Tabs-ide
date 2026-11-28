@@ -30,6 +30,36 @@ export const CONTINUE_PROMPT =
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 
+function exceededRestartLimit(
+  source: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  processLossCount: number | undefined,
+): boolean {
+  if (processLossCount !== undefined) return processLossCount > MAX_CONTINUATION_CHAIN;
+
+  // Requests saved by older servers lack a cause. Preserve their short retry limit.
+  let chainLength = 0;
+  const sourceTime = source.completedAt ?? source.requestedAt;
+  const loopWindowStart =
+    sourceTime === undefined
+      ? Number.NEGATIVE_INFINITY
+      : DateTime.toEpochMillis(sourceTime) - CONTINUATION_LOOP_WINDOW_MS;
+  for (
+    let run: OrchestrationV2Run | undefined = source;
+    run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
+    run = runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
+  ) {
+    if (
+      run.requestedAt !== undefined &&
+      DateTime.toEpochMillis(run.requestedAt) < loopWindowStart
+    ) {
+      break;
+    }
+    chainLength += 1;
+  }
+  return chainLength >= MAX_CONTINUATION_CHAIN;
+}
+
 function restartContinuationBlocked(
   projection: Pick<ProjectionRuntimeRecoveryState, "thread" | "runtimeRequests" | "providerTurns">,
   source: OrchestrationV2Run,
@@ -143,7 +173,11 @@ export function restartContinuationRun(
 }
 
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
-  function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly sourceRunId: RunId;
+    readonly processLossCount?: number | undefined;
+  }) {
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
@@ -182,25 +216,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     )
       return;
     if (projection.thread.providerInstanceId !== source.providerInstanceId) return;
-    let chainLength = 0;
-    const sourceTime = source.completedAt ?? source.requestedAt;
-    const loopWindowStart =
-      sourceTime === undefined
-        ? Number.NEGATIVE_INFINITY
-        : DateTime.toEpochMillis(sourceTime) - CONTINUATION_LOOP_WINDOW_MS;
-    for (
-      let run: (typeof projection.runs)[number] | undefined = source;
-      run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
-      run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
-    ) {
-      if (
-        run.requestedAt !== undefined &&
-        DateTime.toEpochMillis(run.requestedAt) < loopWindowStart
-      )
-        break;
-      chainLength += 1;
-    }
-    if (chainLength >= MAX_CONTINUATION_CHAIN) {
+    if (exceededRestartLimit(source, projection.runs, input.processLossCount)) {
       yield* Effect.logWarning("Not continuing a run restarted too many times in a row", {
         threadId: input.threadId,
         sourceRunId: input.sourceRunId,
