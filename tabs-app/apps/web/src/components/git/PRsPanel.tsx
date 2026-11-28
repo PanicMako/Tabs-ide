@@ -90,6 +90,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { projectsAtom } from "../../state/threads";
 import { tagVisibleThreadsAtom, threadTagVisibilityAtom } from "../../state/threadVisibility";
 import { usePullRequestSuggestions } from "./usePullRequestSuggestions";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
 import { HostPullRequestsPanel, isHostPullRequestProvider } from "./HostPullRequestsPanel";
 import { PullRequestFilterBar } from "./PullRequestFilterBar";
@@ -382,6 +383,30 @@ function GitPRsPanel({
   const [replyThreadId, setReplyThreadId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const reviewSpeech = useTextFieldSpeech({
+    scope: JSON.stringify([environmentId, projectId, cwd, expandedPrNumber]),
+    label: "pull request review feedback",
+    text: actionBody,
+    onTextChange: setActionBody,
+    disabled: pendingAction !== null,
+    maxLength: 100_000,
+  });
+  const inlineSpeech = useTextFieldSpeech({
+    scope: JSON.stringify([
+      environmentId,
+      projectId,
+      cwd,
+      expandedPrNumber,
+      selectedFilePath,
+      inlineLine,
+      inlineSide,
+    ]),
+    label: "inline review comment",
+    text: inlineBody,
+    onTextChange: setInlineBody,
+    disabled: pendingAction !== null,
+    maxLength: 100_000,
+  });
   const [listLimit, setListLimit] = useState(PULL_REQUEST_FIRST_PAGE);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -845,6 +870,32 @@ function GitPRsPanel({
       return false;
     } finally {
       setPendingAction(null);
+    }
+  };
+
+  const submitReviewFeedback = async (
+    number: number,
+    action: "comment" | "approve" | "request_changes",
+  ) => {
+    const text = (await reviewSpeech.finish())?.trim();
+    if (text === undefined || (!text && action !== "approve")) return;
+    if (await mutatePullRequest(number, action, text)) setActionBody("");
+  };
+
+  const submitInlineReviewComment = async (number: number, path: string) => {
+    const line = Number(inlineLine);
+    if (!Number.isSafeInteger(line) || line <= 0) return;
+    const body = (await inlineSpeech.finish())?.trim();
+    if (!body) return;
+    if (
+      await mutatePullRequest(number, "inline_comment", body, undefined, {
+        path,
+        line,
+        side: inlineSide,
+      })
+    ) {
+      setInlineBody("");
+      setInlineLine("");
     }
   };
 
@@ -1956,29 +2007,10 @@ function GitPRsPanel({
                                                       className="space-y-2"
                                                       onSubmit={(e) => {
                                                         e.preventDefault();
-                                                        const lineNum = Number(inlineLine);
-                                                        if (
-                                                          !Number.isSafeInteger(lineNum) ||
-                                                          lineNum <= 0 ||
-                                                          !inlineBody.trim()
-                                                        )
-                                                          return;
-                                                        void mutatePullRequest(
+                                                        void submitInlineReviewComment(
                                                           pr.n,
-                                                          "inline_comment",
-                                                          inlineBody.trim(),
-                                                          undefined,
-                                                          {
-                                                            path: selectedFile.path,
-                                                            line: lineNum,
-                                                            side: inlineSide,
-                                                          },
-                                                        ).then((ok) => {
-                                                          if (ok) {
-                                                            setInlineBody("");
-                                                            setInlineLine("");
-                                                          }
-                                                        });
+                                                          selectedFile.path,
+                                                        );
                                                       }}
                                                     >
                                                       <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
@@ -2003,9 +2035,12 @@ function GitPRsPanel({
                                                         </Button>
                                                       </div>
                                                       <textarea
+                                                        ref={inlineSpeech.fieldRef}
                                                         autoFocus
-                                                        required
                                                         value={inlineBody}
+                                                        readOnly={inlineSpeech.readOnly}
+                                                        disabled={pendingAction !== null}
+                                                        maxLength={100_000}
                                                         onChange={(e) =>
                                                           setInlineBody(e.target.value)
                                                         }
@@ -2019,29 +2054,7 @@ function GitPRsPanel({
                                                             e.key === "Enter"
                                                           ) {
                                                             e.preventDefault();
-                                                            const lineNum = Number(inlineLine);
-                                                            if (
-                                                              Number.isSafeInteger(lineNum) &&
-                                                              lineNum > 0 &&
-                                                              inlineBody.trim()
-                                                            ) {
-                                                              void mutatePullRequest(
-                                                                pr.n,
-                                                                "inline_comment",
-                                                                inlineBody.trim(),
-                                                                undefined,
-                                                                {
-                                                                  path: selectedFile.path,
-                                                                  line: lineNum,
-                                                                  side: inlineSide,
-                                                                },
-                                                              ).then((ok) => {
-                                                                if (ok) {
-                                                                  setInlineBody("");
-                                                                  setInlineLine("");
-                                                                }
-                                                              });
-                                                            }
+                                                            e.currentTarget.form?.requestSubmit();
                                                           }
                                                         }}
                                                         placeholder="Write your review comment… (⌘+Enter to submit, Esc to cancel)"
@@ -2051,13 +2064,16 @@ function GitPRsPanel({
                                                         <span className="text-[10px] text-muted-foreground">
                                                           ⌘+Enter to submit
                                                         </span>
+                                                        {inlineSpeech.controls}
                                                         <Button
                                                           type="submit"
                                                           size="sm"
                                                           className="h-7 text-xs"
                                                           disabled={
-                                                            !inlineBody.trim() ||
-                                                            pendingAction !== null
+                                                            pendingAction !== null ||
+                                                            inlineSpeech.preparing ||
+                                                            (!inlineBody.trim() &&
+                                                              !inlineSpeech.readOnly)
                                                           }
                                                         >
                                                           Comment
@@ -2244,8 +2260,12 @@ function GitPRsPanel({
                                     </label>
                                     <PullRequestComposerTextarea
                                       id={`pr-action-${pr.n}`}
+                                      textareaRef={reviewSpeech.fieldRef}
                                       value={actionBody}
                                       onValueChange={setActionBody}
+                                      readOnly={reviewSpeech.readOnly}
+                                      maxLength={100_000}
+                                      disabled={pendingAction !== null}
                                       className="min-h-20 w-full rounded-lg border border-border bg-background p-2 text-xs"
                                       placeholder="Write a comment or review…"
                                       support={{
@@ -2284,23 +2304,18 @@ function GitPRsPanel({
                                           : undefined
                                       }
                                     />
-                                    <div className="flex flex-wrap gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {reviewSpeech.controls}
                                       {supportsAction("comment") ? (
                                         <Button
                                           size="sm"
                                           variant="outline"
-                                          disabled={!actionBody.trim() || pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "comment",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null ||
+                                            reviewSpeech.preparing ||
+                                            (!actionBody.trim() && !reviewSpeech.readOnly)
+                                          }
+                                          onClick={() => void submitReviewFeedback(pr.n, "comment")}
                                         >
                                           Comment
                                         </Button>
@@ -2308,18 +2323,10 @@ function GitPRsPanel({
                                       {supportsAction("approve") ? (
                                         <Button
                                           size="sm"
-                                          disabled={pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "approve",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null || reviewSpeech.preparing
+                                          }
+                                          onClick={() => void submitReviewFeedback(pr.n, "approve")}
                                         >
                                           Approve
                                         </Button>
@@ -2328,18 +2335,14 @@ function GitPRsPanel({
                                         <Button
                                           size="sm"
                                           variant="destructive"
-                                          disabled={!actionBody.trim() || pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "request_changes",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null ||
+                                            reviewSpeech.preparing ||
+                                            (!actionBody.trim() && !reviewSpeech.readOnly)
+                                          }
+                                          onClick={() =>
+                                            void submitReviewFeedback(pr.n, "request_changes")
+                                          }
                                         >
                                           Request changes
                                         </Button>

@@ -8,11 +8,12 @@ import {
   Undo2,
   Wrench,
 } from "lucide-react";
-import { useState, useRef, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 import type { GitPullRequestAction, GitPullRequestReviewThread } from "@tabs/contracts";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import ChatMarkdown from "../ChatMarkdown";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 
 export const REACTION_OPTIONS = [
   ["THUMBS_UP", "👍"],
@@ -62,7 +63,14 @@ export function PullRequestReviewThreadCard({
   const [showReactionPickerForCommentId, setShowReactionPickerForCommentId] = useState<
     string | null
   >(null);
-  const replyInputRef = useRef<HTMLTextAreaElement>(null);
+  const replySpeech = useTextFieldSpeech({
+    scope: JSON.stringify([cwd, prNumber, thread.id]),
+    label: "review thread reply",
+    text: replyBody,
+    onTextChange: setReplyBody,
+    disabled: isPending || !isReplying,
+    maxLength: 100_000,
+  });
 
   const comments = thread.comments ?? [];
   const commentCount = comments.length;
@@ -80,7 +88,7 @@ export function PullRequestReviewThreadCard({
   };
 
   const submitReply = async () => {
-    const trimmed = replyBody.trim();
+    const trimmed = (await replySpeech.finish())?.trim();
     if (!trimmed || isPending) return;
     const ok = await onMutate("reply_to_thread", trimmed, undefined, { threadId: thread.id });
     if (ok) {
@@ -190,7 +198,7 @@ export function PullRequestReviewThreadCard({
               disabled={isPending}
               onClick={() => {
                 setIsReplying((prev) => !prev);
-                setTimeout(() => replyInputRef.current?.focus(), 50);
+                setTimeout(() => replySpeech.fieldRef.current?.focus(), 50);
               }}
             >
               <CornerDownRight className="size-3" />
@@ -331,9 +339,11 @@ export function PullRequestReviewThreadCard({
               }}
             >
               <textarea
-                ref={replyInputRef}
+                ref={replySpeech.fieldRef}
                 autoFocus
-                required
+                disabled={isPending}
+                readOnly={replySpeech.readOnly}
+                maxLength={100_000}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
                 onKeyDown={handleReplyKeyDown}
@@ -343,6 +353,7 @@ export function PullRequestReviewThreadCard({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] text-muted-foreground">⌘+Enter to submit</span>
                 <div className="flex items-center gap-1.5">
+                  {replySpeech.controls}
                   <Button
                     type="button"
                     variant="ghost"
@@ -360,7 +371,11 @@ export function PullRequestReviewThreadCard({
                     type="submit"
                     size="sm"
                     className="h-7 text-xs"
-                    disabled={!replyBody.trim() || isPending}
+                    disabled={
+                      isPending ||
+                      replySpeech.preparing ||
+                      (!replyBody.trim() && !replySpeech.readOnly)
+                    }
                   >
                     Reply
                   </Button>

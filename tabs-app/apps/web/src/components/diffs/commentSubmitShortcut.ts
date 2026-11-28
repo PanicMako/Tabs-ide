@@ -9,8 +9,12 @@ export function isCommentSubmitShortcut(
   event: CommentSubmitShortcutEvent,
   value: string,
   pending: boolean,
+  recording = false,
 ): boolean {
   return (
-    !pending && (event.metaKey || event.ctrlKey) && event.key === "Enter" && value.trim().length > 0
+    !pending &&
+    (event.metaKey || event.ctrlKey) &&
+    event.key === "Enter" &&
+    (recording || value.trim().length > 0)
   );
 }

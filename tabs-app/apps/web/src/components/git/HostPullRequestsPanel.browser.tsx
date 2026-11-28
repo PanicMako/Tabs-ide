@@ -13,7 +13,12 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { AppAtomRegistryProvider } from "../../state/atomRegistry";
+import { mockFieldDictation } from "../../test/mockFieldDictation";
 import { HostPullRequestDetail, HostPullRequestsPanel } from "./HostPullRequestsPanel";
+
+vi.mock("../../speech/browserVoiceInput", { spy: true });
+vi.mock("../../speech/primaryVoiceConnection", { spy: true });
 
 const projectId = ProjectId.make("source-project");
 const repository = "owner/repo";
@@ -172,7 +177,17 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
     comments: [],
     commentCount: 0,
     commentsTruncated: false,
-    reviewThreads: [],
+    reviewThreads: [
+      {
+        id: "review-thread",
+        path: "component.ts",
+        line: 1,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [],
+      },
+    ],
     commits: [],
   };
 
@@ -185,6 +200,15 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
   }));
   const requestReviewers = vi.fn(async () => undefined);
   const onChanged = vi.fn();
+  const submitReview = vi.fn(async () => undefined);
+  const comment = vi.fn(async () => undefined);
+  const replyToThread = vi.fn(async () => undefined);
+  const diff = vi.fn(async () => ({
+    patch:
+      "diff --git a/component.ts b/component.ts\n--- a/component.ts\n+++ b/component.ts\n@@ -1 +1 @@\n-previous\n+next\n",
+    truncated: false,
+    nextCursor: null,
+  }));
 
   const api = {
     pullRequests: {
@@ -196,23 +220,29 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
       setLabels,
       labelCandidates,
       requestReviewers,
+      submitReview,
+      comment,
+      replyToThread,
+      diff,
     },
   } as unknown as NativeApi;
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await render(
-    <QueryClientProvider client={client}>
-      <HostPullRequestDetail
-        api={api}
-        projectId={projectId}
-        repository={repository}
-        host={host}
-        number={17}
-        environmentId="owning-environment"
-        showHeading
-        onChanged={onChanged}
-      />
-    </QueryClientProvider>,
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <HostPullRequestDetail
+          api={api}
+          projectId={projectId}
+          repository={repository}
+          host={host}
+          number={17}
+          environmentId="owning-environment"
+          showHeading
+          onChanged={onChanged}
+        />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
   );
 
   try {
@@ -261,6 +291,86 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
       number: 17,
       title: "Updated Source title",
     });
+
+    const recording = mockFieldDictation();
+    try {
+      const summary = page.getByRole("textbox", { name: "Review summary" });
+      await summary.fill("This needs a test.");
+      await page
+        .getByRole("group", { name: "Voice input for review summary" })
+        .getByRole("button", { name: /^Dictate/ })
+        .click();
+      await expect.element(summary).toHaveAttribute("readonly");
+      const otherMic = page
+        .getByRole("group", { name: "Voice input for pull request comment" })
+        .getByRole("button", { name: /^Dictate/ });
+      await expect.element(otherMic).not.toBeInTheDocument();
+      await page.getByRole("button", { name: "Submit review" }).click();
+      await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+      expect(submitReview).not.toHaveBeenCalled();
+      recording.finish("Include a fixture.");
+      await expect.poll(() => submitReview.mock.calls.length).toBe(1);
+      expect(submitReview).toHaveBeenCalledWith({
+        projectId,
+        repository,
+        host,
+        number: 17,
+        verdict: "comment",
+        body: "This needs a test. Include a fixture.",
+        comments: [],
+      });
+
+      const commentField = page.getByPlaceholder("Write a comment…");
+      await otherMic.click();
+      await expect.element(commentField).toHaveAttribute("readonly");
+      await page.getByRole("button", { name: "Comment", exact: true }).click();
+      await expect.poll(() => recording.transcribe.mock.calls.length).toBe(2);
+      recording.finish("This is the comment.");
+      await expect.poll(() => comment.mock.calls.length).toBe(1);
+      expect(comment).toHaveBeenCalledWith({
+        projectId,
+        repository,
+        host,
+        number: 17,
+        body: "This is the comment.",
+      });
+
+      const replyField = page.getByRole("textbox", { name: "Reply in component.ts" });
+      await page
+        .getByRole("group", { name: "Voice input for review thread reply" })
+        .getByRole("button", { name: /^Dictate/ })
+        .click();
+      await expect.element(replyField).toHaveAttribute("readonly");
+      await page.getByRole("button", { name: "Reply", exact: true }).click();
+      await expect.poll(() => recording.transcribe.mock.calls.length).toBe(3);
+      recording.finish("I added\nthe fixture.");
+      await expect.poll(() => replyToThread.mock.calls.length).toBe(1);
+      expect(replyToThread).toHaveBeenCalledWith({
+        projectId,
+        repository,
+        host,
+        number: 17,
+        threadId: "review-thread",
+        body: "I added the fixture.",
+      });
+
+      await page.getByRole("tab", { name: /^Files/ }).click();
+      await page.getByRole("button", { name: "Load changes" }).click();
+      await page.getByText("component.ts", { exact: true }).click();
+      await page.getByRole("textbox", { name: "Line number in component.ts" }).fill("1");
+      const inline = page.getByRole("textbox", { name: "Comment on component.ts" });
+      await page
+        .getByRole("group", { name: "Voice input for inline review comment" })
+        .getByRole("button", { name: /^Dictate/ })
+        .click();
+      await expect.element(inline).toHaveAttribute("readonly");
+      await page.getByRole("button", { name: "Add to review" }).click();
+      await expect.poll(() => recording.transcribe.mock.calls.length).toBe(4);
+      recording.finish("Verify the fallback path.");
+      await expect.element(page.getByText("Verify the fallback path.")).toBeVisible();
+    } finally {
+      recording.restore();
+    }
   } finally {
     await view.unmount();
     client.clear();

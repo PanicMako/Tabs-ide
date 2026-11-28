@@ -17,6 +17,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { threadTagVisibilityAtom } from "../../state/threadVisibility";
 import type { Thread } from "../../types";
 import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { openIssueLinkFromEvent } from "../../lib/openIssueLink";
 import ChatMarkdown from "../ChatMarkdown";
 import { ReactionBar } from "../git/PullRequestReactionBar";
@@ -131,6 +132,21 @@ export function IssueDetailView({
   };
   const action = useMutation({
     mutationFn: (operation: () => Promise<unknown>) => operation(),
+  });
+  const commentSpeech = useTextFieldSpeech({
+    scope: JSON.stringify([
+      queryKey[1],
+      selected.projectId,
+      selected.tracker,
+      selected.host,
+      selected.scope,
+      selected.key,
+    ]),
+    label: "issue comment",
+    text: comment,
+    onTextChange: setComment,
+    disabled: action.isPending,
+    maxLength: 65_536,
   });
   const saveReaction = (subjectId?: string) => (content: IssueReactionContent, reacted: boolean) =>
     api.issues.setReaction({
@@ -570,10 +586,11 @@ export function IssueDetailView({
             )}
             <form
               className="grid justify-items-start gap-2"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault();
-                if (!comment.trim() || action.isPending) return;
-                const body = comment.trim();
+                if (action.isPending) return;
+                const body = (await commentSpeech.finish())?.trim();
+                if (!body) return;
                 action.mutate(async () => {
                   await api.issues.comment({ ...selected, body });
                   setComment("");
@@ -582,16 +599,29 @@ export function IssueDetailView({
               }}
             >
               <Textarea
+                ref={commentSpeech.fieldRef}
                 aria-label="Write a comment"
                 placeholder="Write a comment"
                 value={comment}
-                maxLength={65536}
+                maxLength={65_536}
+                readOnly={commentSpeech.readOnly}
                 disabled={action.isPending}
                 onChange={(event) => setComment(event.target.value)}
               />
-              <Button type="submit" size="sm" disabled={action.isPending || !comment.trim()}>
-                Post comment
-              </Button>
+              <div className="flex items-center gap-2">
+                {commentSpeech.controls}
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    action.isPending ||
+                    commentSpeech.preparing ||
+                    (!comment.trim() && !commentSpeech.readOnly)
+                  }
+                >
+                  Post comment
+                </Button>
+              </div>
             </form>
           </section>
         </div>

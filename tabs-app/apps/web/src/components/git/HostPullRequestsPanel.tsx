@@ -13,6 +13,7 @@ import type {
   PullRequestReviewVerdict,
   PullRequestUpdateMethod,
 } from "@tabs/contracts";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { toastManager } from "../ui/toast";
 import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
@@ -385,6 +386,23 @@ export function HostPullRequestDetail({
   const [drafts, setDrafts] = useState<ReadonlyArray<PullRequestReviewCommentDraft>>([]);
   const [verdict, setVerdict] = useState<PullRequestReviewVerdict>("comment");
   const [reviewBody, setReviewBody] = useState("");
+  const scope = JSON.stringify([environmentId, projectId, host, repository, number]);
+  const reviewSpeech = useTextFieldSpeech({
+    scope,
+    label: "review summary",
+    text: reviewBody,
+    onTextChange: setReviewBody,
+    disabled: busy,
+    maxLength: 65_536,
+  });
+  const commentSpeech = useTextFieldSpeech({
+    scope,
+    label: "pull request comment",
+    text: body,
+    onTextChange: setBody,
+    disabled: busy,
+    maxLength: 65_536,
+  });
   const [labelSuggestions, setLabelSuggestions] = useState<ReadonlyArray<string> | undefined>(
     undefined,
   );
@@ -825,14 +843,19 @@ export function HostPullRequestDetail({
             </p>
           ) : null}
           <textarea
+            ref={reviewSpeech.fieldRef}
             aria-label="Review summary"
             value={reviewBody}
+            maxLength={65_536}
+            readOnly={reviewSpeech.readOnly}
+            disabled={busy}
             onChange={(event) => setReviewBody(event.target.value)}
             rows={3}
             placeholder="Summary (optional for an approval)"
             className="w-full rounded-md border border-border bg-background px-2 py-1.5"
           />
           <div className="flex items-center gap-2">
+            {reviewSpeech.controls}
             <SimpleSelect
               aria-label="Review verdict"
               size="xs"
@@ -847,23 +870,32 @@ export function HostPullRequestDetail({
               size="sm"
               disabled={
                 busy ||
-                (verdict !== "approve" && reviewBody.trim().length === 0 && drafts.length === 0)
+                reviewSpeech.preparing ||
+                (verdict !== "approve" &&
+                  !reviewSpeech.readOnly &&
+                  !reviewBody.trim() &&
+                  drafts.length === 0)
               }
-              onClick={() =>
-                void attempt("Could not submit the review", () =>
+              onClick={async () => {
+                const summary = await reviewSpeech.finish();
+                if (
+                  summary === null ||
+                  (verdict !== "approve" && !summary.trim() && drafts.length === 0)
+                )
+                  return;
+                const saved = await attempt("Could not submit the review", () =>
                   api.pullRequests.submitReview({
                     ...ref,
                     verdict,
-                    body: reviewBody,
+                    body: summary,
                     comments: drafts,
                   }),
-                ).then((ok) => {
-                  if (ok) {
-                    setReviewBody("");
-                    setDrafts([]);
-                  }
-                })
-              }
+                );
+                if (saved) {
+                  setReviewBody("");
+                  setDrafts([]);
+                }
+              }}
             >
               Submit review
             </Button>
@@ -874,8 +906,12 @@ export function HostPullRequestDetail({
       {permissions.comment ? (
         <div className="space-y-1.5">
           <PullRequestComposerTextarea
+            textareaRef={commentSpeech.fieldRef}
             value={body}
             onValueChange={setBody}
+            maxLength={65_536}
+            readOnly={commentSpeech.readOnly}
+            disabled={busy}
             placeholder="Write a comment…"
             className="min-h-16 w-full rounded-lg border border-border bg-background p-2 text-xs"
             support={{
@@ -893,17 +929,25 @@ export function HostPullRequestDetail({
                 .then((list) => list.candidates)
             }
           />
-          <Button
-            size="sm"
-            disabled={busy || body.trim().length === 0}
-            onClick={() =>
-              void attempt("Could not post the comment", () =>
-                api.pullRequests.comment({ ...ref, body }),
-              ).then((ok) => (ok ? setBody("") : undefined))
-            }
-          >
-            Comment
-          </Button>
+          <div className="flex items-center gap-2">
+            {commentSpeech.controls}
+            <Button
+              size="sm"
+              disabled={
+                busy || commentSpeech.preparing || (!body.trim() && !commentSpeech.readOnly)
+              }
+              onClick={async () => {
+                const text = await commentSpeech.finish();
+                if (!text?.trim()) return;
+                const saved = await attempt("Could not post the comment", () =>
+                  api.pullRequests.comment({ ...ref, body: text }),
+                );
+                if (saved) setBody("");
+              }}
+            >
+              Comment
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -1077,12 +1121,19 @@ function InlineCommentForm({
   const [side, setSide] = useState<"new" | "old">("new");
   const [text, setText] = useState("");
   const lineNumber = Number(line);
+  const lineSpeech = useTextFieldSpeech<HTMLInputElement>({
+    scope: JSON.stringify([path, line, side]),
+    label: "inline review comment",
+    text,
+    onTextChange: setText,
+    maxLength: 65_536,
+  });
   // A comment can only go on a line the patch shows, on the side it shows it.
   const onDiff =
     side === "new"
       ? shown.added.has(lineNumber) || shown.context.has(lineNumber)
       : shown.removed.has(lineNumber);
-  const valid = Number.isInteger(lineNumber) && lineNumber > 0 && text.trim().length > 0 && onDiff;
+  const validLine = Number.isInteger(lineNumber) && lineNumber > 0 && onDiff;
 
   return (
     <div className="space-y-1.5 border-t border-border/70 p-2">
@@ -1128,12 +1179,16 @@ function InlineCommentForm({
           ]}
         />
         <input
+          ref={lineSpeech.fieldRef}
           aria-label={`Comment on ${path}`}
           placeholder="Line comment"
           value={text}
+          readOnly={lineSpeech.readOnly}
+          maxLength={65_536}
           onChange={(event) => setText(event.target.value)}
           className="h-7 min-w-40 flex-1 rounded-md border border-border bg-background px-2"
         />
+        {lineSpeech.controls}
         {line !== "" && !onDiff ? (
           <span className="basis-full text-destructive-foreground">
             That line is not in this diff.
@@ -1142,8 +1197,10 @@ function InlineCommentForm({
         <Button
           size="sm"
           variant="outline"
-          disabled={!valid}
-          onClick={() => {
+          disabled={!validLine || lineSpeech.preparing || (!text.trim() && !lineSpeech.readOnly)}
+          onClick={async () => {
+            const body = await lineSpeech.finish();
+            if (!body?.trim()) return;
             onDraft({
               path,
               position:
@@ -1157,7 +1214,7 @@ function InlineCommentForm({
                         side: "right",
                       }
                   : { kind: "deleted", oldLine: lineNumber },
-              body: text,
+              body,
             });
             setLine("");
             setText("");
@@ -1187,6 +1244,14 @@ function HostReviewThread({
   onResolve: () => void;
 }) {
   const [reply, setReply] = useState("");
+  const replySpeech = useTextFieldSpeech<HTMLInputElement>({
+    scope: thread.id,
+    label: "review thread reply",
+    text: reply,
+    onTextChange: setReply,
+    disabled: busy || !canReply,
+    maxLength: 65_536,
+  });
   return (
     <div className="rounded-lg border border-border/70 bg-background p-2">
       <div className="flex items-center justify-between gap-2">
@@ -1213,17 +1278,25 @@ function HostReviewThread({
       {canReply ? (
         <div className="mt-1.5 flex gap-1.5">
           <input
+            ref={replySpeech.fieldRef}
             aria-label={`Reply in ${thread.path}`}
             value={reply}
+            readOnly={replySpeech.readOnly}
+            maxLength={65_536}
+            disabled={busy}
             onChange={(event) => setReply(event.target.value)}
             placeholder="Reply…"
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2"
           />
+          {replySpeech.controls}
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || reply.trim().length === 0}
-            onClick={() => void onReply(reply).then((ok) => (ok ? setReply("") : undefined))}
+            disabled={busy || replySpeech.preparing || (!reply.trim() && !replySpeech.readOnly)}
+            onClick={async () => {
+              const body = await replySpeech.finish();
+              if (body?.trim() && (await onReply(body))) setReply("");
+            }}
           >
             Reply
           </Button>

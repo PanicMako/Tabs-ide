@@ -19,7 +19,12 @@ import { useState } from "react";
 import type { Thread } from "../../types";
 import { IssueTrackerSettings } from "../settings/IssueTrackerSettings";
 import { IssuesDialog } from "./IssuesDialog";
+import { AppAtomRegistryProvider } from "../../state/atomRegistry";
+import { mockFieldDictation } from "../../test/mockFieldDictation";
 import { environmentApi } from "../../connection/environmentApiRegistry";
+
+vi.mock("../../speech/browserVoiceInput", { spy: true });
+vi.mock("../../speech/primaryVoiceConnection", { spy: true });
 
 const api = vi.hoisted(() => ({
   issueTrackers: { list: vi.fn(), connect: vi.fn(), bindProject: vi.fn() },
@@ -153,6 +158,60 @@ it("loads issues and comments, posts a comment, and links an existing conversati
   } finally {
     await view.unmount();
     client.clear();
+  }
+});
+
+it("replaces the selected issue comment text and posts the final transcript", async () => {
+  const recording = mockFieldDictation();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.issues.trackers.mockResolvedValue([scope]);
+  api.issues.detail.mockResolvedValue(issue);
+  api.issues.list.mockResolvedValue({ entries: [issue], errors: [], nextCursor: null });
+  api.issues.comment.mockClear();
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <IssuesDialog
+          projectId={projectId}
+          environmentId={environmentId}
+          projectName="Tabs"
+          initialIssue={reference}
+          threads={[]}
+          onClose={() => {}}
+          onStartAgent={async () => {}}
+          onOpenThread={async () => {}}
+          onLinkThread={async () => {}}
+          onUnlinkThread={async () => {}}
+        />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const textarea = page.getByRole("textbox", { name: "Write a comment" });
+    await textarea.fill("Use arrows to focus");
+    const field = textarea.element() as HTMLTextAreaElement;
+    field.setSelectionRange(4, 10);
+    await page
+      .getByRole("group", { name: "Voice input for issue comment" })
+      .getByRole("button", { name: /^Dictate/ })
+      .click();
+    await expect.element(textarea).toHaveAttribute("readonly");
+    const submit = page.getByRole("button", { name: "Post comment" });
+    await submit.click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    expect(api.issues.comment).not.toHaveBeenCalled();
+    recording.finish("Tab");
+    await expect
+      .poll(() => api.issues.comment.mock.lastCall?.[0])
+      .toEqual({
+        ...reference,
+        body: "Use Tab to focus",
+      });
+    expect(api.issues.comment).toHaveBeenCalledOnce();
+  } finally {
+    await view.unmount();
+    client.clear();
+    recording.restore();
   }
 });
 

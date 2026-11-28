@@ -8,6 +8,7 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { EraserIcon, MousePointer2Icon, PencilIcon, SquareDashedIcon } from "lucide-react";
 
 import { randomUUID } from "~/lib/utils";
+import { useTextFieldSpeech } from "../speech/useTextFieldSpeech";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -34,6 +35,13 @@ export function PreviewAnnotationEditor(props: {
 }) {
   const annotation = props.annotation;
   const [comment, setComment] = useState(annotation?.comment ?? "");
+  const commentSpeech = useTextFieldSpeech({
+    scope: annotation?.id ?? "",
+    label: "browser annotation comment",
+    text: comment,
+    onTextChange: setComment,
+    disabled: !annotation,
+  });
   const [tool, setTool] = useState<EditorTool>("region");
   const [regions, setRegions] = useState(annotation?.regions ?? []);
   const [strokes, setStrokes] = useState(annotation?.strokes ?? []);
@@ -317,12 +325,15 @@ export function PreviewAnnotationEditor(props: {
             <label className="block space-y-1.5 text-sm font-medium">
               Comment
               <textarea
+                ref={commentSpeech.fieldRef}
+                readOnly={commentSpeech.readOnly}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
                 className="min-h-28 w-full rounded-md border border-border bg-background p-2 text-sm font-normal"
                 placeholder="Describe what should change…"
               />
             </label>
+            {commentSpeech.controls}
             <div className="space-y-2">
               <p className="text-sm font-medium">Requested style changes</p>
               <div className="grid grid-cols-2 gap-2">
@@ -389,15 +400,19 @@ export function PreviewAnnotationEditor(props: {
           </Button>
           <Button
             type="button"
-            onClick={() =>
-              props.onAttach({
-                ...annotation,
-                comment: comment.trim(),
-                regions,
-                strokes,
-                styleChanges,
-              })
-            }
+            disabled={commentSpeech.preparing}
+            onClick={async () => {
+              const text = await commentSpeech.finish();
+              if (text !== null) {
+                props.onAttach({
+                  ...annotation,
+                  comment: text.trim(),
+                  regions,
+                  strokes,
+                  styleChanges,
+                });
+              }
+            }}
           >
             Attach to chat
           </Button>

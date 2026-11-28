@@ -9,7 +9,7 @@ import {
   type PullRequestCompletionSupport,
   type PullRequestComposerTrigger,
 } from "@tabs/shared/pullRequestComposerTrigger";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 const COMPLETION_LIMIT = 8;
 const DEBOUNCE_MS = 200;
@@ -28,6 +28,9 @@ export function PullRequestComposerTextarea({
   searchMentions,
   searchReferences,
   disabled,
+  readOnly,
+  textareaRef,
+  maxLength,
   rows,
 }: {
   id?: string | undefined;
@@ -42,9 +45,13 @@ export function PullRequestComposerTextarea({
     | ((query: string, sigil: "#" | "!") => Promise<ReadonlyArray<PullRequestReferenceCandidate>>)
     | undefined;
   disabled?: boolean | undefined;
+  readOnly?: boolean | undefined;
+  textareaRef?: RefObject<HTMLTextAreaElement | null> | undefined;
+  maxLength?: number | undefined;
   rows?: number | undefined;
 }) {
-  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const ref = textareaRef ?? localRef;
   const listId = useId();
   const [cursor, setCursor] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
@@ -55,7 +62,7 @@ export function PullRequestComposerTextarea({
     references: ReadonlyArray<PullRequestReferenceCandidate>;
   }>({ authors: [], references: [] });
 
-  const detected = detectPullRequestComposerTrigger(value, cursor, support);
+  const detected = readOnly ? null : detectPullRequestComposerTrigger(value, cursor, support);
   const trigger: PullRequestComposerTrigger | null =
     detected !== null && detected.rangeStart !== dismissedAt ? detected : null;
   const key = pullRequestCompletionKey(trigger);
@@ -129,6 +136,8 @@ export function PullRequestComposerTextarea({
         value={value}
         rows={rows}
         disabled={disabled}
+        readOnly={readOnly}
+        maxLength={maxLength}
         placeholder={placeholder}
         className={className}
         role={open ? "combobox" : undefined}
