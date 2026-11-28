@@ -55,10 +55,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+d", command: "usage.period.day" },
   { key: "mod+alt+shift+w", command: "usage.period.week" },
   { key: "mod+alt+shift+m", command: "usage.period.month" },
-  { key: "mod+alt+shift+q", command: "usage.period.quarter" },
   { key: "mod+shift+t", command: "view.reopenClosed", when: "shellChromeFocus" },
   { key: "f6", command: "workspace.focusNext" },
   { key: "shift+f6", command: "workspace.focusPrevious" },
+  { key: "mod+f6", command: "workspace.focusNext", when: "shellChromeFocus" },
+  { key: "mod+shift+f6", command: "workspace.focusPrevious", when: "shellChromeFocus" },
+  {
+    key: "mod+b",
+    command: "sidebar.toggle",
+    when: "!editableFocus && !terminalFocus && shellChromeFocus",
+  },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+alt+pageup", command: "thread.previous", when: "!terminalFocus" },
@@ -146,6 +152,14 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+7", command: "tool.jumpTo7", when: "shellChromeFocus" },
   { key: "mod+8", command: "tool.jumpTo8", when: "shellChromeFocus" },
   { key: "mod+9", command: "tool.jumpTo9", when: "shellChromeFocus" },
+  { key: "mod+alt+shift+q", command: "usage.period.quarter", when: "usagePageOpen" },
+  { key: "c", command: "usage.cost", when: "usagePageOpen && !editableFocus" },
+  { key: "l", command: "usage.limits", when: "usagePageOpen && !editableFocus" },
+  { key: "t", command: "usage.tokens", when: "usagePageOpen && !editableFocus" },
+  { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
+  { key: "mod+shift+2", command: "usage.period.week", when: "usagePageOpen" },
+  { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+  { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
   // Only while the model picker is open: the picker passes `modelPickerOpen`, nothing else does.
   { key: "mod+]", command: "modelPicker.nextProvider", when: "modelPickerOpen" },
   { key: "mod+[", command: "modelPicker.previousProvider", when: "modelPickerOpen" },
@@ -515,7 +529,10 @@ export function matchesShortcut(
   return resolveEventKeys(event).has(shortcut.key);
 }
 
-function evaluateWhenNode(node: KeybindingWhenNode, context: Readonly<Record<string, boolean | undefined>>): boolean {
+function evaluateWhenNode(
+  node: KeybindingWhenNode,
+  context: Readonly<Record<string, boolean | undefined>>,
+): boolean {
   switch (node.type) {
     case "identifier":
       if (node.name === "true") return true;

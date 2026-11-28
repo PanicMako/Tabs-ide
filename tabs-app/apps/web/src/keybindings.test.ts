@@ -35,6 +35,44 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   };
 }
 
+describe("desktop workspace shortcuts", () => {
+  it("lets Usage claim its quarter chord without overriding the queued message action elsewhere", () => {
+    const chord = event({ key: "Q", code: "KeyQ", metaKey: true, altKey: true, shiftKey: true });
+    const resolve = (usagePageOpen: boolean) =>
+      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { usagePageOpen },
+      });
+
+    assert.strictEqual(resolve(true), "usage.period.quarter");
+    assert.strictEqual(resolve(false), "thread.steerQueuedMessage");
+  });
+
+  it("scopes Usage letters to its page and excludes editable fields", () => {
+    const resolve = (usagePageOpen: boolean, editableFocus: boolean) =>
+      resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { usagePageOpen, editableFocus },
+      });
+
+    assert.strictEqual(resolve(true, false), "usage.cost");
+    assert.isNull(resolve(true, true));
+    assert.isNull(resolve(false, false));
+  });
+
+  it("preserves composer bold and gives the workspace a modified focus chord", () => {
+    const resolve = (key: string, editableFocus: boolean) =>
+      resolveShortcutCommand(event({ key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus, shellChromeFocus: true },
+      });
+
+    assert.strictEqual(resolve("b", false), "sidebar.toggle");
+    assert.isNull(resolve("b", true));
+    assert.strictEqual(resolve("F6", false), "workspace.focusNext");
+  });
+});
+
 describe("cycling focused terminals", () => {
   it.each([
     [

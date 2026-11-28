@@ -180,6 +180,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Restart continuation.** Eligible interrupted turns resume by default when settings are valid or absent. Existing explicit opt-outs apply. An unreadable settings file keeps continuation off. Restart preparation and delivery both check manual settlement, snooze, provider state, and pending interactive requests. Fifty-eight focused tests passed, and the opt-in performance test was skipped.
 
+- **Desktop navigation shortcuts.** The Agents sidebar responds to its configurable shortcut and keeps focus reachable when it collapses. Usage accepts the reference’s contextual keys without taking over text input or the queued-message shortcut. The workspace accepts modified F6 navigation. Ninety-four focused tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -295,7 +297,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 | Scope | Setting | T3 | Tabs |
 | --- | --- | --- | --- |
-| server | `continueThreadsAfterServerUpdate` | `true` | `false` |
+| server | `continueThreadsAfterServerUpdate` | `true` | `true` |
 
 ### Different literal default shortcut rules
 
@@ -327,7 +329,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `rightPanel.close` | `mod+w when !terminalFocus` | `mod+alt+w when !terminalFocus` |
 | `rightPanel.new` | `mod+t when rightPanelOpen && !terminalFocus` | `mod+alt+n when !terminalFocus` |
 | `rightPanel.toggle` | `mod+alt+b` | `mod+alt+b when !terminalFocus` |
-| `sidebar.toggle` | `mod+b` | — |
+| `sidebar.toggle` | `mod+b` | `mod+b when !editableFocus && !terminalFocus && shellChromeFocus` |
 | `theme.select` | `mod+alt+a when !terminalFocus` | `mod+alt+y` |
 | `themeEditor.toggle` | `mod+alt+shift+t` | `mod+alt+e` |
 | `thread.editQueuedMessage` | `alt+arrowup when composerFocus` | `mod+alt+q when !terminalFocus` |
@@ -336,14 +338,14 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `thread.steerQueuedMessage` | `mod+shift+enter when !terminalFocus` | `mod+alt+shift+q when !terminalFocus` |
 | `thread.undo` | `mod+z when !terminalFocus && !editableFocus` | `mod+z when !terminalFocus` |
 | `threadPanel.toggle` | `mod+shift+b when !terminalFocus` | `mod+alt+d when !terminalFocus` |
-| `usage.cost` | `c when usagePageOpen` | `mod+alt+shift+c` |
-| `usage.limits` | `l when usagePageOpen` | `mod+alt+l` |
+| `usage.cost` | `c when usagePageOpen` | `mod+alt+shift+c`<br>`c when usagePageOpen && !editableFocus` |
+| `usage.limits` | `l when usagePageOpen` | `mod+alt+l`<br>`l when usagePageOpen && !editableFocus` |
 | `usage.open` | `mod+u when !terminalFocus` | `mod+alt+u` |
-| `usage.period.day` | `mod+shift+1 when usagePageOpen` | `mod+alt+shift+d` |
-| `usage.period.month` | `mod+shift+3 when usagePageOpen` | `mod+alt+shift+m` |
-| `usage.period.quarter` | `mod+shift+4 when usagePageOpen` | `mod+alt+shift+q` |
-| `usage.period.week` | `mod+shift+2 when usagePageOpen` | `mod+alt+shift+w` |
-| `usage.tokens` | `t when usagePageOpen` | `mod+alt+shift+t` |
+| `usage.period.day` | `mod+shift+1 when usagePageOpen` | `mod+alt+shift+d`<br>`mod+shift+1 when usagePageOpen` |
+| `usage.period.month` | `mod+shift+3 when usagePageOpen` | `mod+alt+shift+m`<br>`mod+shift+3 when usagePageOpen` |
+| `usage.period.quarter` | `mod+shift+4 when usagePageOpen` | `mod+alt+shift+q when usagePageOpen`<br>`mod+shift+4 when usagePageOpen` |
+| `usage.period.week` | `mod+shift+2 when usagePageOpen` | `mod+alt+shift+w`<br>`mod+shift+2 when usagePageOpen` |
+| `usage.tokens` | `t when usagePageOpen` | `mod+alt+shift+t`<br>`t when usagePageOpen && !editableFocus` |
 | `view.reopenClosed` | `mod+shift+t` | `mod+shift+t when shellChromeFocus` |
-| `workspace.focusNext` | `f6`<br>`mod+f6` | `f6` |
-| `workspace.focusPrevious` | `shift+f6`<br>`mod+shift+f6` | `shift+f6` |
+| `workspace.focusNext` | `f6`<br>`mod+f6` | `f6`<br>`mod+f6 when shellChromeFocus` |
+| `workspace.focusPrevious` | `shift+f6`<br>`mod+shift+f6` | `shift+f6`<br>`mod+shift+f6 when shellChromeFocus` |

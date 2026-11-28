@@ -2310,11 +2310,11 @@ function AgentsThreadList(props: {
   const overlayMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode) === "overlay";
   const [overlayShown, setOverlayShown] = useState(false);
   const overlayHideTimer = useRef<number | null>(null);
-  const showOverlay = () => {
+  const showOverlay = useCallback(() => {
     if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
     overlayHideTimer.current = null;
     setOverlayShown(true);
-  };
+  }, []);
   const hideOverlaySoon = () => {
     if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
     overlayHideTimer.current = window.setTimeout(() => {
@@ -2343,7 +2343,7 @@ function AgentsThreadList(props: {
   const collapsed = overlayMode ? false : dockedCollapsed;
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   useAgentsSidebarMotion(sidebarRef, collapsed);
-  const toggleCollapsed = () => {
+  const toggleCollapsed = useCallback(() => {
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -2353,7 +2353,7 @@ function AgentsThreadList(props: {
       }
       return next;
     });
-  };
+  }, []);
 
   const activeThreads = props.threads.filter((thread) => thread.archivedAt === null);
   const archivedThreads = props.threads.filter((thread) => thread.archivedAt !== null);
@@ -2585,6 +2585,30 @@ function AgentsThreadList(props: {
           terminalFocus: isTerminalFocused(),
         },
       });
+      if (command === "sidebar.toggle" && !isEditableTarget(target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const focusInside = sidebarRef.current?.contains(target);
+        if (overlayMode) {
+          if (overlayShown) {
+            if (focusInside) focusWorkspaceArea(1);
+            setOverlayShown(false);
+          } else {
+            showOverlay();
+            window.requestAnimationFrame(() =>
+              sidebarRef.current?.querySelector("button")?.focus(),
+            );
+          }
+        } else {
+          toggleCollapsed();
+          if (focusInside) {
+            window.requestAnimationFrame(() =>
+              sidebarRef.current?.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(),
+            );
+          }
+        }
+        return;
+      }
       const direction = threadTraversalDirectionFromCommand(command);
       const jumpIndex = threadJumpIndexFromCommand(command ?? "");
       const threadId = direction
@@ -2599,7 +2623,17 @@ function AgentsThreadList(props: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, activeThreadId, keybindings, onSelectThread, sidebarItems]);
+  }, [
+    active,
+    activeThreadId,
+    keybindings,
+    onSelectThread,
+    overlayMode,
+    overlayShown,
+    showOverlay,
+    sidebarItems,
+    toggleCollapsed,
+  ]);
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1">
@@ -2651,6 +2685,7 @@ function AgentsThreadList(props: {
                     <button
                       type="button"
                       aria-label="Expand sidebar"
+                      data-sidebar-toggle
                       onClick={toggleCollapsed}
                       className="group relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
@@ -2696,6 +2731,7 @@ function AgentsThreadList(props: {
                     <button
                       type="button"
                       aria-label="Collapse sidebar"
+                      data-sidebar-toggle
                       onClick={toggleCollapsed}
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
                     />
