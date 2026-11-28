@@ -24,14 +24,25 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { runSpeech } from "../../speech/browserVoiceInput";
-import { listBrowserMicrophones, type BrowserMicrophone } from "../../speech/browserMicrophones";
+import {
+  listAudioInputs,
+  updateMicrophoneOrder,
+  type BrowserMicrophone,
+} from "../../speech/browserMicrophones";
+import {
+  microphoneOrder,
+  preferredMicrophoneId,
+  rememberMicrophones,
+} from "../../speech/microphoneOrder";
 import { primaryVoiceConnection } from "../../speech/primaryVoiceConnection";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 import { MicrophoneTest } from "./MicrophoneTest";
+import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 import { CustomWordsField } from "./CustomWordsField";
 import { FoundOnThisMac } from "./FoundOnThisMac";
@@ -139,7 +150,9 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const refreshMicrophones = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
-      setMicrophones(await listBrowserMicrophones());
+      const devices = await listAudioInputs();
+      updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
+      setMicrophones(devices);
     } catch {
       setMicrophones([]);
     }
@@ -155,9 +168,8 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
     return () => mediaDevices.removeEventListener("devicechange", onChange);
   }, [refreshMicrophones]);
 
-  const preferredMicrophone = settings.voiceMicrophones[0];
-  const microphoneValue =
-    preferredMicrophone?.kind === "device" ? preferredMicrophone.deviceId : "default";
+  const order = microphoneOrder(settings);
+  const microphoneId = preferredMicrophoneId(order, microphones);
   const status = catalog.status;
   const canStream =
     settings.voiceTranscriptionProvider === "local" &&
@@ -221,57 +233,22 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
         />
         <SettingsRow
           title="Microphone"
-          description="Labels appear after you allow microphone access once."
+          description="Voice input uses the first connected microphone in this list."
           control={
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void refreshMicrophones()}>
-                Refresh
-              </Button>
-              <Select
-                value={microphoneValue}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const device = microphones.find((entry) => entry.deviceId === value);
-                  void updateSettings({
-                    voiceMicrophones:
-                      value === "default" || !device
-                        ? [{ kind: "default" }]
-                        : [
-                            { kind: "device", deviceId: device.deviceId, label: device.label },
-                            { kind: "default" },
-                          ],
-                  });
-                }}
-              >
-                <SelectTrigger size="sm" aria-label="Microphone" className="min-w-44 max-w-64">
-                  <span className="min-w-0 truncate">
-                    {microphoneValue === "default"
-                      ? "System default"
-                      : (microphones.find((entry) => entry.deviceId === microphoneValue)?.label ??
-                        (preferredMicrophone?.kind === "device" ? preferredMicrophone.label : "") ??
-                        "Saved microphone")}
-                  </span>
-                </SelectTrigger>
-                <SelectPopup align="end">
-                  <SelectItem value="default">System default</SelectItem>
-                  {microphones
-                    .filter((entry) => entry.deviceId && entry.deviceId !== "default")
-                    .map((entry) => (
-                      <SelectItem key={entry.deviceId} value={entry.deviceId}>
-                        {entry.label}
-                      </SelectItem>
-                    ))}
-                </SelectPopup>
-              </Select>
-            </div>
+            <Button variant="outline" size="sm" onClick={() => void refreshMicrophones()}>
+              Refresh microphones
+            </Button>
           }
-        />
+        >
+          <MicrophoneOrderList order={order} devices={microphones} />
+        </SettingsRow>
         <SettingsRow
           title="Test your microphone"
           description="Records five seconds and plays them back. Nothing leaves this device."
           control={
             <MicrophoneTest
-              microphoneId={microphoneValue}
+              key={microphoneId}
+              microphoneId={microphoneId}
               onMicrophoneAccess={() => void refreshMicrophones()}
             />
           }
@@ -322,6 +299,26 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
             </div>
           }
         />
+        {settings.speechCleanupEnabled ? (
+          <SettingsRow
+            title="Correction cue"
+            description="Say this phrase to correct a mistake, such as “scratch that”."
+            control={
+              <Input
+                key={settings.speechCorrectionWord}
+                aria-label="Correction cue"
+                defaultValue={settings.speechCorrectionWord}
+                maxLength={50}
+                onBlur={(event) => {
+                  const speechCorrectionWord = event.currentTarget.value.trim();
+                  if (speechCorrectionWord !== settings.speechCorrectionWord) {
+                    void updateSettings({ speechCorrectionWord });
+                  }
+                }}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           title="Remove filler words"
           description="Drops um, uh and similar from transcripts."
