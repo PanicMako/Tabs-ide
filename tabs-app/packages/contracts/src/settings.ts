@@ -3,6 +3,7 @@ import { SshDeviceHostConfigs } from "./device.ts";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   ForwardCompatibleNullable,
@@ -1812,6 +1813,90 @@ export const GitCafeSettings = Schema.Struct({
 });
 export type GitCafeSettings = typeof GitCafeSettings.Type;
 
+export const SOURCE_CONTROL_HOST_PROVIDERS = ["github", "tanstack-source"] as const;
+
+/** Canonicalizes an ASCII hostname with an optional explicit port. */
+export function normalizeSourceControlHost(input: string): string | null {
+  const trimmed = input.trim();
+  if (trimmed.length > 260 || !/^[a-zA-Z0-9.:-]+$/.test(trimmed)) return null;
+  const match = /^([^:]+?)(?:\.)?(?::([0-9]{1,5}))?$/.exec(trimmed.toLowerCase());
+  if (!match) return null;
+
+  const [, hostname = "", port] = match;
+  if (
+    hostname.length > 253 ||
+    hostname === "constructor" ||
+    !hostname.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  ) {
+    return null;
+  }
+  // Reject numeric spellings that HTTP URL parsing would send to a different host.
+  try {
+    if (new URL(`https://${hostname}`).hostname !== hostname) return null;
+  } catch {
+    return null;
+  }
+  if (port === undefined) return hostname;
+  const portNumber = Number(port);
+  return portNumber > 0 && portNumber <= 65535 ? `${hostname}:${portNumber}` : null;
+}
+
+const transformSourceControlHost = (host: string) => {
+  const normalized = normalizeSourceControlHost(host);
+  return normalized === null
+    ? Effect.fail(
+        new SchemaIssue.InvalidValue({ message: "Expected a hostname with an optional port" }),
+      )
+    : Effect.succeed(normalized);
+};
+
+const SourceControlHost = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transformOrFail({
+      decode: transformSourceControlHost,
+      encode: transformSourceControlHost,
+    }),
+  ),
+);
+
+const SourceControlHostSettings = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  account: Schema.optionalKey(TrimmedString),
+});
+
+const SourceControlProviderHostSettings = Schema.Struct({
+  hosts: Schema.Record(SourceControlHost, SourceControlHostSettings).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  // Encoded secret references and literal tokens share the same secret storage.
+  tokens: Schema.Record(SourceControlHost, TrimmedString).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+});
+
+const SourceControlHostsSettings = Schema.Struct({
+  github: SourceControlProviderHostSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  "tanstack-source": SourceControlProviderHostSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+});
+
+const SourceControlProviderHostSettingsPatch = Schema.Struct({
+  hosts: Schema.optionalKey(
+    Schema.Record(
+      SourceControlHost,
+      Schema.NullOr(
+        Schema.Struct({
+          enabled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+          account: Schema.optionalKey(Schema.NullOr(TrimmedString)),
+        }),
+      ),
+    ),
+  ),
+  tokens: Schema.optionalKey(Schema.Record(SourceControlHost, Schema.NullOr(TrimmedString))),
+});
+
 export const SecretProviderKind = SecretProviderSlug.pipe(Schema.brand("SecretProviderKind"));
 export type SecretProviderKind = typeof SecretProviderKind.Type;
 
@@ -2477,6 +2562,9 @@ export const ServerSettings = Schema.Struct({
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   bitbucket: BitbucketSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   gitcafe: GitCafeSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  sourceControlHosts: SourceControlHostsSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   // Keyed by a user-chosen id so a source keeps its rows across edits. Entries
   // this build cannot decode round-trip untouched, as provider instances do.
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
@@ -2999,6 +3087,13 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       token: Schema.optionalKey(TrimmedString),
       stagingToken: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  /** Merge named hosts and tokens independently. A null entry removes it. */
+  sourceControlHosts: Schema.optionalKey(
+    Schema.Struct({
+      github: Schema.optionalKey(SourceControlProviderHostSettingsPatch),
+      "tanstack-source": Schema.optionalKey(SourceControlProviderHostSettingsPatch),
     }),
   ),
   providers: Schema.optionalKey(

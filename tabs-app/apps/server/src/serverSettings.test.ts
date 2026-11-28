@@ -1,6 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { DEFAULT_SERVER_SETTINGS, ServerSettingsPatch, ProviderInstanceId } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  ServerSettingsPatch,
+  ProviderInstanceId,
+} from "@tabs/contracts";
 import { assert, it } from "@effect/vitest";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 import { Effect, Exit, FileSystem, Layer, Option, Schema } from "effect";
 import { vi } from "vitest";
 import { ServerConfig } from "./config";
@@ -440,6 +446,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         Effect.provideContext(reloaded),
       );
       assert.deepEqual(settings.gitcafe, { token: "old-cafe-token", stagingToken: "" });
+      assert.deepEqual(settings.sourceControlHosts, DEFAULT_SERVER_SETTINGS.sourceControlHosts);
       assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-token")));
       assert.notInclude(yield* fs.readFileString(settingsPath), "old-cafe-token");
     }).pipe(Effect.provide(makeServerSettingsLayer())),
@@ -483,5 +490,83 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         assert.isTrue(Option.isNone(yield* secrets.get("gitcafe-token")));
         assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-staging-token")));
       }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("redacts and persists provider-scoped host tokens, including encoded references", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const { secretsDir, settingsPath } = yield* ServerConfig;
+      const reference = encodeStoredReference({
+        provider: SecretProviderId.make("team"),
+        reference: "op://workspace/source/token",
+      });
+      const stored = yield* service.updateSettings({
+        sourceControlHosts: {
+          github: {
+            hosts: { "Git.Example": { account: "work" } },
+            tokens: { "Git.Example": "github-secret", "git.example:8443": "port-secret" },
+          },
+          "tanstack-source": { tokens: { "git.example": reference } },
+        },
+      });
+      const client = redactServerSettingsForClient(stored).sourceControlHosts;
+      assert.deepEqual(client, {
+        github: {
+          hosts: { "git.example": { account: "work" } },
+          tokens: { "git.example": SECRET_REDACTED, "git.example:8443": SECRET_REDACTED },
+        },
+        "tanstack-source": { hosts: {}, tokens: { "git.example": SECRET_REDACTED } },
+      });
+      const raw = yield* fs.readFileString(settingsPath);
+      assert.notInclude(raw, "github-secret");
+      assert.notInclude(raw, "port-secret");
+      assert.notInclude(raw, "op://workspace/source/token");
+      assert.lengthOf(yield* fs.readDirectory(secretsDir), 3);
+
+      const echoed = yield* service.updateSettings({ sourceControlHosts: client });
+      assert.deepEqual(echoed.sourceControlHosts, stored.sourceControlHosts);
+      yield* service.updateSettings({
+        sourceControlHosts: { github: { tokens: { " Git.Example. ": null } } },
+      });
+      assert.lengthOf(yield* fs.readDirectory(secretsDir), 2);
+
+      const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+      const settings = yield* ServerSettingsService.use((current) => current.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.deepEqual(settings.sourceControlHosts, {
+        github: {
+          hosts: { "git.example": { account: "work" } },
+          tokens: { "git.example:8443": "port-secret" },
+        },
+        "tanstack-source": { hosts: {}, tokens: { "git.example": reference } },
+      });
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("moves inline tokens to bounded secret slots when loading settings", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig;
+      const host = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}:8443`;
+      yield* service.getSettings;
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          sourceControlHosts: {
+            github: { tokens: { [` ${host.toUpperCase()} `]: "inline-secret" } },
+          },
+        }),
+      );
+
+      const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+      const settings = yield* ServerSettingsService.use((current) => current.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.deepEqual(settings.sourceControlHosts.github.tokens, { [host]: "inline-secret" });
+      assert.notInclude(yield* fs.readFileString(settingsPath), "inline-secret");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 });

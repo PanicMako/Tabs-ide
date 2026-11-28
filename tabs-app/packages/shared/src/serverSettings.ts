@@ -7,6 +7,7 @@ import {
   isProviderAvailable,
   resolveProviderInstanceEnabled,
   isProviderTextGenerationCapable,
+  normalizeSourceControlHost,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -17,6 +18,7 @@ import {
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  SOURCE_CONTROL_HOST_PROVIDERS,
   textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Option from "effect/Option";
@@ -225,6 +227,48 @@ function mergeSettingsEntries<Value>(
   return Object.fromEntries(next);
 }
 
+function mergeSourceControlHosts(
+  current: ServerSettings["sourceControlHosts"],
+  patch: NonNullable<ServerSettingsPatch["sourceControlHosts"]>,
+): ServerSettings["sourceControlHosts"] {
+  const next = { ...current };
+  for (const provider of SOURCE_CONTROL_HOST_PROVIDERS) {
+    const providerPatch = patch[provider];
+    if (providerPatch === undefined) continue;
+    const hosts = { ...current[provider].hosts };
+    const tokens = { ...current[provider].tokens };
+
+    for (const [key, patch] of Object.entries(providerPatch.hosts ?? {})) {
+      const host = normalizeSourceControlHost(key);
+      if (host === null) continue;
+      if (patch === null) {
+        delete hosts[host];
+        continue;
+      }
+      const entry = { ...hosts[host] };
+      if (patch.enabled === null) delete entry.enabled;
+      else if (patch.enabled !== undefined) entry.enabled = patch.enabled;
+      if (patch.account !== undefined) {
+        const account = patch.account?.trim();
+        if (account) entry.account = account;
+        else delete entry.account;
+      }
+      hosts[host] = entry;
+    }
+
+    for (const [key, value] of Object.entries(providerPatch.tokens ?? {})) {
+      const host = normalizeSourceControlHost(key);
+      if (host === null) continue;
+      const token = value?.trim();
+      if (token) tokens[host] = token;
+      else delete tokens[host];
+    }
+
+    next[provider] = { hosts, tokens };
+  }
+  return next;
+}
+
 /**
  * Derived views of `projectSettingsOverrides` for clients that still read
  * the legacy per-key maps. Recomputed on every patch and load so they
@@ -327,6 +371,7 @@ export function applyServerSettingsPatch(
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
+    sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     usageModelFilter: usageModelFilterPatch,
@@ -480,6 +525,14 @@ export function applyServerSettingsPatch(
       : {}),
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
+      : {}),
+    ...(sourceControlHostsPatch !== undefined
+      ? {
+          sourceControlHosts: mergeSourceControlHosts(
+            current.sourceControlHosts,
+            sourceControlHostsPatch,
+          ),
+        }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {

@@ -4,10 +4,14 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
+  ServerSettingsPatch,
   UsageLimitSourceId,
+  normalizeSourceControlHost,
   type ServerProvider,
 } from "@tabs/contracts";
 import * as Duration from "effect/Duration";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
@@ -25,6 +29,90 @@ import {
 
 /** Settings after the server has folded legacy per-project fields into `projectSettingsOverrides`. */
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+
+describe("source control host settings", () => {
+  it("defaults older files and canonicalizes host keys in persisted settings and patches", () => {
+    const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+    const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+    expect(decodeSettings({}).sourceControlHosts).toEqual({
+      github: { hosts: {}, tokens: {} },
+      "tanstack-source": { hosts: {}, tokens: {} },
+    });
+    const github = {
+      hosts: { " Git.Example.:08443 ": { enabled: false } },
+      tokens: { "Git.Example:8443": "token" },
+    };
+    for (const parse of [decodeSettings, decodePatch, Schema.encodeSync(ServerSettingsPatch)]) {
+      expect(parse({ sourceControlHosts: { github } }).sourceControlHosts?.github).toEqual({
+        hosts: { "git.example:8443": { enabled: false } },
+        tokens: { "git.example:8443": "token" },
+      });
+    }
+  });
+
+  it("accepts bounded DNS names and explicit ports and rejects ambiguous endpoint spellings", () => {
+    const label = "a".repeat(63);
+    const longest = `${label}.${label}.${label}.${"a".repeat(61)}`;
+    expect(normalizeSourceControlHost(`${longest}.:65535`)).toBe(`${longest}:65535`);
+    expect(normalizeSourceControlHost("127.0.0.1:443")).toBe("127.0.0.1:443");
+    for (const host of [
+      `${longest}a`,
+      `${label}a.example`,
+      "https://git.example",
+      "git.example/path",
+      "git.example:0",
+      "git.example:65536",
+      "user@git.example",
+      "127.1",
+      "-git.example",
+      "git..example",
+      "__proto__",
+      "constructor",
+    ]) {
+      expect(normalizeSourceControlHost(host)).toBeNull();
+      expect(() =>
+        Schema.decodeUnknownSync(ServerSettingsPatch)({
+          sourceControlHosts: { github: { tokens: { [host]: "token" } } },
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("merges host fields and clears named entries while preserving siblings", () => {
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sourceControlHosts: {
+        github: {
+          hosts: { "git.example": { enabled: true, account: "work" }, "other.example": {} },
+          tokens: { "git.example": "work-token", "other.example": "other-token" },
+        },
+        "tanstack-source": { tokens: { "git.example": "source-token" } },
+      },
+    });
+    const disabled = applyServerSettingsPatch(settings, {
+      sourceControlHosts: { github: { hosts: { " Git.Example. ": { enabled: false } } } },
+    });
+    expect(disabled.sourceControlHosts.github.hosts["git.example"]).toEqual({
+      enabled: false,
+      account: "work",
+    });
+    const removed = applyServerSettingsPatch(disabled, {
+      sourceControlHosts: {
+        github: {
+          hosts: { "git.example": { account: null }, "other.example": null },
+          tokens: { "git.example": null },
+        },
+        "tanstack-source": { hosts: {}, tokens: {} },
+      },
+    });
+    expect(removed.sourceControlHosts).toEqual({
+      github: {
+        hosts: { "git.example": { enabled: false } },
+        tokens: { "other.example": "other-token" },
+      },
+      "tanstack-source": { hosts: {}, tokens: { "git.example": "source-token" } },
+    });
+  });
+});
 
 describe("model preference settings", () => {
   const codex = ProviderInstanceId.make("codex");

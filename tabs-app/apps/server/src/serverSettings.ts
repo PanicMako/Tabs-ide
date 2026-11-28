@@ -10,6 +10,7 @@
  *
  * @module ServerSettings
  */
+import { createHash } from "node:crypto";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
   CLOUD_SPEECH_CREDENTIAL_STORED,
@@ -39,6 +40,7 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  SOURCE_CONTROL_HOST_PROVIDERS,
   textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Cache from "effect/Cache";
@@ -164,7 +166,7 @@ function providerEnvironmentSecretName(input: {
 }
 
 /**
- * On disk a hub key or Bitbucket token is replaced by this marker and the
+ * On disk a hub key or source-control token is replaced by this marker and the
  * real value lives in the secret store, mirroring provider environment
  * secrets. A client that sends the marker back means "keep what you have".
  */
@@ -178,19 +180,19 @@ function usageLimitSourceSecretName(sourceId: string): string {
   return `usage-limit-source-${Buffer.from(sourceId, "utf8").toString("base64url")}`;
 }
 
-type SourceControlSettings = Pick<ServerSettings, "bitbucket" | "gitcafe">;
+type LegacySourceControlSettings = Pick<ServerSettings, "bitbucket" | "gitcafe">;
 
-function sourceControlSecretSlot<K extends keyof SourceControlSettings>(
+function sourceControlSecretSlot<K extends keyof LegacySourceControlSettings>(
   provider: K,
-  field: keyof SourceControlSettings[K],
+  field: keyof LegacySourceControlSettings[K],
   secretName: string,
 ) {
   return {
     provider,
     field,
     secretName,
-    read: (settings: SourceControlSettings) => settings[provider][field] as string,
-    write: (settings: SourceControlSettings, value: string) => {
+    read: (settings: LegacySourceControlSettings) => settings[provider][field] as string,
+    write: (settings: LegacySourceControlSettings, value: string) => {
       settings[provider] = { ...settings[provider], [field]: value };
     },
   };
@@ -205,8 +207,41 @@ const SOURCE_CONTROL_SECRET_SLOTS = [
   sourceControlSecretSlot("gitcafe", "stagingToken", "gitcafe-staging-token"),
 ];
 
-function copySourceControlSettings(settings: ServerSettings): SourceControlSettings {
-  return { bitbucket: settings.bitbucket, gitcafe: settings.gitcafe };
+function copySourceControlSettings(settings: ServerSettings) {
+  const { github, "tanstack-source": tanstackSource } = settings.sourceControlHosts;
+  return {
+    bitbucket: settings.bitbucket,
+    gitcafe: settings.gitcafe,
+    sourceControlHosts: {
+      github: { ...github, tokens: { ...github.tokens } },
+      "tanstack-source": { ...tanstackSource, tokens: { ...tanstackSource.tokens } },
+    },
+  };
+}
+
+function sourceControlSecretSlots(settings: ServerSettings, previous?: ServerSettings) {
+  return [
+    ...SOURCE_CONTROL_SECRET_SLOTS,
+    ...SOURCE_CONTROL_HOST_PROVIDERS.flatMap((provider) => {
+      const hosts = new Set([
+        ...Object.keys(settings.sourceControlHosts[provider].tokens),
+        ...Object.keys(previous?.sourceControlHosts[provider].tokens ?? {}),
+      ]);
+      return Array.from(hosts, (host) => ({
+        provider,
+        field: "tokens",
+        // A hostname may exceed the secret store's filesystem component limit once encoded.
+        secretName: `source-control-${provider}-${createHash("sha256").update(host).digest("hex")}`,
+        read: (settings: ServerSettings) =>
+          settings.sourceControlHosts[provider].tokens[host] ?? "",
+        write: (settings: ReturnType<typeof copySourceControlSettings>, value: string) => {
+          const tokens = settings.sourceControlHosts[provider].tokens;
+          if (value) tokens[host] = value;
+          else delete tokens[host];
+        },
+      }));
+    }),
+  ];
 }
 
 export const cloudSpeechSecretName = (provider: CloudSpeechProvider) => `cloud-speech-${provider}`;
@@ -327,7 +362,7 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
     ]),
   );
   const sourceControl = copySourceControlSettings(settings);
-  for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+  for (const slot of sourceControlSecretSlots(settings)) {
     slot.write(sourceControl, redactSecret(slot.read(settings)));
   }
   return {
@@ -869,7 +904,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const sourceControl = copySourceControlSettings(settings);
       let moved = false;
-      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+      for (const slot of sourceControlSecretSlots(settings)) {
         const value = slot.read(settings);
         if (value.length === 0 || value === SECRET_REDACTED) continue;
         const stored = yield* secretStore.set(slot.secretName, textEncoder.encode(value)).pipe(
@@ -1073,7 +1108,7 @@ const make = Effect.gen(function* () {
         };
       }
       const sourceControl = copySourceControlSettings(settings);
-      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+      for (const slot of sourceControlSecretSlots(settings)) {
         if (slot.read(settings) !== SECRET_REDACTED) continue;
         const secret = yield* secretStore
           .get(slot.secretName)
@@ -1290,7 +1325,7 @@ const make = Effect.gen(function* () {
       }
 
       const sourceControl = copySourceControlSettings(next);
-      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+      for (const slot of sourceControlSecretSlots(next, current)) {
         const requested = slot.read(next);
         // A client marker keeps the current slot. If it still holds an inline
         // value, move it into the secret store as part of this transaction.

@@ -196,6 +196,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **GitCafe credential settings.** Choose the owning environment and store independent tokens for `git.cafe` and `staging.git.cafe`. Existing production tokens retain their secret-store slot. Secret references use the selected environment's provider. Sixty server tests, seven settings tests, and two Chromium Bitbucket regression tests passed. Discovery verifies the saved production token through the owning environment’s registry. An unresolved secret reference surfaces its settings error before CLI authentication. Fifty-nine focused discovery and credential tests passed.
 
+- **Source-control host settings storage.** GitHub and TanStack Source have independent per-host settings and secret-store slots on each environment. Host patches preserve sibling settings and support explicit removal. Existing Bitbucket and GitCafe credential slots are preserved. Sixty-eight focused contract, merge, and persistence tests passed.
+
 - **Desktop shortcut aliases.** Tabs accepts the reference chords for command palette, composer controls, usage, theme selection, PR reference copy, and model-provider navigation where those chords were free. Direct file picking and content search have their own shortcuts so the existing palette and favorite-editor commands remain available. Cmd/Ctrl+T opens the surface launcher when the Agents right panel is active and terminal focus is elsewhere. Electron retains the tab accelerators for Cmd/Ctrl+Shift+brackets, Cmd/Ctrl+Shift+N, and Cmd/Ctrl+W. Ninety focused tests passed for the initial aliases. A separate Chromium fixture covered the right-panel shortcut.
 
 - **Azure Boards issue actions.** The desktop Issues dialog can create and edit items, read bounded revision history and related pull requests, suggest sampled project tags and members, and react to a comment. Fourteen focused server and link tests and eleven Chromium tests passed with mocked Azure CLI responses.
@@ -321,9 +323,9 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 
 ### Top-level server settings
 
-90 T3 · 99 Tabs · 83 shared · 7 T3-only
+90 T3 · 100 Tabs · 84 shared · 6 T3-only
 
-`easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`, `sourceControlHosts`
+`easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`
 
 ### Different literal defaults on shared settings
 
