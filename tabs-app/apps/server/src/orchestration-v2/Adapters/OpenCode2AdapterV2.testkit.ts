@@ -66,6 +66,13 @@ const operationOf = (
   if (method === "GET" && shellOutput !== null) {
     return { type: "shell.output", input: { id: shellOutput[1], ...query } };
   }
+  const shell = /^\/api\/shell\/([^/]+)$/.exec(path);
+  if (shell !== null && (method === "GET" || method === "DELETE")) {
+    return {
+      type: method === "GET" ? "shell.get" : "shell.remove",
+      input: { id: shell[1], ...query },
+    };
+  }
   if (method === "GET" && path === "/api/event") return { type: "event.subscribe" };
   if (method === "GET" && path === "/api/model") return { type: "model.list", input: query };
   if (method === "GET" && path === "/api/agent") return { type: "agent.list", input: query };

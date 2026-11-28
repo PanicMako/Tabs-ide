@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
@@ -820,6 +821,167 @@ describe("OpenCode2 adapter", () => {
       yield* runtime.startTurn(turnInput(thread));
       const item = Option.getOrThrow(yield* Fiber.join(completed));
       assert.equal(item.output, "partial");
+    }).pipe(Effect.scoped),
+  );
+
+  const detachedLaunch = [
+    ...launchShell,
+    event(
+      "session.tool.success",
+      {
+        ...shellTool,
+        content: [{ type: "text", text: "Command moved to the background" }],
+        metadata: { status: "running", shellID: shellId },
+        executed: true,
+      },
+      2,
+    ),
+    event("session.execution.succeeded", { sessionID: SESSION }),
+  ];
+  const shellRequest = (method: "shell.get" | "shell.remove") =>
+    out(method, { id: shellId, "location[directory]": WORK });
+  const detachedStatus = (status: "running" | "exited", extra: Record<string, unknown> = {}) =>
+    reply("shell.get", {
+      data: {
+        id: shellId,
+        status,
+        command: shellCommand,
+        cwd: WORK,
+        shell: "/bin/sh",
+        file: "/work/shell.out",
+        metadata: { sessionID: SESSION },
+        time: { started: 1 },
+        ...extra,
+      },
+      location: { directory: WORK },
+    });
+
+  it.live(
+    "keeps a detached shell after its turn and reconciles its final output after reconnect",
+    () =>
+      Effect.gen(function* () {
+        const chunks: string[] = [];
+        const { runtime, thread } = yield* resumed(
+          [
+            ...detachedLaunch,
+            shellRequest("shell.get"),
+            detachedStatus("running"),
+            readShellOutput(0),
+            shellOutput("first\n", 6),
+            shellRequest("shell.get"),
+            reply("shell.get", "<hang>"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            out("session.active"),
+            reply("session.active", { data: {} }),
+            shellRequest("shell.get"),
+            detachedStatus("exited", { exit: 3 }),
+            readShellOutput(6),
+            shellOutput("last\n", 11),
+          ],
+          {
+            version: "2.0.23",
+            publishCommandOutput: (_threadId, _itemId, output) =>
+              Effect.sync(() => {
+                chunks.push(output);
+              }),
+          },
+        );
+        const seen: ProviderAdapterV2Event[] = [];
+        const completed = yield* runtime.events.pipe(
+          Stream.tap((value) =>
+            Effect.sync(() => {
+              seen.push(value);
+            }),
+          ),
+          Stream.takeUntil(
+            (value) =>
+              value.type === "provider_thread.updated" &&
+              value.providerThread.pendingBackgroundTasks?.length === 0,
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        yield* Fiber.join(completed);
+        const firstRoster = seen.find(
+          (item) =>
+            item.type === "provider_thread.updated" &&
+            item.providerThread.pendingBackgroundTasks?.length === 1,
+        );
+        assert(firstRoster?.type === "provider_thread.updated");
+        assert.deepEqual(firstRoster.providerThread.pendingBackgroundTasks, [
+          { taskId: shellId, kind: "command", description: shellCommand },
+        ]);
+        const command = seen.findLast(
+          (item) => item.type === "turn_item.updated" && item.turnItem.type === "command_execution",
+        );
+        assert(
+          command?.type === "turn_item.updated" && command.turnItem.type === "command_execution",
+        );
+        assert.equal(command.turnItem.status, "failed");
+        assert.equal(command.turnItem.output, "first\nlast\n");
+        assert.equal(command.turnItem.exitCode, 3);
+        assert.deepEqual(chunks, ["first\n"]);
+        assert.isBelow(
+          seen.findIndex((item) => item.type === "turn.terminal"),
+          seen.indexOf(command),
+        );
+        assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops only the owning thread's detached shell and retains its captured output", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        readShellOutput(0),
+        shellOutput("partial", 7),
+        shellRequest("shell.remove"),
+        reply("shell.remove", null),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      const stop = runtime.stopTask!;
+      const wrong = yield* Effect.result(
+        stop({
+          providerThread: { ...thread, id: ProviderThreadId.make("different-provider-thread") },
+          taskId: shellId,
+        }),
+      );
+      assert.isTrue(Result.isFailure(wrong));
+      yield* stop({ providerThread: thread, taskId: shellId });
+      const item = yield* runtime.events.pipe(
+        Stream.filter((value) => value.type === "turn_item.updated"),
+        Stream.map((value) => value.turnItem),
+        Stream.filter((value) => value.type === "command_execution"),
+        Stream.filter((value) => value.status === "interrupted"),
+        Stream.runHead,
+      );
+      assert.equal(Option.getOrThrow(item).output, "partial");
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to read or stop a detached ID reported under a different native session", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running", { metadata: { sessionID: "ses_unrelated" } }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Fiber.join(terminal);
+      const result = yield* Effect.result(
+        runtime.stopTask!({ providerThread: thread, taskId: shellId }),
+      );
+      assert.isTrue(Result.isFailure(result));
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
     }).pipe(Effect.scoped),
   );
 

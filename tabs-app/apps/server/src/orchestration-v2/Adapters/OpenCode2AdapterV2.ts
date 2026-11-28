@@ -41,6 +41,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -294,11 +295,24 @@ interface ActiveTool {
   readonly name: string;
   readonly assistantMessageId: string;
   input: Record<string, unknown>;
-  shell?: {
-    readonly id: typeof Shell.ID.Type;
-    cursor: number;
-    output: string;
-  };
+  shell?: ShellOutput;
+}
+
+interface ShellOutput {
+  readonly id: typeof Shell.ID.Type;
+  cursor: number;
+  output: string;
+}
+
+/** An OpenCode shell whose tool returned while the native job keeps running. */
+interface DetachedShell {
+  readonly state: ThreadState;
+  readonly turn: ActiveTurn;
+  readonly toolId: string;
+  readonly tool: ActiveTool;
+  readonly shell: ShellOutput;
+  readonly directory: string;
+  readonly command: string;
 }
 
 /** A `subagent` tool call. A background one outlives the turn that made it. */
@@ -666,6 +680,14 @@ function bindToolShell(tool: ActiveTool, metadata: Readonly<Record<string, unkno
   if (Option.isSome(id)) tool.shell = { id: id.value, cursor: 0, output: "" };
 }
 
+const shellLocation = (job: DetachedShell) => ({
+  id: job.shell.id,
+  location: { directory: job.directory },
+});
+
+const ownsShell = (job: DetachedShell, info: typeof Shell.Info.Type) =>
+  info.id === job.shell.id && info.metadata["sessionID"] === job.state.sessionId;
+
 /** How a background subagent ended, from the `state` of OpenCode's report to its parent. */
 const reportOutcome = (state: string | undefined) =>
   state === "completed"
@@ -930,6 +952,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Sessions of these threads with an execution running, seen on the stream.
     const busy = new Set<string>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
+    const detachedShells = new Map<string, DetachedShell>();
     // Events and a wake's replay into its turn are handled one at a time, in order.
     const lock = yield* Semaphore.make(1);
     // Sessions whose `revert.clear` has not had its empty execution yet.
@@ -1092,7 +1115,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.wakes.length > 0 ||
       state.reports.size > 0 ||
       (state.subagent !== undefined && busy.has(state.sessionId)) ||
-      [...state.calls.values()].some((call) => call.background);
+      [...state.calls.values()].some((call) => call.background) ||
+      [...detachedShells.values()].some((shell) => shell.state === state);
 
     /** Work that outlives the thread's turn, on its own session or its subagents'. */
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
@@ -1246,8 +1270,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
       status: "running" | "completed" | "failed" | "interrupted",
       result?: { readonly output: string | undefined; readonly metadata: unknown },
+      detachedTool?: ActiveTool,
     ) {
-      const tool = turn.tools.get(id);
+      const tool = detachedTool ?? turn.tools.get(id);
       if (tool === undefined) return;
       const updatedAt = yield* DateTime.now;
       const startedAt = turn.startedAt.get(id) ?? updatedAt;
@@ -1270,7 +1295,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             name: tool.name,
             input: tool.input,
             output,
-            completedMetadata: status === "completed" ? result?.metadata : undefined,
+            completedMetadata:
+              status === "completed" || detachedTool !== undefined ? result?.metadata : undefined,
           },
         ),
       });
@@ -1450,12 +1476,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     /**
-     * Lists a thread's background subagents on its provider thread, as typed
-     * `subagent` work: the thread shows it waits on them after its turn ends,
-     * and a Stop reaches them. Emitted only when the list changes.
+     * Lists the background work that outlives this thread's turn. A root
+     * thread also shows work launched in its descendant sessions.
      */
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
-      const roster = runningCalls(state)
+      const roster: OrchestrationV2PendingBackgroundTask[] = runningCalls(state)
         .filter((call) => call.background)
         .map((call) => ({
           taskId: call.nativeId,
@@ -1465,16 +1490,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ? {}
             : { childThreadId: call.child.subagent.appThread.id }),
         }));
+      const sessions = sessionsOf(state);
+      for (const job of detachedShells.values()) {
+        if (sessions.includes(job.state)) {
+          roster.push({ taskId: job.shell.id, kind: "command", description: job.command });
+        }
+      }
       const current = state.providerThread.pendingBackgroundTasks ?? [];
       if (
         current.length === roster.length &&
-        current.every(
-          (task, index) =>
-            task.taskId === roster[index]?.taskId &&
-            task.description === roster[index]?.description &&
-            (task.kind === "subagent" ? task.childThreadId : undefined) ===
-              roster[index]?.childThreadId,
-        )
+        current.every((task, index) => {
+          const next = roster[index];
+          return (
+            task.kind === next?.kind &&
+            task.taskId === next.taskId &&
+            task.description === next.description &&
+            (task.kind !== "subagent" ||
+              (next.kind === "subagent" && task.childThreadId === next.childThreadId))
+          );
+        })
       ) {
         return;
       }
@@ -1488,6 +1522,145 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver,
         providerThread: state.providerThread,
       });
+    });
+
+    const syncShellRoster = Effect.fnUntraced(function* (state: ThreadState) {
+      for (let owner: ThreadState | undefined = state; owner; owner = owner.subagent?.call.state) {
+        yield* syncRoster(owner);
+      }
+    });
+
+    const detachShell = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      id: string,
+      tool: ActiveTool,
+      metadata: Readonly<Record<string, unknown>> | undefined,
+    ) {
+      if (metadata?.["status"] !== "running") return false;
+      bindToolShell(tool, metadata);
+      const shell = tool.shell;
+      if (shell === undefined || shell.id !== metadata["shellID"]) return false;
+      const existing = detachedShells.get(shell.id);
+      if (existing !== undefined) {
+        if (existing.state !== state || existing.turn !== turn || existing.toolId !== id) {
+          return false;
+        }
+        // Backfill can see the same launch again after the connection resumes.
+        turn.tools.delete(id);
+        return true;
+      }
+      const job = {
+        state,
+        turn,
+        toolId: id,
+        tool,
+        shell,
+        directory: state.directory,
+        command: stringField(tool.input, "command") ?? "Shell command",
+      };
+      detachedShells.set(shell.id, job);
+      turn.tools.delete(id);
+      yield* emitTool(state, turn, id, "running", undefined, tool);
+      yield* syncShellRoster(state);
+      return true;
+    });
+
+    const settleShell = Effect.fnUntraced(function* (
+      job: DetachedShell,
+      status: "completed" | "failed" | "interrupted",
+      exit?: number,
+    ) {
+      if (detachedShells.get(job.shell.id) !== job) return;
+      detachedShells.delete(job.shell.id);
+      yield* emitTool(
+        job.state,
+        job.turn,
+        job.toolId,
+        status,
+        { output: undefined, metadata: { exit } },
+        job.tool,
+      );
+      yield* syncShellRoster(job.state);
+    });
+
+    const shellStatus = (reader: typeof client, job: DetachedShell) =>
+      reader.shell.get(shellLocation(job)).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+        Effect.map((response) => response?.data),
+      );
+
+    const readDetachedOutput = Effect.fnUntraced(function* (
+      reader: typeof client,
+      job: DetachedShell,
+      final: boolean,
+    ) {
+      let { cursor, output } = job.shell;
+      const chunks: string[] = [];
+      // Read bounded pages. If more than one retained tail remains after exit, jump to the tail.
+      for (let page = 0; page < (final ? 5 : 1); page++) {
+        const { data } = yield* reader.shell.output({
+          ...shellLocation(job),
+          cursor,
+          limit: SHELL_OUTPUT_PAGE_BYTES,
+        });
+        if (data.cursor <= cursor) break;
+        cursor = data.cursor;
+        output = (output + data.output).slice(-SHELL_OUTPUT_MAX_CHARS);
+        chunks.push(data.output);
+        if (cursor >= data.size) break;
+        if (final && data.size - cursor > SHELL_OUTPUT_MAX_CHARS) {
+          cursor = data.size - SHELL_OUTPUT_MAX_CHARS;
+          output = "";
+        }
+      }
+      return { cursor, output, chunks };
+    }, Effect.timeout("2 seconds"));
+
+    const finishDetachedShell = (job: DetachedShell, info: typeof Shell.Info.Type) =>
+      settleShell(
+        job,
+        info.status === "killed"
+          ? "interrupted"
+          : info.status === "exited" && info.exit === 0
+            ? "completed"
+            : "failed",
+        info.exit,
+      );
+
+    const stopDetachedShell = Effect.fnUntraced(function* (job: DetachedShell) {
+      const reader = client;
+      const info = yield* shellStatus(reader, job);
+      if (reader !== client || streamFailure !== undefined) {
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "The OpenCode shell connection changed before Stop.",
+        });
+      }
+      if (info === undefined) return yield* settleShell(job, "interrupted");
+      if (!ownsShell(job, info)) {
+        yield* settleShell(job, "interrupted");
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "OpenCode reported a different owner for the shell.",
+        });
+      }
+      const captured = yield* readDetachedOutput(reader, job, true).pipe(Effect.option);
+      if (Option.isSome(captured)) {
+        job.shell.cursor = captured.value.cursor;
+        job.shell.output = captured.value.output;
+      }
+      if (reader !== client || streamFailure !== undefined) {
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "The OpenCode shell connection changed before Stop.",
+        });
+      }
+      if (info.status !== "running") return yield* finishDetachedShell(job, info);
+      yield* reader.shell.remove(shellLocation(job)).pipe(Effect.timeout(INTERRUPT_TIMEOUT));
+      job.state.stoppedChildren.add(job.shell.id);
+      yield* settleShell(job, "interrupted");
     });
 
     const withReportedModel = (
@@ -2342,6 +2515,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const tool = turn.tools.get(event.data.id);
           if (tool?.assistantMessageId !== event.data.assistantMessageID) return;
+          if (yield* detachShell(state, turn, event.data.id, tool, event.data.metadata)) return;
           const output = textOf(event.data.content);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
@@ -2471,11 +2645,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       inboxId: string,
       payload: {
         readonly text: string;
+        readonly description?: string | undefined;
         readonly metadata?: Readonly<Record<string, unknown>> | undefined;
       },
     ) {
+      const source = stringField(payload.metadata, "source");
+      if (source === "shell") {
+        const shellId = decodeShellId(payload.metadata?.["shellID"]);
+        if (Option.isNone(shellId)) return;
+        const job = detachedShells.get(shellId.value);
+        if (job !== undefined && job.state !== state) return;
+        const stateOutcome = reportOutcome(stringField(payload.metadata, "state"));
+        const failed =
+          payload.metadata?.["timeout"] === true ||
+          (typeof payload.metadata?.["exit"] === "number" && payload.metadata["exit"] !== 0);
+        state.reports.set(inboxId, {
+          inboxId,
+          childId: shellId.value,
+          text: payload.text,
+          report: {
+            kind: "command",
+            label: job?.command ?? payload.description,
+            outcome: failed && stateOutcome === "completed" ? "failed" : stateOutcome,
+          },
+        });
+        return;
+      }
       const childId = stringField(payload.metadata, "childID");
-      if (stringField(payload.metadata, "source") !== "subagent" || childId === undefined) return;
+      if (source !== "subagent" || childId === undefined) return;
       const call = [...state.calls.values()].find(
         (candidate) => candidate.child?.sessionId === childId,
       );
@@ -2776,6 +2973,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
+      for (const job of Array.from(detachedShells.values())) {
+        yield* settleShell(job, "interrupted");
+      }
       for (const state of threads.values()) {
         const failure = makeProviderFailure({ message, class: "transport_error" });
         yield* finishTurn(state, { status: "failed", failure }, "broken");
@@ -2841,6 +3041,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             tool.input = part.state.input as Record<string, unknown>;
           }
           if (part.state.status === "completed") {
+            if (yield* detachShell(state, turn, part.id, tool, part.state.metadata)) continue;
             yield* emitTool(state, turn, part.id, "completed", {
               output: textOf(part.state.content),
               metadata: part.state.metadata,
@@ -3100,6 +3301,58 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }).pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
     }
+
+    // The location inventory also contains foreground and unrelated shells.
+    // Recheck only detached IDs confirmed by this session's tool success or
+    // history. Native status makes an SSE gap safe without polling other jobs.
+    yield* Effect.gen(function* () {
+      const reads = yield* lock.withPermit(
+        Effect.sync(() => (streamFailure === undefined ? [...detachedShells.values()] : [])),
+      );
+      yield* Effect.forEach(
+        reads,
+        (job) =>
+          Effect.gen(function* () {
+            const reader = client;
+            const cursor = job.shell.cursor;
+            const info = yield* shellStatus(reader, job);
+            const owned = info !== undefined && ownsShell(job, info);
+            const captured = owned
+              ? yield* readDetachedOutput(reader, job, info.status !== "running").pipe(
+                  Effect.option,
+                )
+              : Option.none();
+            yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (
+                  streamFailure !== undefined ||
+                  reader !== client ||
+                  detachedShells.get(job.shell.id) !== job ||
+                  job.shell.cursor !== cursor
+                )
+                  return;
+                if (!owned) return yield* settleShell(job, "interrupted");
+                if (Option.isSome(captured)) {
+                  job.shell.cursor = captured.value.cursor;
+                  job.shell.output = captured.value.output;
+                  if (publishCommandOutput !== undefined && info.status === "running") {
+                    const itemId = idAllocator.derive.turnItemFromProviderItem({
+                      driver,
+                      nativeItemId: `${job.turn.scope}${job.toolId}`,
+                    });
+                    for (const chunk of captured.value.chunks) {
+                      if (chunk)
+                        yield* publishCommandOutput(job.turn.input.threadId, itemId, chunk);
+                    }
+                  }
+                }
+                if (info.status !== "running") yield* finishDetachedShell(job, info);
+              }),
+            );
+          }).pipe(Effect.ignore),
+        { concurrency: 4, discard: true },
+      );
+    }).pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
 
     // A server T3 did not start keeps running after T3 stops, so stop the turns
     // it would otherwise finish unseen. A spawned server stops with its owner.
@@ -3631,8 +3884,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
      */
     const stopBackground = Effect.fnUntraced(function* (state: ThreadState) {
       const calls = runningCalls(state).filter((call) => call.background);
-      // Every session under the thread, which a stopped subagent may report to.
+      // Every session under the thread, which stopped background work may report to.
       const callers = sessionsOf(state);
+      yield* Effect.forEach(
+        [...detachedShells.values()].filter((job) => callers.includes(job.state)),
+        (job) =>
+          lock.withPermit(
+            Effect.suspend(() =>
+              detachedShells.get(job.shell.id) === job
+                ? stopDetachedShell(job).pipe(Effect.ignore({ log: true }))
+                : Effect.void,
+            ),
+          ),
+        { discard: true },
+      );
       // A subagent whose call ended runs again when OpenCode wakes it to
       // answer a report of its own background subagent.
       const followUps = callers.filter(
@@ -4251,6 +4516,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* settleCall(call, "interrupted");
           }),
         );
+      }),
+      stopTask: Effect.fn("OpenCode2AdapterV2.stopTask")(function* ({ providerThread, taskId }) {
+        const nativeId = yield* sessionIdOf(providerThread);
+        yield* lock
+          .withPermit(
+            Effect.gen(function* () {
+              const state = threads.get(nativeId);
+              const job = detachedShells.get(taskId);
+              if (
+                state === undefined ||
+                state.providerThread.id !== providerThread.id ||
+                state.providerThread.appThreadId !== providerThread.appThreadId ||
+                providerThread.providerInstanceId !== instanceId ||
+                job === undefined ||
+                !sessionsOf(state).includes(job.state)
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "OpenCode has no matching detached shell for this thread.",
+                });
+              }
+              yield* stopDetachedShell(job);
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isProviderAdapterError(cause)
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "Could not stop the OpenCode shell.",
+                    cause,
+                  }),
+            ),
+          );
       }),
       interruptTurn: (interruptInput) =>
         Effect.gen(function* () {
