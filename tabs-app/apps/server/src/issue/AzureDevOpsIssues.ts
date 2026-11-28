@@ -3,21 +3,43 @@ import type {
   IssueCommentsPage,
   IssueCreateInput,
   IssueDetail,
+  IssueEvent,
+  IssueLinkedPullRequest,
+  IssueReactionInput,
   IssueListEntry,
   IssueListInput,
   IssueScopeRef,
   IssueState,
   IssueUpdateInput,
 } from "@tabs/contracts";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { canonicalRepositoryKey } from "@tabs/shared/sourceControl";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { AzureDevOpsCli } from "../sourceControl/AzureDevOpsCli.ts";
+import { decodeAzureDevOpsPullRequestJson } from "../sourceControl/azureDevOpsPullRequests.ts";
+import {
+  AzureDevOpsCommentReactions,
+  AzureDevOpsIssueUpdates,
+  azureDevOpsCommentReaction,
+  azureDevOpsCommentReactions,
+  azureDevOpsIssueEvents,
+  azureDevOpsIssueTags,
+} from "./AzureDevOpsIssueActivity.ts";
 import { issueError } from "./GitHubIssues.ts";
 
 const PAGE_SIZE = 100;
+const UPDATE_PAGE_LIMIT = 5;
+const LINKED_PULL_REQUEST_LIMIT = 10;
+const TEAM_LIMIT = 4;
+const MEMBER_LIMIT = 75;
+const CANDIDATE_LIMIT = 250;
+const CREATE_TYPES = ["Issue", "Bug", "Task", "User Story", "Product Backlog Item"];
+const DESCRIPTION_FIELD = "System.Description";
+const REPRO_STEPS_FIELD = "Microsoft.VSTS.TCM.ReproSteps";
 const MAX_AZURE_OUTPUT_BYTES = 4 * 1024 * 1024;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 const KEY = /^[1-9]\d{0,9}$/;
@@ -26,6 +48,16 @@ const optionalText = Schema.optionalKey(Schema.NullOr(Schema.String));
 const Identity = Schema.Struct({ displayName: optionalText, uniqueName: optionalText });
 const WorkItem = Schema.Struct({
   id: Schema.Int,
+  relations: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          rel: Schema.String,
+          url: Schema.String,
+        }),
+      ),
+    ),
+  ),
   fields: Schema.Struct({
     "System.TeamProject": Schema.String,
     "System.Title": Schema.String,
@@ -43,6 +75,7 @@ const Workflow = Schema.Struct({
   value: Schema.Array(
     Schema.Struct({
       name: Schema.String,
+      isDisabled: Schema.optionalKey(Schema.Boolean),
       states: Schema.Array(Schema.Struct({ name: Schema.String, category: Schema.String })),
     }),
   ),
@@ -56,10 +89,23 @@ const Comments = Schema.Struct({
       createdBy: Schema.optionalKey(Schema.NullOr(Identity)),
       createdDate: Schema.String,
       isDeleted: Schema.optionalKey(Schema.Boolean),
+      reactions: Schema.optionalKey(Schema.NullOr(AzureDevOpsCommentReactions)),
     }),
   ),
 });
 
+const Tags = Schema.Struct({ value: Schema.Array(Schema.Struct({ name: Schema.String })) });
+const Teams = Schema.Array(Schema.Struct({ id: Schema.String }));
+const Members = Schema.Array(
+  Schema.Struct({
+    identity: Schema.Struct({
+      uniqueName: Schema.String,
+      displayName: optionalText,
+      isContainer: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+);
+const GUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const WIQL = Schema.Struct({ workItems: Schema.Array(Schema.Struct({ id: Schema.Int })) });
 const WorkItems = Schema.Struct({ value: Schema.Array(WorkItem) });
 const queryFields = [
@@ -76,13 +122,27 @@ const defaultClosed = ["Closed", "Completed", "Done", "Removed", "Resolved"];
 const closedCategories = new Set(["completed", "removed", "resolved"]);
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const validDate = (value: string) => DATE.test(value) && Number.isFinite(Date.parse(value));
-const unsupported = () =>
-  Effect.fail(issueError("This Azure DevOps operation is unavailable in Tabs."));
 
 function displayName(identity: typeof Identity.Type | string | null | undefined): string {
   return typeof identity === "string"
     ? identity.trim()
     : identity?.displayName?.trim() || identity?.uniqueName?.trim() || "";
+}
+
+function pullRequestNumber(relation: {
+  readonly rel: string;
+  readonly url: string;
+}): string | null {
+  if (relation.rel !== "ArtifactLink") return null;
+  const match = /^vstfs:\/\/\/Git\/PullRequestId\/(.+)$/i.exec(relation.url);
+  if (!match?.[1]) return null;
+  try {
+    const parts = decodeURIComponent(match[1]).split("/");
+    const id = parts[2];
+    return parts.length === 3 && id && KEY.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 export function azureDevOpsIssues(
@@ -130,7 +190,7 @@ export function azureDevOpsIssues(
     options: {
       route?: readonly string[];
       query?: readonly string[];
-      method?: "POST";
+      method?: "POST" | "PUT" | "DELETE";
       version?: string;
     } = {},
   ) => [
@@ -169,7 +229,7 @@ export function azureDevOpsIssues(
       [
         ...invoke("workitemtypes"),
         "--query",
-        "{value: value[].{name: name, states: (states || `[]`)[].{name: name, category: category}}}",
+        "{value: value[].{name: name, isDisabled: isDisabled || `false`, states: (states || `[]`)[].{name: name, category: category}}}",
       ],
       Workflow,
     ).pipe(Effect.map(({ value }) => value));
@@ -218,17 +278,17 @@ export function azureDevOpsIssues(
       state: getState(state, closed),
       createdAt,
       updatedAt,
-      labels: (fields["System.Tags"] ?? "")
-        .split(";")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
+      labels: azureDevOpsIssueTags(fields["System.Tags"]),
       assignees: assignee ? [assignee] : [],
     };
   };
 
   const workItem = (key: string) =>
     KEY.test(key)
-      ? read(["boards", "work-item", "show", ...common, "--id", key], WorkItem).pipe(
+      ? read(
+          ["boards", "work-item", "show", ...common, "--id", key, "--expand", "relations"],
+          WorkItem,
+        ).pipe(
           Effect.filterOrFail(
             (item) =>
               String(item.id) === key &&
@@ -270,6 +330,7 @@ export function azureDevOpsIssues(
         query: [
           `$top=${PAGE_SIZE}`,
           "order=desc",
+          "$expand=reactions",
           "api-version=7.1-preview.4",
           ...(cursor ? [`continuationToken=${cursor}`] : []),
         ],
@@ -286,6 +347,7 @@ export function azureDevOpsIssues(
           author: displayName(comment.createdBy),
           body: comment.text ?? "",
           createdAt: comment.createdDate,
+          reactions: azureDevOpsCommentReactions(comment.reactions ?? []),
         }))
         .reverse(),
       nextCursor:
@@ -296,6 +358,171 @@ export function azureDevOpsIssues(
           ? page.continuationToken
           : null,
     } satisfies IssueCommentsPage;
+  });
+
+  const writeWorkItem = Effect.fn("AzureDevOpsIssues.writeWorkItem")(function* (
+    target: readonly string[],
+    input: Pick<IssueUpdateInput, "title" | "body" | "labels" | "assignees">,
+    bodyField: typeof DESCRIPTION_FIELD | typeof REPRO_STEPS_FIELD,
+  ) {
+    if ((input.assignees?.length ?? 0) > 1) {
+      return yield* issueError("An Azure DevOps work item has one assignee at most.");
+    }
+    if (input.labels?.some((tag) => tag.includes(";"))) {
+      return yield* issueError("An Azure DevOps tag cannot include a semicolon.");
+    }
+    const fields = [
+      ...(input.labels === undefined ? [] : [["System.Tags", input.labels.join("; ")] as const]),
+      ...(input.assignees === undefined
+        ? []
+        : [["System.AssignedTo", input.assignees[0] ?? ""] as const]),
+      ...(input.body === undefined || bodyField !== REPRO_STEPS_FIELD
+        ? []
+        : [[bodyField, input.body] as const]),
+    ];
+
+    // az interprets an option value of @path as a file. Use filenames generated by Tabs so
+    // a supplied @path stays data, and keep large or multiline values out of process arguments.
+    const textArg = Effect.fn("AzureDevOpsIssues.textArg")(function* (name: string, value: string) {
+      if (/\u0000/u.test(value))
+        return yield* issueError("Azure DevOps text cannot contain a NUL character.");
+      if (!value.startsWith("@") && value.length <= 256 && !/[\r\n]/u.test(value)) {
+        return `${name}=${value}`;
+      }
+      const temporaryFileError = () => issueError("Could not prepare the Azure DevOps request.");
+      const file = yield* fileSystem
+        .makeTempFileScoped({ prefix: "tabs-azure-issue-text-" })
+        .pipe(Effect.mapError(temporaryFileError));
+      yield* fileSystem.writeFileString(file, value).pipe(Effect.mapError(temporaryFileError));
+      return `${name}=@${file}`;
+    });
+    const title = input.title === undefined ? [] : [yield* textArg("--title", input.title)];
+    const description =
+      input.body === undefined || bodyField !== DESCRIPTION_FIELD
+        ? []
+        : [yield* textArg("--description", input.body)];
+    const fieldArgs = yield* Effect.forEach(fields, ([name, value]) => textArg(name, value));
+    return yield* send([
+      ...target,
+      ...title,
+      ...description,
+      ...(fieldArgs.length > 0 ? ["--fields", ...fieldArgs] : []),
+    ]);
+  }, Effect.scoped);
+
+  const readHistory = Effect.fn("AzureDevOpsIssues.history")(
+    function* (key: string, closed: ReadonlySet<string>) {
+      const events: IssueEvent[] = [];
+      for (let page = 0; page < UPDATE_PAGE_LIMIT; page += 1) {
+        const updates = yield* read(
+          invoke("updates", {
+            route: [`id=${key}`],
+            query: [`$top=${PAGE_SIZE}`, `$skip=${page * PAGE_SIZE}`],
+          }),
+          AzureDevOpsIssueUpdates,
+        );
+        events.push(...azureDevOpsIssueEvents(updates.value.slice(0, PAGE_SIZE), closed));
+        if (updates.value.length < PAGE_SIZE) break;
+      }
+      return events;
+    },
+    Effect.timeoutOrElse({
+      duration: "12 seconds",
+      orElse: () => Effect.fail(issueError("Azure DevOps activity took too long to load.")),
+    }),
+  );
+
+  const linkedPullRequests = (
+    relations: NonNullable<(typeof WorkItem.Type)["relations"]>,
+  ): Effect.Effect<IssueLinkedPullRequest[]> => {
+    const ids = [
+      ...new Set(relations.flatMap((relation) => pullRequestNumber(relation) ?? [])),
+    ].slice(0, LINKED_PULL_REQUEST_LIMIT);
+    const prefix = `${scope.host}/${organizationName.toLowerCase()}/`;
+    return Effect.forEach(
+      ids,
+      (id) =>
+        send(["repos", "pr", "show", ...common, "--id", id]).pipe(
+          Effect.map((raw): IssueLinkedPullRequest[] => {
+            const decoded = decodeAzureDevOpsPullRequestJson(raw);
+            if (Result.isFailure(decoded)) return [];
+            const pull = decoded.success;
+            const url = URL.parse(pull.url);
+            const target = parseChangeRequestUrl(pull.url, "azure-devops");
+            if (
+              !url ||
+              url.protocol !== "https:" ||
+              url.username ||
+              url.password ||
+              url.port ||
+              !target ||
+              pull.number !== Number(id) ||
+              target.number !== Number(id)
+            )
+              return [];
+            const identity = canonicalRepositoryKey(`${target.host}/${target.repository}`);
+            if (!identity.startsWith(prefix)) return [];
+            const repository = identity.slice(prefix.length);
+            if (!/^[^/]+\/_git\/[^/]+$/.test(repository)) return [];
+            return [
+              {
+                repository: repository.replace("/_git/", "/"),
+                number: pull.number,
+                title: pull.title,
+                url: `https://${identity}/pullrequest/${pull.number}`,
+                state: pull.state,
+                isDraft: pull.isDraft ?? false,
+                closesIssue: false,
+              },
+            ];
+          }),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 2 },
+    ).pipe(
+      Effect.map((links) => links.flat()),
+      Effect.timeoutOrElse({ duration: "12 seconds", orElse: () => Effect.succeed([]) }),
+    );
+  };
+
+  const listAssignees = Effect.fn("AzureDevOpsIssues.assignees")(function* () {
+    const teams = yield* read(
+      ["devops", "team", "list", ...common, `--project=${project}`, "--top", String(TEAM_LIMIT)],
+      Teams,
+    );
+    const members = yield* Effect.forEach(
+      teams.slice(0, TEAM_LIMIT).filter(({ id }) => GUID.test(id)),
+      ({ id }) =>
+        read(
+          [
+            "devops",
+            "team",
+            "list-member",
+            ...common,
+            `--project=${project}`,
+            "--team",
+            id,
+            "--top",
+            String(MEMBER_LIMIT),
+          ],
+          Members,
+        ),
+      { concurrency: 2 },
+    );
+    const people = new Map<string, IssueCandidates["assignees"][number]>();
+    for (const group of members) {
+      for (const { identity } of group.slice(0, MEMBER_LIMIT)) {
+        const login = identity.uniqueName.trim();
+        if (identity.isContainer || !login || people.has(login.toLowerCase())) continue;
+        people.set(login.toLowerCase(), {
+          id: login,
+          login,
+          name: identity.displayName?.trim() || null,
+          avatarUrl: null,
+        });
+      }
+    }
+    return [...people.values()];
   });
 
   return {
@@ -371,10 +598,17 @@ export function azureDevOpsIssues(
     }),
     detail: Effect.fn("AzureDevOpsIssues.detail")(function* (key: string) {
       const item = yield* workItem(key);
-      const [types, conversation] = yield* Effect.all([getWorkflow(), readComments(key)], {
-        concurrency: 2,
-      });
-      const entry = listEntry(item, new Set(closedNames(types).map((name) => name.toLowerCase())));
+      const types = yield* getWorkflow();
+      const closed = new Set(closedNames(types).map((name) => name.toLowerCase()));
+      const [conversation, events, links] = yield* Effect.all(
+        [
+          readComments(key),
+          readHistory(key, closed).pipe(Effect.orElseSucceed(() => null)),
+          linkedPullRequests(item.relations ?? []),
+        ],
+        { concurrency: 3 },
+      );
+      const entry = listEntry(item, closed);
       if (!entry) return yield* issueError("Azure DevOps returned incomplete work item fields.");
       const states = workflowStates(types, item, entry.state);
       return {
@@ -383,18 +617,91 @@ export function azureDevOpsIssues(
         body:
           item.fields["System.Description"] || item.fields["Microsoft.VSTS.TCM.ReproSteps"] || "",
         comments: conversation.comments,
+        events,
+        linkedPullRequests: links,
         nextCommentCursor: conversation.nextCursor,
         states,
       } satisfies IssueDetail;
     }),
     comments: (key: string, cursor: string) =>
       workItem(key).pipe(Effect.flatMap(() => readComments(key, cursor))),
-    templates: () => Effect.succeed({ templates: [], blankIssuesEnabled: false }),
-    candidates: (): Effect.Effect<IssueCandidates> =>
-      Effect.succeed({ labels: [], assignees: [], truncated: false }),
-    create: (_input: IssueCreateInput) => unsupported(),
-    update: (_key: string, _input: IssueUpdateInput) => unsupported(),
-    setReaction: () => unsupported(),
+    templates: () => Effect.succeed({ templates: [], blankIssuesEnabled: true }),
+    candidates: Effect.fn("AzureDevOpsIssues.candidates")(function* () {
+      const [tags, assignees] = yield* Effect.all(
+        [read(invoke("tags"), Tags).pipe(Effect.result), listAssignees().pipe(Effect.result)],
+        { concurrency: 2 },
+      );
+      if (Result.isFailure(tags) && Result.isFailure(assignees)) return yield* tags.failure;
+      const labels = Result.isSuccess(tags)
+        ? [...new Set(tags.success.value.map(({ name }) => name.trim()).filter(Boolean))]
+            .slice(0, CANDIDATE_LIMIT)
+            .map((name) => ({ name, color: null, description: null }))
+        : [];
+      return {
+        labels,
+        assignees: Result.isSuccess(assignees) ? assignees.success.slice(0, CANDIDATE_LIMIT) : [],
+        // Team enumeration is a sample of assignable identities.
+        truncated: true,
+      } satisfies IssueCandidates;
+    }),
+    create: Effect.fn("AzureDevOpsIssues.create")(function* (input: IssueCreateInput) {
+      const workflow = yield* getWorkflow();
+      const available = workflow
+        .filter(({ name, isDisabled }) => !isDisabled && name.trim() && !name.startsWith("@"))
+        .map(({ name }) => name);
+      const type = CREATE_TYPES.find((name) => available.includes(name)) ?? available[0];
+      if (!type) return yield* issueError("This Azure DevOps project offers no work item type.");
+      const raw = yield* writeWorkItem(
+        ["boards", "work-item", "create", ...common, `--project=${project}`, `--type=${type}`],
+        {
+          title: input.title,
+          ...(input.body ? { body: input.body } : {}),
+          ...(input.labels.length ? { labels: input.labels } : {}),
+          ...(input.assignees.length ? { assignees: input.assignees } : {}),
+        },
+        type.toLowerCase() === "bug" ? REPRO_STEPS_FIELD : DESCRIPTION_FIELD,
+      );
+      const item = yield* decode(raw, WorkItem);
+      const entry = listEntry(item, new Set());
+      if (!entry)
+        return yield* issueError(
+          "Azure DevOps returned incomplete work item fields after creation.",
+        );
+      return { key: entry.key, displayKey: entry.displayKey, url: entry.url };
+    }),
+    update: Effect.fn("AzureDevOpsIssues.update")(function* (key: string, input: IssueUpdateInput) {
+      const item = yield* workItem(key);
+      const fields = item.fields;
+      const bodyField =
+        !fields[DESCRIPTION_FIELD]?.trim() &&
+        (fields[REPRO_STEPS_FIELD]?.trim() ||
+          fields["System.WorkItemType"]?.toLowerCase() === "bug")
+          ? REPRO_STEPS_FIELD
+          : DESCRIPTION_FIELD;
+      yield* writeWorkItem(
+        ["boards", "work-item", "update", ...common, "--id", key],
+        input,
+        bodyField,
+      );
+    }),
+    setReaction: Effect.fn("AzureDevOpsIssues.setReaction")(function* (input: IssueReactionInput) {
+      const commentId = input.subjectId;
+      const reaction = Object.hasOwn(azureDevOpsCommentReaction, input.content)
+        ? azureDevOpsCommentReaction[input.content as keyof typeof azureDevOpsCommentReaction]
+        : undefined;
+      if (!commentId || !KEY.test(commentId) || !reaction) {
+        return yield* issueError("Choose a supported Azure DevOps comment reaction.");
+      }
+      yield* workItem(input.key);
+      yield* send(
+        invoke("commentsReactions", {
+          route: [`workItemId=${input.key}`, `commentId=${commentId}`, `reactionType=${reaction}`],
+          method: input.reacted ? "PUT" : "DELETE",
+          version: "7.1-preview",
+          query: ["api-version=7.1-preview.1"],
+        }),
+      );
+    }),
     comment: Effect.fn("AzureDevOpsIssues.comment")(function* (key: string, body: string) {
       yield* workItem(key);
       yield* post(

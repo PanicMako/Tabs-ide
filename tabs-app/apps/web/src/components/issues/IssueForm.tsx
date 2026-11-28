@@ -122,7 +122,9 @@ export function IssueForm({
               className="min-w-0"
               value={assignees.input}
               placeholder={
-                scope.tracker === "linear" ? "One name or email" : "Comma-separated names"
+                scope.tracker === "linear" || scope.tracker === "azure-devops"
+                  ? "One name or email"
+                  : "Comma-separated names"
               }
               onChange={(event) => {
                 const input = event.target.value;
@@ -143,7 +145,7 @@ export function IssueForm({
               label="Choose assignees"
               value={assignees.values}
               mode="write"
-              single={scope.tracker === "linear"}
+              single={scope.tracker === "linear" || scope.tracker === "azure-devops"}
               disabled={pending}
               onChange={(values, displayNames) =>
                 setAssignees({ input: displayNames.join(", "), values })

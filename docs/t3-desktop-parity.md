@@ -196,6 +196,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Desktop shortcut aliases.** Tabs accepts the reference chords for command palette, composer controls, usage, theme selection, PR reference copy, and model-provider navigation where those chords were free. Direct file picking and content search have their own shortcuts so the existing palette and favorite-editor commands remain available. Ninety focused tests passed.
 
+- **Azure Boards issue actions.** The desktop Issues dialog can create and edit items, read bounded revision history and related pull requests, suggest sampled project tags and members, and react to a comment. Fourteen focused server and link tests and eleven Chromium tests passed with mocked Azure CLI responses.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).

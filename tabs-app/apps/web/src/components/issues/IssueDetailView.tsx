@@ -68,6 +68,15 @@ function safeLinkedPullRequestUrl(issue: IssueRef, url: string): string | null {
   return safeIssueUrl({ host: "github.com", url }) ?? safeIssueUrl({ host: "gitlab.com", url });
 }
 
+const azureDevOpsCommentReactions = [
+  "thumbs-up",
+  "thumbs-down",
+  "laugh",
+  "hooray",
+  "confused",
+  "heart",
+] as const satisfies readonly IssueReactionContent[];
+
 export function IssueDetailView({
   selected,
   queryKey,
@@ -247,20 +256,18 @@ export function IssueDetailView({
                     });
                 }}
               />
-              {selected.tracker !== "azure-devops" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={editing || action.isPending}
-                  onClick={() => {
-                    action.reset();
-                    setEditing(true);
-                  }}
-                >
-                  Edit
-                </Button>
-              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={editing || action.isPending}
+                onClick={() => {
+                  action.reset();
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </Button>
             </div>
             {(issue.assignees.length > 0 || issue.labels.length > 0) && (
               <dl className="grid gap-1 break-words text-sm text-muted-foreground">
@@ -495,6 +502,11 @@ export function IssueDetailView({
                               reactions={item.reactions}
                               save={saveReaction(item.id)}
                               onSaved={refreshReactions}
+                              contents={
+                                issue.tracker === "azure-devops"
+                                  ? azureDevOpsCommentReactions
+                                  : undefined
+                              }
                             />
                           )}
                         </article>

@@ -596,7 +596,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             ref={newIssueButton}
             type="button"
             size="sm"
-            disabled={!scope || scope.tracker === "azure-devops" || create.isPending}
+            disabled={!scope || create.isPending}
             onClick={() => {
               create.reset();
               setCreationTeam(null);
@@ -694,7 +694,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {scope && scope.tracker !== "azure-devops" && !allLinearTeams && (
+              {scope && !allLinearTeams && (
                 <>
                   <IssueCandidatePicker
                     key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}

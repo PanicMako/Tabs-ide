@@ -66,11 +66,13 @@ export function ReactionBar({
   reactions,
   save,
   onSaved,
+  contents = PULL_REQUEST_REACTION_ORDER,
   className,
 }: {
   reactions: ReadonlyArray<PullRequestReaction>;
   save?: ((content: PullRequestReactionContent, reacted: boolean) => Promise<void>) | undefined;
   onSaved: () => void;
+  contents?: readonly PullRequestReactionContent[] | undefined;
   className?: string | undefined;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -146,7 +148,7 @@ export function ReactionBar({
           </PopoverTrigger>
           <PopoverPopup align="start" side="top">
             <div className="flex items-center gap-0.5">
-              {PULL_REQUEST_REACTION_ORDER.map((content) => {
+              {contents.map((content) => {
                 const reacted =
                   shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
                 return (

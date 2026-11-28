@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
     connectLinear: vi.fn(),
     resolveUrl: vi.fn(),
     setState: vi.fn(),
+    setReaction: vi.fn(),
     update: vi.fn(),
   },
 }));
@@ -1008,7 +1009,7 @@ it("browses, creates, edits, comments on, and closes Forgejo issues in the dialo
   }
 });
 
-it("opens an Azure Boards work item and changes its state in the owning project", async () => {
+it("opens, edits, reacts to, and creates Azure Boards work items in the owning project", async () => {
   const azureScope = {
     projectId,
     tracker: "azure-devops",
@@ -1027,12 +1028,34 @@ it("opens an Azure Boards work item and changes its state in the owning project"
       { name: "Done", category: "closed" },
     ],
     state: { name: "Active", category: "open" },
+    comments: [
+      {
+        id: "2",
+        author: "Azure Member",
+        body: "Confirmed",
+        createdAt: issue.createdAt,
+        reactions: [],
+      },
+    ],
+    events: [
+      {
+        id: "update-2",
+        actor: "Azure Member",
+        kind: "labeled",
+        detail: "confirmed",
+        createdAt: issue.createdAt,
+      },
+    ],
     nextCommentCursor: null,
   };
   api.issues.trackers.mockResolvedValue([azureScope]);
   api.issues.list.mockResolvedValue({ entries: [azureIssue], nextCursor: null, errors: [] });
   api.issues.detail.mockResolvedValue(azureIssue);
   api.issues.setState.mockResolvedValue(undefined);
+  api.issues.setReaction.mockResolvedValue(undefined);
+  api.issues.update.mockResolvedValue(undefined);
+  api.issues.templates.mockResolvedValue({ templates: [], blankIssuesEnabled: true });
+  api.issues.create.mockResolvedValue({ key: "15", displayKey: "#15", url: azureIssue.url });
   api.issues.resolveUrl.mockResolvedValue(azureRef);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await render(
@@ -1053,7 +1076,7 @@ it("opens an Azure Boards work item and changes its state in the owning project"
   );
   try {
     await expect.element(page.getByRole("button", { name: /Azure work item/ })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "New issue" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "New issue" })).toBeEnabled();
     await page.getByRole("button", { name: "Open by URL" }).click();
     const legacy = "https://examples.visualstudio.com/tools/_workitems/edit/14";
     await page.getByRole("textbox", { name: "Issue URL" }).fill(legacy);
@@ -1063,8 +1086,28 @@ it("opens an Azure Boards work item and changes its state in the owning project"
     expect(api.issues.detail).toHaveBeenCalledWith(azureRef);
     await expect.element(page.getByRole("button", { name: "Open in Azure DevOps" })).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: "Edit", exact: true }))
-      .not.toBeInTheDocument();
+      .element(page.getByText("added the confirmed label", { exact: false }))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Updated Azure item");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect
+      .poll(() => api.issues.update.mock.lastCall?.[0])
+      .toEqual({
+        ...azureRef,
+        title: "Updated Azure item",
+      });
+    await page.getByRole("button", { name: "Add a reaction" }).click();
+    await expect.element(page.getByRole("button", { name: "rocket" })).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "heart", exact: true }).click();
+    await expect
+      .poll(() => api.issues.setReaction.mock.lastCall?.[0])
+      .toEqual({
+        ...azureRef,
+        subjectId: "2",
+        content: "heart",
+        reacted: true,
+      });
     await page.getByRole("combobox", { name: "Issue status" }).click();
     await page.getByRole("option", { name: "Done", exact: true }).click();
     await expect
@@ -1072,6 +1115,16 @@ it("opens an Azure Boards work item and changes its state in the owning project"
       .toEqual({
         ...azureRef,
         state: "Done",
+      });
+
+    await page.getByRole("button", { name: "New issue" }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Another Azure work item");
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect
+      .poll(() => api.issues.create.mock.lastCall?.[0])
+      .toMatchObject({
+        ...azureScope,
+        title: "Another Azure work item",
       });
   } finally {
     await view.unmount();
