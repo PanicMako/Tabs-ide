@@ -399,36 +399,69 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const list = read.pipe(
-    Effect.flatMap((links) =>
-      enabled.pipe(
-        Effect.flatMap((isEnabled) =>
-          Effect.forEach(
-            links.toSorted((left, right) => left.label.localeCompare(right.label)),
-            (stored) =>
-              isEnabled
-                ? resolveStored(stored).pipe(
-                    Effect.map(({ link }): PeerLinkSummary => ({ ...link, status: "reachable" })),
-                    Effect.catch((error) =>
-                      Effect.succeed({
-                        ...publicLink(stored),
-                        status:
-                          error.reason === "expired" || error.reason === "revoked"
-                            ? error.reason
-                            : "unreachable",
-                      } satisfies PeerLinkSummary),
-                    ),
-                  )
-                : Effect.succeed({
-                    ...publicLink(stored),
-                    status: "unreachable",
-                  } satisfies PeerLinkSummary),
-            { concurrency: 5 },
+  const list = Effect.gen(function* () {
+    const links = yield* read;
+    const isEnabled = yield* enabled;
+    const renamed = new Map<
+      EnvironmentId,
+      { readonly original: StoredLink; readonly label: string }
+    >();
+    const summaries = yield* Effect.forEach(
+      links.toSorted((left, right) => left.label.localeCompare(right.label)),
+      (stored) =>
+        isEnabled
+          ? resolveStored(stored).pipe(
+              Effect.map(({ link }): PeerLinkSummary => {
+                if (link.label !== stored.label) {
+                  renamed.set(stored.environmentId, { original: stored, label: link.label });
+                }
+                return { ...link, status: "reachable" };
+              }),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ...publicLink(stored),
+                  status:
+                    error.reason === "expired" || error.reason === "revoked"
+                      ? error.reason
+                      : "unreachable",
+                } satisfies PeerLinkSummary),
+              ),
+            )
+          : Effect.succeed({
+              ...publicLink(stored),
+              status: "unreachable",
+            } satisfies PeerLinkSummary),
+      { concurrency: 5 },
+    );
+    if (renamed.size > 0) {
+      yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          // Probes run outside the lock. Keep newer labels and credentials, and never resurrect an unlink.
+          const updated = [...(yield* read)];
+          let changed = false;
+          for (const [index, stored] of updated.entries()) {
+            const rename = renamed.get(stored.environmentId);
+            if (
+              rename === undefined ||
+              stored.label !== rename.original.label ||
+              stored.linkedAt.epochMilliseconds !== rename.original.linkedAt.epochMilliseconds ||
+              Redacted.value(stored.token) !== Redacted.value(rename.original.token)
+            ) {
+              continue;
+            }
+            updated[index] = { ...stored, label: rename.label };
+            changed = true;
+          }
+          if (changed) yield* save(updated);
+        }).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("Could not save updated linked environment labels."),
           ),
         ),
-      ),
-    ),
-  );
+      );
+    }
+    return summaries;
+  });
   const names = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const links = yield* read;

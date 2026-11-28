@@ -10,6 +10,7 @@ import {
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -43,6 +44,9 @@ function fixture(
 ) {
   let stored: Uint8Array | undefined;
   let advertisedId = peerId;
+  let advertisedLabel = "There";
+  let pauseNextSession: (() => Promise<void>) | undefined;
+  let reachable = true;
   let revoked = false;
   let enabled = linkedEnvironmentsEnabled;
   const unexpectedStoreCall = () => Effect.die("Unexpected credential store operation");
@@ -67,8 +71,9 @@ function fixture(
     expect(request?.redirect).toBe("error");
     switch (url.pathname) {
       case "/.well-known/t3/environment":
+        if (!reachable) throw new Error("Peer offline");
         expect(request?.headers).toBeUndefined();
-        return Response.json(environment(advertisedId));
+        return Response.json({ ...environment(advertisedId), label: advertisedLabel });
       case "/oauth/token": {
         const query = request?.body as URLSearchParams;
         expect(query.get("scope")).toBe(
@@ -84,9 +89,13 @@ function fixture(
           token_type: "Bearer",
         });
       }
-      case "/api/links/session":
+      case "/api/links/session": {
         expect(new Headers(request?.headers).get("authorization")).toBe("Bearer peer-token");
-        return revoked
+        const isRevoked = revoked;
+        const pause = pauseNextSession;
+        pauseNextSession = undefined;
+        if (pause) await pause();
+        return isRevoked
           ? new Response(null, { status: 401 })
           : Response.json({
               environmentId: peerId,
@@ -94,6 +103,7 @@ function fixture(
               expiresAt: expiry,
               ...(allowClientPairing ? { allowClientPairing } : {}),
             });
+      }
       case "/api/links/session/client-pairing":
         expect(request?.method).toBe("POST");
         expect(new Headers(request?.headers).get("authorization")).toBe("Bearer peer-token");
@@ -144,8 +154,23 @@ function fixture(
       enabled = next;
     },
     fetch,
+    goOffline: () => {
+      reachable = false;
+    },
     advertise: (id: EnvironmentId) => {
       advertisedId = id;
+    },
+    rename: (label: string) => {
+      advertisedLabel = label;
+    },
+    pauseSession: () => {
+      const arrived = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      pauseNextSession = () => {
+        arrived.resolve();
+        return resume.promise;
+      };
+      return { wait: arrived.promise, resume: () => resume.resolve() };
     },
     revoke: () => {
       revoked = true;
@@ -276,6 +301,46 @@ describe("direct peer pairing", () => {
     });
     expect(isRevoked()).toBe(true);
     expect(await run(PeerLinks.use((service) => service.list))).toEqual([]);
+  });
+
+  it("keeps a verified peer's new name for the directory and subsequent offline lists", async () => {
+    const { run, rename, goOffline, fetch } = fixture();
+    const list = PeerLinks.use((service) => service.list);
+    const names = PeerLinks.use((service) => service.names);
+    await run(link);
+    rename("New name");
+    expect(await run(list)).toMatchObject([
+      { environmentId: peerId, label: "New name", status: "reachable" },
+    ]);
+
+    goOffline();
+    fetch.mockClear();
+    expect(await run(names)).toEqual([{ environmentId: peerId, label: "New name" }]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await run(list)).toMatchObject([
+      { environmentId: peerId, label: "New name", status: "unreachable" },
+    ]);
+  });
+
+  it("does not bring back a removed link when a rename probe finishes after unlink", async () => {
+    const { run, rename, pauseSession } = fixture();
+    await run(link);
+    rename("New name");
+    const session = pauseSession();
+    await run(
+      PeerLinks.use((service) =>
+        Effect.gen(function* () {
+          const listing = yield* Effect.forkChild(service.list);
+          yield* Effect.promise(() => session.wait);
+          expect(yield* service.unlink(peerId)).toEqual({ removed: true, endedThere: true });
+          session.resume();
+          expect(yield* Fiber.join(listing)).toMatchObject([
+            { environmentId: peerId, label: "New name", status: "reachable" },
+          ]);
+          expect(yield* service.names).toEqual([]);
+        }),
+      ),
+    );
   });
 
   it("does not send the code or a saved token when the address answers as another environment", async () => {
