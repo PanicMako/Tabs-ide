@@ -1736,13 +1736,31 @@ describe("ChatView browser behavior (full app)", () => {
   });
 
   it("arms /clear without losing the draft and disables compaction until the arm is cancelled", async () => {
+    updateClientSettings((settings) => ({
+      ...settings,
+      threadDetailsItems: { ...settings.threadDetailsItems, context: true },
+    }));
     await using mounted = await mountChatView({
       viewport: { name: "wide", width: 1600, height: 1100 },
       snapshot: createSnapshotForTargetUser({
         targetMessageId: "fresh-session-history" as MessageId,
         targetText: "A previous conversation stays visible.",
       }),
+      configureFixture(nextFixture) {
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          environment: {
+            environmentId: BROWSER_ENVIRONMENT_ID,
+            label: "Browser test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: 2,
+            capabilities: { repositoryIdentity: false, freshContext: true },
+          },
+        };
+      },
     });
+    await waitForServerConfigToApply();
     const editor = await waitForComposerEditor();
     const oldMessage = page.getByText("A previous conversation stays visible.");
     const banner = page.getByText("Your next message starts a fresh session.", { exact: false });
