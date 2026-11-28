@@ -4,8 +4,26 @@
  * on what counts as "loopback" and how to normalise a free-form URL string.
  */
 
+import type { DesktopPreviewTunnelDestination, DesktopPreviewTunnelTarget } from "@tabs/contracts";
 import type { BrowserSearchEngine } from "@tabs/contracts/settings";
 import * as Schema from "effect/Schema";
+
+/** Picks one explicitly approved destination before a remote preview socket is opened. */
+export function remotePreviewDestination(
+  target: DesktopPreviewTunnelTarget | null,
+  port: number,
+): DesktopPreviewTunnelDestination | null {
+  if (target === null) return null;
+  if (port === target.port) return target;
+  const companion = target.companionPorts?.find((candidate) => candidate.port === port);
+  if (!companion || !target.terminalId || target.pid === undefined) return null;
+  return {
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+    terminalId: target.terminalId,
+    ...companion,
+  };
+}
 
 const TAB_ID_PREFIX = "tab_";
 let nextPreviewTabSequence = 0;

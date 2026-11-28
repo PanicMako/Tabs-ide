@@ -452,6 +452,8 @@ function browserPartitionForSession(
     target?.threadId,
     target?.terminalId,
     target?.port,
+    target?.pid,
+    target?.companionPorts,
   ]);
   return `tabs-remote-browser:${createHash("sha256").update(binding).digest("hex")}`;
 }

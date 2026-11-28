@@ -49,6 +49,7 @@ export function parsePreviewTunnelTarget(rawUrl: string): {
   readonly port: number;
   readonly threadId: string;
   readonly terminalId: string;
+  readonly pid?: number;
 } | null {
   const parsed = parseRequestUrl(rawUrl);
   if (!parsed) return null;
@@ -64,7 +65,18 @@ export function parsePreviewTunnelTarget(rawUrl: string): {
   const terminalId = parsed.searchParams.get("terminalId")?.trim();
   if (!terminalId) return null;
 
-  return { port, threadId, terminalId };
+  const pidParams = parsed.searchParams.getAll("pid");
+  if (pidParams.length === 0) return { port, threadId, terminalId };
+  const pid = Number(pidParams[0]);
+  if (
+    pidParams.length !== 1 ||
+    !/^\d+$/u.test(pidParams[0]!) ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 1
+  ) {
+    return null;
+  }
+  return { port, threadId, terminalId, pid };
 }
 
 export function isMatchingDiscoveredThreadPort(
@@ -73,10 +85,12 @@ export function isMatchingDiscoveredThreadPort(
     readonly port: number;
     readonly threadId: string;
     readonly terminalId: string;
+    readonly pid?: number;
   },
 ): boolean {
   return (
     server.port === target.port &&
+    (target.pid === undefined || server.pid === target.pid) &&
     server.terminal?.threadId === target.threadId &&
     server.terminal.terminalId === target.terminalId
   );

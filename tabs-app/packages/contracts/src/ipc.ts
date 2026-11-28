@@ -2832,19 +2832,21 @@ export interface DesktopBrowserHostState {
   reason: string | null;
 }
 
-export interface DesktopPreviewTunnelTarget {
+export interface DesktopPreviewTunnelDestination {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly port: number;
   readonly terminalId?: string | undefined;
+  /** Listener discovered when an explicit companion-port grant was created. */
+  readonly pid?: number | undefined;
 }
 
-export interface DesktopPreviewTunnelAccessRequest {
+export interface DesktopPreviewTunnelTarget extends DesktopPreviewTunnelDestination {
+  readonly companionPorts?: ReadonlyArray<{ readonly port: number; readonly pid: number }>;
+}
+
+export interface DesktopPreviewTunnelAccessRequest extends DesktopPreviewTunnelDestination {
   readonly requestId: string;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly port: number;
-  readonly terminalId?: string | undefined;
 }
 
 export interface DesktopPreviewTunnelAccessResponse {

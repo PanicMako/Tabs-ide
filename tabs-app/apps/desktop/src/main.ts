@@ -31,7 +31,12 @@ import { resolveDesktopMenuLocale, translateDesktopMenu } from "./desktopMenuI18
 import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
 import { DataRecovery } from "./dataRecovery";
 import { probeBrowserReadiness } from "./browserReadiness";
-import type { BrowserComparisonInput, EnvironmentId, ThreadId } from "@tabs/contracts";
+import type {
+  BrowserComparisonInput,
+  DesktopPreviewTunnelTarget,
+  EnvironmentId,
+  ThreadId,
+} from "@tabs/contracts";
 import * as ChildProcess from "node:child_process";
 import * as Crypto from "node:crypto";
 import * as FS from "node:fs";
@@ -4311,12 +4316,7 @@ function registerIpcHandlers(): void {
       : null;
   }
 
-  function parseRemoteTargetInput(value: unknown): {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly port: number;
-    readonly terminalId?: string | undefined;
-  } | null {
+  function parseRemoteTargetInput(value: unknown): DesktopPreviewTunnelTarget | null {
     if (typeof value !== "object" || value === null) return null;
     const candidate = value as Record<string, unknown>;
     const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
@@ -4339,12 +4339,38 @@ function registerIpcHandlers(): void {
       typeof candidate.terminalId === "string" && candidate.terminalId.trim().length > 0
         ? candidate.terminalId.trim()
         : undefined;
-    return {
-      environmentId,
-      threadId,
-      port,
-      ...(terminalId ? { terminalId } : {}),
-    };
+    const target = { environmentId, threadId, port, ...(terminalId ? { terminalId } : {}) };
+    const pid = candidate.pid;
+    if (pid === undefined && candidate.companionPorts === undefined) return target;
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1 || !terminalId) {
+      return null;
+    }
+    if (candidate.companionPorts === undefined) return { ...target, pid };
+    if (!Array.isArray(candidate.companionPorts) || candidate.companionPorts.length > 65_534) {
+      return null;
+    }
+    const ports = new Set([port]);
+    const companions: Array<{ port: number; pid: number }> = [];
+    for (const value of candidate.companionPorts as unknown[]) {
+      if (typeof value !== "object" || value === null) return null;
+      const { port: companionPort, pid: companionPid } = value as Record<string, unknown>;
+      if (
+        typeof companionPort !== "number" ||
+        !Number.isInteger(companionPort) ||
+        companionPort < 1 ||
+        companionPort > 65_535 ||
+        ports.has(companionPort) ||
+        typeof companionPid !== "number" ||
+        !Number.isSafeInteger(companionPid) ||
+        companionPid <= 1
+      ) {
+        return null;
+      }
+      ports.add(companionPort);
+      companions.push({ port: companionPort, pid: companionPid });
+    }
+    companions.sort((left, right) => left.port - right.port);
+    return { ...target, pid, companionPorts: companions };
   }
 
   ipcMain.removeHandler("desktop:browser-readiness");

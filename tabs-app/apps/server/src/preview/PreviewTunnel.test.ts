@@ -301,11 +301,17 @@ describe("PreviewTunnel", () => {
               await expectWebSocketRejected(
                 `${wsBaseUrl}?wsTicket=test&threadId=${threadA}&terminalId=other-term&port=${echo.port}`,
               );
+              await expectWebSocketRejected(
+                `${wsBaseUrl}?wsTicket=test&threadId=${threadA}&terminalId=term-a&port=${echo.port}&pid=5555`,
+              );
+              await expectWebSocketRejected(
+                `${wsBaseUrl}?wsTicket=test&threadId=${threadA}&terminalId=term-a&port=${echo.port}&pid=1234&pid=5555`,
+              );
 
-              // Matching thread-owned port bridges bidirectional bytes.
+              // Matching thread-owned port and expected PID bridge bidirectional bytes.
               await new Promise<void>((resolve, reject) => {
                 const ws = new WebSocket(
-                  `${wsBaseUrl}?wsTicket=test&threadId=${threadA}&terminalId=term-a&port=${echo.port}`,
+                  `${wsBaseUrl}?wsTicket=test&threadId=${threadA}&terminalId=term-a&port=${echo.port}&pid=1234`,
                 );
                 ws.binaryType = "arraybuffer";
                 ws.addEventListener("open", () => {

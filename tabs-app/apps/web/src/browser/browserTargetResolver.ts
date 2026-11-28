@@ -4,8 +4,9 @@ import { FetchHttpClient } from "effect/unstable/http";
 import {
   EnvironmentId,
   PREVIEW_TUNNEL_PATH,
-  ThreadId,
+  type ThreadId,
   type DesktopPreviewTunnelAccessRequest,
+  type DesktopPreviewTunnelDestination,
   type DesktopPreviewTunnelTarget,
   type DiscoveredLocalServer,
 } from "@tabs/contracts";
@@ -126,21 +127,31 @@ export function canOpenDiscoveredServerInBrowser(input: {
   return false;
 }
 
-export function isThreadPortCurrentlyDiscovered(
-  environmentId: string,
-  threadId: ThreadId | string,
-  port: number,
-  terminalId?: string | undefined,
+export function supportsRemotePreviewCompanions(environmentId?: string): boolean {
+  return (
+    environmentId !== undefined &&
+    classifyPreviewEnvironment(environmentId) === "remote-tunnel" &&
+    environmentConfig(environmentId)?.environment.capabilities.remoteLoopbackPreviewCompanions ===
+      true
+  );
+}
+
+export function isPreviewBindingDiscovered(
+  target: DesktopPreviewTunnelTarget,
+  servers = discoveredServersByEnvironment.get(target.environmentId) ?? [],
 ): boolean {
-  const servers = discoveredServersByEnvironment.get(environmentId);
-  if (!servers) return false;
-  return servers.some(
-    (server) =>
-      server.port === port &&
-      server.pid !== null &&
-      server.terminal !== null &&
-      server.terminal.threadId === threadId &&
-      (terminalId === undefined || server.terminal.terminalId === terminalId),
+  const discovered = (port: number, pid: number | undefined) =>
+    servers.some(
+      (server) =>
+        server.port === port &&
+        server.pid !== null &&
+        (pid === undefined || server.pid === pid) &&
+        server.terminal?.threadId === target.threadId &&
+        (target.terminalId === undefined || server.terminal.terminalId === target.terminalId),
+    );
+  return (
+    discovered(target.port, target.pid) &&
+    (target.companionPorts?.every((entry) => discovered(entry.port, entry.pid)) ?? true)
   );
 }
 
@@ -250,7 +261,7 @@ function verifyPreviewOwner(environmentId: string, httpBaseUrl: string): Promise
 }
 
 export async function resolveRemotePreviewEndpointUrl(
-  target: DesktopPreviewTunnelTarget,
+  target: DesktopPreviewTunnelDestination,
 ): Promise<string | null> {
   if (isLocalPreviewEnvironment(target.environmentId)) return null;
   if (!target.terminalId || !hasDesktopPreviewTunnelBridge()) return null;
@@ -258,16 +269,9 @@ export async function resolveRemotePreviewEndpointUrl(
   await refreshManualConnectionKinds();
   if (classifyPreviewEnvironment(target.environmentId) !== "remote-tunnel") return null;
   if (!connectedEnvironmentApi(target.environmentId)) return null;
-  if (
-    !isThreadPortCurrentlyDiscovered(
-      target.environmentId,
-      target.threadId,
-      target.port,
-      target.terminalId,
-    )
-  ) {
+  if (target.pid !== undefined && !supportsRemotePreviewCompanions(target.environmentId))
     return null;
-  }
+  if (!isPreviewBindingDiscovered(target)) return null;
 
   let access = await resolveManualConnectionHttpAccess(target.environmentId).catch(() => null);
   if (!access || !(await verifyPreviewOwner(target.environmentId, access.httpBaseUrl))) return null;
@@ -288,15 +292,7 @@ export async function resolveRemotePreviewEndpointUrl(
   if (!ticketResult.ticket) return null;
 
   // Re-check liveness after minting so a disconnect mid-flight fails closed.
-  if (
-    !connectedEnvironmentApi(target.environmentId) ||
-    !isThreadPortCurrentlyDiscovered(
-      target.environmentId,
-      target.threadId,
-      target.port,
-      target.terminalId,
-    )
-  ) {
+  if (!connectedEnvironmentApi(target.environmentId) || !isPreviewBindingDiscovered(target)) {
     return null;
   }
 
@@ -307,6 +303,7 @@ export async function resolveRemotePreviewEndpointUrl(
   if (target.terminalId) {
     endpoint.searchParams.set("terminalId", target.terminalId);
   }
+  if (target.pid !== undefined) endpoint.searchParams.set("pid", String(target.pid));
   endpoint.searchParams.set("wsTicket", ticketResult.ticket);
   return endpoint.toString();
 }

@@ -1,3 +1,5 @@
+import "../../index.css";
+
 import {
   EnvironmentId,
   ProjectId,
@@ -40,12 +42,19 @@ vi.mock("../../i18n/runtime", () => {
     subscribeI18n: () => () => {},
   };
 });
-vi.mock("../../nativeApi", () => ({ readNativeApi: mocks.readNativeApi }));
+vi.mock("../../nativeApi", () => ({
+  readNativeApi: mocks.readNativeApi,
+  ensureNativeApi: mocks.readNativeApi,
+}));
 vi.mock("../../connection/environmentApiRegistry", () => ({
   onEnvironmentApiRegistryEvent: mocks.subscribe,
   isPrimaryEnvironment: mocks.isPrimaryEnvironment,
   connectedEnvironmentApi: mocks.connectedEnvironmentApi,
-  environmentConfig: () => ({ environment: { capabilities: { remoteLoopbackPreview: true } } }),
+  environmentConfig: () => ({
+    environment: {
+      capabilities: { remoteLoopbackPreview: true, remoteLoopbackPreviewCompanions: true },
+    },
+  }),
 }));
 vi.mock("../../connection/manualConnections", () => ({
   listManualConnections: mocks.listManualConnections,
@@ -318,6 +327,62 @@ it("opens discovered thread ports on connected desktop SSH remotes and disables 
     await view.rerender(serversView(otherId));
     await expect.element(page.getByText("Port 4100", { exact: true })).toBeVisible();
     expect(page.getByRole("button", { name: /Open .* in Browser/ }).query()).toBeNull();
+  } finally {
+    await view.unmount();
+    (window as { desktopBridge?: unknown }).desktopBridge = previousBridge;
+  }
+});
+
+it("opens a remote preview with only explicitly selected same-terminal companion ports", async () => {
+  const ssh = makeConnection([
+    server(4000),
+    server(4001, { pid: 9001 }),
+    server(4002, { terminal: { threadId, terminalId: "different-terminal" } }),
+    server(4003, {
+      terminal: { threadId: ThreadId.make("another-thread"), terminalId: "terminal" },
+    }),
+    server(4004, { pid: null }),
+  ]);
+  fixture([{ type: "connected", environmentId: remoteId, api: ssh.api, primary: false }]);
+  mocks.connectedEnvironmentApi.mockReturnValue(ssh.api);
+  mocks.listManualConnections.mockResolvedValue([
+    { environmentId: remoteId, label: "SSH Box", kind: "ssh" },
+  ]);
+  const previousBridge = window.desktopBridge;
+  (window as { desktopBridge?: unknown }).desktopBridge = {
+    supportsRemoteLoopbackPreview: true,
+    onPreviewTunnelAccessRequest: () => () => {},
+    respondPreviewTunnelAccess: async () => undefined,
+    invalidatePreviewTunnel: async () => undefined,
+  };
+
+  const view = await render(serversView(remoteId));
+  try {
+    await page.getByRole("button", { name: "Open port 4000 with companion ports" }).click();
+    const dialog = page.getByRole("dialog", { name: "Open port 4000 with companion ports" });
+    const open = dialog.getByRole("button", { name: "Open in Browser" });
+    const companion = dialog.getByRole("checkbox", { name: "Port 4001" });
+    await expect.element(companion).not.toBeChecked();
+    await expect.element(open).toBeDisabled();
+    expect(dialog.getByRole("checkbox", { name: "Port 4002" }).query()).toBeNull();
+    expect(dialog.getByRole("checkbox", { name: "Port 4003" }).query()).toBeNull();
+    expect(dialog.getByRole("checkbox", { name: "Port 4004" }).query()).toBeNull();
+    await companion.click();
+    flushSync(() => ssh.publish([server(4000), server(4001, { pid: 9011 })]));
+    await expect.element(open).toBeDisabled();
+    await expect.element(companion).not.toBeChecked();
+    await companion.click();
+    await open.click();
+    expect(mocks.setBrowserRemoteTarget).toHaveBeenCalledWith(projectId, {
+      environmentId: remoteId,
+      threadId,
+      terminalId: "terminal",
+      port: 4000,
+      pid: 9000,
+      companionPorts: [{ port: 4001, pid: 9011 }],
+    });
+    expect(mocks.setBrowserCurrentUrl).toHaveBeenCalledWith(projectId, "http://localhost:4000/");
+    expect(mocks.setActiveTool).toHaveBeenCalledWith(projectId, "browser");
   } finally {
     await view.unmount();
     (window as { desktopBridge?: unknown }).desktopBridge = previousBridge;

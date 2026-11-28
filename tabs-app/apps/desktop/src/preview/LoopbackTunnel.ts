@@ -1,10 +1,11 @@
 import { PREVIEW_TUNNEL_PATH } from "@tabs/contracts";
-import { isLoopbackHost } from "@tabs/shared/preview";
+import { isLoopbackHost, remotePreviewDestination } from "@tabs/shared/preview";
 import type {
   BrowserReadinessResult,
   DesktopPreviewTunnelAccessRequest,
   DesktopPreviewTunnelAccessResponse,
   DesktopPreviewTunnelInvalidateInput,
+  DesktopPreviewTunnelDestination,
   DesktopPreviewTunnelTarget,
   EnvironmentId,
   ThreadId,
@@ -291,7 +292,7 @@ interface PartitionTunnelState {
   readonly connections: Set<net.Socket>;
   socksPort: number;
   readonly sockets: Set<{
-    readonly target: DesktopPreviewTunnelTarget;
+    readonly target: DesktopPreviewTunnelDestination;
     readonly destroy: () => void;
   }>;
 }
@@ -373,7 +374,7 @@ export class DesktopLoopbackTunnel {
     ) {
       throw new Error("Remote preview partition has a different binding.");
     }
-    entry.target = config.target;
+    entry.target ??= entry.bindingTarget;
   }
 
   respondAccess(response: DesktopPreviewTunnelAccessResponse, senderId: number): void {
@@ -415,9 +416,14 @@ export class DesktopLoopbackTunnel {
         }
       }
 
-      if (entry.target && matchesInvalidation(entry.target, input)) {
-        // Keep proxy pinned fail-closed so the browser never falls through to client localhost.
+      const target =
+        input.port === undefined
+          ? entry.target
+          : remotePreviewDestination(entry.target, input.port);
+      if (target && matchesInvalidation(target, input)) {
+        // A changed member invalidates the whole grant. Keep the proxy fail-closed.
         entry.target = null;
+        this.destroyPartitionSockets(entry);
         if (typeof entry.session.closeAllConnections === "function") {
           closePromises.push(entry.session.closeAllConnections().catch(() => undefined));
         }
@@ -446,10 +452,10 @@ export class DesktopLoopbackTunnel {
     ) {
       return { state: "not_local" };
     }
-    const target = input.remoteTarget;
+    const binding = input.remoteTarget;
     if (
-      !target ||
-      (input.remoteEnvironmentId && target.environmentId !== input.remoteEnvironmentId)
+      !binding ||
+      (input.remoteEnvironmentId && binding.environmentId !== input.remoteEnvironmentId)
     ) {
       return {
         state: "offline",
@@ -458,7 +464,8 @@ export class DesktopLoopbackTunnel {
       };
     }
     const requestedPort = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
-    if (requestedPort !== target.port) {
+    const target = remotePreviewDestination(binding, requestedPort);
+    if (!target) {
       return {
         state: "offline",
         error: "Preview URL port is not authorized on this remote thread.",
@@ -584,7 +591,7 @@ export class DesktopLoopbackTunnel {
     }
   }
 
-  private requestAccess(target: DesktopPreviewTunnelTarget): Promise<string | null> {
+  private requestAccess(target: DesktopPreviewTunnelDestination): Promise<string | null> {
     if (this.disposed || this.pendingAccess.size >= 64) return Promise.resolve(null);
     const window = this.getWindow();
     if (!window || window.isDestroyed()) return Promise.resolve(null);
@@ -596,6 +603,7 @@ export class DesktopLoopbackTunnel {
       threadId: target.threadId,
       port: target.port,
       ...(target.terminalId ? { terminalId: target.terminalId } : {}),
+      ...(target.pid === undefined ? {} : { pid: target.pid }),
     };
 
     return new Promise((resolve) => {
@@ -645,8 +653,9 @@ export class DesktopLoopbackTunnel {
       return;
     }
 
-    const boundTarget = entry.target;
-    if (!boundTarget || boundTarget.port !== request.port) {
+    const binding = entry.target;
+    const boundTarget = remotePreviewDestination(binding, request.port);
+    if (!boundTarget) {
       socket.end(socksReply(REPLY_NOT_ALLOWED));
       return;
     }
@@ -655,7 +664,7 @@ export class DesktopLoopbackTunnel {
     if (
       !endpointUrl ||
       isTunnelEndpointPort(endpointUrl, request.port) ||
-      !targetsEqual(entry.target, boundTarget) ||
+      entry.target !== binding ||
       socket.destroyed
     ) {
       if (!socket.destroyed) socket.end(socksReply(REPLY_FAILURE));
@@ -670,7 +679,7 @@ export class DesktopLoopbackTunnel {
       return;
     }
 
-    if (!targetsEqual(entry.target, boundTarget) || socket.destroyed) {
+    if (entry.target !== binding || socket.destroyed) {
       try {
         ws.close();
       } catch {
@@ -931,7 +940,8 @@ function validEndpointForRequest(
     !tickets[0] ||
     !matchingParam("threadId", request.threadId) ||
     !matchingParam("port", String(request.port)) ||
-    !matchingParam("terminalId", request.terminalId)
+    !matchingParam("terminalId", request.terminalId) ||
+    !matchingParam("pid", request.pid === undefined ? undefined : String(request.pid))
   ) {
     return null;
   }
@@ -962,6 +972,13 @@ function targetsEqual(
     left.environmentId === right.environmentId &&
     left.threadId === right.threadId &&
     left.port === right.port &&
-    left.terminalId === right.terminalId
+    left.terminalId === right.terminalId &&
+    left.pid === right.pid &&
+    (left.companionPorts?.length ?? 0) === (right.companionPorts?.length ?? 0) &&
+    (left.companionPorts?.every((entry, index) => {
+      const other = right.companionPorts?.[index];
+      return other?.port === entry.port && other.pid === entry.pid;
+    }) ??
+      true)
   );
 }

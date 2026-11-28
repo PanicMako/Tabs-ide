@@ -110,6 +110,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   automaticAgentFeedback: Schema.optionalKey(Schema.Boolean),
   remoteLoopbackPreview: Schema.optionalKey(Schema.Boolean),
+  /** Verifies the expected listener PID for an explicit companion-port grant. */
+  remoteLoopbackPreviewCompanions: Schema.optionalKey(Schema.Boolean),
   /** Missing on servers that only accept image attachments. */
   fileAttachments: Schema.optionalKey(
     Schema.Struct({

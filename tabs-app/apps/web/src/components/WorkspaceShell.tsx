@@ -128,7 +128,8 @@ import { ServerReadinessBadge } from "./browser/ServerReadinessBadge";
 import {
   classifyPreviewEnvironment,
   isLocalPreviewEnvironment,
-  isThreadPortCurrentlyDiscovered,
+  isPreviewBindingDiscovered,
+  supportsRemotePreviewCompanions,
   parseLoopbackUrlPort,
 } from "../browser/browserTargetResolver";
 import { connectedEnvironmentApi } from "../connection/environmentApiRegistry";
@@ -271,7 +272,7 @@ import { useAutoRefreshModelsOnStartup } from "../hooks/useAutoRefreshModelsOnSt
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { composerDraftActions } from "../state/composerDrafts";
 import { useUnreadNotificationCount } from "../stores/notificationStore";
-import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
+import { remotePreviewDestination, resolveSearchUrlTemplate } from "@tabs/shared/preview";
 import { resolveOmniboxInput } from "./agents/companion/browserOmnibox";
 import { useSettings } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
@@ -10027,27 +10028,19 @@ function DesktopBrowserTool(props: {
     isRemoteProject &&
     storedRemoteTarget &&
     storedRemoteTarget.environmentId === remoteEnvironmentId &&
-    urlPort !== null &&
-    storedRemoteTarget.port === urlPort
+    (urlPort === null
+      ? storedRemoteTarget.companionPorts?.length
+      : remotePreviewDestination(storedRemoteTarget, urlPort) !== null)
       ? storedRemoteTarget
       : null;
   const activeRemoteTarget =
     candidateRemoteTarget &&
     remoteSupport === "remote-tunnel" &&
     remoteConnected &&
-    (remotePortsState.servers.some(
-      (server) =>
-        server.port === candidateRemoteTarget.port &&
-        server.terminal?.threadId === candidateRemoteTarget.threadId &&
-        (!candidateRemoteTarget.terminalId ||
-          server.terminal?.terminalId === candidateRemoteTarget.terminalId),
-    ) ||
-      isThreadPortCurrentlyDiscovered(
-        candidateRemoteTarget.environmentId,
-        candidateRemoteTarget.threadId,
-        candidateRemoteTarget.port,
-        candidateRemoteTarget.terminalId,
-      ))
+    (candidateRemoteTarget.pid === undefined ||
+      supportsRemotePreviewCompanions(candidateRemoteTarget.environmentId)) &&
+    (isPreviewBindingDiscovered(candidateRemoteTarget, remotePortsState.servers) ||
+      isPreviewBindingDiscovered(candidateRemoteTarget))
       ? candidateRemoteTarget
       : null;
   const isRemoteLoopbackUnavailable =

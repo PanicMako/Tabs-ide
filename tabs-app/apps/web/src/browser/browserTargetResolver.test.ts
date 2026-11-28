@@ -18,13 +18,21 @@ const mocks = vi.hoisted(() => ({
   invalidatePreviewTunnel: vi.fn(async () => undefined),
   respondPreviewTunnelAccess: vi.fn(async () => undefined),
   ownerId: "ssh:remote-box",
+  companionSupport: true,
   accessListener: null as ((req: DesktopPreviewTunnelAccessRequest) => void) | null,
 }));
 
 vi.mock("../connection/environmentApiRegistry", () => ({
   isPrimaryEnvironment: mocks.isPrimaryEnvironment,
   connectedEnvironmentApi: mocks.connectedEnvironmentApi,
-  environmentConfig: () => ({ environment: { capabilities: { remoteLoopbackPreview: true } } }),
+  environmentConfig: () => ({
+    environment: {
+      capabilities: {
+        remoteLoopbackPreview: true,
+        remoteLoopbackPreviewCompanions: mocks.companionSupport,
+      },
+    },
+  }),
   onEnvironmentApiRegistryEvent: mocks.onEnvironmentApiRegistryEvent,
 }));
 
@@ -41,6 +49,7 @@ vi.mock("../connection/manualConnections", () => ({
 import {
   canOpenDiscoveredServerInBrowser,
   classifyPreviewEnvironment,
+  isPreviewBindingDiscovered,
   refreshManualConnectionKinds,
   resetPreviewTargetResolverForTesting,
   resolveRemotePreviewEndpointUrl,
@@ -70,6 +79,7 @@ describe("browserTargetResolver", () => {
     resetPreviewTargetResolverForTesting();
     mocks.accessListener = null;
     mocks.ownerId = "ssh:remote-box";
+    mocks.companionSupport = true;
     mocks.isPrimaryEnvironment.mockImplementation((id) => id === "local:main");
     mocks.connectedEnvironmentApi.mockReturnValue({} as NativeApi);
     mocks.onEnvironmentApiRegistryEvent.mockImplementation(() => () => {});
@@ -169,6 +179,33 @@ describe("browserTargetResolver", () => {
       port: 5173,
     });
     expect(disconnected).toBeNull();
+  });
+
+  it("pins companion grants to their listeners and requires a host that verifies the PID", async () => {
+    const target = {
+      environmentId: sshEnv,
+      threadId: threadA,
+      port: 5173,
+      terminalId: "term-1",
+      pid: 42,
+      companionPorts: [{ port: 3000, pid: 43 }],
+    };
+    const companion = { ...server(3000), pid: 43 };
+    updateDiscoveredServersSnapshot(sshEnv, [server(5173), companion]);
+    expect(isPreviewBindingDiscovered(target)).toBe(true);
+    const fetchMock = vi.fn(async () => Response.json({ ticket: "companion-ticket" }));
+    vi.stubGlobal("fetch", fetchMock);
+    mocks.companionSupport = false;
+    await expect(resolveRemotePreviewEndpointUrl(target)).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    mocks.companionSupport = true;
+    await expect(resolveRemotePreviewEndpointUrl(target)).resolves.toContain("&pid=42&");
+    updateDiscoveredServersSnapshot(sshEnv, [server(5173), { ...companion, pid: 44 }]);
+    expect(isPreviewBindingDiscovered(target)).toBe(false);
+    await expect(
+      resolveRemotePreviewEndpointUrl({ ...target, port: 3000, pid: 43 }),
+    ).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("invalidates stale tunnel ports when a discovered server stops or environment disconnects", async () => {

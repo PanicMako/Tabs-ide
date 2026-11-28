@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@tabs/contracts";
+import { EnvironmentId, ThreadId, type DesktopPreviewTunnelAccessRequest } from "@tabs/contracts";
 import type { BrowserWindow, Session } from "electron";
 import { createHash } from "node:crypto";
 import * as http from "node:http";
@@ -284,6 +284,65 @@ describe("LoopbackTunnel", () => {
     disconnected.socket.destroy();
     await tunnel.releasePartition("remote-replacement");
     expect(tunnel.getPartitionPortForTesting("remote-replacement")).toBeNull();
+  });
+
+  it("keeps an immutable companion grant and invalidates it on a listener change", async () => {
+    const wss = await startFakeTunnelWsServer();
+    cleanups.push(() => wss.close());
+    const requests: DesktopPreviewTunnelAccessRequest[] = [];
+    let tunnel!: DesktopLoopbackTunnel;
+    const window = createFakeWindow((requestId, raw) => {
+      const request = raw as DesktopPreviewTunnelAccessRequest;
+      requests.push(request);
+      const endpointUrl = `ws://127.0.0.1:${wss.port}/api/preview/tunnel?threadId=${threadA}&terminalId=term&port=${request.port}&pid=${request.pid}&wsTicket=tkt`;
+      tunnel.respondAccess({ requestId, endpointUrl }, 17);
+    });
+    tunnel = new DesktopLoopbackTunnel({
+      getWindow: () => window,
+      checkOwnConnection: async () => true,
+    });
+    cleanups.push(() => tunnel.dispose());
+    const { session, closeAllConnections } = createFakeSession();
+    const target = {
+      environmentId: envRemote,
+      threadId: threadA,
+      terminalId: "term",
+      port: 4000,
+      pid: 5000,
+      companionPorts: [{ port: 4001, pid: 5001 }],
+    };
+    const partition = "remote-companions";
+    await tunnel.configureRemotePartition(session, partition, { environmentId: envRemote, target });
+    const socksPort = tunnel.getPartitionPortForTesting(partition)!;
+    const unapproved = await socksConnect(socksPort, "localhost", 4002);
+    expect(unapproved.status).toBe(0x02);
+    unapproved.socket.destroy();
+    expect(requests).toEqual([]);
+    const primary = await socksConnect(socksPort, "localhost", 4000);
+    const companion = await socksConnect(socksPort, "localhost", 4001);
+    expect(primary.status).toBe(0x00);
+    expect(companion.status).toBe(0x00);
+    expect(
+      requests.map(({ threadId, terminalId, port, pid }) => [threadId, terminalId, port, pid]),
+    ).toEqual([
+      [threadA, "term", 4000, 5000],
+      [threadA, "term", 4001, 5001],
+    ]);
+    await expect(
+      tunnel.configureRemotePartition(session, partition, {
+        environmentId: envRemote,
+        target: { ...target, companionPorts: [{ port: 4001, pid: 9999 }] },
+      }),
+    ).rejects.toThrow("different binding");
+    const closed = [primary.socket, companion.socket].map(
+      (socket) => new Promise<void>((resolve) => socket.once("close", () => resolve())),
+    );
+    await tunnel.invalidate({ environmentId: envRemote, threadId: threadA, port: 4001 });
+    await Promise.all(closed);
+    expect(closeAllConnections).toHaveBeenCalled();
+    const denied = await socksConnect(socksPort, "localhost", 4000);
+    expect(denied.status).toBe(0x02);
+    denied.socket.destroy();
   });
 
   it("tunnels authorized thread port over WebSocket, probes readiness, and tears down on invalidate", async () => {
