@@ -1961,6 +1961,9 @@ function AgentsThreadList(props: {
   const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
+  const newThreadTooltip = newThreadShortcutLabel
+    ? t("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
+    : t("New thread");
   const { copyToClipboard: copyConversationLink } = useCopyToClipboard({
     onCopy: () => toastManager.add({ type: "success", title: t("Conversation link copied") }),
     onError: (error) =>
@@ -2685,7 +2688,7 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="Expand sidebar"
+                      aria-label={t("Expand sidebar")}
                       data-sidebar-toggle
                       onClick={toggleCollapsed}
                       className="group relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
@@ -2697,7 +2700,7 @@ function AgentsThreadList(props: {
                 </TooltipTrigger>
                 <TooltipPopup side="right" align="center">
                   <span className="font-medium">{props.project.name}</span>
-                  <span className="ml-1.5 text-muted-foreground">Expand sidebar</span>
+                  <span className="ml-1.5 text-muted-foreground">{t("Expand sidebar")}</span>
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2708,7 +2711,7 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="New thread"
+                      aria-label={t("New thread")}
                       onClick={props.onCreateThread}
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
@@ -2717,7 +2720,7 @@ function AgentsThreadList(props: {
                   <NewThreadComposeIcon className="size-5" />
                 </TooltipTrigger>
                 <TooltipPopup side="right" align="center">
-                  {newThreadShortcutLabel ? `New thread (${newThreadShortcutLabel})` : "New thread"}
+                  {newThreadTooltip}
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2731,7 +2734,7 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="Collapse sidebar"
+                      aria-label={t("Collapse sidebar")}
                       data-sidebar-toggle
                       onClick={toggleCollapsed}
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
@@ -2741,11 +2744,11 @@ function AgentsThreadList(props: {
                   <SidebarSquircleIcon className="size-5" />
                 </TooltipTrigger>
                 <TooltipPopup side="bottom" align="start">
-                  Collapse sidebar
+                  {t("Collapse sidebar")}
                 </TooltipPopup>
               </Tooltip>
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm">
-                <span className="shrink-0 font-medium text-muted-foreground/80">Agents</span>
+                <span className="shrink-0 font-medium text-muted-foreground/80">{t("Agents")}</span>
                 <span
                   className="shrink-0 select-none font-normal text-muted-foreground/40"
                   aria-hidden="true"
@@ -2775,10 +2778,8 @@ function AgentsThreadList(props: {
               type="button"
               data-workspace-action="new-thread"
               onClick={props.onCreateThread}
-              aria-label="New thread"
-              title={
-                newThreadShortcutLabel ? `New thread (${newThreadShortcutLabel})` : "New thread"
-              }
+              aria-label={t("New thread")}
+              title={newThreadTooltip}
               className="new-thread-action group relative flex min-h-10 w-full min-w-0 items-center p-[2.5px] transition-transform active:scale-[0.985]"
             >
               <span className="new-thread-action-face flex min-h-10 w-full min-w-0 items-center justify-start gap-2.5 px-3.5 py-2">
@@ -2787,12 +2788,12 @@ function AgentsThreadList(props: {
                   data-new-thread-label
                   className="min-w-0 truncate text-left text-sm font-normal leading-none"
                 >
-                  New Thread
+                  {t("New Thread")}
                 </span>
                 {newThreadShortcutLabel && (
                   <kbd
                     className="new-thread-shortcut ml-auto inline-flex shrink-0 items-center gap-0.5 py-0.5 font-sans font-medium select-none"
-                    aria-label={`Shortcut: ${newThreadShortcutLabel}`}
+                    aria-label={t("Shortcut: {shortcut}", { shortcut: newThreadShortcutLabel })}
                   >
                     {parseShortcutSegments(newThreadShortcutLabel).map((segment, i) => (
                       <span key={i} className="inline-block leading-none">
@@ -2808,7 +2809,7 @@ function AgentsThreadList(props: {
             <div
               className="mt-3 flex items-center justify-between border-b border-border/40 px-2"
               role="tablist"
-              aria-label="Task view"
+              aria-label={t("Task view")}
             >
               <div className="flex items-center gap-5">
                 <button
@@ -2829,7 +2830,7 @@ function AgentsThreadList(props: {
                   )}
                 >
                   <span className="relative inline-flex items-center">
-                    <span>Active</span>
+                    <span>{t("Active")}</span>
                     {activeTaskView && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
@@ -2856,7 +2857,7 @@ function AgentsThreadList(props: {
                   )}
                 >
                   <span className="relative inline-flex items-center">
-                    <span>Wrapped</span>
+                    <span>{t("Wrapped")}</span>
                     {view === "current" && showSettledView && !showSnoozedView && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
@@ -2876,8 +2877,8 @@ function AgentsThreadList(props: {
                         id="tab-archive"
                         aria-label={
                           view === "archived"
-                            ? "Back to open threads"
-                            : `Archive (${archivedThreads.length})`
+                            ? t("Back to open threads")
+                            : t("Archive ({count})", { count: archivedThreads.length })
                         }
                         aria-selected={view === "archived"}
                         onClick={() => {
@@ -2903,8 +2904,8 @@ function AgentsThreadList(props: {
                   </TooltipTrigger>
                   <TooltipPopup side="bottom" align="end">
                     {view === "archived"
-                      ? "Return to threads"
-                      : `Archive (${archivedThreads.length})`}
+                      ? t("Return to threads")
+                      : t("Archive ({count})", { count: archivedThreads.length })}
                   </TooltipPopup>
                 </Tooltip>
               </div>
@@ -2929,14 +2930,14 @@ function AgentsThreadList(props: {
                     event.currentTarget.blur();
                   }
                 }}
-                aria-label="Search tasks"
-                placeholder="Search tasks…"
+                aria-label={t("Search tasks")}
+                placeholder={t("Search tasks…")}
                 className="h-8 w-full rounded-xl border border-border/50 bg-muted/25 pl-8 pr-7 text-xs font-sans text-foreground placeholder:text-muted-foreground/50 shadow-2xs outline-none transition hover:border-border/80 hover:bg-muted/40 focus:border-border/90 focus:bg-background focus:ring-2 focus:ring-foreground/10"
               />
               {threadSearch ? (
                 <button
                   type="button"
-                  aria-label="Clear task search"
+                  aria-label={t("Clear task search")}
                   onClick={() => setThreadSearch("")}
                   className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
@@ -2945,7 +2946,9 @@ function AgentsThreadList(props: {
               ) : null}
               <span className="sr-only" aria-live="polite">
                 {normalizedThreadSearch
-                  ? `${visibleThreads.length} matching task${visibleThreads.length === 1 ? "" : "s"}`
+                  ? visibleThreads.length === 1
+                    ? t("{count} matching task", { count: visibleThreads.length })
+                    : t("{count} matching tasks", { count: visibleThreads.length })
                   : ""}
               </span>
             </div>
@@ -3046,19 +3049,19 @@ function AgentsThreadList(props: {
               !projectFolderLayout && (
                 <div className="rounded-xl border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
                   {view === "archived"
-                    ? "No archived threads."
+                    ? t("No archived threads.")
                     : showSnoozedView
-                      ? "No snoozed threads."
+                      ? t("No snoozed threads.")
                       : showSettledView
-                        ? "Nothing is done yet."
-                        : "Nothing open. Start a new thread above."}
+                        ? t("Nothing is done yet.")
+                        : t("Nothing open. Start a new thread above.")}
                 </div>
               )}
 
             {normalizedThreadSearch &&
               (olderHistory.loading || olderHistory.hasMore || olderHistory.countsPending) && (
                 <p role="status" className="p-2 text-xs text-muted-foreground">
-                  Searching older tasks…
+                  {t("Searching older tasks…")}
                 </p>
               )}
             {sidebarItems.map((entry) => {
@@ -3476,7 +3479,7 @@ function AgentsThreadList(props: {
                                   }
                                 }}
                                 onClick={(event) => event.stopPropagation()}
-                                aria-label="Rename thread"
+                                aria-label={t("Rename thread")}
                                 className="h-6 w-full min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-semibold text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-0"
                               />
                               <div className="flex items-center gap-0.5 shrink-0">
@@ -3488,8 +3491,8 @@ function AgentsThreadList(props: {
                                     renamingCommittedRef.current = true;
                                     cancelRename();
                                   }}
-                                  aria-label="Cancel rename"
-                                  title="Cancel (Esc)"
+                                  aria-label={t("Cancel rename")}
+                                  title={t("Cancel (Esc)")}
                                   className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                                 >
                                   <XIcon className="size-3 stroke-[2.5]" />
@@ -3503,8 +3506,8 @@ function AgentsThreadList(props: {
                                     renamingCommittedRef.current = true;
                                     void commitRename(thread, renamingTitle, thread.title);
                                   }}
-                                  aria-label="Confirm rename"
-                                  title="Save (Enter)"
+                                  aria-label={t("Confirm rename")}
+                                  title={t("Save (Enter)")}
                                   className={cn(
                                     "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
                                     renamingTitle.trim().length === 0
@@ -3742,7 +3745,9 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"
+                                        lifecycleEntry.pinnedAt
+                                          ? t("Unpin thread")
+                                          : t("Pin thread")
                                       }
                                       aria-pressed={lifecycleEntry.pinnedAt !== null}
                                       className={cn(
@@ -3757,7 +3762,7 @@ function AgentsThreadList(props: {
                                   <PinIcon className="size-3.5" />
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"}
+                                  {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
                                 </TooltipPopup>
                               </Tooltip>
                               <Tooltip>
@@ -3766,7 +3771,9 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        section === "settled" ? "Reopen thread" : "Mark thread done"
+                                        section === "settled"
+                                          ? t("Reopen thread")
+                                          : t("Mark thread done")
                                       }
                                       className="flex h-full items-center gap-1.5 px-2 text-[11px] font-semibold text-foreground/90 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
@@ -3774,10 +3781,12 @@ function AgentsThreadList(props: {
                                   }
                                 >
                                   <CircleCheckIcon className="size-3.5 shrink-0" />
-                                  <span>{section === "settled" ? "Reopen" : "Mark done"}</span>
+                                  <span>
+                                    {section === "settled" ? t("Reopen") : t("Mark done")}
+                                  </span>
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {section === "settled" ? "Reopen" : "Mark as done"}
+                                  {section === "settled" ? t("Reopen") : t("Mark as done")}
                                 </TooltipPopup>
                               </Tooltip>
                               <Tooltip>
@@ -3786,7 +3795,7 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        threadIsSnoozed ? "Wake thread now" : "Snooze thread"
+                                        threadIsSnoozed ? t("Wake thread now") : t("Snooze thread")
                                       }
                                       className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "snooze")}
@@ -3796,7 +3805,7 @@ function AgentsThreadList(props: {
                                   <Clock3Icon className="size-3.5" />
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {threadIsSnoozed ? "Wake now" : "Snooze for 1 hour"}
+                                  {threadIsSnoozed ? t("Wake now") : t("Snooze for 1 hour")}
                                 </TooltipPopup>
                               </Tooltip>
                               <div className="my-auto h-3.5 w-px bg-border/60 shrink-0" />
@@ -3810,7 +3819,9 @@ function AgentsThreadList(props: {
                               render={
                                 <button
                                   type="button"
-                                  aria-label={`Thread actions for ${thread.title}`}
+                                  aria-label={t("Thread actions for {title}", {
+                                    title: thread.title,
+                                  })}
                                   className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
                                 />
                               }
@@ -3833,7 +3844,7 @@ function AgentsThreadList(props: {
                                 <>
                                   <MenuItem onClick={() => props.onOpenThreadToSide?.(thread.id)}>
                                     <Columns2Icon className="size-3.5" />
-                                    Open to the side
+                                    {t("Open to the side")}
                                   </MenuItem>
                                   <MenuItem
                                     onClick={(event) => {
@@ -3843,23 +3854,23 @@ function AgentsThreadList(props: {
                                     }}
                                   >
                                     <PencilIcon className="size-3.5" />
-                                    Rename thread
+                                    {t("Rename thread")}
                                   </MenuItem>
                                   <MenuItem onClick={() => void dispatchLifecycle(thread, "pin")}>
                                     <PinIcon className="size-3.5" />
-                                    {lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"}
+                                    {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
                                   </MenuItem>
                                   {lifecycleEntry.pinnedAt && (
                                     <>
                                       <MenuItem onClick={() => void movePinnedThread(thread, "up")}>
                                         <ArrowUpIcon className="size-3.5" />
-                                        Move pinned thread up
+                                        {t("Move pinned thread up")}
                                       </MenuItem>
                                       <MenuItem
                                         onClick={() => void movePinnedThread(thread, "down")}
                                       >
                                         <ArrowDownIcon className="size-3.5" />
-                                        Move pinned thread down
+                                        {t("Move pinned thread down")}
                                       </MenuItem>
                                     </>
                                   )}
@@ -3868,14 +3879,14 @@ function AgentsThreadList(props: {
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
                                     >
                                       <CircleCheckIcon className="size-3.5" />
-                                      Reopen
+                                      {t("Reopen")}
                                     </MenuItem>
                                   ) : (
                                     <MenuItem
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
                                     >
                                       <CircleCheckIcon className="size-3.5" />
-                                      Mark as done
+                                      {t("Mark as done")}
                                     </MenuItem>
                                   )}
                                   {threadIsSnoozed ? (
@@ -3883,13 +3894,13 @@ function AgentsThreadList(props: {
                                       onClick={() => void dispatchLifecycle(thread, "snooze")}
                                     >
                                       <Clock3Icon className="size-3.5" />
-                                      Wake now
+                                      {t("Wake now")}
                                     </MenuItem>
                                   ) : (
                                     <MenuSub>
                                       <MenuSubTrigger>
                                         <Clock3Icon className="size-3.5" />
-                                        Snooze
+                                        {t("Snooze")}
                                       </MenuSubTrigger>
                                       <MenuSubPopup>
                                         {resolveSnoozePresets().map((preset) => (
@@ -3922,17 +3933,17 @@ function AgentsThreadList(props: {
                                     }}
                                   >
                                     <PencilIcon className="size-3.5" />
-                                    Rename thread
+                                    {t("Rename thread")}
                                   </MenuItem>
                                   <MenuItem onClick={() => void props.onUnarchiveThread(thread)}>
                                     <ArchiveRestoreIcon className="size-3.5" />
-                                    Unarchive thread
+                                    {t("Unarchive thread")}
                                   </MenuItem>
                                 </>
                               ) : (
                                 <MenuItem onClick={() => void props.onArchiveThread(thread)}>
                                   <ArchiveIcon className="size-3.5" />
-                                  Archive thread
+                                  {t("Archive thread")}
                                 </MenuItem>
                               )}
                               {(thread.environmentId ?? props.project.environmentId) && (
@@ -3971,7 +3982,7 @@ function AgentsThreadList(props: {
                                     }}
                                   >
                                     <FolderIcon aria-hidden="true" className="size-3.5" />
-                                    Create Project from Thread…
+                                    {t("Create Project from Thread…")}
                                   </MenuItem>
                                 )}
                               <MenuItem
@@ -3979,7 +3990,7 @@ function AgentsThreadList(props: {
                                 onClick={() => setThreadPendingDelete(thread)}
                               >
                                 <Trash2Icon className="size-3.5" />
-                                Delete thread
+                                {t("Delete thread")}
                               </MenuItem>
                             </MenuPopup>
                           </Menu>
@@ -4098,10 +4109,13 @@ function AgentsThreadList(props: {
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Create project from thread?</AlertDialogTitle>
+            <AlertDialogTitle>{t("Create project from thread?")}</AlertDialogTitle>
             <AlertDialogDescription>
               {threadToPromote
-                ? `The folder, branch, and history for “${threadToPromote.title}” stay in place. Other conversations using this folder will join the project.`
+                ? t(
+                    "The folder, branch, and history for “{title}” stay in place. Other conversations using this folder will join the project.",
+                    { title: threadToPromote.title },
+                  )
                 : null}
             </AlertDialogDescription>
             {promoteThread.error && (
@@ -4114,7 +4128,7 @@ function AgentsThreadList(props: {
             <AlertDialogClose
               render={<Button variant="outline" disabled={promoteThread.isPending} />}
             >
-              Cancel
+              {t("Cancel")}
             </AlertDialogClose>
             <Button
               disabled={promoteThread.isPending}
@@ -4122,7 +4136,7 @@ function AgentsThreadList(props: {
                 if (threadToPromote) promoteThread.mutate(threadToPromote);
               }}
             >
-              {promoteThread.isPending ? "Creating project…" : "Create project"}
+              {promoteThread.isPending ? t("Creating project…") : t("Create project")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -4136,10 +4150,12 @@ function AgentsThreadList(props: {
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete thread?</AlertDialogTitle>
+            <AlertDialogTitle>{t("Delete thread?")}</AlertDialogTitle>
             <AlertDialogDescription>
               {threadPendingDelete
-                ? `"${threadPendingDelete.title}" will be removed and its conversation history permanently cleared.`
+                ? t('"{title}" will be removed and its conversation history permanently cleared.', {
+                    title: threadPendingDelete.title,
+                  })
                 : ""}
             </AlertDialogDescription>
             {deleteWorktreePath && (
@@ -4170,7 +4186,7 @@ function AgentsThreadList(props: {
             </label>
           )}
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{t("Cancel")}</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {
