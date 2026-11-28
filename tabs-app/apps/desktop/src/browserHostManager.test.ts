@@ -1,3 +1,14 @@
+import { EventEmitter } from "node:events";
+import type { WebContents, WebFrameMain } from "electron";
+import type { DesktopBrowserAnnotationOpen } from "@tabs/contracts";
+import {
+  BROWSER_ANNOTATION_EVENT,
+  BROWSER_ANNOTATION_GUEST_CLOSE,
+  BROWSER_ANNOTATION_GUEST_OPEN,
+  BROWSER_ANNOTATION_GUEST_UPDATE,
+} from "./browserAnnotationChannels";
+import { BrowserAnnotationEditor } from "./browserAnnotationEditor";
+
 import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { WebContentsView } from "electron";
@@ -714,7 +725,7 @@ describe("BrowserHostManager artifacts", () => {
 
   it("returns structured element context with a real page capture", async () => {
     const manager = new BrowserHostManager(() => null);
-    const executeJavaScript = vi.fn().mockResolvedValue({
+    const executeJavaScriptInIsolatedWorld = vi.fn().mockResolvedValue({
       pageUrl: "https://example.com/settings",
       pageTitle: "Settings",
       tagName: "button",
@@ -738,7 +749,8 @@ describe("BrowserHostManager artifacts", () => {
       view: {
         webContents: {
           isDestroyed: () => false,
-          executeJavaScript,
+          getURL: () => "https://example.com/settings",
+          executeJavaScriptInIsolatedWorld,
           capturePage: vi.fn().mockResolvedValue({
             getSize: () => ({ width: 1024, height: 768 }),
             toPNG: () => Buffer.from("real-png-bytes"),
@@ -763,9 +775,15 @@ describe("BrowserHostManager artifacts", () => {
         height: 768,
       },
     });
-    expect(executeJavaScript).toHaveBeenCalledOnce();
+    expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
     // Parse the actual injected source: template escapes must remain valid JavaScript.
-    expect(() => new Function(executeJavaScript.mock.calls[0]?.[0] as string)).not.toThrow();
+    const [world, scripts] = executeJavaScriptInIsolatedWorld.mock.calls[0] as unknown as [
+      number,
+      Array<{ code: string }>,
+    ];
+    expect(world).toBeGreaterThan(999);
+    expect(() => new Function(scripts[0]?.code ?? "")).not.toThrow();
+    expect(scripts[0]?.code).toContain("event.isTrusted");
   });
 });
 
@@ -1868,5 +1886,155 @@ describe("opening a browser that is shown on screen", () => {
     finish();
     await ensured;
     expect(settled).toBe(true);
+  });
+});
+
+const nativeAnnotationInput: DesktopBrowserAnnotationOpen = {
+  projectId: "project",
+  sessionId: "selected-tab",
+  annotationId: "explicitly-picked",
+  keybindings: [],
+  controlRadius: 4,
+  surfaceRadius: 6,
+  labels: {
+    title: "Annotate",
+    comment: "Comment",
+    placeholder: "",
+    attach: "Attach",
+    edit: "Open full editor",
+    cancel: "Cancel",
+    dictate: "Dictate",
+    stopDictation: "Stop",
+    cancelDictation: "Cancel dictation",
+    skipCleanup: "Use original transcript",
+  },
+};
+
+const nativeAnnotationFocusEvent = {
+  annotationId: nativeAnnotationInput.annotationId,
+  action: "focus",
+  draft: { text: "", start: 0, end: 0 },
+};
+
+function annotationSurface() {
+  const frame = { send: vi.fn() };
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: frame,
+    send: vi.fn(),
+    focus: vi.fn(),
+    isFocused: vi.fn(() => true),
+    isDestroyed: vi.fn(() => false),
+  });
+  return {
+    raw: contents,
+    contents: contents as unknown as WebContents,
+    frame: frame as unknown as WebFrameMain,
+  };
+}
+
+describe("BrowserAnnotationEditor", () => {
+  it("binds opening, drafts and completion to the original pick, frame and renderer", async () => {
+    const editor = new BrowserAnnotationEditor();
+    const guest = annotationSurface();
+    const owner = annotationSurface();
+    const outsider = annotationSurface();
+    await expect(
+      editor.open(guest.contents, owner.contents, nativeAnnotationInput),
+    ).resolves.toBeNull();
+    editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+    await expect(
+      editor.open(guest.contents, outsider.contents, nativeAnnotationInput),
+    ).resolves.toBeNull();
+    const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+    expect(guest.raw.focus).toHaveBeenCalledOnce();
+    expect(guest.frame.send).toHaveBeenCalledWith(
+      BROWSER_ANNOTATION_GUEST_OPEN,
+      nativeAnnotationInput,
+    );
+
+    editor.receive(outsider.contents, outsider.frame, nativeAnnotationFocusEvent);
+    editor.receive(guest.contents, outsider.frame, nativeAnnotationFocusEvent);
+    editor.receive(guest.contents, guest.frame, {
+      ...nativeAnnotationFocusEvent,
+      annotationId: "stale",
+    });
+    editor.receive(guest.contents, guest.frame, {
+      ...nativeAnnotationFocusEvent,
+      draft: { text: "x".repeat(20_001) },
+    });
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "start" });
+    expect(owner.raw.send).not.toHaveBeenCalled();
+    editor.receive(guest.contents, guest.frame, nativeAnnotationFocusEvent);
+    expect(owner.raw.send).toHaveBeenCalledExactlyOnceWith(
+      BROWSER_ANNOTATION_EVENT,
+      nativeAnnotationFocusEvent,
+    );
+
+    const state = {
+      ...nativeAnnotationInput,
+      available: true,
+      phase: "idle" as const,
+      status: null,
+      shortcutLabel: null,
+    };
+    editor.update(guest.contents, outsider.contents, state);
+    expect(guest.frame.send).toHaveBeenCalledTimes(1);
+    editor.update(guest.contents, owner.contents, state);
+    expect(guest.frame.send).toHaveBeenLastCalledWith(BROWSER_ANNOTATION_GUEST_UPDATE, state);
+    editor.complete(guest.contents, outsider.contents, nativeAnnotationInput.annotationId, null);
+    expect(editor.isOpen(guest.contents)).toBe(true);
+    editor.complete(guest.contents, owner.contents, nativeAnnotationInput.annotationId, {
+      action: "attach",
+      text: "comment",
+    });
+    await expect(result).resolves.toEqual({ action: "attach", text: "comment" });
+    expect(guest.frame.send).toHaveBeenLastCalledWith(
+      BROWSER_ANNOTATION_GUEST_CLOSE,
+      nativeAnnotationInput.annotationId,
+    );
+    expect(owner.raw.listenerCount("destroyed")).toBe(0);
+  });
+
+  it("stops a focused guest from sending new dictation gestures after losing focus", async () => {
+    const editor = new BrowserAnnotationEditor();
+    const guest = annotationSurface();
+    const owner = annotationSurface();
+    editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+    const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+    editor.receive(guest.contents, guest.frame, nativeAnnotationFocusEvent);
+    guest.raw.isFocused.mockReturnValue(false);
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "start" });
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "blur" });
+    expect(owner.raw.send).toHaveBeenCalledTimes(2);
+    expect(owner.raw.send).toHaveBeenLastCalledWith(BROWSER_ANNOTATION_EVENT, {
+      ...nativeAnnotationFocusEvent,
+      action: "blur",
+    });
+    guest.raw.mainFrame = annotationSurface().raw.mainFrame;
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "blur" });
+    expect(owner.raw.send).toHaveBeenCalledTimes(2);
+
+    owner.raw.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    await expect(result).resolves.toBeNull();
+    expect(editor.isOpen(guest.contents)).toBe(false);
+  });
+
+  it("uses the full editor when the guest never acknowledges the draft", async () => {
+    vi.useFakeTimers();
+    try {
+      const editor = new BrowserAnnotationEditor();
+      const guest = annotationSurface();
+      const owner = annotationSurface();
+      editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+      const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(result).resolves.toEqual({ action: "edit", text: "" });
+      editor.cancel(guest.contents);
+      await expect(
+        editor.open(guest.contents, owner.contents, nativeAnnotationInput),
+      ).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

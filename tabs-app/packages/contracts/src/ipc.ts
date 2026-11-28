@@ -10,7 +10,7 @@ import type {
   McpAppToolInfoInput,
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
-import type { ResolvedKeybindingsConfig } from "./keybindings.ts";
+import { ResolvedKeybindingsConfig } from "./keybindings.ts";
 import type {
   ProviderMcpSignInCompleteInput,
   ProviderMcpSignInCompleteResult,
@@ -1407,6 +1407,93 @@ export const PreviewAnnotationPayloadSchema: Schema.Codec<PreviewAnnotationPaylo
   },
 );
 
+export const MAX_BROWSER_ANNOTATION_COMMENT_LENGTH = 20_000;
+const browserAnnotationText = Schema.String.check(
+  Schema.isMaxLength(MAX_BROWSER_ANNOTATION_COMMENT_LENGTH),
+);
+const browserAnnotationId = Schema.NonEmptyString.check(Schema.isMaxLength(128));
+const browserAnnotationLabel = Schema.String.check(Schema.isMaxLength(250));
+const browserAnnotationIndex = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(MAX_BROWSER_ANNOTATION_COMMENT_LENGTH),
+);
+
+export const DesktopBrowserAnnotationDraftSchema = Schema.Struct({
+  text: browserAnnotationText,
+  start: browserAnnotationIndex,
+  end: browserAnnotationIndex,
+});
+export type DesktopBrowserAnnotationDraft = typeof DesktopBrowserAnnotationDraftSchema.Type;
+
+export const DesktopBrowserAnnotationLabelsSchema = Schema.Struct({
+  title: browserAnnotationLabel,
+  comment: browserAnnotationLabel,
+  placeholder: browserAnnotationLabel,
+  attach: browserAnnotationLabel,
+  edit: browserAnnotationLabel,
+  cancel: browserAnnotationLabel,
+  dictate: browserAnnotationLabel,
+  stopDictation: browserAnnotationLabel,
+  cancelDictation: browserAnnotationLabel,
+  skipCleanup: browserAnnotationLabel,
+});
+
+export const DesktopBrowserAnnotationIdentitySchema = Schema.Struct({
+  projectId: Schema.NonEmptyString.check(Schema.isMaxLength(1024)),
+  sessionId: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))),
+  annotationId: browserAnnotationId,
+});
+export type DesktopBrowserAnnotationIdentity = typeof DesktopBrowserAnnotationIdentitySchema.Type;
+
+export const DesktopBrowserAnnotationOpenSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  labels: DesktopBrowserAnnotationLabelsSchema,
+  keybindings: ResolvedKeybindingsConfig,
+  controlRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
+  surfaceRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
+});
+export type DesktopBrowserAnnotationOpen = typeof DesktopBrowserAnnotationOpenSchema.Type;
+
+export const DesktopBrowserAnnotationStateSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  available: Schema.Boolean,
+  phase: Schema.Literals(["idle", "error", "preparing", "recording", "transcribing", "post-processing"]),
+  status: Schema.NullOr(browserAnnotationLabel),
+  shortcutLabel: Schema.NullOr(browserAnnotationLabel),
+  draft: Schema.optionalKey(DesktopBrowserAnnotationDraftSchema),
+});
+export type DesktopBrowserAnnotationState = typeof DesktopBrowserAnnotationStateSchema.Type;
+
+const browserAnnotationResult = Schema.Struct({
+  action: Schema.Literals(["attach", "edit"]),
+  text: browserAnnotationText,
+});
+export type DesktopBrowserAnnotationResult = typeof browserAnnotationResult.Type;
+
+export const DesktopBrowserAnnotationCompleteSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  result: Schema.NullOr(browserAnnotationResult),
+});
+
+export const DesktopBrowserAnnotationEventSchema = Schema.Struct({
+  annotationId: browserAnnotationId,
+  draft: DesktopBrowserAnnotationDraftSchema,
+  action: Schema.Literals([
+    "focus", "blur", "start", "stop", "cancel-dictation", "skip-cleanup", "key", "attach", "edit", "cancel",
+  ]),
+  key: Schema.optionalKey(Schema.Struct({
+    type: Schema.Literals(["keydown", "keyup"]),
+    key: Schema.String.check(Schema.isMaxLength(32)),
+    code: Schema.String.check(Schema.isMaxLength(32)),
+    metaKey: Schema.Boolean,
+    ctrlKey: Schema.Boolean,
+    shiftKey: Schema.Boolean,
+    altKey: Schema.Boolean,
+    repeat: Schema.Boolean,
+  })),
+});
+export type DesktopBrowserAnnotationEvent = typeof DesktopBrowserAnnotationEventSchema.Type;
+
 export const DesktopPreviewTabInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
 });
@@ -1881,6 +1968,12 @@ export interface DesktopBridge {
   pickBrowserElement: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<PreviewAnnotationPayload | null>;
+  browserAnnotationEditor?: {
+    open: (input: DesktopBrowserAnnotationOpen) => Promise<DesktopBrowserAnnotationResult | null>;
+    update: (input: DesktopBrowserAnnotationState) => Promise<void>;
+    complete: (input: typeof DesktopBrowserAnnotationCompleteSchema.Type) => Promise<void>;
+    onEvent: (callback: (event: DesktopBrowserAnnotationEvent) => void) => () => void;
+  };
   revealBrowserArtifact: (path: string) => Promise<void>;
   copyBrowserArtifactToClipboard: (path: string) => Promise<void>;
   setBrowserBounds: (input: DesktopBrowserHostSetBoundsInput) => Promise<void>;

@@ -11,13 +11,13 @@ execFileSync(process.execPath, [join(desktopDir, "scripts/build-apple-speech.mjs
 
 const port = Number(process.env.ELECTRON_RENDERER_PORT ?? 5733);
 const devServerUrl = `http://localhost:${port}`;
+const desktopFiles = ["main.js", "preload.js", "browserAnnotationPreload.js"];
 const requiredFiles = [
-  "dist-electron/main.js",
-  "dist-electron/preload.js",
+  ...desktopFiles.map((file) => `dist-electron/${file}`),
   "../server/dist/index.mjs",
 ];
 const watchedDirectories = [
-  { directory: "dist-electron", files: new Set(["main.js", "preload.js"]) },
+  { directory: "dist-electron", files: new Set(desktopFiles) },
   { directory: "../server/dist", files: new Set(["index.mjs"]) },
 ];
 const forcedShutdownTimeoutMs = 750;

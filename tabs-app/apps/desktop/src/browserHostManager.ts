@@ -1,3 +1,4 @@
+import { BrowserAnnotationEditor } from "./browserAnnotationEditor";
 import { BrowserInputGuard } from "./browserInputGuard";
 import { findInPage, stopFindInPage, type BrowserFindResult } from "./browserFind";
 import { BrowserComparisonController } from "./browserComparisonController";
@@ -63,6 +64,8 @@ import {
   shell,
   type Rectangle,
   type Session,
+  type WebContents,
+  type WebFrameMain,
 } from "electron";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -75,6 +78,10 @@ import type { NativeViewStackCoordinator } from "./nativeViewStackCoordinator";
 import type { DesktopLoopbackTunnel } from "./preview/LoopbackTunnel";
 import type {
   DesktopBrowserHostActivateSessionInput,
+  DesktopBrowserAnnotationOpen,
+  DesktopBrowserAnnotationState,
+  DesktopBrowserAnnotationIdentity,
+  DesktopBrowserAnnotationResult,
   DesktopBrowserHostControlInput,
   DesktopBrowserHostEnsureSessionInput,
   DesktopBrowserHostNavigateInput,
@@ -103,6 +110,7 @@ const DEFAULT_BROWSER_HOST_STATE: DesktopBrowserHostState = {
 const DOCKED_DEVTOOLS_MODE = "bottom";
 
 const DEFAULT_SESSION_ID = "browser";
+const BROWSER_ANNOTATION_PICKER_WORLD = 1202;
 /** The longest a page may sit out of sight before it rests: one week. */
 const MAX_REST_MINUTES = 7 * 24 * 60;
 const REMOTE_BROWSER_PARTITION_PREFIX = "tabs-remote-browser:";
@@ -498,6 +506,8 @@ function browserPartitionForSession(
 }
 
 export class BrowserHostManager {
+  private readonly annotationEditor = new BrowserAnnotationEditor();
+  private readonly annotationPicks = new WeakMap<WebContents, symbol>();
   // Keyed by `${projectId}::${sessionId}` so each browser tab keeps its own
   // WebContentsView alive — switching tabs shows/hides instead of reloading.
   private readonly sessions = new Map<string, BrowserSession>();
@@ -735,6 +745,7 @@ export class BrowserHostManager {
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
+        preload: Path.join(__dirname, "browserAnnotationPreload.js"),
         partition,
       },
     });
@@ -901,6 +912,7 @@ export class BrowserHostManager {
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
+        preload: Path.join(__dirname, "browserAnnotationPreload.js"),
         partition,
       },
     });
@@ -1631,6 +1643,9 @@ export class BrowserHostManager {
     if (session.resting) await this.wakeSession(session);
     const contents = session.view.webContents;
     if (contents.isDestroyed()) throw new Error("The requested browser session is unavailable.");
+    if (this.annotationPicks.has(contents) || this.annotationEditor.isOpen(contents)) {
+      throw new Error("Finish the Browser annotation before running an automation.");
+    }
     if (request.source === "agent") {
       if (!request.taskId) throw new Error("Agent browser operations require a task identity.");
       if (!session.assignedTaskId) {
@@ -2232,13 +2247,42 @@ export class BrowserHostManager {
 
   async pickElement(
     input: DesktopBrowserHostControlInput,
+    owner?: WebContents,
   ): Promise<PreviewAnnotationPayload | null> {
     const session = this.sessions.get(this.sessionKey(input.projectId, input.sessionId));
     if (!session || session.view.webContents.isDestroyed()) {
       throw new Error("The requested browser session is unavailable.");
     }
-    const picked = (await session.view.webContents.executeJavaScript(
-      String.raw`(() => new Promise((resolve) => {
+    const contents = session.view.webContents;
+    if (this.annotationPicks.has(contents) || session.controller === "agent" || session.verificationLease) {
+      return null;
+    }
+    session.controlEpoch = (session.controlEpoch ?? 0) + 1;
+    const pick = Symbol();
+    this.annotationPicks.set(contents, pick);
+    try {
+      return await this.pickElementInView(session, contents, pick, owner);
+    } finally {
+      if (this.annotationPicks.get(contents) === pick) this.annotationPicks.delete(contents);
+    }
+  }
+
+  private async pickElementInView(
+    session: BrowserSession,
+    contents: WebContents,
+    pick: symbol,
+    owner?: WebContents,
+  ): Promise<PreviewAnnotationPayload | null> {
+    const frame = contents.mainFrame;
+    const url = contents.getURL();
+    this.annotationEditor.cancel(contents);
+    if (this.activeKey === session.key) contents.focus();
+    // Use a world separate from both the page and Electron's preload. Page
+    // code cannot replace the picker API or synthesize a committed selection.
+    const picked = (await contents.executeJavaScriptInIsolatedWorld(
+      BROWSER_ANNOTATION_PICKER_WORLD,
+      [{ code: String.raw`(() => new Promise((resolve) => {
+        window.__tabsCancelAnnotationPick?.();
         const overlay = document.createElement("div");
         overlay.setAttribute("data-tabs-element-picker", "");
         Object.assign(overlay.style, {
@@ -2261,7 +2305,9 @@ export class BrowserHostManager {
           document.removeEventListener("click", onClick, true);
           document.removeEventListener("keydown", onKey, true);
           overlay.remove(); help.remove();
+          delete window.__tabsCancelAnnotationPick;
         };
+        window.__tabsCancelAnnotationPick = () => { cleanup(); resolve(null); };
         const selectorFor = (element) => {
           if (element.id) return "#" + CSS.escape(element.id);
           const parts = [];
@@ -2282,10 +2328,8 @@ export class BrowserHostManager {
           const rect = target.getBoundingClientRect();
           Object.assign(overlay.style, { display: "block", left: rect.x + "px", top: rect.y + "px", width: rect.width + "px", height: rect.height + "px" });
         };
-        const onClick = (event) => {
-          event.preventDefault(); event.stopImmediatePropagation();
-          const target = event.composedPath().find((node) => node instanceof Element) ?? hovered;
-          if (!(target instanceof Element)) return;
+        const select = (target) => {
+          if (!(target instanceof Element) || target === overlay || target === help) return;
           const rect = target.getBoundingClientRect();
           const computed = getComputedStyle(target);
           const styles = ["display", "position", "color", "background-color", "font", "margin", "padding", "border", "border-radius", "width", "height"]
@@ -2299,29 +2343,47 @@ export class BrowserHostManager {
           };
           cleanup(); resolve(result);
         };
+        const onClick = (event) => {
+          if (!event.isTrusted) return;
+          event.preventDefault(); event.stopImmediatePropagation();
+          select(event.composedPath().find((node) => node instanceof Element) ?? hovered);
+        };
         const onKey = (event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault(); event.stopImmediatePropagation(); cleanup(); resolve(null);
+          if (!event.isTrusted) return;
+          if (event.key === "Escape") {
+            event.preventDefault(); event.stopImmediatePropagation(); cleanup(); resolve(null);
+          } else if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault(); event.stopImmediatePropagation();
+            select(hovered ?? document.activeElement);
+          }
         };
         document.addEventListener("mousemove", onMove, true);
         document.addEventListener("click", onClick, true);
         document.addEventListener("keydown", onKey, true);
-      }))()`,
-      true,
+      }))()` }],
     )) as
       | (PickedElementPayload & {
           rect: { x: number; y: number; width: number; height: number };
         })
       | null;
-    if (!picked) return null;
-    const image = await session.view.webContents.capturePage(undefined, {
+    if (!picked || contents.isDestroyed() || contents.mainFrame !== frame) return null;
+    const image = await contents.capturePage(undefined, {
       stayHidden: true,
       stayAwake: true,
     });
     const size = image.getSize();
+    if (
+      contents.isDestroyed() ||
+      contents.mainFrame !== frame ||
+      contents.getURL() !== url ||
+      this.annotationPicks.get(contents) !== pick ||
+      this.sessions.get(session.key)?.view.webContents !== contents
+    ) return null;
     const { rect, ...element } = picked;
+    const annotationId = `annotation-${crypto.randomUUID()}`;
+    if (owner) this.annotationEditor.selected(contents, owner, annotationId);
     return {
-      id: `annotation-${crypto.randomUUID()}`,
+      id: annotationId,
       pageUrl: element.pageUrl as string,
       pageTitle: element.pageTitle as string | null,
       comment: "",
@@ -2337,6 +2399,45 @@ export class BrowserHostManager {
       },
       createdAt: new Date().toISOString(),
     };
+  }
+
+  openAnnotationEditor(
+    owner: WebContents,
+    input: DesktopBrowserAnnotationOpen,
+  ): Promise<DesktopBrowserAnnotationResult | null> {
+    const session = this.sessions.get(this.sessionKey(input.projectId, input.sessionId));
+    const contents = session?.view.webContents;
+    const window = this.getWindow();
+    if (
+      !session || !contents || contents.isDestroyed() ||
+      this.activeKey !== session.key ||
+      !window?.contentView.children.includes(session.view) ||
+      session.controller === "agent" ||
+      session.verificationLease
+    ) {
+      return Promise.resolve({ action: "edit", text: "" });
+    }
+    session.controlEpoch++;
+    return this.annotationEditor.open(contents, owner, input);
+  }
+
+  updateAnnotationEditor(owner: WebContents, input: DesktopBrowserAnnotationState): void {
+    const contents = this.sessions.get(this.sessionKey(input.projectId, input.sessionId))?.view
+      .webContents;
+    if (contents && !contents.isDestroyed()) this.annotationEditor.update(contents, owner, input);
+  }
+
+  completeAnnotationEditor(
+    owner: WebContents,
+    input: DesktopBrowserAnnotationIdentity & { result: DesktopBrowserAnnotationResult | null },
+  ): void {
+    const contents = this.sessions.get(this.sessionKey(input.projectId, input.sessionId))?.view
+      .webContents;
+    if (contents) this.annotationEditor.complete(contents, owner, input.annotationId, input.result);
+  }
+
+  receiveAnnotationEditorEvent(contents: WebContents, frame: WebFrameMain | null, event: unknown) {
+    this.annotationEditor.receive(contents, frame, event);
   }
 
   revealArtifact(artifactPath: string): void {
@@ -2947,6 +3048,14 @@ export class BrowserHostManager {
   }
 
   private detachSession(session: BrowserSession): void {
+    const contents = session.view.webContents;
+    this.annotationEditor.cancel(contents);
+    if (this.annotationPicks.delete(contents) && !contents.isDestroyed()) {
+      void contents.executeJavaScriptInIsolatedWorld(
+        BROWSER_ANNOTATION_PICKER_WORLD,
+        [{ code: "window.__tabsCancelAnnotationPick?.()" }],
+      ).catch(() => undefined);
+    }
     const window = this.getWindow();
     if (!window) return;
     if (this.stackCoordinator) {
@@ -2995,7 +3104,9 @@ export class BrowserHostManager {
       return true;
     };
     contents.on("before-input-event", (event, input) => {
-      if (markHumanControl(event, input)) this.forwardShortcut(session, event, input);
+      if (markHumanControl(event, input) && !this.annotationEditor.isOpen(contents)) {
+        this.forwardShortcut(session, event, input);
+      }
     });
     contents.on("before-mouse-event", markHumanControl);
     contents.on("will-navigate", (event, url) => {
@@ -3032,7 +3143,15 @@ export class BrowserHostManager {
       refreshNavigationState();
       this.emitState(session);
     });
+    contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) {
+        this.annotationPicks.delete(contents);
+        this.annotationEditor.cancel(contents);
+      }
+    });
     contents.on("destroyed", () => {
+      this.annotationPicks.delete(contents);
+      this.annotationEditor.cancel(contents);
       defaultPermissionMediator.cancelPendingRequestsForWebContents(contents.id);
       session.pendingPermission = null;
     });

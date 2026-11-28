@@ -121,7 +121,7 @@ import {
   startNativeBrowserRecording,
   stopNativeBrowserRecording,
 } from "./NativePreviewAutomationHost";
-import { PreviewAnnotationEditor } from "./PreviewAnnotationEditor";
+import { BrowserAnnotationDraft } from "./BrowserAnnotationDraft";
 import { BrowserComparisonView } from "./browser/BrowserComparisonView";
 import { RecordIssueDialog } from "./browser/RecordIssueDialog";
 import { ServerReadinessBadge } from "./browser/ServerReadinessBadge";
@@ -9069,7 +9069,11 @@ function DesktopBrowserChrome(props: {
     threads.filter((thread) => thread.projectId === props.projectId && !thread.archivedAt),
   );
   const [comparisonOpen, setComparisonOpen] = useState(false);
-  const [pendingAnnotation, setPendingAnnotation] = useState<PreviewAnnotationPayload | null>(null);
+  const [pendingAnnotation, setPendingAnnotation] = useState<{
+    annotation: PreviewAnnotationPayload;
+    projectId: ProjectId;
+    sessionId: string | undefined;
+  } | null>(null);
   const browserHistory = useBrowserHistoryStore((state) => state.entries);
   const recordBrowserHistory = useBrowserHistoryStore((state) => state.record);
   const clearBrowserHistory = useBrowserHistoryStore((state) => state.clear);
@@ -9284,7 +9288,7 @@ function DesktopBrowserChrome(props: {
           : { projectId: props.projectId },
       );
       if (!annotation) return;
-      setPendingAnnotation(annotation);
+      setPendingAnnotation({ annotation, projectId: props.projectId, sessionId: props.sessionId });
     } catch (cause) {
       toastManager.add({
         type: "error",
@@ -9871,10 +9875,12 @@ function DesktopBrowserChrome(props: {
       )}
       <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
         {props.children}
-        {pendingAnnotation ? (
-          <PreviewAnnotationEditor
-            key={pendingAnnotation.id}
-            annotation={pendingAnnotation}
+        {pendingAnnotation?.projectId === props.projectId && pendingAnnotation.sessionId === props.sessionId ? (
+          <BrowserAnnotationDraft
+            key={pendingAnnotation.annotation.id}
+            projectId={pendingAnnotation.projectId}
+            sessionId={pendingAnnotation.sessionId}
+            annotation={pendingAnnotation.annotation}
             onCancel={() => setPendingAnnotation(null)}
             onAttach={attachAnnotation}
           />

@@ -48,7 +48,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
 } from "~/components/ui/menu";
-import { PreviewAnnotationEditor } from "~/components/PreviewAnnotationEditor";
+import { BrowserAnnotationDraft } from "~/components/BrowserAnnotationDraft";
 import { BrowserComparisonView } from "~/components/browser/BrowserComparisonView";
 import {
   isNativeBrowserRecordingActive,
@@ -130,7 +130,11 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState(initialUrl.current || "https://www.google.com");
-  const [annotation, setAnnotation] = useState<PreviewAnnotationPayload | null>(null);
+  const [annotation, setAnnotation] = useState<{
+    payload: PreviewAnnotationPayload;
+    projectId: string;
+    sessionId: string;
+  } | null>(null);
   const [picking, setPicking] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findTick, setFindTick] = useState(0);
@@ -520,7 +524,8 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                   if (!bridge) return;
                   setPicking(true);
                   try {
-                    setAnnotation(await bridge.pickBrowserElement(args));
+                    const payload = await bridge.pickBrowserElement(args);
+                    setAnnotation(payload ? { payload, ...args } : null);
                   } finally {
                     setPicking(false);
                   }
@@ -677,10 +682,12 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           </Button>
         </div>
       )}
-      {annotation && (
-        <PreviewAnnotationEditor
-          key={annotation.id}
-          annotation={annotation}
+      {annotation?.projectId === args.projectId && annotation.sessionId === args.sessionId && (
+        <BrowserAnnotationDraft
+          key={annotation.payload.id}
+          projectId={annotation.projectId}
+          sessionId={annotation.sessionId}
+          annotation={annotation.payload}
           onCancel={() => setAnnotation(null)}
           onAttach={(next) => {
             window.dispatchEvent(

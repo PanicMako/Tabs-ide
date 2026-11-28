@@ -41,6 +41,15 @@ export default defineConfig([
   },
   {
     ...shared,
+    entry: ["src/browserAnnotationPreload.ts"],
+    deps: {
+      onlyBundle: false,
+      neverBundle: ["electron"],
+      alwaysBundle: (id: string) => id.startsWith("@tabs/"),
+    },
+  },
+  {
+    ...shared,
     entry: ["src/notificationPreload.ts"],
   },
   {

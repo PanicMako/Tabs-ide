@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { exposeClerkBridge } from "@clerk/electron/preload";
-import type { CodeRailPresentation, DesktopBridge } from "@tabs/contracts";
+import type {
+  CodeRailPresentation,
+  DesktopBridge,
+  DesktopBrowserAnnotationEvent,
+} from "@tabs/contracts";
+import {
+  BROWSER_ANNOTATION_COMPLETE,
+  BROWSER_ANNOTATION_EVENT,
+  BROWSER_ANNOTATION_OPEN,
+  BROWSER_ANNOTATION_UPDATE,
+} from "./browserAnnotationChannels";
 import {
   APPLE_SPEECH_AVAILABLE_CHANNEL,
   APPLE_SPEECH_CANCEL_CHANNEL,
@@ -503,6 +513,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getBrowserMediaSourceId: (input) => ipcRenderer.invoke(BROWSER_HOST_MEDIA_SOURCE_CHANNEL, input),
   saveBrowserRecording: (input) => ipcRenderer.invoke(BROWSER_HOST_SAVE_RECORDING_CHANNEL, input),
   pickBrowserElement: (input) => ipcRenderer.invoke(BROWSER_HOST_PICK_ELEMENT_CHANNEL, input),
+  browserAnnotationEditor: {
+    open: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_OPEN, input),
+    update: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_UPDATE, input),
+    complete: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_COMPLETE, input),
+    onEvent: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, input: DesktopBrowserAnnotationEvent) =>
+        callback(input);
+      ipcRenderer.on(BROWSER_ANNOTATION_EVENT, listener);
+      return () => { ipcRenderer.removeListener(BROWSER_ANNOTATION_EVENT, listener); };
+    },
+  },
   revealBrowserArtifact: (path) => ipcRenderer.invoke(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL, path),
   copyBrowserArtifactToClipboard: (path) =>
     ipcRenderer.invoke(BROWSER_HOST_COPY_ARTIFACT_CHANNEL, path),

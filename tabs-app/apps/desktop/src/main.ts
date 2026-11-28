@@ -66,6 +66,12 @@ import type { MenuItemConstructorOptions } from "electron";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import {
+  BROWSER_ANNOTATION_COMPLETE,
+  BROWSER_ANNOTATION_GUEST_EVENT,
+  BROWSER_ANNOTATION_OPEN,
+  BROWSER_ANNOTATION_UPDATE,
+} from "./browserAnnotationChannels";
 import type {
   DesktopIconTheme,
   DesktopTheme,
@@ -79,6 +85,9 @@ import type {
 } from "@tabs/contracts";
 import {
   BrowserImportInput,
+  DesktopBrowserAnnotationCompleteSchema,
+  DesktopBrowserAnnotationOpenSchema,
+  DesktopBrowserAnnotationStateSchema,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   ResolvedKeybindingsConfig,
@@ -4850,7 +4859,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(BROWSER_HOST_PICK_ELEMENT_CHANNEL);
-  handleTabsIpc(BROWSER_HOST_PICK_ELEMENT_CHANNEL, async (_event, input: unknown) => {
+  handleTabsIpc(BROWSER_HOST_PICK_ELEMENT_CHANNEL, async (event, input: unknown) => {
     if (
       typeof input !== "object" ||
       input === null ||
@@ -4861,7 +4870,33 @@ function registerIpcHandlers(): void {
     return browserHostManager.pickElement({
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
-    });
+    }, event.sender);
+  });
+
+  ipcMain.removeHandler(BROWSER_ANNOTATION_OPEN);
+  handleTabsIpc(BROWSER_ANNOTATION_OPEN, (event, input: unknown) =>
+    browserHostManager.openAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationOpenSchema)(input),
+    ),
+  );
+  ipcMain.removeHandler(BROWSER_ANNOTATION_UPDATE);
+  handleTabsIpc(BROWSER_ANNOTATION_UPDATE, (event, input: unknown) => {
+    browserHostManager.updateAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationStateSchema)(input),
+    );
+  });
+  ipcMain.removeHandler(BROWSER_ANNOTATION_COMPLETE);
+  handleTabsIpc(BROWSER_ANNOTATION_COMPLETE, (event, input: unknown) => {
+    browserHostManager.completeAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationCompleteSchema)(input),
+    );
+  });
+  ipcMain.removeAllListeners(BROWSER_ANNOTATION_GUEST_EVENT);
+  ipcMain.on(BROWSER_ANNOTATION_GUEST_EVENT, (event, input: unknown) => {
+    browserHostManager.receiveAnnotationEditorEvent(event.sender, event.senderFrame, input);
   });
 
   ipcMain.removeHandler(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL);

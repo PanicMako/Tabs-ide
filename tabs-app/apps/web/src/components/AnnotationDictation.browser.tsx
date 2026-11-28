@@ -1,5 +1,12 @@
 import "../index.css";
-import { EnvironmentId, MessageId, ThreadId } from "@tabs/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type DesktopBrowserAnnotationEvent,
+  type DesktopBrowserAnnotationResult,
+  type DesktopBrowserAnnotationState,
+} from "@tabs/contracts";
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -8,6 +15,7 @@ import { AppAtomRegistryProvider } from "../state/atomRegistry";
 import { mockFieldDictation } from "../test/mockFieldDictation";
 import { AssistantCitationCommentEditor } from "./chat/AssistantCitationCommentEditor";
 import { DiffCommentAnnotation } from "./diffs/DiffCommentAnnotation";
+import { BrowserAnnotationDraft } from "./BrowserAnnotationDraft";
 import { PreviewAnnotationEditor } from "./PreviewAnnotationEditor";
 
 vi.mock("../speech/browserVoiceInput", { spy: true });
@@ -128,6 +136,89 @@ it("attaches a browser annotation only after its dictation completes", async () 
       });
   } finally {
     await view.unmount();
+    recording.restore();
+  }
+});
+
+it("keeps the guest comment and waits for dictation before attaching", async () => {
+  const recording = mockFieldDictation();
+  const onAttach = vi.fn();
+  const previousBridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+  let receive!: (event: DesktopBrowserAnnotationEvent) => void;
+  let resolveOpen!: (result: DesktopBrowserAnnotationResult | null) => void;
+  const update = vi.fn(async (_input: DesktopBrowserAnnotationState) => {});
+  const complete = vi.fn(async (input: { result: DesktopBrowserAnnotationResult | null }) => {
+    resolveOpen(input.result);
+  });
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: {
+      browserAnnotationEditor: {
+        open: vi.fn(
+          () =>
+            new Promise<DesktopBrowserAnnotationResult | null>((resolve) => {
+              resolveOpen = resolve;
+            }),
+        ),
+        update,
+        complete,
+        onEvent(callback: typeof receive) {
+          receive = callback;
+          return () => {};
+        },
+      },
+    },
+  });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <BrowserAnnotationDraft
+        projectId="project"
+        sessionId="browser"
+        annotation={{
+          id: "guest-annotation",
+          pageTitle: "Preview",
+          pageUrl: "https://example.test",
+          comment: "",
+          elements: [],
+          regions: [],
+          strokes: [],
+          styleChanges: [],
+          screenshot: null,
+          createdAt: "2026-11-28T00:00:00Z",
+        }}
+        onCancel={() => {}}
+        onAttach={onAttach}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    await expect.poll(() => update.mock.lastCall?.[0].available).toBe(true);
+    const guest = {
+      annotationId: "guest-annotation",
+      draft: { text: "Keep this.", start: 10, end: 10 },
+    };
+    receive({ ...guest, annotationId: "different-pick", action: "start" });
+    expect(recording.transcribe).not.toHaveBeenCalled();
+    receive({ ...guest, action: "focus" });
+    receive({ ...guest, action: "start" });
+    await expect.poll(() => update.mock.lastCall?.[0].phase).toBe("recording");
+    receive({ ...guest, action: "attach" });
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    expect(onAttach).not.toHaveBeenCalled();
+    recording.finish("Align the heading.");
+    await expect
+      .poll(() => onAttach.mock.lastCall?.[0])
+      .toMatchObject({
+        id: "guest-annotation",
+        comment: "Keep this. Align the heading.",
+      });
+    expect(update.mock.calls.find(([state]) => state.draft !== undefined)?.[0].draft?.text).toBe(
+      "Keep this. Align the heading.",
+    );
+  } finally {
+    await view.unmount();
+    if (previousBridge) Object.defineProperty(window, "desktopBridge", previousBridge);
+    else Reflect.deleteProperty(window, "desktopBridge");
     recording.restore();
   }
 });
