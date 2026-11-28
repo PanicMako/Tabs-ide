@@ -44,6 +44,7 @@ import {
 } from "@tabs/contracts";
 
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as GitHubGraphQlBudget from "../sourceControl/githubGraphQlBudget.ts";
 import * as SourceControlRateLimit from "../sourceControl/SourceControlRateLimit.ts";
 import {
@@ -1214,6 +1215,7 @@ export const make = Effect.gen(function* () {
   const github = yield* GitHubCli.GitHubCli;
   const graphQlBudget = yield* GitHubGraphQlBudget.GitHubGraphQlBudget;
   const crypto = yield* Crypto.Crypto;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
   const revalidateChecks = yield* makeChecksRevalidator;
   const routingIdentities = new Map<
     string,
@@ -1232,23 +1234,77 @@ export const make = Effect.gen(function* () {
     ),
   );
   const captureVerifiedCredential = Effect.fn("GitHubPullRequestCli.captureVerifiedCredential")(
-    function* (input: { readonly cwd: string; readonly host: string }) {
+    function* (input: { readonly cwd: string; readonly host: string }): Effect.fn.Return<
+      {
+        readonly host: string;
+        readonly token: Redacted.Redacted<string>;
+        readonly credentialFingerprint: string;
+        readonly accountId: string;
+        readonly viewer: string;
+      },
+      GitHubPullRequestCliError
+    > {
       const unavailable = () =>
         new GitHubViewerLoginUnavailableError({ command: "gh", cwd: input.cwd });
-      const host = input.host.toLowerCase();
+      const host = input.host.trim().toLowerCase();
       const pinned = yield* GitHubCli.PinnedGitHubCredential;
       if (pinned !== null && pinned.host !== host) return yield* unavailable();
+      const credsOption = Option.getOrUndefined(credentials);
       // Only the digest is retained. Never attach credential lookup output to an error.
-      const token =
-        pinned !== null
-          ? Redacted.value(pinned.token)
-          : (yield* github
-              .execute({
+      let token: string;
+      if (pinned !== null) {
+        if (credsOption !== undefined) {
+          const settings = yield* credsOption.settings();
+          if (!GitHubCredentials.isGitHubHostEnabled(settings, host)) {
+            return yield* new GitHubCli.GitHubCliHostDisabledError({
+              command: "gh",
+              cwd: input.cwd,
+              host,
+              cause: new GitHubCredentials.GitHubHostDisabledError({ host }),
+            });
+          }
+        }
+        token = Redacted.value(pinned.token);
+      } else if (credsOption !== undefined) {
+        const resolved = yield* credsOption.get(host).pipe(
+          Effect.mapError((error): GitHubPullRequestCliError => {
+            if (error._tag === "GitHubHostDisabledError") {
+              return new GitHubCli.GitHubCliHostDisabledError({
+                command: "gh",
                 cwd: input.cwd,
-                args: ["auth", "token", "--hostname", host],
-                env: { GH_DEBUG: "" },
-              })
-              .pipe(Effect.mapError(unavailable))).stdout.trim();
+                host: error.host,
+                cause: error,
+              });
+            }
+            if (error._tag === "SettingsSecretUnresolvedError") {
+              return new GitHubCli.GitHubCliSecretUnresolvedError({
+                command: "gh",
+                cwd: input.cwd,
+                provider: error.provider,
+                cause: error,
+              });
+            }
+            return unavailable();
+          }),
+        );
+        token = Redacted.value(resolved.token);
+      } else {
+        token = (yield* github
+          .execute({
+            cwd: input.cwd,
+            args: ["auth", "token", "--hostname", host],
+            env: { GH_DEBUG: "" },
+          })
+          .pipe(
+            Effect.mapError(
+              (error): GitHubPullRequestCliError =>
+                error._tag === "GitHubCliHostDisabledError" ||
+                error._tag === "GitHubCliSecretUnresolvedError"
+                  ? error
+                  : unavailable(),
+            ),
+          )).stdout.trim();
+      }
       if (!token) return yield* unavailable();
       const tokenHash = yield* crypto
         .digest("SHA-256", new TextEncoder().encode(token))
@@ -2403,26 +2459,27 @@ export const make = Effect.gen(function* () {
         ),
 
     getPullRequestFileStats: Effect.fn("GitHubPullRequestCli.getPullRequestFileStats")(
-      function* (input) {
+      function* (input): Effect.fn.Return<ProviderFileStats, GitHubPullRequestCliError> {
         const { owner, name } = parseRepositorySelector(input.repository);
         const files: Array<ProviderFileStats["files"][number]> = [];
         const paths = new Set<string>();
         let after: string | null = null;
         let version: string | undefined;
         for (let page = 0; page < FILES_VIEWED_MAX_PAGES; page += 1) {
-          const result = yield* graphqlRead({
-            cwd: input.cwd,
-            host: input.host,
-            operation: "getPullRequestFileStats",
-            variables: [
-              ["-f", `owner=${owner}`],
-              ["-f", `name=${name}`],
-              ["-F", `number=${input.number}`],
-              ...(after === null ? [] : [["-f", `after=${after}`] as const]),
-            ],
-            query: PULL_REQUEST_FILE_STATS_GRAPHQL_QUERY,
-            decode: decodePullRequestFileStats,
-          });
+          const result: Result.Result.Success<ReturnType<typeof decodePullRequestFileStats>> =
+            yield* graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "getPullRequestFileStats",
+              variables: [
+                ["-f", `owner=${owner}`],
+                ["-f", `name=${name}`],
+                ["-F", `number=${input.number}`],
+                ...(after === null ? [] : [["-f", `after=${after}`] as const]),
+              ],
+              query: PULL_REQUEST_FILE_STATS_GRAPHQL_QUERY,
+              decode: decodePullRequestFileStats,
+            });
           const pull = result.data.repository?.pullRequest;
           const pageFiles = pull?.files;
           if (result.errors?.length || !pull || !pageFiles?.nodes) break;

@@ -10,11 +10,15 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SourceControlRateLimit from "../sourceControl/SourceControlRateLimit.ts";
 import * as GitHubGraphQlBudget from "../sourceControl/githubGraphQlBudget.ts";
 import * as GitHubPullRequestCli from "./GitHubPullRequestCli.ts";
 import { BASE_COMPARISON_GRAPHQL_QUERY } from "./gitHubPullRequestJson.ts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import * as ServerSettingsService from "../serverSettings.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -4554,3 +4558,61 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 });
+
+it.effect(
+  "uses GitHubCredentials for captureVerifiedCredential and refuses disabled hosts before API calls",
+  () =>
+    Effect.gen(function* () {
+      const apiCalls: Array<VcsProcess.VcsProcessInput> = [];
+      const mockVcs = Layer.mock(VcsProcess.VcsProcess)({
+        run: (input) =>
+          Effect.sync(() => {
+            apiCalls.push(input);
+            if (input.args[0] === "auth" && input.args[1] === "token") {
+              return output("gho_from_pin\n");
+            }
+            if (input.args[0] === "api" && input.args[1] === "user") {
+              return output('{"id":42,"login":"pinned-login"}');
+            }
+            return output("");
+          }),
+      });
+      const makeSettings = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+        Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github,
+            },
+          } as ServerSettings),
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+      // Disabled host fails before any API or gh auth token call
+      const disabledCli = yield* GitHubPullRequestCli.make.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provide(mockVcs),
+        Effect.provide(makeSettings({ hosts: { "github.com": { enabled: false } } })),
+        Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcessEnvironment, {}),
+      );
+      const disabledErr = yield* disabledCli
+        .getRoutingIdentity({ cwd: "/repo", host: "github.com" })
+        .pipe(Effect.flip);
+      expect(disabledErr._tag).toBe("GitHubCliHostDisabledError");
+      expect(apiCalls).toEqual([]);
+
+      // Saved token overrides gh auth token and pins /user lookup
+      const savedCli = yield* GitHubPullRequestCli.make.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provide(mockVcs),
+        Effect.provide(makeSettings({ tokens: { "github.com": "ghp_pr_saved" } })),
+        Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcessEnvironment, {}),
+      );
+      const identity = yield* savedCli.getRoutingIdentity({ cwd: "/repo", host: "github.com" });
+      expect(identity).toEqual({ accountId: "42", viewer: "pinned-login" });
+      expect(apiCalls.map((c) => c.args[0])).toEqual(["api"]);
+      expect(apiCalls[0]?.env?.GH_TOKEN).toBe("ghp_pr_saved");
+    }),
+);

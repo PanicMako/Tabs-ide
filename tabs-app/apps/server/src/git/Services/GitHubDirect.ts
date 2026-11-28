@@ -1,4 +1,12 @@
 import { runProcess } from "../../processRunner";
+import {
+  environmentGitHubToken,
+  isGitHubHost,
+  isGitHubHostEnabled,
+  normalizeGitHubHost,
+  pinnedGitHubAccount,
+  type GitHubSourceControlSettings,
+} from "../../sourceControl/gitHubHostSettings.ts";
 
 /**
  * An in-process GitHub GraphQL client for the Git tool's hot reads.
@@ -6,14 +14,22 @@ import { runProcess } from "../../processRunner";
  * Starting `gh` costs about 0.35s per call before the request even leaves (measured: 0.6s for
  * `gh api graphql` against 0.22s for the same request over a warm connection), and the Git tool
  * makes several reads per page. Node's `fetch` keeps connections alive, so after the first read
- * each one pays only the network. The token still comes from `gh auth token`, so the account the
- * user switched to is the account read as, and it is held briefly rather than re-asked per read.
+ * each one pays only the network.
  *
- * Every caller keeps its `gh` path as the fallback: this never throws something a caller
- * cannot recover from by running the CLI instead.
+ * Every caller keeps its `gh` path as the fallback, except when settings explicitly disable a host
+ * or leave an unresolved secret reference.
  */
 const TOKEN_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 20_000;
+
+export class GitHubDirectHostDisabledError extends Error {
+  readonly host: string;
+  constructor(host: string) {
+    super(`GitHub integration is disabled for ${host} in Settings.`);
+    this.name = "GitHubDirectHostDisabledError";
+    this.host = host;
+  }
+}
 
 const tokens = new Map<string, { readonly at: number; readonly token: string }>();
 
@@ -44,32 +60,91 @@ function endpointFor(host: string): string {
   return host === "github.com" ? "https://api.github.com/graphql" : `https://${host}/api/graphql`;
 }
 
-async function tokenFor(host: string, cwd: string): Promise<string | null> {
-  const held = tokens.get(host);
-  if (held !== undefined && Date.now() - held.at < TOKEN_TTL_MS) return held.token;
-  const result = await runProcess("gh", ["auth", "token", "--hostname", host], {
+async function runGhAuthToken(host: string, cwd: string, account?: string): Promise<string> {
+  const args = ["auth", "token", "--hostname", host, ...(account ? ["--user", account] : [])];
+  const result = await runProcess("gh", args, {
     cwd,
     timeoutMs: 5_000,
     allowNonZeroExit: true,
+    env: {
+      ...process.env,
+      GH_DEBUG: "",
+      GH_PROMPT_DISABLED: "1",
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_ENTERPRISE_TOKEN: "",
+      GITHUB_ENTERPRISE_TOKEN: "",
+    },
   });
-  const token = result.code === 0 ? result.stdout.trim() : "";
+  return result.code === 0 ? result.stdout.trim() : "";
+}
+
+async function tokenFor(
+  host: string,
+  cwd: string,
+  options?: {
+    readonly account?: string;
+    readonly settings?: GitHubSourceControlSettings;
+  },
+): Promise<string | null> {
+  const normalized = normalizeGitHubHost(host);
+  if (!isGitHubHost(normalized)) return null;
+  if (options?.settings !== undefined && !isGitHubHostEnabled(options.settings, normalized)) {
+    throw new GitHubDirectHostDisabledError(normalized);
+  }
+  const envHit = environmentGitHubToken(normalized, process.env);
+  if (envHit !== undefined) return envHit.token;
+  const account =
+    options?.account ??
+    (options?.settings !== undefined
+      ? pinnedGitHubAccount(options.settings, normalized)
+      : undefined);
+  const cacheKey = `${normalized}\0${account ?? ""}`;
+  const held = tokens.get(cacheKey);
+  if (held !== undefined && Date.now() - held.at < TOKEN_TTL_MS) return held.token;
+  let token = await runGhAuthToken(normalized, cwd, account);
+  if (token.length === 0 && account !== undefined) {
+    // Fallback to active login only if pinned account has no token.
+    token = await runGhAuthToken(normalized, cwd);
+  }
   if (token.length === 0) return null;
-  tokens.set(host, { at: Date.now(), token });
+  tokens.set(cacheKey, { at: Date.now(), token });
   return token;
+}
+
+function invalidateHostTokens(host: string): void {
+  const normalized = normalizeGitHubHost(host);
+  for (const key of tokens.keys()) {
+    if (key === normalized || key.startsWith(`${normalized}\0`)) {
+      tokens.delete(key);
+    }
+  }
 }
 
 /** The raw response body of one GraphQL read, or a thrown error for the caller to fall back on. */
 export async function githubGraphql(input: {
   readonly cwd: string;
   readonly host: string;
-  /** A credential already in hand (pinned to a request); otherwise the active `gh` account's. */
+  /** A credential already in hand (pinned to a request or resolved from settings); otherwise env / `gh`. */
   readonly token?: string;
+  readonly account?: string;
+  readonly settings?: GitHubSourceControlSettings;
   readonly query: string;
   readonly variables: Record<string, unknown>;
 }): Promise<string> {
-  const token = input.token ?? (await tokenFor(input.host, input.cwd));
+  const normalized = normalizeGitHubHost(input.host);
+  if (!isGitHubHost(normalized)) throw new Error("Invalid GitHub host.");
+  if (input.settings !== undefined && !isGitHubHostEnabled(input.settings, normalized)) {
+    throw new GitHubDirectHostDisabledError(normalized);
+  }
+  const token =
+    input.token ??
+    (await tokenFor(normalized, input.cwd, {
+      ...(input.account === undefined ? {} : { account: input.account }),
+      ...(input.settings === undefined ? {} : { settings: input.settings }),
+    }));
   if (token === null) throw new Error("No GitHub token is available.");
-  const response = await fetch(endpointFor(input.host), {
+  const response = await fetch(endpointFor(normalized), {
     method: "POST",
     headers: {
       authorization: `bearer ${token}`,
@@ -79,7 +154,7 @@ export async function githubGraphql(input: {
     body: JSON.stringify({ query: input.query, variables: input.variables }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (response.status === 401) tokens.delete(input.host);
+  if (response.status === 401) invalidateHostTokens(normalized);
   if (!response.ok) throw new Error(`GitHub responded ${response.status}.`);
   const body = await response.text();
   // A partial answer with errors is still a failure here: the CLI path owns reporting them.
@@ -97,12 +172,25 @@ function restBase(host: string): string {
 export async function githubRestGet(input: {
   readonly cwd: string;
   readonly host: string;
+  readonly token?: string;
+  readonly account?: string;
+  readonly settings?: GitHubSourceControlSettings;
   /** Path and query, starting with `/`. */
   readonly path: string;
 }): Promise<unknown> {
-  const token = await tokenFor(input.host, input.cwd);
+  const normalized = normalizeGitHubHost(input.host);
+  if (!isGitHubHost(normalized)) throw new Error("Invalid GitHub host.");
+  if (input.settings !== undefined && !isGitHubHostEnabled(input.settings, normalized)) {
+    throw new GitHubDirectHostDisabledError(normalized);
+  }
+  const token =
+    input.token ??
+    (await tokenFor(normalized, input.cwd, {
+      ...(input.account === undefined ? {} : { account: input.account }),
+      ...(input.settings === undefined ? {} : { settings: input.settings }),
+    }));
   if (token === null) throw new Error("No GitHub token is available.");
-  const response = await fetch(`${restBase(input.host)}${input.path}`, {
+  const response = await fetch(`${restBase(normalized)}${input.path}`, {
     headers: {
       authorization: `bearer ${token}`,
       accept: "application/vnd.github+json",
@@ -110,7 +198,7 @@ export async function githubRestGet(input: {
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (response.status === 401) tokens.delete(input.host);
+  if (response.status === 401) invalidateHostTokens(normalized);
   if (!response.ok) throw new Error(`GitHub responded ${response.status}.`);
   return response.json();
 }
@@ -240,7 +328,7 @@ export async function directGraphqlFromGhArgs(input: {
       return null;
     }
   }
-  if (query === undefined) return null;
+  if (query === undefined || !isGitHubHost(host)) return null;
   try {
     const body = await githubGraphql({
       cwd: input.cwd,

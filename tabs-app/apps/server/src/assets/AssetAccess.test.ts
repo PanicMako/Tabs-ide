@@ -6,9 +6,12 @@ import * as NodeOS from "node:os";
 import {
   AssetAccessError,
   AssetPreviewTypeValidationError,
+  DEFAULT_SERVER_SETTINGS,
   ThreadId,
   TurnItemId,
+  type ServerSettings,
 } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@tabs/shared/projectFavicon";
 import { describe, expect, it } from "@effect/vitest";
 import * as Crypto from "effect/Crypto";
@@ -18,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServerResponse } from "effect/unstable/http";
@@ -26,6 +30,9 @@ import { vi } from "vitest";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
@@ -1405,5 +1412,69 @@ describe("AssetAccess", () => {
         expect(encoded).not.toContain(url);
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "refuses disabled github.com media before network and uses saved tokens immediately",
+    () =>
+      Effect.gen(function* () {
+        const settingsRef = yield* Ref.make<GitHubCredentials.GitHubSourceControlSettings>({
+          hosts: { "github.com": { enabled: false } },
+          tokens: { "github.com": "ghp_hidden" },
+        });
+        const requests: Array<string | undefined> = [];
+        const asset = {
+          url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+          cwd: "/repo",
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        };
+        const mediaLayer = Layer.mergeAll(
+          GitHubCredentials.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(VcsProcess.VcsProcess)({ run: () => Effect.die("unexpected cli") }),
+                Layer.succeed(ServerSettingsService.ServerSettingsService, {
+                  getSettings: Ref.get(settingsRef).pipe(
+                    Effect.map(
+                      (github) =>
+                        ({
+                          ...DEFAULT_SERVER_SETTINGS,
+                          sourceControlHosts: {
+                            ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+                            github,
+                          },
+                        }) as ServerSettings,
+                    ),
+                  ),
+                } as unknown as ServerSettingsService.ServerSettingsService["Service"]),
+              ),
+            ),
+          ),
+          Layer.mock(GitHubCli.GitHubCli)({ execute: () => Effect.die("unexpected execute") }),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              requests.push(request.headers.authorization);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response("png", { status: 200, headers: { "content-type": "image/png" } }),
+                ),
+              );
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const disabledResponse = yield* githubMediaResponse(asset, {});
+          expect(disabledResponse.status).toBe(403);
+          expect(requests).toEqual([]);
+
+          yield* Ref.set(settingsRef, { tokens: { "github.com": "ghp_updated" } });
+          const enabledResponse = yield* githubMediaResponse(asset, {});
+          expect(enabledResponse.status).toBe(200);
+          expect(requests).toEqual(["Bearer ghp_updated"]);
+        }).pipe(Effect.provide(mediaLayer), Effect.provideService(HostProcessEnvironment, {}));
+      }),
   );
 });

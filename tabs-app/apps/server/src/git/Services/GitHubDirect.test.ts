@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { directGraphqlFromGhArgs, parseGitHubRemote } from "./GitHubDirect.ts";
+import {
+  clearGitHubDirectCaches,
+  directGraphqlFromGhArgs,
+  GitHubDirectHostDisabledError,
+  githubGraphql,
+  parseGitHubRemote,
+} from "./GitHubDirect.ts";
 
 describe("parseGitHubRemote", () => {
   it.each([
@@ -146,5 +152,61 @@ describe("directGraphqlFromGhArgs", () => {
         )
       ).result,
     ).toBeNull();
+  });
+
+  it("refuses disabled or malformed hosts before network and honors pinned account fallback", async () => {
+    clearGitHubDirectCaches();
+    const fetchMock = vi.fn(async () => new Response('{"data":{}}', { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(
+        githubGraphql({
+          cwd: "/r",
+          host: "evil.com#.ghe.com",
+          query: "query{x}",
+          variables: {},
+        }),
+      ).rejects.toThrow("Invalid GitHub host.");
+
+      await expect(
+        githubGraphql({
+          cwd: "/r",
+          host: "ghe.corp.com",
+          settings: { hosts: { "ghe.corp.com": { enabled: false } } },
+          token: "ghp_hidden",
+          query: "query{x}",
+          variables: {},
+        }),
+      ).rejects.toBeInstanceOf(GitHubDirectHostDisabledError);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Pinned account with active login fallback
+      vi.resetModules();
+      vi.doMock("../../processRunner", () => ({
+        runProcess: vi.fn(async (_cmd: string, args: string[]) => ({
+          stdout: args.includes("--user") ? "" : "gho_active_fallback\n",
+          stderr: "",
+          code: args.includes("--user") ? 1 : 0,
+          signal: null,
+          timedOut: false,
+        })),
+      }));
+      const mod = await import("./GitHubDirect.ts");
+      mod.clearGitHubDirectCaches();
+      await mod.githubGraphql({
+        cwd: "/r",
+        host: "ghe.corp.com",
+        settings: { hosts: { "ghe.corp.com": { account: "stale-pin" } } },
+        query: "query{x}",
+        variables: {},
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect((init.headers as Record<string, string>).authorization).toBe(
+        "bearer gho_active_fallback",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

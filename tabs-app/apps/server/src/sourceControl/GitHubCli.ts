@@ -16,14 +16,17 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
+  SettingsSecretUnresolvedError,
   TrimmedNonEmptyString,
   type SourceControlRepositoryVisibility,
   type VcsError,
 } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlBudget from "./githubGraphQlBudget.ts";
 import * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 import {
@@ -152,6 +155,32 @@ export class GitHubCliCommandError extends Schema.TaggedError<GitHubCliCommandEr
   }
 }
 
+export class GitHubCliHostDisabledError extends Schema.TaggedError<GitHubCliHostDisabledError>()(
+  "GitHubCliHostDisabledError",
+  { ...gitHubCliFailureFields, host: Schema.String },
+) {
+  get detail(): string {
+    return `GitHub integration is disabled for ${this.host} in Settings.`;
+  }
+
+  override get message(): string {
+    return `GitHub CLI failed in execute: ${this.detail}`;
+  }
+}
+
+export class GitHubCliSecretUnresolvedError extends Schema.TaggedError<GitHubCliSecretUnresolvedError>()(
+  "GitHubCliSecretUnresolvedError",
+  { ...gitHubCliFailureFields, provider: Schema.String },
+) {
+  get detail(): string {
+    return `Could not read the credential from the secret provider "${this.provider}". Unlock or fix it in Settings, then try again.`;
+  }
+
+  override get message(): string {
+    return `GitHub CLI failed in execute: ${this.detail}`;
+  }
+}
+
 const gitHubCliDecodeFields = {
   command: Schema.Literal("gh"),
   cwd: Schema.String,
@@ -216,6 +245,8 @@ export const GitHubCliError = Schema.Union([
   GitHubCliRateLimitError,
   GitHubPullRequestNotFoundError,
   GitHubCliCommandError,
+  GitHubCliHostDisabledError,
+  GitHubCliSecretUnresolvedError,
   GitHubPullRequestListDecodeError,
   GitHubChangeRequestListDecodeError,
   GitHubPullRequestDecodeError,
@@ -457,6 +488,7 @@ class PullRequestsByHeadRead extends Request.Class<
     readonly headRefName: string;
     readonly state: PullRequestListState;
     readonly limit: number;
+    readonly credentialScope: string;
   },
   ReadonlyArray<NormalizedGitHubPullRequestRecord>,
   GitHubCliError
@@ -569,9 +601,122 @@ export const make = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
   const budget = yield* GitHubGraphQlBudget.GitHubGraphQlBudget;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
+    Effect.flatMap((existing) =>
+      Option.isSome(existing) ? Effect.succeed(existing.value) : GitHubCredentials.make,
+    ),
+  );
 
-  const executeRaw: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.executeRaw")(
-    function* (input) {
+  const mapCredentialError = (
+    cwd: string,
+    error: GitHubCredentials.GitHubCredentialError | SettingsSecretUnresolvedError,
+  ): GitHubCliError => {
+    switch (error._tag) {
+      case "GitHubHostDisabledError":
+        return new GitHubCliHostDisabledError({
+          command: "gh",
+          cwd,
+          host: error.host,
+          cause: error,
+        });
+      case "SettingsSecretUnresolvedError":
+        return new GitHubCliSecretUnresolvedError({
+          command: "gh",
+          cwd,
+          provider: error.provider,
+          cause: error,
+        });
+      case "GitHubCliMissingError":
+        return new GitHubCliUnavailableError({ command: "gh", cwd, cause: error });
+      case "GitHubNotSignedInError":
+        return new GitHubCliAuthenticationError({ command: "gh", cwd, cause: error });
+      default:
+        return new GitHubCliCommandError({ command: "gh", cwd, cause: error });
+    }
+  };
+
+  const git = (cwd: string, args: ReadonlyArray<string>) =>
+    process.run({
+      operation: "GitHubCli.baseRepository",
+      command: "git",
+      args,
+      cwd,
+      allowNonZeroExit: true,
+      timeoutMs: 5_000,
+    });
+
+  /** The repository gh reads in `cwd`, or null when gh could pick it another way. */
+  const resolveBaseRepository = (cwd: string, host: string) =>
+    globalThis.process.env.GH_REPO
+      ? Effect.succeed(null)
+      : Effect.all([
+          git(cwd, ["remote", "-v"]),
+          git(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+        ]).pipe(
+          Effect.map(([remotes, resolved]) =>
+            remotes.exitCode === 0
+              ? selectGitHubBaseRepository({
+                  remotes: remotes.stdout,
+                  resolved: resolved.exitCode === 0 ? resolved.stdout : "",
+                  host,
+                })
+              : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        );
+
+  const resolveCwdHost = (cwd: string): Effect.Effect<string | null> => {
+    const ghRepo = globalThis.process.env.GH_REPO?.trim() ?? "";
+    if (ghRepo.length > 0) {
+      const parts = ghRepo.split("/");
+      if (parts.length === 3 && parts[0]) return Effect.succeed(parts[0].toLowerCase());
+      if (parts.length === 2) return Effect.succeed(GitHubCredentials.DEFAULT_GITHUB_HOST);
+    }
+    return Effect.all([
+      git(cwd, ["remote", "-v"]),
+      git(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+    ]).pipe(
+      Effect.map(([remotes, resolved]) => {
+        if (remotes.exitCode !== 0) return null;
+        const resolvedNames = new Set<string>();
+        if (resolved.exitCode === 0) {
+          for (const line of resolved.stdout.split(/\r?\n/)) {
+            const match = /^remote\.(.+)\.gh-resolved\s+\S+$/.exec(line.trim());
+            if (match?.[1]) resolvedNames.add(match[1]);
+          }
+        }
+        let preferredHost: string | null = null;
+        for (const line of remotes.stdout.split(/\r?\n/)) {
+          const match = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+          if (!match?.[1] || !match[2]) continue;
+          const normalizedUrl = normalizeGitRemoteUrl(match[2]);
+          const host = normalizedUrl
+            ? (URL.parse(normalizedUrl)?.host.toLowerCase() ?? null)
+            : null;
+          if (host === null || !GitHubCredentials.isGitHubHost(host)) continue;
+          if (resolvedNames.has(match[1])) return host;
+          if (match[1] === "origin") preferredHost = host;
+          else if (preferredHost === null) preferredHost = host;
+        }
+        return preferredHost;
+      }),
+      Effect.orElseSucceed(() => null),
+    );
+  };
+
+  interface ResolvedInvocationAuth {
+    readonly targetHost?: string;
+    readonly token?: string;
+    readonly credentialFingerprint?: string;
+  }
+
+  const resolveInvocationAuth = (input: {
+    readonly cwd: string;
+    readonly args: ReadonlyArray<string>;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly rateLimitHost?: string;
+  }): Effect.Effect<ResolvedInvocationAuth, GitHubCliError> =>
+    Effect.gen(function* () {
       const credential = yield* PinnedGitHubCredential;
       if (credential !== null && !targetsVerifiedHost(input.args, credential.host)) {
         return yield* new GitHubCliCommandError({
@@ -580,13 +725,112 @@ export const make = Effect.gen(function* () {
           cause: new Error("The GitHub command does not target the verified credential's host."),
         });
       }
-      const token = credential === null ? undefined : Redacted.value(credential.token);
+
+      const [settings, processEnv] = yield* Effect.all([
+        credentials.settings(),
+        HostProcessEnvironment,
+      ]);
+
+      const explicitHosts = commandHosts(input.args).filter(
+        (host): host is string => host !== null,
+      );
+      const uniqueExplicit = new Set(explicitHosts);
+      for (const host of uniqueExplicit) {
+        if (!GitHubCredentials.isGitHubHostEnabled(settings, host)) {
+          return yield* new GitHubCliHostDisabledError({
+            command: "gh",
+            cwd: input.cwd,
+            host,
+            cause: new GitHubCredentials.GitHubHostDisabledError({ host }),
+          });
+        }
+      }
+
+      if (credential !== null) {
+        if (!GitHubCredentials.isGitHubHostEnabled(settings, credential.host)) {
+          return yield* new GitHubCliHostDisabledError({
+            command: "gh",
+            cwd: input.cwd,
+            host: credential.host,
+            cause: new GitHubCredentials.GitHubHostDisabledError({ host: credential.host }),
+          });
+        }
+        return {
+          targetHost: credential.host,
+          token: Redacted.value(credential.token),
+          credentialFingerprint: credential.credentialFingerprint,
+        };
+      }
+
+      const hasAnySettings =
+        Object.keys(settings.hosts ?? {}).length > 0 ||
+        Object.keys(settings.tokens ?? {}).length > 0;
+
+      let candidateHost: string | undefined;
+      if (uniqueExplicit.size === 1) {
+        [candidateHost] = uniqueExplicit;
+      } else if (uniqueExplicit.size === 0) {
+        const hint =
+          input.rateLimitHost?.trim() || input.env?.GH_HOST?.trim() || processEnv.GH_HOST?.trim();
+        if (hint && hint.length > 0) {
+          candidateHost = GitHubCredentials.normalizeGitHubHost(hint);
+        } else if (hasAnySettings) {
+          candidateHost =
+            (yield* resolveCwdHost(input.cwd)) ?? GitHubCredentials.DEFAULT_GITHUB_HOST;
+        }
+      }
+
+      if (candidateHost !== undefined) {
+        if (!GitHubCredentials.isGitHubHostEnabled(settings, candidateHost)) {
+          return yield* new GitHubCliHostDisabledError({
+            command: "gh",
+            cwd: input.cwd,
+            host: candidateHost,
+            cause: new GitHubCredentials.GitHubHostDisabledError({ host: candidateHost }),
+          });
+        }
+        if (
+          GitHubCredentials.hasExplicitGitHubHostSetting(settings, candidateHost) &&
+          (uniqueExplicit.size === 0 ||
+            (uniqueExplicit.size === 1 && targetsVerifiedHost(input.args, candidateHost)) ||
+            (input.args[0] === "auth" && input.args[1] === "token"))
+        ) {
+          const resolved = yield* credentials
+            .get(candidateHost)
+            .pipe(Effect.mapError((error) => mapCredentialError(input.cwd, error)));
+          return {
+            targetHost: resolved.host,
+            token: Redacted.value(resolved.token),
+            credentialFingerprint: resolved.credentialFingerprint,
+          };
+        }
+      }
+
+      return candidateHost === undefined ? {} : { targetHost: candidateHost };
+    });
+
+  const runWithResolvedAuth = (
+    input: Parameters<GitHubCli["Service"]["execute"]>[0],
+    auth: ResolvedInvocationAuth,
+  ): Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError> =>
+    Effect.gen(function* () {
+      if (auth.token !== undefined && input.args[0] === "auth" && input.args[1] === "token") {
+        return {
+          exitCode: 0,
+          stdout: `${auth.token}\n`,
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        } as unknown as VcsProcess.VcsProcessOutput;
+      }
+      const token = auth.token;
+      const host = auth.targetHost;
       const env =
-        credential === null
+        token === undefined || host === undefined
           ? input.env
           : {
               ...input.env,
-              GH_HOST: credential.host,
+              GH_HOST: host,
               GH_TOKEN: token,
               GITHUB_TOKEN: token,
               GH_ENTERPRISE_TOKEN: token,
@@ -661,6 +905,12 @@ export const make = Effect.gen(function* () {
         }
       }
       return result;
+    });
+
+  const executeRaw: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.executeRaw")(
+    function* (input) {
+      const auth = yield* resolveInvocationAuth(input);
+      return yield* runWithResolvedAuth(input, auth);
     },
   );
 
@@ -714,6 +964,7 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly document: string;
     readonly allowReserve: boolean;
+    readonly credentialFingerprint?: string;
     readonly run: (document: string) => Effect.Effect<A, GitHubCliError>;
   }) =>
     Effect.gen(function* () {
@@ -748,7 +999,9 @@ export const make = Effect.gen(function* () {
       return yield* guarded.pipe(
         Effect.provideService(
           SourceControlRateLimit.CredentialScope,
-          credential?.credentialFingerprint ?? (yield* SourceControlRateLimit.CredentialScope),
+          credential?.credentialFingerprint ??
+            input.credentialFingerprint ??
+            (yield* SourceControlRateLimit.CredentialScope),
         ),
         Effect.catchTags({
           SourceControlRateLimitPausedError: (cause) =>
@@ -777,9 +1030,11 @@ export const make = Effect.gen(function* () {
       const credential = yield* PinnedGitHubCredential;
       if (credential !== null && !targetsVerifiedHost(input.args, credential.host))
         return yield* executeRaw(input);
+      const auth = yield* resolveInvocationAuth(input);
       return yield* guardedRead({
         cwd: input.cwd,
         host: (
+          auth.targetHost ??
           credential?.host ??
           commandHosts(input.args).find((host) => host !== null) ??
           input.rateLimitHost ??
@@ -789,7 +1044,10 @@ export const make = Effect.gen(function* () {
         ).toLowerCase(),
         document: "query {}",
         allowReserve: input.allowReserve ?? (yield* AllowGitHubReserve),
-        run: () => executeRaw(input),
+        ...(auth.credentialFingerprint === undefined
+          ? {}
+          : { credentialFingerprint: auth.credentialFingerprint }),
+        run: () => runWithResolvedAuth(input, auth),
       });
     },
   );
@@ -833,36 +1091,6 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const git = (cwd: string, args: ReadonlyArray<string>) =>
-    process.run({
-      operation: "GitHubCli.baseRepository",
-      command: "git",
-      args,
-      cwd,
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    });
-
-  /** The repository gh reads in `cwd`, or null when gh could pick it another way. */
-  const resolveBaseRepository = (cwd: string, host: string) =>
-    globalThis.process.env.GH_REPO
-      ? Effect.succeed(null)
-      : Effect.all([
-          git(cwd, ["remote", "-v"]),
-          git(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-        ]).pipe(
-          Effect.map(([remotes, resolved]) =>
-            remotes.exitCode === 0
-              ? selectGitHubBaseRepository({
-                  remotes: remotes.stdout,
-                  resolved: resolved.exitCode === 0 ? resolved.stdout : "",
-                  host,
-                })
-              : null,
-          ),
-          Effect.orElseSucceed(() => null),
-        );
-
   const headResolver = RequestResolver.makeGrouped<PullRequestsByHeadRead, string>({
     key: ({ request, context }) =>
       JSON.stringify([
@@ -870,7 +1098,7 @@ export const make = Effect.gen(function* () {
         request.owner,
         request.name,
         Context.getOrElse(context, PinnedGitHubCredential, () => null)?.credentialFingerprint ??
-          null,
+          request.credentialScope,
         Context.getOrElse(context, SourceControlRateLimit.CredentialScope, () => ""),
       ]),
     resolver: (entries) => {
@@ -893,6 +1121,9 @@ export const make = Effect.gen(function* () {
         host,
         document: query.document,
         allowReserve: false,
+        ...(first.request.credentialScope.length > 0
+          ? { credentialFingerprint: first.request.credentialScope }
+          : {}),
         run: (document) =>
           executeRaw({
             cwd,
@@ -927,7 +1158,10 @@ export const make = Effect.gen(function* () {
         // Enterprise host lacks) leaves each lookup to gh. A rate limit fails them all:
         // asking one at a time would only spend what the pause is saving.
         Effect.catchIf(
-          (error) => error._tag !== "GitHubCliRateLimitError",
+          (error) =>
+            error._tag !== "GitHubCliRateLimitError" &&
+            error._tag !== "GitHubCliHostDisabledError" &&
+            error._tag !== "GitHubCliSecretUnresolvedError",
           () => Effect.forEach(entries, readCli, { discard: true }),
         ),
         Effect.catchCause((cause) =>
@@ -946,6 +1180,15 @@ export const make = Effect.gen(function* () {
     "GitHubCli.listPullRequestsByHead",
   )(function* (input) {
     const host = input.rateLimitHost?.toLowerCase();
+    const settings = yield* credentials.settings();
+    if (host !== undefined && !GitHubCredentials.isGitHubHostEnabled(settings, host)) {
+      return yield* new GitHubCliHostDisabledError({
+        command: "gh",
+        cwd: input.cwd,
+        host,
+        cause: new GitHubCredentials.GitHubHostDisabledError({ host }),
+      });
+    }
     const credential = yield* PinnedGitHubCredential;
     // `owner:branch` selectors and other hosts keep gh's own handling.
     const repository =
@@ -957,6 +1200,14 @@ export const make = Effect.gen(function* () {
     if (host === undefined || repository === null) {
       return yield* listPullRequestsWithCli(input);
     }
+    const resolvedScope =
+      credential?.credentialFingerprint ??
+      (GitHubCredentials.hasExplicitGitHubHostSetting(settings, host)
+        ? yield* credentials.get(host).pipe(
+            Effect.map((resolved) => resolved.credentialFingerprint),
+            Effect.mapError((error) => mapCredentialError(input.cwd, error)),
+          )
+        : "");
     return yield* Effect.request(
       new PullRequestsByHeadRead({
         cwd: input.cwd,
@@ -966,6 +1217,7 @@ export const make = Effect.gen(function* () {
         headRefName: input.headSelector,
         state: input.state,
         limit: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
+        credentialScope: resolvedScope,
       }),
       headResolver,
     );
@@ -1123,6 +1375,7 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(GitHubCli, make).pipe(
+  Layer.provideMerge(GitHubCredentials.layer),
   Layer.provideMerge(GitHubGraphQlBudget.layer),
   Layer.provideMerge(SourceControlRateLimit.layer),
 );

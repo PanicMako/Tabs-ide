@@ -10,10 +10,20 @@ import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { VcsProcessExitError, VcsProcessSpawnError } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  type ServerSettings,
+} from "@tabs/contracts";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitHubCli from "./GitHubCli.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlBudget from "./githubGraphQlBudget.ts";
 import * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 
@@ -1001,3 +1011,153 @@ it.effect("accepts conditional 304 responses and preserves HTTP errors and retry
     });
   }).pipe(Effect.provide(layer)),
 );
+
+describe("GitHubCli per-host settings and credential policy", () => {
+  const settingsLayer = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+    Layer.succeed(ServerSettingsService.ServerSettingsService, {
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        sourceControlHosts: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+          github,
+        },
+      } as ServerSettings),
+    } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+  it.effect("refuses disabled hosts before touching gh or budgets even with a saved token", () =>
+    Effect.gen(function* () {
+      const runSpy = vi.fn(() => Effect.succeed(processOutput("[]")));
+      const disabledLayer = GitHubCli.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(VcsProcess.VcsProcess)({ run: runSpy }),
+            settingsLayer({
+              hosts: { "ghe.internal": { enabled: false } },
+              tokens: { "ghe.internal": "ghp_secret_saved" },
+            }),
+          ),
+        ),
+      );
+      const err = yield* Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        return yield* gh.execute({
+          cwd: "/repo",
+          args: ["pr", "list", "--hostname", "ghe.internal"],
+          rateLimitHost: "ghe.internal",
+        });
+      }).pipe(Effect.provide(disabledLayer), Effect.flip);
+      expect(err._tag).toBe("GitHubCliHostDisabledError");
+      expect(err.detail).toContain("ghe.internal");
+      expect(err.detail).not.toContain("ghp_secret_saved");
+      expect(runSpy).not.toHaveBeenCalled();
+
+      // Even PinnedGitHubCredential is refused when host is disabled
+      const pinnedErr = yield* Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        return yield* gh.execute({
+          cwd: "/repo",
+          args: ["api", "user", "--hostname", "ghe.internal"],
+        });
+      }).pipe(
+        Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+          host: "ghe.internal",
+          token: Redacted.make("ghp_pinned"),
+          credentialFingerprint: "fp",
+        }),
+        Effect.provide(disabledLayer),
+        Effect.flip,
+      );
+      expect(pinnedErr._tag).toBe("GitHubCliHostDisabledError");
+      expect(runSpy).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect(
+    "injects saved literal/secret tokens and non-mutating --user account pins without leaking to argv or errors",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<VcsProcess.VcsProcessInput> = [];
+        let secretValue: string | undefined = "ghp_resolved_secret_123";
+        const ref = encodeStoredReference({
+          provider: SecretProviderId.make("op"),
+          reference: "op://vault/item/tok",
+        });
+
+        const makeTestLayer = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+          GitHubCli.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(VcsProcess.VcsProcess)({
+                  run: (input) =>
+                    Effect.sync(() => {
+                      calls.push(input);
+                      if (isBudgetReading(input)) return quotaOutput();
+                      if (input.args[0] === "auth" && input.args[1] === "token") {
+                        return processOutput("gho_pinned_cli_tok\n");
+                      }
+                      return processOutput('{"login":"alice"}');
+                    }),
+                }),
+                settingsLayer(github),
+                Layer.succeed(SecretResolver, {
+                  read: (refs) => Effect.succeed(refs.map(() => secretValue)),
+                  invalidate: () => Effect.void,
+                  label: () => Effect.succeed("1Password"),
+                }),
+              ),
+            ),
+          );
+
+        // Saved secret reference resolves into env (never args)
+        yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          yield* gh.execute({
+            cwd: "/repo",
+            args: ["api", "user", "--hostname", "ghe.internal"],
+          });
+        }).pipe(Effect.provide(makeTestLayer({ tokens: { "ghe.internal": ref } })));
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.args).toEqual(["api", "user", "--hostname", "ghe.internal"]);
+        expect(calls[0]?.args.join(" ")).not.toContain("ghp_resolved_secret_123");
+        expect(calls[0]?.env?.GH_TOKEN).toBe("ghp_resolved_secret_123");
+        expect(calls[0]?.env?.GH_ENTERPRISE_TOKEN).toBe("ghp_resolved_secret_123");
+
+        // Unresolved secret reference fails instead of falling back to gh
+        calls.length = 0;
+        secretValue = undefined;
+        const unresolved = yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          return yield* gh
+            .execute({
+              cwd: "/repo",
+              args: ["api", "user", "--hostname", "ghe.internal"],
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(makeTestLayer({ tokens: { "ghe.internal": ref } })));
+        expect(unresolved._tag).toBe("GitHubCliSecretUnresolvedError");
+        expect(unresolved.detail).toContain("1Password");
+        expect(calls).toHaveLength(0);
+
+        // Pinned account uses non-mutating `gh auth token --hostname <host> --user <account>`
+        calls.length = 0;
+        yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          yield* gh.execute({
+            cwd: "/repo",
+            args: ["api", "user", "--hostname", "github.com"],
+          });
+        }).pipe(
+          Effect.provide(makeTestLayer({ hosts: { "github.com": { account: "work-user" } } })),
+        );
+        expect(calls[0]?.args).toEqual([
+          "auth",
+          "token",
+          "--hostname",
+          "github.com",
+          "--user",
+          "work-user",
+        ]);
+        expect(calls[1]?.env?.GH_TOKEN).toBe("gho_pinned_cli_tok");
+      }),
+  );
+});
