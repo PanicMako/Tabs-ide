@@ -356,3 +356,62 @@ export function canonicalRepositoryKey(key: string): string {
       "dev.azure.com/$1/$2/_git/$3",
     );
 }
+
+export const BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH = 320;
+
+export interface BitbucketAccountEmailValidationResult {
+  readonly valid: boolean;
+  readonly normalized: string;
+  readonly error: string | null;
+}
+
+const BITBUCKET_HEADER_SAFE_ASCII_PATTERN = /^[\x21-\x7e]+$/u;
+const BITBUCKET_ACCOUNT_EMAIL_PATTERN =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;
+
+/**
+ * Validates an Atlassian account email used alongside a Bitbucket API token for
+ * HTTP Basic authentication. An empty string clears the saved email; non-empty
+ * values must be visible ASCII (header-safe for `BitbucketApi`) and a basic
+ * `local@domain.tld` address.
+ */
+export function validateBitbucketAccountEmail(
+  value: string,
+): BitbucketAccountEmailValidationResult {
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    return { valid: true, normalized: "", error: null };
+  }
+  if (normalized.length > BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH) {
+    return {
+      valid: false,
+      normalized,
+      error: `Atlassian account email must be ${BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  if (!BITBUCKET_HEADER_SAFE_ASCII_PATTERN.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "Atlassian account email must use printable ASCII characters without spaces.",
+    };
+  }
+  const atIndex = normalized.indexOf("@");
+  const lastAtIndex = normalized.lastIndexOf("@");
+  const domain = atIndex === -1 ? "" : normalized.slice(atIndex + 1);
+  if (
+    atIndex === -1 ||
+    atIndex !== lastAtIndex ||
+    !BITBUCKET_ACCOUNT_EMAIL_PATTERN.test(normalized) ||
+    domain.startsWith(".") ||
+    domain.endsWith(".") ||
+    domain.split(".").some((label) => label.startsWith("-") || label.endsWith("-"))
+  ) {
+    return {
+      valid: false,
+      normalized,
+      error: "Enter a valid Atlassian account email address (for example, name@company.com).",
+    };
+  }
+  return { valid: true, normalized, error: null };
+}

@@ -192,6 +192,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Azure Boards work items.** Projects can browse Azure work items, open modern and legacy links, read and post comments, and change supported states through the owning environment’s Azure CLI. The server verifies the project before reading or mutating an organization-wide work-item ID. Twelve focused server and link tests and eleven Chromium tests passed.
 
+- **Bitbucket account settings.** Source Control can edit the Atlassian email independently of tokens on the chosen environment. Remote writes verify the connected identity, use its secret-provider definitions, and stop when that environment disconnects. Seventy-four focused tests and two Chromium tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).

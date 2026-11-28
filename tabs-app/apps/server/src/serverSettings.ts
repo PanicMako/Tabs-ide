@@ -70,6 +70,7 @@ import {
   deriveLegacyProjectOverrides,
   isModelSelectionProviderEnabled,
 } from "@tabs/shared/serverSettings";
+import { validateBitbucketAccountEmail } from "@tabs/shared/sourceControl";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
 import { disallowedDriverReason, disallowedSelectionReason } from "./policy/managedProviders.ts";
@@ -1682,6 +1683,24 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(startedDeferred, undefined).pipe(Effect.orDie);
   });
 
+  const ensureBitbucketSettingsPatchValid = (patch: ServerSettingsPatch) => {
+    const email = patch.bitbucket?.email;
+    if (email === undefined) {
+      return Effect.void;
+    }
+    const validation = validateBitbucketAccountEmail(email);
+    if (validation.valid) {
+      return Effect.void;
+    }
+    return Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        operation: "normalize",
+        cause: new Error(validation.error ?? "Invalid Bitbucket account email."),
+      }),
+    );
+  };
+
   return {
     start,
     ready: Deferred.await(startedDeferred),
@@ -1692,6 +1711,7 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.andThen(ensureBitbucketSettingsPatchValid(patch)),
             Effect.as(applyServerSettingsPatch(current, patch)),
           ),
         cloudSpeechKey,

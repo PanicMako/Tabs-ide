@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsPatch, ProviderInstanceId } from "@tabs/contracts";
 import { assert, it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Option, Schema } from "effect";
+import { Effect, Exit, FileSystem, Layer, Option, Schema } from "effect";
 import { vi } from "vitest";
 import { ServerConfig } from "./config";
 import {
@@ -383,6 +383,45 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         assert.equal(cleared.bitbucket.accessToken, "");
         assert.equal(cleared.bitbucket.apiToken, "bb-api");
         assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
+
+        // Updating and clearing email independently preserves the stored API token secret.
+        const emailUpdated = yield* serverSettings.updateSettings({
+          bitbucket: { email: "  updated@example.com  " },
+        });
+        assert.equal(emailUpdated.bitbucket.email, "updated@example.com");
+        assert.equal(emailUpdated.bitbucket.apiToken, "bb-api");
+
+        const emailCleared = yield* serverSettings.updateSettings({ bitbucket: { email: "" } });
+        assert.equal(emailCleared.bitbucket.email, "");
+        assert.equal(emailCleared.bitbucket.apiToken, "bb-api");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "rejects invalid or header-unsafe Bitbucket email patches without overwriting existing settings",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsService;
+
+        yield* serverSettings.updateSettings({
+          bitbucket: { email: "me@example.com", apiToken: "bb-api" },
+        });
+
+        for (const badEmail of [
+          "not-an-email",
+          "mü@example.com",
+          "a b@example.com",
+          "a\nb@x.com",
+        ]) {
+          const exit = yield* Effect.exit(
+            serverSettings.updateSettings({ bitbucket: { email: badEmail } }),
+          );
+          assert.isTrue(Exit.isFailure(exit));
+        }
+
+        const current = yield* serverSettings.getSettings;
+        assert.equal(current.bitbucket.email, "me@example.com");
+        assert.equal(current.bitbucket.apiToken, "bb-api");
       }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 

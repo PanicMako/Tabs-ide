@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  sourceControlRepositorySelector,
+  BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH,
+  canonicalRepositoryKey,
   detectSourceControlProviderFromRemoteUrl,
   getChangeRequestTerminologyForKind,
   isSshRemoteUrl,
   resolveChangeRequestPresentation,
+  sourceControlRepositorySelector,
+  validateBitbucketAccountEmail,
 } from "./sourceControl.ts";
 
 describe("source control presentation", () => {
@@ -191,4 +194,38 @@ it("keeps a GitLab identity's whole path, because a nested group is part of the 
     name: "service",
   });
   expect(selector).toBe("group/subgroup/service");
+});
+
+describe("validateBitbucketAccountEmail", () => {
+  it("accepts and trims valid printable-ASCII emails and empty clears", () => {
+    expect(validateBitbucketAccountEmail("")).toEqual({
+      valid: true,
+      normalized: "",
+      error: null,
+    });
+    expect(validateBitbucketAccountEmail("   ")).toEqual({
+      valid: true,
+      normalized: "",
+      error: null,
+    });
+    expect(validateBitbucketAccountEmail("  dev+bb@atlassian.example.com  ")).toEqual({
+      valid: true,
+      normalized: "dev+bb@atlassian.example.com",
+      error: null,
+    });
+  });
+
+  it("rejects malformed, oversized, non-ASCII, and whitespace-containing emails", () => {
+    expect(validateBitbucketAccountEmail("not-an-email").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user@localhost").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user@.example.com").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user@example.com.").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user@a..b.com").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("a@b@example.com").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user name@example.com").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("user\nX-Test: 1@example.com").valid).toBe(false);
+    expect(validateBitbucketAccountEmail("mü@example.com").valid).toBe(false);
+    const oversized = `${"a".repeat(BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH)}@example.com`;
+    expect(validateBitbucketAccountEmail(oversized).valid).toBe(false);
+  });
 });

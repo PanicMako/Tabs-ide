@@ -463,7 +463,7 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
-      <BitbucketTokenSettings />
+      <BitbucketTokenSettings onPrimaryChanged={() => void refetch()} />
       <GitCafeTokenSettings />
 
       <p className="text-xs text-muted-foreground/60 px-0.5">
