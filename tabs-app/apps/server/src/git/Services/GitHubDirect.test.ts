@@ -114,6 +114,33 @@ describe("directGraphqlFromGhArgs", () => {
     expect((init.headers as Record<string, string>).authorization).toBe("bearer tok");
   });
 
+  it("keeps a resolved credential on its owning host for implicit GraphQL targets", async () => {
+    const options = { cwd: "/r", token: "tok", targetHost: "ghe.example.com" };
+    const { result, fetchMock } = await withFetch(
+      () =>
+        directGraphqlFromGhArgs({
+          ...options,
+          args: ["api", "graphql", "-f", "query=q"],
+        }),
+      '{"data":{}}',
+    );
+    expect(result).toBe('{"data":{}}');
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://ghe.example.com/api/graphql",
+      expect.anything(),
+    );
+    const mismatch = await withFetch(
+      () =>
+        directGraphqlFromGhArgs({
+          ...options,
+          args: ["api", "graphql", "--hostname", "github.com", "-f", "query=q"],
+        }),
+      "{}",
+    );
+    expect(mismatch.result).toBeNull();
+    expect(mismatch.fetchMock).not.toHaveBeenCalled();
+  });
+
   it("reads --input - documents from stdin", async () => {
     const { result, fetchMock } = await withFetch(
       () =>

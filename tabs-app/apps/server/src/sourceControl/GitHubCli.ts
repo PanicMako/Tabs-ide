@@ -848,6 +848,7 @@ export const make = Effect.gen(function* () {
                 cwd: input.cwd,
                 args: input.args,
                 stdin: input.stdin,
+                targetHost: host,
                 ...(token === undefined ? {} : { token }),
               }),
             );

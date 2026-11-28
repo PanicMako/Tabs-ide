@@ -25,6 +25,7 @@ import { cn } from "~/lib/utils";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
+import { GitHubHostSettings } from "./GitHubHostSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
 import { TanStackSourceSettings } from "./TanStackSourceSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
@@ -170,6 +171,7 @@ export function SourceControlSettingsPanel({
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
         {accounts}
+        <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
         <TanStackSourceSettings />
         <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-muted-foreground">
@@ -196,6 +198,7 @@ export function SourceControlSettingsPanel({
         <SourceControlWritingSettings />
         <RemoteCloneProviderSettings />
         {accounts}
+        <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
         <TanStackSourceSettings />
         <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-destructive">
@@ -250,6 +253,7 @@ export function SourceControlSettingsPanel({
       <SourceControlWritingSettings />
       <RemoteCloneProviderSettings />
       {accounts}
+      <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
       <TanStackSourceSettings />
       <SettingsSection title={t("Version Control")} headerAction={scanButton}>
         {vcs.map((item) => {

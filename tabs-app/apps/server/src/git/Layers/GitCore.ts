@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -21,9 +22,9 @@ import { type GitOperationState, type GitStatusFile, type GitWorkflowRun } from 
 
 import { GitCommandError } from "../Errors.ts";
 import {
-  getCachedPushAccess,
+  hasGitHubHostSettings,
+  recordPushDenied,
   resolvePushAccess,
-  setCachedPushAccess,
   type GitPushAccess,
 } from "../Services/PushAccessCache.ts";
 import {
@@ -35,6 +36,8 @@ import {
   type ExecuteGitResult,
 } from "../Services/GitCore.ts";
 import { ServerConfig } from "../../config.ts";
+import * as GitHubCredentials from "../../sourceControl/GitHubCredentials.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { runProcess } from "../../processRunner.ts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
@@ -681,6 +684,13 @@ export const makeGitCore = (options?: {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { worktreesDir } = yield* ServerConfig;
+    const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
+      Effect.flatMap((existing) =>
+        Option.isSome(existing)
+          ? Effect.succeed(existing.value)
+          : GitHubCredentials.make.pipe(Effect.provide(VcsProcess.layer)),
+      ),
+    );
 
     let execute: GitCoreShape["execute"];
 
@@ -1963,6 +1973,31 @@ export const makeGitCore = (options?: {
         return { commitSha };
       });
 
+    const runGitPush = (
+      operation: string,
+      cwd: string,
+      args: ReadonlyArray<string>,
+      remoteName?: string,
+    ) =>
+      runGit(operation, cwd, args).pipe(
+        Effect.tapError((error) => {
+          if (!remoteName || !/permission to|403|write access|access denied/i.test(error.detail)) {
+            return Effect.void;
+          }
+          return Effect.gen(function* () {
+            const remote = yield* executeGit(
+              "GitCore.pushCurrentBranch.remoteUrl",
+              cwd,
+              ["remote", "get-url", "--push", remoteName],
+              { timeoutMs: 5_000, allowNonZeroExit: true },
+            );
+            if (remote.code === 0) {
+              yield* recordPushDenied(cwd, remote.stdout.trim(), credentials);
+            }
+          }).pipe(Effect.ignoreCause);
+        }),
+      );
+
     const pushCurrentBranch: GitCoreShape["pushCurrentBranch"] = (cwd, fallbackBranch) =>
       Effect.gen(function* () {
         const details = yield* statusDetails(cwd);
@@ -2022,12 +2057,12 @@ export const makeGitCore = (options?: {
               "Cannot push because no git remote is configured for this repository.",
             );
           }
-          yield* runGit("GitCore.pushCurrentBranch.pushWithUpstream", cwd, [
-            "push",
-            "-u",
+          yield* runGitPush(
+            "GitCore.pushCurrentBranch.pushWithUpstream",
+            cwd,
+            ["push", "-u", publishRemoteName, branch],
             publishRemoteName,
-            branch,
-          ]);
+          );
           return {
             status: "pushed" as const,
             branch,
@@ -2040,11 +2075,12 @@ export const makeGitCore = (options?: {
           Effect.catch(() => Effect.succeed(null)),
         );
         if (currentUpstream) {
-          yield* runGit("GitCore.pushCurrentBranch.pushUpstream", cwd, [
-            "push",
+          yield* runGitPush(
+            "GitCore.pushCurrentBranch.pushUpstream",
+            cwd,
+            ["push", currentUpstream.remoteName, `HEAD:${currentUpstream.upstreamBranch}`],
             currentUpstream.remoteName,
-            `HEAD:${currentUpstream.upstreamBranch}`,
-          ]);
+          );
           return {
             status: "pushed" as const,
             branch,
@@ -2060,23 +2096,7 @@ export const makeGitCore = (options?: {
           ...(details.upstreamRef ? { upstreamBranch: details.upstreamRef } : {}),
           setUpstream: false,
         };
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            const detail =
-              (error as { detail?: string })?.detail ?? error?.message ?? String(error);
-            const lower = detail.toLowerCase();
-            if (
-              lower.includes("permission to") ||
-              lower.includes("403") ||
-              lower.includes("write access") ||
-              lower.includes("access denied")
-            ) {
-              setCachedPushAccess(cwd, "read_only");
-            }
-          }),
-        ),
-      );
+      });
 
     const pullCurrentBranch: GitCoreShape["pullCurrentBranch"] = (cwd) =>
       Effect.gen(function* () {
@@ -2340,9 +2360,9 @@ export const makeGitCore = (options?: {
           ? "origin"
           : (remoteNames[0] ?? null);
         const hasOriginRemote = remoteNames.length > 0;
-        let pushAccess: GitPushAccess = getCachedPushAccess(input.cwd) ?? "unknown";
+        let pushAccess: GitPushAccess = "unknown";
 
-        if (hasOriginRemote && primaryRemoteName && pushAccess === "unknown") {
+        if (primaryRemoteName !== null) {
           const remoteUrlRes = yield* executeGit(
             "GitCore.getRemoteUrl",
             input.cwd,
@@ -2355,9 +2375,14 @@ export const makeGitCore = (options?: {
           // The branch list must not wait on the network for a permission badge: past this
           // window the answer is "unknown" now and the held value on the next refresh, because
           // the lookup keeps running and fills the cache either way.
+          const context = yield* Effect.context<never>();
           pushAccess = yield* Effect.promise(() =>
             Promise.race([
-              resolvePushAccess(input.cwd, remoteUrl),
+              Effect.runPromiseWith(context)(
+                resolvePushAccess(input.cwd, remoteUrl, credentials).pipe(
+                  Effect.catchCause(() => Effect.succeed("unknown" as const)),
+                ),
+              ),
               new Promise<GitPushAccess>((resolve) =>
                 setTimeout(() => resolve("unknown"), PUSH_ACCESS_WAIT_MS).unref?.(),
               ),
@@ -2828,15 +2853,37 @@ export const makeGitCore = (options?: {
 
         const limit = input.limit ?? 5;
 
-        // Over a warm connection rather than a `gh run list` process (measured ~1.5s each,
-        // polled while the Git tool is open). Any failure falls through to the CLI below.
+        const settings = yield* credentials.settings();
+        const repository = yield* Effect.promise(() => resolveGitHubRepository(input.cwd));
+        const configurationError = (detail: string) =>
+          new GitCommandError({
+            operation: "GitCore.listWorkflowRuns",
+            command: "gh run list",
+            cwd: input.cwd,
+            detail,
+          });
+
+        if (repository === null && hasGitHubHostSettings(settings)) {
+          return yield* configurationError(
+            "Could not determine the GitHub repository for workflow runs.",
+          );
+        }
+
+        const credential =
+          repository !== null &&
+          GitHubCredentials.hasExplicitGitHubHostSetting(settings, repository.host)
+            ? yield* credentials
+                .get(repository.host)
+                .pipe(Effect.mapError((error) => configurationError(error.message)))
+            : null;
         const direct = yield* Effect.tryPromise({
           try: async () => {
-            const repository = await resolveGitHubRepository(input.cwd);
             if (repository === null) throw new Error("No GitHub repository was found.");
             const body = (await githubRestGet({
               cwd: input.cwd,
               host: repository.host,
+              settings,
+              ...(credential === null ? {} : { token: Redacted.value(credential.token) }),
               path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
                 repository.name,
               )}/actions/runs?branch=${encodeURIComponent(input.branch)}&per_page=${Math.max(
@@ -2868,6 +2915,17 @@ export const makeGitCore = (options?: {
           catch: (error) => error,
         }).pipe(Effect.catch(() => Effect.succeed(null)));
         if (direct !== null) return { hasWorkflows: true, runs: direct };
+        const fallbackSettings = yield* credentials.settings();
+        if (
+          credential !== null ||
+          (repository !== null &&
+            GitHubCredentials.hasExplicitGitHubHostSetting(fallbackSettings, repository.host)) ||
+          (repository === null && hasGitHubHostSettings(fallbackSettings))
+        ) {
+          return yield* configurationError(
+            "Could not list workflow runs with the configured GitHub credential.",
+          );
+        }
 
         const ghResult = yield* Effect.tryPromise({
           try: () =>
@@ -2887,6 +2945,14 @@ export const makeGitCore = (options?: {
                 cwd: input.cwd,
                 allowNonZeroExit: true,
                 timeoutMs: 10_000,
+                ...(repository === null || !hasGitHubHostSettings(fallbackSettings)
+                  ? {}
+                  : {
+                      env: {
+                        ...process.env,
+                        GH_REPO: `${repository.host}/${repository.owner}/${repository.name}`,
+                      },
+                    }),
               },
             ),
           catch: () => ({ code: 1, stdout: "[]", stderr: "", signal: null, timedOut: false }),

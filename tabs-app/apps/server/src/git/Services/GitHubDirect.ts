@@ -277,6 +277,7 @@ export async function directGraphqlFromGhArgs(input: {
   readonly args: ReadonlyArray<string>;
   readonly stdin?: string | undefined;
   readonly token?: string | undefined;
+  readonly targetHost?: string | undefined;
 }): Promise<string | null> {
   const { args } = input;
   if (args[0] !== "api" || args[1] !== "graphql") return null;
@@ -284,7 +285,9 @@ export async function directGraphqlFromGhArgs(input: {
   if (process.env.VITEST !== undefined && process.env.TABS_FORCE_DIRECT_GRAPHQL !== "1") {
     return null;
   }
-  let host = "github.com";
+  const targetHost =
+    input.targetHost === undefined ? undefined : normalizeGitHubHost(input.targetHost);
+  let host = targetHost ?? "github.com";
   let query: string | undefined;
   let variables: Record<string, unknown> = {};
   let usesInput = false;
@@ -292,7 +295,8 @@ export async function directGraphqlFromGhArgs(input: {
     const flag = args[index];
     const value = args[index + 1];
     if (flag === "--hostname" && value !== undefined) {
-      host = value.toLowerCase();
+      host = normalizeGitHubHost(value);
+      if (targetHost !== undefined && host !== targetHost) return null;
       index += 1;
     } else if (flag === "--input" && value === "-") {
       usesInput = true;

@@ -1,6 +1,8 @@
 import * as LegacyGitHubCli from "./Services/GitHubCli.ts";
 import { GitHubCliLive as LegacyGitHubCliLive } from "./Layers/GitHubCli.ts";
-import { resolveGitHubRepository } from "./Services/GitHubDirect.ts";
+import { resolveGitHubRepository, type GitHubRemote } from "./Services/GitHubDirect.ts";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import { CommitDraftContext } from "./CommitDraftContext";
 import { auditReviewPlan } from "../review/AuditReviewPlan.ts";
 import * as Arr from "effect/Array";
@@ -816,6 +818,11 @@ export const make = Effect.gen(function* () {
     Effect.provide(LegacyGitHubCliLive),
   );
   const draftProcess = yield* VcsProcess.VcsProcess;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
+    Effect.flatMap((existing) =>
+      Option.isSome(existing) ? Effect.succeed(existing.value) : GitHubCredentials.make,
+    ),
+  );
   const serverSettingsService = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -2493,10 +2500,13 @@ export const make = Effect.gen(function* () {
    * under a row that listed +/- counts. GitHub's own reads are therefore made together here:
    * the number is resolved once and the detail, files, threads and stack run in parallel.
    */
-  const resolveGitHubPullRequestDetail = (cwd: string, reference: string) =>
+  const resolveGitHubPullRequestDetail = (
+    cwd: string,
+    reference: string,
+    repository: GitHubRemote | null,
+  ) =>
     Effect.gen(function* () {
       const number = yield* legacyGitHubCli.resolvePullRequestNumber({ cwd, reference });
-      const repository = yield* Effect.promise(() => resolveGitHubRepository(cwd));
       const repositoryId = repository ? `${repository.owner}/${repository.name}` : undefined;
       const readRest = (n: number) =>
         Effect.all(
@@ -2548,34 +2558,58 @@ export const make = Effect.gen(function* () {
     "resolvePullRequest",
   )(function* (input) {
     const provider = yield* sourceControlProvider(input.cwd);
+    const reference = normalizePullRequestReference(input.reference);
     if (provider.kind === "github") {
-      const reference = normalizePullRequestReference(input.reference);
-      // A branch name is first matched to its pull request with one quick GraphQL read. When
-      // that read answers "none", say so straight away: the CLI fallbacks below would spend
-      // several seconds each reaching the same answer, which made "This branch" feel stuck.
       const repository = yield* Effect.promise(() => resolveGitHubRepository(input.cwd));
-      const number =
-        repository === null
-          ? undefined
-          : yield* legacyGitHubCli
-              .resolvePullRequestNumber({ cwd: input.cwd, reference })
-              .pipe(Effect.catch(() => Effect.succeed(undefined)));
-      if (number === null)
-        return yield* new GitManagerError({
-          operation: "resolvePullRequest",
-          cwd: input.cwd,
-          detail: `No pull request found for ${reference}.`,
-        });
-      const rich = yield* resolveGitHubPullRequestDetail(
-        input.cwd,
-        number === undefined ? reference : String(number),
-      ).pipe(Effect.catch(() => Effect.succeed(null)));
-      if (rich !== null) return { pullRequest: rich };
+      const link = parseChangeRequestUrl(reference, "github");
+      const targetHost = link?.host ?? repository?.host;
+      if (targetHost !== undefined) {
+        const settings = yield* credentials.settings();
+        if (GitHubCredentials.hasExplicitGitHubHostSetting(settings, targetHost)) {
+          yield* credentials.get(targetHost).pipe(
+            Effect.mapError(
+              (error) =>
+                new GitManagerError({
+                  operation: "resolvePullRequest",
+                  cwd: input.cwd,
+                  detail: error.message,
+                }),
+            ),
+          );
+        }
+      }
+
+      // A numeric reference is scoped to the checkout. Keep URLs intact when they name another repo.
+      if (
+        link === null ||
+        (repository !== null &&
+          link.host === repository.host &&
+          link.repository === `${repository.owner}/${repository.name}`.toLowerCase())
+      ) {
+        const number =
+          repository === null
+            ? undefined
+            : yield* legacyGitHubCli
+                .resolvePullRequestNumber({ cwd: input.cwd, reference })
+                .pipe(Effect.catch(() => Effect.succeed(undefined)));
+        if (number === null)
+          return yield* new GitManagerError({
+            operation: "resolvePullRequest",
+            cwd: input.cwd,
+            detail: `No pull request found for ${reference}.`,
+          });
+        const rich = yield* resolveGitHubPullRequestDetail(
+          input.cwd,
+          number === undefined ? reference : String(number),
+          repository,
+        ).pipe(Effect.catch(() => Effect.succeed(null)));
+        if (rich !== null) return { pullRequest: rich };
+      }
     }
     const pullRequest = yield* provider
       .getChangeRequest({
         cwd: input.cwd,
-        reference: normalizePullRequestReference(input.reference),
+        reference,
       })
       .pipe(Effect.map((resolved) => toResolvedPullRequest(resolved)));
 

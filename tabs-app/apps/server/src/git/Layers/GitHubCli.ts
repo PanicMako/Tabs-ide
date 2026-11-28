@@ -1019,41 +1019,23 @@ const makeGitHubCli = Effect.gen(function* () {
       const limit = input.limit ?? 50;
       // A head selector or a page past one GraphQL page keeps gh's own handling.
       const query = buildPullRequestListQuery(input.state ?? "all");
-      const viaGraphQl = (transport: "direct" | "cli") =>
-        (transport === "direct"
-          ? Effect.tryPromise({
-              try: async () => {
-                const repository = await resolveGitHubRepository(input.cwd);
-                if (repository === null) throw new Error("No GitHub repository was found.");
-                return githubGraphql({
-                  cwd: input.cwd,
-                  host: repository.host,
-                  query,
-                  variables: {
-                    owner: repository.owner,
-                    name: repository.name,
-                    limit: Math.trunc(limit),
-                  },
-                });
-              },
-              catch: (error) => normalizeGitHubCliError("stdout", error),
-            })
-          : execute({
-              cwd: input.cwd,
-              args: [
-                "api",
-                "graphql",
-                "-F",
-                "owner={owner}",
-                "-F",
-                "name={repo}",
-                "-F",
-                `limit=${Math.trunc(limit)}`,
-                "-f",
-                `query=${query}`,
-              ],
-            }).pipe(Effect.map((result) => result.stdout))
-        ).pipe(
+      const viaGraphQl = execute({
+        cwd: input.cwd,
+        args: [
+          "api",
+          "graphql",
+          "-F",
+          "owner={owner}",
+          "-F",
+          "name={repo}",
+          "-F",
+          `limit=${Math.trunc(limit)}`,
+          "-f",
+          `query=${query}`,
+        ],
+      }).pipe(Effect.map((result) => result.stdout));
+      const decodeGraphQl = (raw: Effect.Effect<string, GitHubCliError>) =>
+        raw.pipe(
           Effect.flatMap((stdout) =>
             Effect.try({
               try: () => pullRequestListNodesToRaw(stdout),
@@ -1063,11 +1045,32 @@ const makeGitHubCli = Effect.gen(function* () {
           Effect.flatMap(decodeList),
         );
       // Direct HTTPS first (no process start), then the CLI's own GraphQL, then `gh pr list`.
-      const fast =
-        input.headSelector || limit > PULL_REQUEST_LIST_MAX_FAST_LIMIT || limit < 1
-          ? null
-          : viaGraphQl("direct").pipe(Effect.catch(() => viaGraphQl("cli")));
-      return (fast === null ? viaCli : fast.pipe(Effect.catch(() => viaCli))).pipe(
+      const viaGraphQlOrCli = decodeGraphQl(viaGraphQl).pipe(Effect.catch(() => viaCli));
+      const fast = Effect.gen(function* () {
+        const repository = yield* tryResolveRepository(input.cwd);
+        if (repository === null) return yield* viaGraphQlOrCli;
+        const auth = yield* prepareDirectHost(input.cwd, repository.host);
+        return yield* decodeGraphQl(
+          Effect.tryPromise({
+            try: () =>
+              githubGraphql({
+                cwd: input.cwd,
+                host: repository.host,
+                ...auth,
+                query,
+                variables: {
+                  owner: repository.owner,
+                  name: repository.name,
+                  limit: Math.trunc(limit),
+                },
+              }),
+            catch: (error) => normalizeGitHubCliError("stdout", error),
+          }),
+        ).pipe(Effect.catch(() => viaGraphQlOrCli));
+      });
+      const listing =
+        input.headSelector || limit > PULL_REQUEST_LIST_MAX_FAST_LIMIT || limit < 1 ? viaCli : fast;
+      return listing.pipe(
         Effect.map((pullRequests) => pullRequests.map(normalizePullRequestSummary)),
       );
     },
