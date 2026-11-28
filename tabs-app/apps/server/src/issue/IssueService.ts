@@ -22,6 +22,7 @@ import {
   type ProjectId,
 } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { TANSTACK_SOURCE_HOST, parseTanStackSourceRemote } from "@tabs/shared/sourceControl";
 import {
   AZURE_DEVOPS_ISSUE_HOST,
   azureDevOpsIssueScopeFromRemote,
@@ -31,6 +32,7 @@ import {
   parseAzureDevOpsIssueUrl,
   parseForgejoIssuePath,
   parseGitLabIssuePath,
+  parseTanStackSourceIssueUrl,
 } from "@tabs/shared/threadIssueLinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -46,12 +48,14 @@ import * as ForgejoCli from "../sourceControl/ForgejoCli.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as TanStackSourceApi from "../sourceControl/TanStackSourceApi.ts";
 import { azureDevOpsIssues } from "./AzureDevOpsIssues.ts";
 import { forgejoIssues } from "./ForgejoIssues.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
 import { gitlabIssues } from "./GitLabIssues.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import { findLinearTeam, linearHost, linearIssues, listAllLinearTeams } from "./LinearIssues.ts";
+import { tanStackSourceIssues } from "./TanStackSourceIssues.ts";
 
 type IssueEffect<A> = Effect.Effect<A, IssueOperationError>;
 type LinearTeamCredentials = {
@@ -101,6 +105,7 @@ const make = Effect.gen(function* () {
   const glab = yield* GitLabCli.GitLabCli;
   const forgejo = yield* ForgejoCli.ForgejoCli;
   const azure = yield* AzureDevOpsCli.AzureDevOpsCli;
+  const source = yield* TanStackSourceApi.TanStackSourceApi;
   const fileSystem = yield* FileSystem.FileSystem;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
 
@@ -153,9 +158,24 @@ const make = Effect.gen(function* () {
       context?.provider.kind !== "github" &&
       context?.provider.kind !== "gitlab" &&
       context?.provider.kind !== "forgejo" &&
+      context?.provider.kind !== "tanstack-source" &&
       context?.provider.kind !== "azure-devops"
     )
       return null;
+    if (context.provider.kind === "tanstack-source") {
+      const scope = parseTanStackSourceRemote(context.remoteUrl);
+      if (!scope) return null;
+      return {
+        scope: {
+          projectId,
+          tracker: "tanstack-source",
+          host: TANSTACK_SOURCE_HOST,
+          scope,
+        } satisfies IssueScopeRef,
+        baseUrl: `https://${TANSTACK_SOURCE_HOST}`,
+        basePath: "",
+      };
+    }
     if (context.provider.kind === "azure-devops") {
       const projectScope = azureDevOpsIssueScopeFromRemote(context.remoteUrl);
       if (!projectScope) return null;
@@ -294,9 +314,11 @@ const make = Effect.gen(function* () {
             ? "Add a GitLab remote to browse this project's GitLab issues."
             : tracker === "forgejo"
               ? "Add a Forgejo remote to browse this project's Forgejo issues."
-              : tracker === "github"
-                ? "Add a GitHub remote to browse this project's GitHub issues."
-                : "Add a GitHub, GitLab, Azure DevOps, or Forgejo remote or connect Linear to browse this project's issues.";
+              : tracker === "tanstack-source"
+                ? "Add a TanStack Source remote to browse this project's issues."
+                : tracker === "github"
+                  ? "Add a GitHub remote to browse this project's GitHub issues."
+                  : "Add a GitHub, GitLab, Azure DevOps, Forgejo, or TanStack Source remote or connect Linear to browse this project's issues.";
       return yield* issueError(message);
     }
     return {
@@ -308,7 +330,9 @@ const make = Effect.gen(function* () {
             ? gitlabIssues(glab, cwd, scope)
             : scope.tracker === "forgejo"
               ? forgejoIssues(forgejo, cwd, scope)
-              : githubIssues(gh, cwd, scope),
+              : scope.tracker === "tanstack-source"
+                ? tanStackSourceIssues(source, scope)
+                : githubIssues(gh, cwd, scope),
     };
   });
 
@@ -357,6 +381,16 @@ const make = Effect.gen(function* () {
       });
       if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password)
         return yield* issueError("Enter a valid issue URL.");
+      if (url.hostname === TANSTACK_SOURCE_HOST) {
+        const parsed = parseTanStackSourceIssueUrl(url);
+        if (!parsed) return yield* issueError("Enter a valid TanStack Source issue URL.");
+        const { scope, api } = yield* openDriver(projectId, "tanstack-source", parsed.scope);
+        if (scope.scope.toLowerCase() !== parsed.scope.toLowerCase()) {
+          return yield* issueError("This issue belongs to a different TanStack Source repository.");
+        }
+        const issue = yield* api.detail(parsed.key);
+        return { ...scope, key: issue.key };
+      }
       const azureIssue = parseAzureDevOpsIssueUrl(url);
       if (azureIssue) {
         const cwd = yield* projectRoot(projectId);

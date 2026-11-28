@@ -1,5 +1,6 @@
 import type { EnvironmentId, IssueRef, IssueScopeRef, ProjectId } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { TANSTACK_SOURCE_HOST, parseTanStackSourceRemote } from "@tabs/shared/sourceControl";
 import {
   AZURE_DEVOPS_ISSUE_HOST,
   azureDevOpsIssueScopeFromRemote,
@@ -7,6 +8,7 @@ import {
   parseAzureDevOpsIssueUrl,
   parseForgejoIssuePath,
   parseGitLabIssuePath,
+  parseTanStackSourceIssueUrl,
 } from "@tabs/shared/threadIssueLinks";
 import type { Project } from "../types";
 
@@ -34,6 +36,17 @@ export function parseIssueLink(value: string): IssueLinkTarget | null {
     url.password
   )
     return null;
+  if (url.hostname === TANSTACK_SOURCE_HOST) {
+    const issue = parseTanStackSourceIssueUrl(url);
+    return issue
+      ? {
+          tracker: "tanstack-source",
+          host: TANSTACK_SOURCE_HOST,
+          scope: issue.scope,
+          url: url.href,
+        }
+      : null;
+  }
   const azure = parseAzureDevOpsIssueUrl(url);
   if (azure)
     return {
@@ -94,6 +107,12 @@ export async function resolveIssueLink(
     if (target.tracker === "linear") return true;
     if (!project.repositoryIdentity) return false;
     const identity = project.repositoryIdentity;
+    if (target.tracker === "tanstack-source") {
+      return (
+        parseTanStackSourceRemote(identity.locator.remoteUrl)?.toLowerCase() ===
+        target.scope.toLowerCase()
+      );
+    }
     if (target.tracker === "azure-devops") {
       return (
         azureDevOpsIssueScopeFromRemote(identity.locator.remoteUrl)?.toLowerCase() ===

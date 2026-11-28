@@ -139,3 +139,54 @@ describe("issue link navigation", () => {
     ]);
   });
 });
+
+it("recognizes fixed-host Source issue links and finds the matching repository in the same environment", async () => {
+  const target = parseIssueLink("https://source.tanstack.com/%40TanStack/ai/issues/42#comment-2")!;
+  expect(target).toMatchObject({
+    tracker: "tanstack-source",
+    host: "source.tanstack.com",
+    scope: "TanStack/ai",
+  });
+  for (const value of [
+    "http://source.tanstack.com/@TanStack/ai/issues/42",
+    "https://source.tanstack.com:8080/@TanStack/ai/issues/42",
+    "https://source.tanstack.com.evil.test/@TanStack/ai/issues/42",
+    "https://token@source.tanstack.com/@TanStack/ai/issues/42",
+    "https://source.tanstack.com/@TanStack/ai/pull/42",
+    "https://source.tanstack.com/@TanStack/other%2Fai/issues/42",
+    "https://source.tanstack.com/TanStack/ai/issues/42",
+  ])
+    expect(parseIssueLink(value)).toBeNull();
+
+  const origin = makeProject("origin");
+  const other = makeProject("other");
+  const repo = {
+    ...makeProject("source"),
+    repositoryIdentity: {
+      canonicalKey: "source.tanstack.com/tanstack/ai",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://source.tanstack.com/@tanstack/ai.git",
+      },
+    },
+  };
+  const issue = {
+    projectId: repo.id,
+    tracker: target.tracker,
+    host: target.host,
+    scope: target.scope,
+    key: "42",
+  } satisfies IssueRef;
+  const resolve = vi.fn(async (project: Project) => (project.id === repo.id ? issue : null));
+  await expect(
+    resolveIssueLink(
+      target,
+      { environmentId: origin.environmentId, projectId: origin.id },
+      [other, repo, origin],
+      resolve,
+      () => [],
+    ),
+  ).resolves.toEqual({ project: repo, issue });
+  expect(resolve.mock.calls.map(([project]) => project.id)).toEqual([origin.id, repo.id]);
+});

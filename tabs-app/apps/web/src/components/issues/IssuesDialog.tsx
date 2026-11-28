@@ -15,6 +15,7 @@ import { environmentApi, environmentConfig } from "../../connection/environmentA
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { toastManager } from "../ui/toast";
 import { IssueCandidatePicker } from "./IssueCandidatePicker";
 import { IssueForm, type IssueFields } from "./IssueForm";
 import { Failure, TrackerSelect } from "./IssueControls";
@@ -349,6 +350,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const creationScope = allLinearTeams
     ? trackerScopes.find((item) => item.scope === creationTeam)
     : scope;
+  const listSort = scope?.tracker === "tanstack-source" ? "created" : sort;
   const list = useInfiniteQuery({
     queryKey: [
       ...queryKey,
@@ -358,7 +360,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
       query,
       labels,
       assignee,
-      sort,
+      listSort,
     ],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
@@ -371,7 +373,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             ? { scope: scope.scope }
             : {}),
         state,
-        ...(sort === "created" ? { sort } : {}),
+        ...(listSort === "created" ? { sort: listSort } : {}),
         ...(query ? { query } : {}),
         ...(labels.length ? { labels } : {}),
         ...(assignee ? { assignee } : {}),
@@ -406,6 +408,13 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const create = useMutation({
     mutationFn: (input: Parameters<IssueApi["create"]>[0]) => api.issues.create(input),
     onSuccess: (issue, input) => {
+      if (issue.warning) {
+        toastManager.add({
+          type: "warning",
+          title: `Issue ${issue.displayKey} created`,
+          description: issue.warning,
+        });
+      }
       setSelected(issueRef({ ...input, key: issue.key }));
       setSection(null);
       void client.invalidateQueries({
@@ -673,15 +682,17 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                 ]}
                 onChange={setState}
               />
-              <TrackerSelect
-                label="Sort issues"
-                value={sort}
-                options={[
-                  { value: "updated", label: "Recently updated" },
-                  { value: "created", label: "Newest" },
-                ]}
-                onChange={setSort}
-              />
+              {scope?.tracker !== "tanstack-source" && (
+                <TrackerSelect
+                  label="Sort issues"
+                  value={sort}
+                  options={[
+                    { value: "updated", label: "Recently updated" },
+                    { value: "created", label: "Newest" },
+                  ]}
+                  onChange={setSort}
+                />
+              )}
               <Button
                 type="button"
                 size="icon-sm"
@@ -734,7 +745,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                         query,
                         labels,
                         ...(assignee ? { assignee } : {}),
-                        sort,
+                        sort: listSort,
                       }
                     : null
                 }
@@ -766,7 +777,8 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </p>
             ) : !scope && !trackers.error ? (
               <p className="p-4 text-sm text-muted-foreground">
-                Add a GitHub, GitLab, Forgejo, or Azure DevOps remote, or connect a Linear team.
+                Add a GitHub, GitLab, Forgejo, Azure DevOps, or TanStack Source remote, or connect a
+                Linear team.
               </p>
             ) : !list.error && entries.length === 0 ? (
               <p role="status" className="p-4 text-sm text-muted-foreground">

@@ -200,7 +200,9 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Azure Boards issue actions.** The desktop Issues dialog can create and edit items, read bounded revision history and related pull requests, suggest sampled project tags and members, and react to a comment. Fourteen focused server and link tests and eleven Chromium tests passed with mocked Azure CLI responses.
 
-- **TanStack Source pull requests.** Tabs recognizes the public Source host and uses the owning server’s configured token or CLI sign-in. Desktop displays read-only lists, details, activity, diffs, and counts. One hundred nineteen integrated tests passed. Source mutations and Issues remain open.
+- **TanStack Source pull requests.** Tabs recognizes the public Source host and uses the owning server’s configured token or CLI sign-in. Desktop displays read-only lists, details, activity, diffs, and counts. One hundred nineteen integrated tests passed. Pull request mutations remain open.
+
+- **TanStack Source Issues.** The project Issues dialog resolves repository-scoped links and supports listing, searching, details, comments, creation, editing, and state changes. If metadata fails after creation, Tabs opens the issue and shows a warning. Nineteen unit and server tests and twelve Chromium issue-dialog tests passed.
 
 - **Standalone server release tracks.** Settings → Connections can discover Stable and Nightly server archives for an eligible, verified direct or SSH connection. Installation requires confirmation and the dialog waits for the owning server to report the selected version. Desktop-only releases show as unavailable. Thirty-seven focused server and CLI tests and three Chromium tests passed. Live switching depends on publishing the standalone archives.
 
@@ -216,7 +218,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Remaining desktop/web/server gaps:**
   - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Verify saved-connection reuse, one-time pairing, and manual fallback across two running desktops.
   - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude and Pi, and Zen and restart edge cases.
-  - *Issues, PRs, and workflows.* Host and token editors and TanStack Source mutations and issues. The inspected T3 issue contracts have no general attachment upload.
+  - *Issues, PRs, and workflows.* Host and token editors and TanStack Source pull request mutations. The inspected T3 issue contracts have no general attachment upload.
   - *Projects, server, storage, and preview.* Standalone track switching requires a published Tabs server archive for the target platform. The reference also offers a WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* literal shortcut rule differences. Remote preview uses the selected thread port in Browser. Cross-port previews, shared remote profiles, and Windows remote preview remain open.
 

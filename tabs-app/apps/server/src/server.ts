@@ -745,7 +745,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = Layer.mergeAll(TestingRuntime.layer, WorkflowRuntime.layer).pipe(
   Layer.provideMerge(WorkflowAgentThreads.layer),
   Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
-  Layer.provideMerge(IssueService.layer),
+  Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),
   Layer.provideMerge(PeerLinks.layer),
   Layer.provideMerge(PeerThreadOwnership.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),

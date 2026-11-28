@@ -31,6 +31,7 @@ import { GitHubCli } from "../sourceControl/GitHubCli.ts";
 import { GitLabCli } from "../sourceControl/GitLabCli.ts";
 import type { SourceControlProvider } from "../sourceControl/SourceControlProvider.ts";
 import { SourceControlProviderRegistry } from "../sourceControl/SourceControlProviderRegistry.ts";
+import { TanStackSourceApi } from "../sourceControl/TanStackSourceApi.ts";
 import { IssueService, layer } from "./IssueService.ts";
 
 const projectId = ProjectId.make("project-a");
@@ -45,7 +46,10 @@ const legacyKey = "LEGACY";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function fixture() {
+function fixture(source?: {
+  readonly remoteUrl: string;
+  readonly request: TanStackSourceApi["Service"]["request"];
+}) {
   const encoder = new TextEncoder();
   const secrets = new Map<string, Uint8Array>([
     [legacyName, encoder.encode(JSON.stringify({ token: "legacy-key", team: legacyKey }))],
@@ -77,11 +81,21 @@ function fixture() {
           resolveHandle: () =>
             Effect.succeed({
               provider: { kind: "github" } as SourceControlProvider["Service"],
-              context: {
-                provider: { kind: "github", name: "GitHub", baseUrl: "https://github.com" },
-                remoteName: "origin",
-                remoteUrl: "git@github.com:tabs/example.git",
-              },
+              context: source
+                ? {
+                    provider: {
+                      kind: "tanstack-source",
+                      name: "TanStack Source",
+                      baseUrl: "https://source.tanstack.com",
+                    },
+                    remoteName: "origin",
+                    remoteUrl: source.remoteUrl,
+                  }
+                : {
+                    provider: { kind: "github", name: "GitHub", baseUrl: "https://github.com" },
+                    remoteName: "origin",
+                    remoteUrl: "git@github.com:tabs/example.git",
+                  },
             }),
         }),
         NodeFileSystem.layer,
@@ -89,6 +103,7 @@ function fixture() {
         Layer.mock(GitHubCli)({}),
         Layer.mock(GitLabCli)({}),
         Layer.mock(ForgejoCli)({}),
+        Layer.mock(TanStackSourceApi)(source ? { request: source.request } : {}),
         Layer.mock(ServerSecretStore)({
           get: (name) => Effect.sync(() => Option.fromUndefinedOr(secrets.get(name))),
           set: (name, bytes) =>
@@ -837,6 +852,7 @@ it("routes Forgejo remotes, resolves subpath/ported Forgejo URLs, and rejects Fo
         Layer.mock(GitHubCli)({}),
         Layer.mock(GitLabCli)({}),
         Layer.mock(ForgejoCli)({ api: forgejoApi }),
+        Layer.mock(TanStackSourceApi)({}),
         Layer.mock(ServerSecretStore)({
           get: () => Effect.succeed(Option.none()),
           set: () => Effect.void,
@@ -889,6 +905,57 @@ it("routes Forgejo remotes, resolves subpath/ported Forgejo URLs, and rejects Fo
         }),
       );
       expect(managedBind.reason).toBe("unknown-tracker");
+    }).pipe(Effect.provide(env)),
+  );
+});
+
+it("resolves Source issues only inside the repository selected by the project", async () => {
+  const request = vi.fn(() =>
+    Effect.succeed(
+      JSON.stringify({
+        number: 42,
+        kind: "issue",
+        title: "Test issue",
+        state: "open",
+        createdAt: 1_000,
+        body: "Test body",
+        timeline: [],
+        next: null,
+      }),
+    ),
+  );
+  const { env } = fixture({
+    remoteUrl: "https://source.tanstack.com/@Acme/Example.git",
+    request,
+  });
+  const scope = {
+    projectId,
+    tracker: "tanstack-source",
+    host: "source.tanstack.com",
+    scope: "Acme/Example",
+  } as const;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* IssueService;
+      expect(yield* service.trackers(projectId)).toContainEqual(scope);
+      expect(
+        yield* service.resolveUrl("https://source.tanstack.com/@acme/example/issues/42", projectId),
+      ).toEqual({ ...scope, key: "42" });
+      for (const url of [
+        "https://source.tanstack.com/@Acme/Other/issues/42",
+        "https://source.tanstack.com/@Acme/Example/pull/42",
+        "https://source.tanstack.com:8443/@Acme/Example/issues/42",
+        "https://user:secret@source.tanstack.com/@Acme/Example/issues/42",
+        "https://source.tanstack.com.evil.test/@Acme/Example/issues/42",
+      ]) {
+        yield* Effect.flip(service.resolveUrl(url, projectId));
+      }
+      yield* Effect.flip(service.detail({ ...scope, key: "42", host: "elsewhere.test" }));
+      yield* Effect.flip(service.detail({ ...scope, key: "42", scope: "Acme/Other" }));
+      yield* Effect.flip(
+        service.list({ projectId, tracker: scope.tracker, scope: "Acme/Other", state: "open" }),
+      );
+      expect(request.mock.calls).toEqual([["/repos/Acme/Example/issues/42"]]);
     }).pipe(Effect.provide(env)),
   );
 });

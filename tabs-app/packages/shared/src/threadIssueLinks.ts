@@ -1,6 +1,6 @@
 import type { IssueLink, IssueRef } from "@tabs/contracts";
 import { normalizeGitRemoteUrl } from "./git.ts";
-import { canonicalRepositoryKey } from "./sourceControl.ts";
+import { TANSTACK_SOURCE_HOST, canonicalRepositoryKey } from "./sourceControl.ts";
 
 export const AZURE_DEVOPS_ISSUE_HOST = "dev.azure.com";
 
@@ -50,6 +50,23 @@ export function parseAzureDevOpsIssueUrl(url: URL): { scope: string; key: string
   const key = modern ? match?.[3] : match?.[2];
   const scope = organization && project ? decodedAzureScope(organization, project) : null;
   return scope && key ? { scope, key } : null;
+}
+
+export function parseTanStackSourceIssueUrl(url: URL): { scope: string; key: string } | null {
+  if (
+    url.protocol !== "https:" ||
+    url.host !== TANSTACK_SOURCE_HOST ||
+    url.username ||
+    url.password
+  )
+    return null;
+  const match = /^\/(?:@|%40)([a-z0-9_.-]+)\/([a-z0-9_.-]+)\/issues\/([1-9]\d{0,11})\/?$/iu.exec(
+    url.pathname,
+  );
+  const [, owner, name, key] = match ?? [];
+  return owner && name && key && owner !== "." && owner !== ".." && name !== "." && name !== ".."
+    ? { scope: `${owner}/${name}`, key }
+    : null;
 }
 
 /** GitLab issue URLs use a separator after the full namespace, including subgroups. */

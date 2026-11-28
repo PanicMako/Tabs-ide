@@ -280,7 +280,7 @@ it("shows the empty tracker state and restores keyboard focus after Escape", asy
     await expect
       .element(
         page.getByText(
-          "Add a GitHub, GitLab, Forgejo, or Azure DevOps remote, or connect a Linear team.",
+          "Add a GitHub, GitLab, Forgejo, Azure DevOps, or TanStack Source remote, or connect a Linear team.",
         ),
       )
       .toBeVisible();

@@ -25,6 +25,7 @@ export const IssueTrackerKind = Schema.Literals([
   "gitlab",
   "forgejo",
   "azure-devops",
+  "tanstack-source",
   "linear",
 ]);
 export type IssueTrackerKind = typeof IssueTrackerKind.Type;
@@ -231,6 +232,7 @@ export const IssueCreateResult = Schema.Struct({
   key: TrimmedNonEmptyString,
   displayKey: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
+  warning: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type IssueCreateResult = typeof IssueCreateResult.Type;
 export const IssueCommentInput = Schema.Struct({ ...IssueRef.fields, body: IssueBody });

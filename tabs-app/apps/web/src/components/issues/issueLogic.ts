@@ -30,6 +30,7 @@ export function trackerName(tracker: IssueScopeRef["tracker"]): string {
     gitlab: "GitLab",
     forgejo: "Forgejo",
     "azure-devops": "Azure DevOps",
+    "tanstack-source": "TanStack Source",
     linear: "Linear",
   }[tracker];
 }

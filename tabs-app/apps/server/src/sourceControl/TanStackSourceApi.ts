@@ -28,10 +28,19 @@ export class TanStackSourceApiError extends Schema.TaggedError<TanStackSourceApi
   },
 ) {}
 
+export interface TanStackSourceApiRequest {
+  /** Below `/api/v1`, starting with `/`. */
+  readonly path: string;
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  readonly body?: unknown;
+}
+
 export class TanStackSourceApi extends Context.Service<
   TanStackSourceApi,
   {
-    readonly request: (path: string) => Effect.Effect<string, TanStackSourceApiError>;
+    readonly request: (
+      input: string | TanStackSourceApiRequest,
+    ) => Effect.Effect<string, TanStackSourceApiError>;
   }
 >()("tabs/sourceControl/TanStackSourceApi") {}
 
@@ -77,7 +86,14 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const request = Effect.fn("TanStackSourceApi.request")(function* (path: string) {
+  const request = Effect.fn("TanStackSourceApi.request")(function* (
+    input: string | TanStackSourceApiRequest,
+  ) {
+    const {
+      path,
+      method = "GET",
+      body: requestBody,
+    } = typeof input === "string" ? { path: input } : input;
     const url = URL.parse(`${ORIGIN}/api/v1${path}`);
     if (
       !path.startsWith("/") ||
@@ -91,15 +107,22 @@ export const make = Effect.gen(function* () {
     const configured = envHost === TANSTACK_SOURCE_HOST ? validToken(env.SRC_TOKEN) : null;
     const token = configured ?? (yield* Cache.get(cliToken, TANSTACK_SOURCE_HOST));
 
+    const authorizedRequest = HttpClientRequest.make(method)(url).pipe(
+      HttpClientRequest.bearerToken(Redacted.value(token)),
+      HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "tabs" }),
+    );
+    const request =
+      requestBody === undefined
+        ? authorizedRequest
+        : yield* HttpClientRequest.bodyJson(authorizedRequest, requestBody).pipe(
+            Effect.mapError(() => fail("Could not encode the TanStack Source request.")),
+          );
     const reply = yield* http
-      .execute(
-        HttpClientRequest.get(url).pipe(
-          HttpClientRequest.bearerToken(Redacted.value(token)),
-          HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "tabs" }),
-        ),
-      )
+      .execute(request)
       .pipe(Effect.mapError(() => fail("Could not reach TanStack Source.")));
 
+    if (reply.status === 403 && method !== "GET")
+      return yield* fail("TanStack Source denied permission for this operation.");
     if (reply.status === 401 || reply.status === 403) {
       if (configured === null) yield* Cache.invalidate(cliToken, TANSTACK_SOURCE_HOST);
       return yield* authFailure();
@@ -125,6 +148,8 @@ export const make = Effect.gen(function* () {
       return yield* fail(`TanStack Source returned HTTP ${reply.status}.`);
     }
 
+    if (reply.status === 204 || reply.status === 205) return "";
+
     const decoder = new TextDecoder();
     const body: string[] = [];
     let size = 0;
@@ -148,8 +173,8 @@ export const make = Effect.gen(function* () {
   });
 
   return TanStackSourceApi.of({
-    request: (path) =>
-      request(path).pipe(
+    request: (input) =>
+      request(input).pipe(
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeoutOrElse({
