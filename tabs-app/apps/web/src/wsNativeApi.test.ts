@@ -265,7 +265,15 @@ describe("wsNativeApi", () => {
     const stopConfig = onServerConfigUpdated(configListener);
     const stopProviders = onServerProvidersUpdated(providerListener);
     const failed = makeTestServerProvider({ status: "error", message: "Status probe timed out" });
-    receive({ version: 1, type: "snapshot", config: { issues: [], providers: [failed] } });
+    receive({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [failed],
+      },
+    });
     const ready = makeTestServerProvider({ status: "ready" });
     receive({ version: 1, type: "providerStatuses", payload: { providers: [ready] } });
     expect(configListener).toHaveBeenLastCalledWith(
@@ -295,7 +303,12 @@ describe("wsNativeApi", () => {
     receive({
       version: 1,
       type: "snapshot",
-      config: { issues: [], providers: [], settings: DEFAULT_SERVER_SETTINGS },
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      },
     });
     const issues = [{ kind: "keybindings.invalid-entry", message: "Invalid shortcut" }];
     receive({ version: 1, type: "keybindingsUpdated", payload: { keybindings: [], issues } });
@@ -336,7 +349,11 @@ describe("wsNativeApi", () => {
       hiddenThreadTags: ["private"],
     };
     receive({ version: 1, type: "snapshot", config });
-    other({ version: 1, type: "snapshot", config: { ...config, settings } });
+    other({
+      version: 1,
+      type: "snapshot",
+      config: { ...config, environment: { environmentId: "second", capabilities: {} }, settings },
+    });
     receive({ version: 1, type: "providerStatuses", payload: { providers: [] } });
     receive({ version: 1, type: "settingsUpdated", payload: { settings } });
     expect(onServerSettingsUpdated.mock.calls).toEqual([
@@ -356,14 +373,30 @@ describe("wsNativeApi", () => {
     const receiveB = subscriptions[1]![3] as (event: unknown) => void;
     const providerA = makeTestServerProvider({ instanceId: "grok" });
     const providerB = makeTestServerProvider({ instanceId: "opencode" });
-    receiveA({ version: 1, type: "snapshot", config: { issues: [], providers: [providerA] } });
+    receiveA({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [providerA],
+      },
+    });
     const a = vi.fn(),
       b = vi.fn();
     const stopA = onApiServerProvidersUpdated(apiA, a);
     const stopB = onApiServerProvidersUpdated(apiB, b);
     expect(a).toHaveBeenCalledWith({ providers: [providerA] });
     expect(b).not.toHaveBeenCalled();
-    receiveB({ version: 1, type: "snapshot", config: { issues: [], providers: [providerB] } });
+    receiveB({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "second", capabilities: {} },
+        issues: [],
+        providers: [providerB],
+      },
+    });
     expect(a).toHaveBeenCalledOnce();
     expect(b).toHaveBeenCalledWith({ providers: [providerB] });
     stopA();
@@ -517,6 +550,7 @@ describe("wsNativeApi", () => {
     ]);
     expect(refreshed.providers[1]).toEqual(b);
     requestMock.mockResolvedValueOnce({
+      environment: { environmentId: "first", capabilities: {} },
       providers: [
         { ...a, workspaceSnapshots: undefined },
         { ...b, workspaceSnapshots: undefined },
@@ -841,6 +875,8 @@ describe("wsNativeApi", () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();
     const listener = vi.fn();
+    const stop = vi.fn();
+    subscribeRpcMock.mockReturnValueOnce(stop);
     const host = {
       clientId: "desktop-client",
       environmentId: "environment-1",
@@ -848,18 +884,20 @@ describe("wsNativeApi", () => {
     } as never;
 
     const unsubscribe = api.preview.automation.connect(host, listener);
-    emitPush(WS_CHANNELS.previewAutomationEvent, {
-      type: "connected",
-      connectionId: "connection-1",
-    });
-
-    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.previewAutomationConnect, host, {
-      timeoutMs: null,
-    });
-    expect(listener).toHaveBeenCalledWith({
-      type: "connected",
-      connectionId: "connection-1",
-    });
+    const [method, input, decode, receive] = subscribeRpcMock.mock.lastCall as unknown[] as [
+      string,
+      () => unknown,
+      (value: unknown) => unknown,
+      (event: unknown) => void,
+    ];
+    expect(method).toBe(WS_METHODS.previewAutomationConnect);
+    expect(input()).toEqual(host);
+    expect(requestMock).not.toHaveBeenCalled();
+    const event = { type: "connected", connectionId: "connection-1" };
+    receive(decode(event));
+    expect(listener).toHaveBeenCalledExactlyOnceWith(event);
+    unsubscribe();
+    expect(stop).toHaveBeenCalledOnce();
 
     await api.preview.automation.respond({
       clientId: "desktop-client",
@@ -872,7 +910,6 @@ describe("wsNativeApi", () => {
       WS_METHODS.previewAutomationRespond,
       expect.objectContaining({ requestId: "request-1", ok: true }),
     );
-    unsubscribe();
   });
 
   it("clears browser profiles on the desktop without sending an environment RPC", async () => {
