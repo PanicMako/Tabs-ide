@@ -14,6 +14,9 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
   }
 }
 
+export const legacyDatabasePath = (path: Path.Path, destinationPath: string) =>
+  path.join(path.dirname(destinationPath), "state.sqlite");
+
 /** Seed V2 once. Its copied legacy tables remain the source for lazy transcript import. */
 export const initializeV2Database = Effect.fn("initializeV2Database")(function* (
   destinationPath: string,
@@ -21,7 +24,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.dirname(destinationPath);
-  const sourcePath = path.join(directory, "state.sqlite");
+  const sourcePath = legacyDatabasePath(path, destinationPath);
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
