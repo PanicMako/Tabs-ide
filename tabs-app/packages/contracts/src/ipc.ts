@@ -1703,6 +1703,10 @@ export interface DesktopExtensionViewErrorEvent {
   readonly error: string;
 }
 
+export type DesktopBrowserLink =
+  | { readonly kind: "web"; readonly url: string }
+  | { readonly kind: "html"; readonly filePath: string };
+
 export interface DesktopBridge {
   listDataBackups?: () => Promise<{
     version: string;
@@ -1872,6 +1876,8 @@ export interface DesktopBridge {
   onMenuAction: (listener: (action: string) => void) => () => void;
   takePendingPromptLinks?: () => Promise<string[]>;
   onPromptLinksPending?: (listener: () => void) => () => void;
+  takePendingBrowserLinks?: () => Promise<DesktopBrowserLink[]>;
+  onBrowserLinksPending?: (listener: () => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
   retryUpdateCheck?: () => Promise<DesktopUpdateState>;
   checkForUpdates?: () => Promise<DesktopUpdateState>;

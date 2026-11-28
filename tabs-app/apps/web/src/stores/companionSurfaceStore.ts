@@ -1,12 +1,17 @@
+import type { ScopedProjectRef } from "@tabs/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createMemoryStorage } from "~/lib/storage";
+import type { DesktopHtmlSource } from "../components/desktop/desktopBrowserLinks";
 import type { RightPanelTab } from "./rightPanelStore";
 
 export interface CompanionSurface {
   id: string;
   kind: RightPanelTab;
-  url?: string;
+  url?: string | undefined;
+  /** Finder HTML is owned by the primary environment. Signed URLs never enter persistence. */
+  desktopHtml?: DesktopHtmlSource;
+  desktopScratchProject?: ScopedProjectRef;
   title?: string;
   selectedPath?: string | undefined;
   draftContents?: string | undefined;

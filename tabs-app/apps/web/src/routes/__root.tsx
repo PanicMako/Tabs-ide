@@ -41,6 +41,7 @@ import { providerQueryKeys } from "../lib/providerReactQuery";
 import { projectQueryKeys } from "../lib/projectReactQuery";
 import { collectActiveTerminalThreadIds } from "../lib/terminalStateCleanup";
 import { PromptLinkReceiver } from "../components/promptLinks/PromptLinkReceiver";
+import { DesktopBrowserLinkReceiver } from "../components/desktop/DesktopBrowserLinkReceiver";
 import { GlobalConfirmDialog } from "../components/GlobalConfirmDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -260,6 +261,7 @@ function FullAppRootView() {
           <DesktopProjectBootstrap />
           <FirstRunGate enabled={!isPopoutMode()}>
             {!isPopoutMode() && <PromptLinkReceiver ready={bootstrapReady} />}
+            {!isPopoutMode() && <DesktopBrowserLinkReceiver ready={bootstrapReady} />}
             <CommandPalette>
               <Outlet />
             </CommandPalette>

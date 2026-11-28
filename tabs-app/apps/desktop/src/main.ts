@@ -2,12 +2,21 @@ import { diskIconPath, windowsIconDetails, updateWindowsIconShortcuts } from "./
 import { installNativeQuickActionsForwarding } from "./nativeQuickActions";
 import { createQuitKeyGate, isQuitChord, type QuitConfirmationMode } from "./quitConfirmation";
 import { isTabsLogoVariant, resolveTabsLogoVariant } from "@tabs/shared/tabsBrand";
-import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
+import {
+  PROMPT_LINK_SCHEME,
+  promptLinkDeepLink,
+  readPromptLinkTarget,
+} from "@tabs/shared/promptLinks";
 import {
   createDesktopPromptLinks,
   PROMPT_LINKS_PENDING_CHANNEL,
   TAKE_PENDING_PROMPT_LINKS_CHANNEL,
 } from "./desktopPromptLinks";
+import {
+  createDesktopBrowserLinks,
+  DESKTOP_BROWSER_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_BROWSER_LINKS_CHANNEL,
+} from "./desktopBrowserLinks";
 import {
   findDownloadedInstaller,
   installedMacApplication,
@@ -638,7 +647,7 @@ let desktopProtocolRegistered = false;
 let nativeCodeHostMainBackend: NativeCodeHostMainBackend | null = null;
 const pendingNativeCodeHostURLs: string[] = [];
 let hasCreatedTabsWindow = false;
-const desktopPromptLinks = createDesktopPromptLinks(() => {
+function notifyDesktopLink(channel: string): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     if (!hasCreatedTabsWindow || isQuitting) return;
     mainWindow = createWindow();
@@ -646,8 +655,14 @@ const desktopPromptLinks = createDesktopPromptLinks(() => {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-  mainWindow.webContents.send(PROMPT_LINKS_PENDING_CHANNEL);
-});
+  mainWindow.webContents.send(channel);
+}
+const desktopPromptLinks = createDesktopPromptLinks(() =>
+  notifyDesktopLink(PROMPT_LINKS_PENDING_CHANNEL),
+);
+const desktopBrowserLinks = createDesktopBrowserLinks(() =>
+  notifyDesktopLink(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL),
+);
 
 function forwardNativeCodeHostURL(rawUrl: string): void {
   if (!isNativeCodeHostURL(rawUrl, DESKTOP_SCHEME)) return;
@@ -2848,6 +2863,10 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler(TAKE_PENDING_PROMPT_LINKS_CHANNEL);
   handleTabsIpc(TAKE_PENDING_PROMPT_LINKS_CHANNEL, (event) =>
     mainWindow?.webContents === event.sender ? desktopPromptLinks.take() : [],
+  );
+  ipcMain.removeHandler(TAKE_PENDING_BROWSER_LINKS_CHANNEL);
+  handleTabsIpc(TAKE_PENDING_BROWSER_LINKS_CHANNEL, (event) =>
+    mainWindow?.webContents === event.sender ? desktopBrowserLinks.take() : [],
   );
   const canCleanInstaller = () =>
     installedMacApplication(
@@ -5635,7 +5654,23 @@ app.on("open-url", (event, rawUrl) => {
     event.preventDefault();
     return;
   }
+  if (process.platform === "darwin") {
+    const promptTarget = readPromptLinkTarget(rawUrl);
+    if (
+      (promptTarget && desktopPromptLinks.receive(promptLinkDeepLink(promptTarget))) ||
+      desktopBrowserLinks.receiveWeb(rawUrl)
+    ) {
+      event.preventDefault();
+      return;
+    }
+  }
   forwardNativeCodeHostURL(rawUrl);
+});
+
+app.on("open-file", (event, filePath) => {
+  if (process.platform === "darwin" && desktopBrowserLinks.receiveHtml(filePath)) {
+    event.preventDefault();
+  }
 });
 
 for (const rawUrl of findNativeCodeHostURLs(process.argv, DESKTOP_SCHEME)) {

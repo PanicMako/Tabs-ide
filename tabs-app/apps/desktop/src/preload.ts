@@ -16,6 +16,10 @@ import {
   TAKE_PENDING_PROMPT_LINKS_CHANNEL,
 } from "./desktopPromptLinks";
 import {
+  DESKTOP_BROWSER_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_BROWSER_LINKS_CHANNEL,
+} from "./desktopBrowserLinks";
+import {
   APPLE_SPEECH_AVAILABLE_CHANNEL,
   APPLE_SPEECH_CANCEL_CHANNEL,
   APPLE_SPEECH_PREPARE_CHANNEL,
@@ -359,6 +363,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const wrapped = () => listener();
     ipcRenderer.on(PROMPT_LINKS_PENDING_CHANNEL, wrapped);
     return () => ipcRenderer.removeListener(PROMPT_LINKS_PENDING_CHANNEL, wrapped);
+  },
+  takePendingBrowserLinks: () => ipcRenderer.invoke(TAKE_PENDING_BROWSER_LINKS_CHANNEL),
+  onBrowserLinksPending: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL, wrapped);
   },
   listDataBackups: () => ipcRenderer.invoke("desktop:data-backups:list"),
   restartForDataBackup: (id, prepareVersion) =>

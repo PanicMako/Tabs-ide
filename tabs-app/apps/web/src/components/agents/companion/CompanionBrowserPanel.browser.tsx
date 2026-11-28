@@ -1,4 +1,5 @@
 import "../../../index.css";
+import { EnvironmentId } from "@tabs/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -8,9 +9,24 @@ import { AppAtomRegistryProvider } from "~/state/atomRegistry";
 import { hydrateClientSettings, updateClientSettings } from "~/state/settings";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { emptyBrowserState } from "./browserSession";
+
+const mockAssets = vi.hoisted(() => ({
+  createUrl: vi.fn(),
+  primary: "primary",
+}));
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/connection/environmentApiRegistry")>();
+  const api = { assets: { createUrl: mockAssets.createUrl } };
+  return {
+    ...actual,
+    getPrimaryEnvironmentId: () => mockAssets.primary,
+    connectedEnvironmentApi: (id: string) => (id === mockAssets.primary ? api : null),
+  };
+});
 vi.mock("~/hooks/useActiveProjectTarget", () => ({
   useActiveProjectTarget: () => ({
     projectId: "project",
+    environmentId: mockAssets.primary,
     projectName: "Project",
     cwd: "/workspace",
   }),
@@ -29,7 +45,7 @@ vi.mock("~/components/NativePreviewAutomationHost", () => ({
   startNativeBrowserRecording: vi.fn(),
   stopNativeBrowserRecording: vi.fn(),
 }));
-const scope = "local:project";
+const scope = "primary:project";
 const originalBridge = window.desktopBridge;
 const originalWorkspace = useCompanionSurfaceStore.getState().workspaces;
 const originalSettingsStorage = localStorage.getItem("tabs:client-settings:v1");
@@ -202,5 +218,52 @@ it("uses the same configured search engine on a blank tab and loaded address bar
     );
   } finally {
     await view.unmount();
+  }
+});
+
+it("reopens an expired Finder HTML preview with a renewed URL and keeps the token out of storage", async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const first = "http://localhost:1234/api/assets/first/report.html";
+  const second = "http://localhost:1234/api/assets/second/report.html";
+  mockAssets.createUrl
+    .mockResolvedValueOnce({ relativeUrl: first, expiresAt: now + 60_000 })
+    .mockResolvedValueOnce({ relativeUrl: second, expiresAt: now + 120_000 });
+
+  useCompanionSurfaceStore.setState({ workspaces: {} });
+  const id = useCompanionSurfaceStore.getState().open(scope, "browser", {
+    desktopHtml: {
+      environmentId: EnvironmentId.makeUnsafe(mockAssets.primary),
+      filePath: "/tmp/report.html",
+    },
+  });
+  sessionId = `agents-surface-${id}`;
+  bridge.getBrowserSessionState.mockImplementation(async () => ({
+    ...emptyBrowserState("project", sessionId),
+    currentUrl: first + "#heading",
+    pageTitle: "Report",
+    canGoBack: false,
+  }));
+  const view = await render(<Harness />);
+  try {
+    await vi.waitFor(() => expect(bridge.activateBrowserSession).toHaveBeenCalledOnce());
+    expect(bridge.ensureBrowserSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ initialUrl: first, sessionId }),
+    );
+    expect(localStorage.getItem("tabs:companion-workspaces:v1")).not.toContain(first);
+    await view.rerender(<Harness visible={false} />);
+    clock.mockReturnValue(now + 70_000);
+    await view.rerender(<Harness />);
+    await vi.waitFor(() =>
+      expect(bridge.navigateBrowserSession).toHaveBeenCalledExactlyOnceWith({
+        projectId: "project",
+        sessionId,
+        url: second + "#heading",
+      }),
+    );
+    expect(localStorage.getItem("tabs:companion-workspaces:v1")).not.toContain(second);
+  } finally {
+    await view.unmount();
+    clock.mockRestore();
   }
 });

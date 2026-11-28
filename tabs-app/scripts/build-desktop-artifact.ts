@@ -1003,6 +1003,7 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? ["zip"] : [target],
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
+      protocols: [{ name: "Web site URL", schemes: ["http", "https"] }],
       // Hardened Runtime ONLY when we can actually sign + notarize with a
       // Developer ID. electron-builder defaults it to `true`, but our unsigned
       // CI build is only AD-HOC signed (no Developer ID, no notarization).
@@ -1020,6 +1021,14 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           }
         : {}),
       extendInfo: {
+        CFBundleDocumentTypes: [
+          {
+            CFBundleTypeName: "Web page",
+            CFBundleTypeRole: "Viewer",
+            LSHandlerRank: "Alternate",
+            LSItemContentTypes: ["public.html", "public.xhtml"],
+          },
+        ],
         NSMicrophoneUsageDescription:
           "Tabs uses the microphone for voice input, and commands run by terminals and coding agents may use it too.",
         NSSpeechRecognitionUsageDescription:

@@ -4,7 +4,7 @@ import { environmentApi } from "../connection/environmentApiRegistry";
 import { applyThreadProjectionToAtoms } from "../state/readModel";
 import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { createFileRoute, retainSearchParams, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import ChatView from "../components/ChatView";
 import { isConversationPopout } from "../lib/utils";
@@ -83,6 +83,7 @@ const DiffPanelSheet = (props: {
 };
 
 import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { consumeDesktopBrowserMaximize } from "~/components/desktop/desktopBrowserLinks";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import {
   registerCompanionPullRequestLinkHost,
@@ -245,9 +246,15 @@ function ChatThreadRouteView() {
   const routeThreadExists = threadExists || draftThreadExists;
   const diffOpen = search.diff === "1";
   const maximized = useRightPanelStore((state) => state.maximized);
+  const previousPanelScope = useRef<string | null>(null);
   useEffect(() => {
-    useRightPanelStore.getState().setMaximized(false);
-  }, [threadId]);
+    const scope = JSON.stringify([environmentId, threadId]);
+    if (previousPanelScope.current === scope) return;
+    previousPanelScope.current = scope;
+    useRightPanelStore
+      .getState()
+      .setMaximized(consumeDesktopBrowserMaximize(environmentId, threadId));
+  }, [environmentId, threadId]);
   const rightPanelStoreIsOpen = useRightPanelStore((s) => s.isOpen);
   const isRightPanelOpen = diffOpen || rightPanelStoreIsOpen;
   const shouldUseDiffSheet = useMediaQuery(DIFF_INLINE_LAYOUT_MEDIA_QUERY);

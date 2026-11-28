@@ -75,7 +75,9 @@ const isSafeDownloadMimeType = (mimeType: string): boolean =>
 const isSafeInlineMediaMimeType = (mimeType: string): boolean =>
   DOWNLOAD_MIME_TYPE_PATTERN.test(mimeType) && /^(?:audio|video)\//i.test(mimeType);
 const isSafeInlineDocumentMimeType = (mimeType: string): boolean =>
-  mimeType.toLowerCase() === "application/pdf" || mimeType.toLowerCase() === "text/html";
+  mimeType === "application/pdf" ||
+  mimeType === "text/html" ||
+  mimeType === "application/xhtml+xml";
 
 /** RFC 6266 disposition with an ASCII fallback name plus a UTF-8 `filename*`. */
 export function downloadContentDisposition(fileName?: string): string {
@@ -109,6 +111,14 @@ export function assetResponseHeaders(
 ): Record<string, string> {
   const lowerPath = filePath.toLowerCase();
   const inlineMimeType = options?.mimeType?.split(";", 1)[0]?.trim();
+  let documentMimeType = inlineMimeType?.toLowerCase();
+  if (!documentMimeType || !isSafeInlineDocumentMimeType(documentMimeType)) {
+    documentMimeType = lowerPath.endsWith(".xhtml")
+      ? "application/xhtml+xml"
+      : /\.html?$/.test(lowerPath)
+        ? "text/html"
+        : undefined;
+  }
   return {
     "Cache-Control": "private, max-age=3600",
     "X-Content-Type-Options": "nosniff",
@@ -123,22 +133,15 @@ export function assetResponseHeaders(
         }
       : inlineMimeType !== undefined && isSafeInlineMediaMimeType(inlineMimeType)
         ? { "Content-Type": inlineMimeType }
-        : inlineMimeType !== undefined && isSafeInlineDocumentMimeType(inlineMimeType)
+        : documentMimeType !== undefined
           ? {
               "Content-Type":
-                inlineMimeType.toLowerCase() === "text/html"
-                  ? "text/html; charset=utf-8"
-                  : "application/pdf",
-              ...(inlineMimeType.toLowerCase() === "text/html"
+                documentMimeType === "text/html" ? "text/html; charset=utf-8" : documentMimeType,
+              ...(documentMimeType !== "application/pdf"
                 ? { "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY }
                 : {}),
             }
-          : lowerPath.endsWith(".html") || lowerPath.endsWith(".htm")
-            ? {
-                "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
-              }
-            : {}),
+          : {}),
     ...(!options?.download && lowerPath.endsWith(".svg")
       ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
       : {}),
