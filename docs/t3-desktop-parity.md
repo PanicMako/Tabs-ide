@@ -178,6 +178,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Standalone update preflight (`98087ad98`).** A staged server checks the database it would start with, using a read-only SQLite connection and the startup migration compatibility rules. Twenty-eight focused tests passed in the worktree. Tabs has no standalone release track feed.
 - **Remote terminal previews.** Browser opens discovered thread-owned ports on supported direct and SSH environments. The server verifies listener address, PID, and terminal ancestry before forwarding and closes the tunnel on listener replacement or session revocation. The client requires macOS or Linux with socket ownership lookup. The server requires macOS or Linux with `lsof`. Eighty-eight focused tests and seven Chromium tests passed, plus a Chromium proxy check against a local listener.
 
+- **Restart continuation.** Eligible interrupted turns resume by default when settings are valid or absent. Existing explicit opt-outs apply. An unreadable settings file keeps continuation off. Restart preparation and delivery both check manual settlement, snooze, provider state, and pending interactive requests. Fifty-eight focused tests passed, and the opt-in performance test was skipped.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -187,7 +189,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
   - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
   - *Issues, PRs, and workflows.* Additional issue hosts, Forgejo YAML issue templates, an all-teams Linear view, host and token editors, and line-count breakdown for T3’s TanStack Source provider. The inspected T3 issue contracts have no general attachment upload.
   - *Projects, server, storage, and preview.* Standalone server release tracks require a Tabs-owned distribution feed and migration compatibility metadata. The reference also offers a WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
-  - *Presentation, settings, and usage:* default restart continuation and literal shortcut rule differences. Remote preview uses the selected thread port in Browser. Cross-port previews, shared remote profiles, and Windows remote preview remain open.
+  - *Presentation, settings, and usage:* literal shortcut rule differences. Remote preview uses the selected thread port in Browser. Cross-port previews, shared remote profiles, and Windows remote preview remain open.
 
 ## Manual verification
 

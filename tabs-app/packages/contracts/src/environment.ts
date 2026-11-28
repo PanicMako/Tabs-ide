@@ -143,7 +143,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Whether this server supports the optional copy-on-write checkout cache. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-  /** Server persists the opt-in for continuing interrupted threads after restarts. */
+  /** Server honors the setting for continuing interrupted threads after restarts. */
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   /** Server resolves `projectSettingsOverrides`; older servers ignore the key. */
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),

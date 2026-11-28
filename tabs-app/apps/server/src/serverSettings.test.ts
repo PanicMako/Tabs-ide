@@ -35,6 +35,26 @@ const makeServerSettingsLayer = () =>
   );
 
 it.layer(NodeServices.layer)("server settings", (it) => {
+  it.effect.each([
+    ["{}", true],
+    ['{"continueThreadsAfterServerUpdate":false}', false],
+    ["{ malformed", false],
+  ] as const)("reads the restart continuation setting from %s", ([raw, expected]) =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const config = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      assert.isTrue((yield* service.getSettings).continueThreadsAfterServerUpdate);
+      yield* fs.writeFileString(config.settingsPath, raw);
+      const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+      const settings = yield* ServerSettingsService.use((current) => current.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.equal(settings.continueThreadsAfterServerUpdate, expected);
+      assert.equal(yield* fs.readFileString(config.settingsPath), raw);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("decodes nested settings patches", () =>
     Effect.sync(() => {
       const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);

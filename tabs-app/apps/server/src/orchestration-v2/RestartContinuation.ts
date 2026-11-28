@@ -2,6 +2,7 @@ import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import {
   CommandId,
+  latestProviderTurnForAttempt,
   MessageId,
   type OrchestrationV2Run,
   type RunId,
@@ -27,6 +28,52 @@ export const CONTINUE_PROMPT =
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 
+function restartContinuationBlocked(
+  projection: Pick<ProjectionRuntimeRecoveryState, "thread" | "runtimeRequests" | "providerTurns">,
+  source: OrchestrationV2Run,
+  secretRequests: ProjectionRuntimeRecoveryState["turnItems"],
+  now: DateTime.Utc,
+): boolean {
+  const { thread } = projection;
+  if (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled" ||
+    (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
+  ) {
+    return true;
+  }
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  if (turn?.status === "completed" || turn?.status === "failed" || turn?.status === "interrupted") {
+    return true;
+  }
+  if (
+    projection.runtimeRequests.some(
+      (request) =>
+        request.kind !== "dynamic_tool_call" &&
+        request.kind !== "auth_refresh" &&
+        request.responseCapability.type !== "message" &&
+        (request.status === "pending" ||
+          ((request.status === "expired" || request.status === "cancelled") &&
+            request.responseCapability.type === "not_resumable" &&
+            turn !== undefined &&
+            request.providerTurnId === turn.id)),
+    )
+  ) {
+    return true;
+  }
+  return secretRequests.some(
+    (item) =>
+      item.type === "secret_request" &&
+      item.runId === source.id &&
+      (item.secretStatus === "pending" ||
+        (item.secretStatus === "cancelled" &&
+          item.completedAt != null &&
+          source.completedAt != null &&
+          DateTime.Equivalence(item.completedAt, source.completedAt))),
+  );
+}
+
 /**
  * Resume only an unfinished root turn. Leftover background work is cleaned up
  * separately and reported on the next user turn; it must not wake a settled run.
@@ -34,10 +81,16 @@ const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 export function restartContinuationRun(
   projection: Pick<
     ProjectionRuntimeRecoveryState,
-    "thread" | "runs" | "providerThreads" | "providerSessions" | "providerTurns"
+    | "thread"
+    | "runs"
+    | "providerThreads"
+    | "providerSessions"
+    | "providerTurns"
+    | "runtimeRequests"
+    | "turnItems"
   >,
+  now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
-  if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
   // Queued runs never started; recovery holds them behind the cut run.
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
     (latest, candidate) =>
@@ -46,7 +99,7 @@ export function restartContinuationRun(
         : latest,
     undefined,
   );
-  if (!run) return;
+  if (!run || restartContinuationBlocked(projection, run, projection.turnItems, now)) return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   if (run.status !== "running" && !preparedContinuation) return;
@@ -102,7 +155,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
-      ["messages", "runs", "providerTurns", "attempts"],
+      ["messages", "runs", "providerTurns", "attempts", "runtimeRequests"],
       { messageIds: [messageId] },
     );
     if (
@@ -110,8 +163,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         .continueThreadsAfterServerUpdate
     )
       return;
-    if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
-
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     // Pending effects from older versions may target settled background work,
@@ -162,9 +213,14 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       {
         messageIds: [source.userMessageId],
         turnItemRunIds: [source.id],
-        turnItemTypes: ["run_interrupt_request"],
+        turnItemTypes: ["run_interrupt_request", "secret_request"],
       },
     );
+    if (
+      restartContinuationBlocked(projection, source, sourceRecords.turnItems, yield* DateTime.now)
+    ) {
+      return;
+    }
     // The user asked this run to stop before the restart cut it.
     if (
       sourceRecords.turnItems.some(

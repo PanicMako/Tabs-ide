@@ -903,6 +903,8 @@ const make = Effect.gen(function* () {
       }
       if (decoded._tag === "Failure" || persistedSettings._tag === "Failure") {
         settingsFileTrusted = false;
+        // An unreadable file may contain an explicit choice to disable continuation.
+        settings = { ...settings, continueThreadsAfterServerUpdate: false };
         // Parse errors can contain settings values, including pasted credentials.
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
           path: settingsPath,
