@@ -14,6 +14,10 @@ import {
   GitLabIcon,
   AzureDevOpsIcon,
   BitbucketIcon,
+  ForgejoIcon,
+  GitCafeIcon,
+  CursorOriginIcon,
+  TanStackSourceIcon,
   GitIcon,
   JujutsuIcon,
 } from "~/components/Icons";
@@ -60,6 +64,21 @@ const SOURCE_CONTROL_PROVIDER_ICONS = {
   gitlab: GitLabIcon,
   "azure-devops": AzureDevOpsIcon,
   bitbucket: BitbucketIcon,
+  forgejo: ForgejoIcon,
+  gitcafe: GitCafeIcon,
+  "cursor-origin": CursorOriginIcon,
+  "tanstack-source": TanStackSourceIcon,
+};
+
+const SOURCE_CONTROL_PROVIDER_LABELS: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  "azure-devops": "Azure DevOps",
+  bitbucket: "Bitbucket",
+  forgejo: "Forgejo / Gitea",
+  gitcafe: "GitCafe",
+  "cursor-origin": "Cursor Origin",
+  "tanstack-source": "TanStack Source",
 };
 
 const VCS_ICONS = {
@@ -346,7 +365,7 @@ export function SourceControlSettingsPanel({
               : null;
           const dotClassName = itemStatusDot(item);
           const cloneProvider = PROJECT_CLONE_PROVIDERS.find((kind) => kind === item.provider);
-          const providerLabel = item.provider === "azure-devops" ? "Azure DevOps" : item.provider;
+          const providerLabel = SOURCE_CONTROL_PROVIDER_LABELS[item.provider] ?? item.provider;
 
           return (
             <div key={item.provider} className="border-t border-border/60 first:border-t-0">

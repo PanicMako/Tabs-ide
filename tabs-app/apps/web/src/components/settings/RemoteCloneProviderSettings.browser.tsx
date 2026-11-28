@@ -99,3 +99,43 @@ it("updates the selected remote server and preserves the other server's offer se
     await view.unmount();
   }
 });
+
+it("renders newly supported source hosts off by default and lets the user enable them per remote environment", async () => {
+  const settings = addEnvironment("first", "Forge machine", true);
+  const updateSettings = vi.fn(
+    async (patch: { offeredSourceControlProviders?: Record<string, boolean> }) => ({
+      ...settings,
+      offeredSourceControlProviders: patch.offeredSourceControlProviders,
+    }),
+  );
+  apiFor.mockReturnValue({ server: { updateSettings } });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <RemoteCloneProviderSettings />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const forgejo = page.getByRole("switch", {
+      name: "Offer Forgejo / Gitea in the project picker",
+    });
+    const gitcafe = page.getByRole("switch", { name: "Offer GitCafe in the project picker" });
+    const origin = page.getByRole("switch", { name: "Offer Cursor Origin in the project picker" });
+    const tanstack = page.getByRole("switch", {
+      name: "Offer TanStack Source in the project picker",
+    });
+    await expect.element(forgejo).not.toBeChecked();
+    await expect.element(gitcafe).not.toBeChecked();
+    await expect.element(origin).not.toBeChecked();
+    await expect.element(tanstack).not.toBeChecked();
+
+    (forgejo.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await expect.poll(() => apiFor.mock.calls).toEqual([["first"]]);
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+      offeredSourceControlProviders: { forgejo: true },
+    });
+    await expect.element(forgejo).toBeChecked();
+  } finally {
+    await view.unmount();
+  }
+});

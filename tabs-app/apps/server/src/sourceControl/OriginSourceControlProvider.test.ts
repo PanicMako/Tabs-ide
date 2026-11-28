@@ -125,6 +125,53 @@ describe("OriginSourceControlProvider", () => {
       ),
     );
   });
+
+  it.effect("normalizes repository specifiers for clone lookup", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ path: string; method?: string; body?: unknown }> = [];
+      const provider = yield* OriginSourceControlProvider.make.pipe(
+        Effect.provide(
+          layerFor(
+            (input) =>
+              input.path === "/v1/origin/repos/acme/app"
+                ? {
+                    fullName: "acme/app",
+                    cloneUrl: "https://origin.cursor.com/acme/app.git",
+                  }
+                : {},
+            calls,
+          ),
+        ),
+      );
+      for (const spec of [
+        "acme/app",
+        "acme/app.git",
+        "https://origin.cursor.com/acme/app.git",
+        "https://cursor.com/codebase/acme/app",
+      ]) {
+        const urls = yield* provider.getRepositoryCloneUrls({
+          cwd: "/repo",
+          repository: spec,
+        });
+        assert.deepEqual(urls, {
+          nameWithOwner: "acme/app",
+          url: "https://origin.cursor.com/acme/app.git",
+          sshUrl: "https://origin.cursor.com/acme/app.git",
+        });
+      }
+      assert.equal(calls.length, 4);
+      const error = yield* Effect.flip(
+        provider.getRepositoryCloneUrls({
+          cwd: "/repo",
+          repository: "https://github.com/acme/app",
+        }),
+      );
+      assert.include(
+        error.message,
+        "Specify a Cursor Origin repository as owner/name or its origin.cursor.com URL.",
+      );
+    }),
+  );
 });
 
 describe("Cursor Origin helpers", () => {

@@ -22,6 +22,10 @@ const providerLabels: Record<ProjectCloneProvider, string> = {
   "azure-devops": "Azure DevOps",
   bitbucket: "Bitbucket",
   gitlab: "GitLab",
+  forgejo: "Forgejo / Gitea",
+  gitcafe: "GitCafe",
+  "cursor-origin": "Cursor Origin",
+  "tanstack-source": "TanStack Source",
 };
 
 export function RemoteCloneProviderSettings() {

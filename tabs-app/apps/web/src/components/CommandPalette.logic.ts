@@ -12,15 +12,30 @@ import {
 import { type ReactNode } from "react";
 import { type Project, type Thread } from "../types";
 
-// Keep the same host choices when the environment has no visibility overrides.
-export const PROJECT_CLONE_PROVIDERS = ["github", "azure-devops", "bitbucket", "gitlab"] as const;
+// Keep legacy host choices enabled by default when an environment has no visibility overrides.
+export const LEGACY_PROJECT_CLONE_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "bitbucket",
+  "gitlab",
+] as const;
+
+const DEFAULT_OFFERED_PROJECT_CLONE_PROVIDERS = new Set<string>(LEGACY_PROJECT_CLONE_PROVIDERS);
+
+export const PROJECT_CLONE_PROVIDERS = [
+  ...LEGACY_PROJECT_CLONE_PROVIDERS,
+  "forgejo",
+  "gitcafe",
+  "cursor-origin",
+  "tanstack-source",
+] as const;
 export type ProjectCloneProvider = (typeof PROJECT_CLONE_PROVIDERS)[number];
 
 export function isProjectCloneProviderOffered(
   provider: ProjectCloneProvider,
   offered: ServerSettings["offeredSourceControlProviders"] | undefined,
 ): boolean {
-  return offered?.[provider] ?? true;
+  return offered?.[provider] ?? DEFAULT_OFFERED_PROJECT_CLONE_PROVIDERS.has(provider);
 }
 
 export const RECENT_THREAD_LIMIT = 12;

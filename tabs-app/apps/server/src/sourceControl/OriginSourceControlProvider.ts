@@ -9,6 +9,7 @@ import {
   OriginPullRequestListSchema,
   OriginPullRequestSchema,
   OriginRepositorySchema,
+  originRepositoryFromRemote,
   pullReference,
   toOriginChangeRequest,
   type OriginRepository,
@@ -71,6 +72,43 @@ export const makeDiscovery = Effect.gen(function* () {
     refineUnknownRemote: () => Effect.succeed(null),
   } satisfies SourceControlManagedCliDiscoverySpec;
 });
+
+function isTwoSegmentRepository(path: string): boolean {
+  const parts = path.split("/");
+  return (
+    parts.length === 2 &&
+    parts.every((part) => part.length > 0 && !/\s/u.test(part) && part !== "." && part !== "..")
+  );
+}
+
+/** Normalizes `owner/name`, `.git` suffix, or Origin git/web URLs to `owner/name`. */
+export function normalizeOriginRepositorySpecifier(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  const fromRemote = originRepositoryFromRemote(trimmed);
+  if (fromRemote) return isTwoSegmentRepository(fromRemote) ? fromRemote : null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      const hostname = url.hostname.toLowerCase();
+      if (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        (hostname === "cursor.com" || hostname === "www.cursor.com")
+      ) {
+        const match = /^\/codebase\/([^/\s]+\/[^/\s]+?)(?:\/pull\/\d+(?:\/.*)?)?\/?$/u.exec(
+          url.pathname,
+        );
+        const path = match?.[1]?.replace(/\.git$/iu, "");
+        return path && isTwoSegmentRepository(path) ? path : null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  const path = trimmed.replace(/^\/+|\/+$/gu, "").replace(/\.git$/iu, "");
+  return isTwoSegmentRepository(path) ? path : null;
+}
 
 const cloneUrls = (repository: OriginRepository, fallbackName: string) => {
   const nameWithOwner =
@@ -190,11 +228,28 @@ export const make = Effect.gen(function* () {
           Schema.Unknown,
         );
       }).pipe(mapError("createChangeRequest", input.cwd, { reference: input.headSelector })),
-    getRepositoryCloneUrls: (input) =>
-      getRepository(input.cwd, input.repository, "getRepositoryCloneUrls").pipe(
-        Effect.map((repository) => cloneUrls(repository, input.repository)),
-        mapError("getRepositoryCloneUrls", input.cwd, { repository: input.repository }),
-      ),
+    getRepositoryCloneUrls: (input) => {
+      const normalized = normalizeOriginRepositorySpecifier(input.repository);
+      if (normalized === null) {
+        return Effect.fail(
+          new SourceControlProviderError({
+            provider: "cursor-origin",
+            operation: "getRepositoryCloneUrls",
+            cwd: input.cwd,
+            command: OriginCli.ORIGIN_COMMAND,
+            repository: SourceControlProvider.transportSafeSourceControlErrorValue(
+              input.repository,
+            ),
+            detail:
+              "Specify a Cursor Origin repository as owner/name or its origin.cursor.com URL.",
+          }),
+        );
+      }
+      return getRepository(input.cwd, normalized, "getRepositoryCloneUrls").pipe(
+        Effect.map((repository) => cloneUrls(repository, normalized)),
+        mapError("getRepositoryCloneUrls", input.cwd, { repository: normalized }),
+      );
+    },
     createRepository: (input) =>
       Effect.gen(function* () {
         if (input.visibility === "public")

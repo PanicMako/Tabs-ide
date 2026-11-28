@@ -8,26 +8,28 @@ import {
   resolveCommandPaletteWorkspaceContext,
   resolveEnvironmentLabel,
   isProjectCloneProviderOffered,
+  LEGACY_PROJECT_CLONE_PROVIDERS,
   PROJECT_CLONE_PROVIDERS,
 } from "./CommandPalette.logic";
 
 describe("project clone provider visibility", () => {
-  it("preserves existing hosts for old servers and default settings", () => {
+  it("preserves legacy hosts and keeps newer hosts off by default for old servers and default settings", () => {
     for (const provider of PROJECT_CLONE_PROVIDERS) {
-      expect(isProjectCloneProviderOffered(provider, undefined)).toBe(true);
-      expect(isProjectCloneProviderOffered(provider, {})).toBe(true);
+      const expected = (LEGACY_PROJECT_CLONE_PROVIDERS as readonly string[]).includes(provider);
+      expect(isProjectCloneProviderOffered(provider, undefined)).toBe(expected);
+      expect(isProjectCloneProviderOffered(provider, {})).toBe(expected);
     }
   });
 
   it("applies only the owning environment's explicit overrides", () => {
-    const local = { github: false, bitbucket: true };
-    const remote = { bitbucket: false, gitlab: false, "another-host": true };
+    const local = { github: false, bitbucket: true, forgejo: true, "tanstack-source": true };
+    const remote = { bitbucket: false, gitlab: false, "cursor-origin": true, "another-host": true };
     expect(
       PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, local)),
-    ).toEqual(["azure-devops", "bitbucket", "gitlab"]);
+    ).toEqual(["azure-devops", "bitbucket", "gitlab", "forgejo", "tanstack-source"]);
     expect(
       PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, remote)),
-    ).toEqual(["github", "azure-devops"]);
+    ).toEqual(["github", "azure-devops", "cursor-origin"]);
   });
 });
 

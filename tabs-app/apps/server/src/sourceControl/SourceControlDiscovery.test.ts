@@ -2034,6 +2034,90 @@ it("routes Source clone URLs and pull request links through stable repository ke
   );
 });
 
+it.effect("looks up TanStack Source clone URLs from a full source.tanstack.com URL", () =>
+  Effect.gen(function* () {
+    const provider = yield* TanStackSourceSourceControlProvider.make;
+    const urls = yield* provider.getRepositoryCloneUrls({
+      cwd: "/repo",
+      repository: "https://source.tanstack.com/@Acme/Web.git",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "Acme/Web",
+      url: sourceRemote,
+      sshUrl: sourceRemote,
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(VcsProcess.VcsProcess)({}),
+        Layer.succeed(
+          TanStackSourceApi.TanStackSourceApi,
+          TanStackSourceApi.TanStackSourceApi.of({
+            request: (path) => {
+              if (path === "/repos/Acme/Web") {
+                return Effect.succeed(
+                  JSON.stringify({
+                    owner: "Acme",
+                    name: "Web",
+                    defaultBranch: "main",
+                    cloneUrl: sourceRemote,
+                  }),
+                );
+              }
+              return Effect.die(`Unexpected Source route ${path}`);
+            },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("falls back to clone_url when Forgejo omits ssh_url for repository clone lookup", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoSourceControlProvider.make;
+    const urls = yield* provider.getRepositoryCloneUrls({
+      cwd: "/repo",
+      repository: "reviewer/project",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "reviewer/project",
+      url: "https://forgejo.test/reviewer/project.git",
+      sshUrl: "https://forgejo.test/reviewer/project.git",
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(VcsProcess.VcsProcess)({}),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          resolveRepository: () =>
+            Effect.succeed({
+              command: "fj",
+              login: "work",
+              repository: "reviewer/project",
+              baseUrl: "https://forgejo.test",
+            }),
+          api: (input) => {
+            assert.equal(input.path, "repos/reviewer/project");
+            return Effect.succeed(
+              processOutput(
+                encodeJson({
+                  full_name: "reviewer/project",
+                  clone_url: "https://forgejo.test/reviewer/project.git",
+                  ssh_url: "",
+                  default_branch: "main",
+                }),
+              ),
+            );
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect("sends an environment token only to the Source API and disables redirects", () => {
   const seen: Array<{ url: string; auth: string | null; redirect: RequestInit["redirect"] }> = [];
   const fakeFetch = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {

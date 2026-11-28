@@ -58,7 +58,16 @@ import {
 } from "react";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
-import { GitHubIcon, GitLabIcon, AzureDevOpsIcon, BitbucketIcon } from "~/components/Icons";
+import {
+  GitHubIcon,
+  GitLabIcon,
+  AzureDevOpsIcon,
+  BitbucketIcon,
+  ForgejoIcon,
+  GitCafeIcon,
+  CursorOriginIcon,
+  TanStackSourceIcon,
+} from "~/components/Icons";
 import {
   CommandPaletteOpenContext,
   OpenAddProjectCommandPaletteProvider,
@@ -295,7 +304,39 @@ const PROJECT_CLONE_PROVIDER_DETAILS = {
     description: "Clone GitLab group/project",
     Icon: GitLabIcon,
   },
-} as const;
+  forgejo: {
+    name: "Forgejo / Gitea",
+    searchTerms: ["forgejo", "gitea", "clone"],
+    description: "Clone Forgejo or Gitea owner/repo",
+    Icon: ForgejoIcon,
+  },
+  gitcafe: {
+    name: "GitCafe",
+    searchTerms: ["gitcafe", "clone"],
+    description: "Clone GitCafe owner/repo",
+    Icon: GitCafeIcon,
+  },
+  "cursor-origin": {
+    name: "Cursor Origin",
+    searchTerms: ["cursor", "origin", "clone"],
+    description: "Clone Cursor Origin owner/repo",
+    Icon: CursorOriginIcon,
+  },
+  "tanstack-source": {
+    name: "TanStack Source",
+    searchTerms: ["tanstack", "source", "clone"],
+    description: "Clone TanStack Source @owner/repo",
+    Icon: TanStackSourceIcon,
+  },
+} as const satisfies Record<
+  ProjectCloneProvider,
+  {
+    readonly name: string;
+    readonly searchTerms: readonly string[];
+    readonly description: string;
+    readonly Icon: typeof GitHubIcon;
+  }
+>;
 
 function OpenCommandPaletteDialog(props: {
   readonly openIntent: CommandPaletteOpenIntent | null;
@@ -662,6 +703,14 @@ function OpenCommandPaletteDialog(props: {
         return <AzureDevOpsIcon className={ITEM_ICON_CLASS} />;
       case "bitbucket":
         return <BitbucketIcon className={ITEM_ICON_CLASS} />;
+      case "forgejo":
+        return <ForgejoIcon className={ITEM_ICON_CLASS} />;
+      case "gitcafe":
+        return <GitCafeIcon className={ITEM_ICON_CLASS} />;
+      case "cursor-origin":
+        return <CursorOriginIcon className={ITEM_ICON_CLASS} />;
+      case "tanstack-source":
+        return <TanStackSourceIcon className={ITEM_ICON_CLASS} />;
       default:
         return <FolderIcon className={ITEM_ICON_CLASS} />;
     }
@@ -1350,12 +1399,16 @@ function OpenCommandPaletteDialog(props: {
 
   const mode = getCommandPaletteMode({ currentView, isBrowsing });
   let placeholder = getCommandPaletteInputPlaceholder(mode);
+  const cloneProviderName =
+    addProjectCloneFlow && addProjectCloneFlow.provider !== "git-url"
+      ? PROJECT_CLONE_PROVIDER_DETAILS[addProjectCloneFlow.provider].name
+      : null;
   if (addProjectCloneFlow) {
     if (addProjectCloneFlow.step === "repository") {
       placeholder =
         addProjectCloneFlow.provider === "git-url"
           ? "Enter Git repository clone URL..."
-          : `Enter repository (e.g. owner/repo) for ${addProjectCloneFlow.provider === "azure-devops" ? "Azure DevOps" : addProjectCloneFlow.provider}...`;
+          : `Enter repository (${addProjectCloneFlow.provider === "tanstack-source" ? "e.g. @owner/repo" : "e.g. owner/repo"}) for ${cloneProviderName ?? addProjectCloneFlow.provider}...`;
     } else if (addProjectCloneFlow.step === "confirm") {
       placeholder = "Enter absolute clone destination path (e.g. ~/projects/my-app)...";
     }
@@ -1495,11 +1548,7 @@ function OpenCommandPaletteDialog(props: {
             <div className="py-12 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
               <span className="animate-spin text-lg">⌛</span>
               <span>
-                Looking up repository on{" "}
-                {addProjectCloneFlow?.provider === "azure-devops"
-                  ? "Azure DevOps"
-                  : addProjectCloneFlow?.provider}
-                ...
+                Looking up repository on {cloneProviderName ?? addProjectCloneFlow?.provider}...
               </span>
             </div>
           ) : isRemoteProjectCloning ? (
@@ -1533,7 +1582,7 @@ function OpenCommandPaletteDialog(props: {
                       emptyStateMessage:
                         addProjectCloneFlow.provider === "git-url"
                           ? "Enter a Git clone URL and press Enter to continue."
-                          : `Enter a repository path (e.g. owner/repo) and press Enter to look it up on ${addProjectCloneFlow.provider === "azure-devops" ? "Azure DevOps" : addProjectCloneFlow.provider}.`,
+                          : `Enter a repository path (${addProjectCloneFlow.provider === "tanstack-source" ? "e.g. @owner/repo" : "e.g. owner/repo"}) and press Enter to look it up on ${cloneProviderName ?? addProjectCloneFlow.provider}.`,
                     }
                   : addProjectCloneFlow?.step === "confirm"
                     ? { emptyStateMessage: "Choose a destination path and press Enter to clone." }

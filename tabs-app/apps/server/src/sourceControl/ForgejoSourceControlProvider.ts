@@ -167,7 +167,7 @@ const RepositorySchema = Schema.Struct({
 const cloneUrls = (raw: typeof RepositorySchema.Type) => ({
   nameWithOwner: raw.full_name,
   url: raw.clone_url,
-  sshUrl: raw.ssh_url,
+  sshUrl: raw.ssh_url.trim() || raw.clone_url,
 });
 const repositoryPath = (repository: string) =>
   `repos/${repository.split("/").map(encodeURIComponent).join("/")}`;

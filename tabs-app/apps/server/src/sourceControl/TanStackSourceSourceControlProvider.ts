@@ -114,7 +114,8 @@ export const make = Effect.gen(function* () {
     const repository =
       input.repository === undefined
         ? parseTanStackSourceRemote(input.context?.remoteUrl ?? "")
-        : tanStackSourceRepositoryPath(input.repository);
+        : (parseTanStackSourceRemote(input.repository) ??
+          tanStackSourceRepositoryPath(input.repository));
     return repository === null
       ? Effect.fail(
           failure(
