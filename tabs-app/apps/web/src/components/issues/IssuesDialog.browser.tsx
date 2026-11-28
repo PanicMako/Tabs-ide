@@ -763,6 +763,7 @@ it("binds additional verified Linear teams and switches between bound teams in t
     const teamSelect = page.getByRole("combobox", { name: "Team", exact: true });
     await expect.element(teamSelect).toHaveTextContent("WEB");
     await teamSelect.click();
+    await expect.element(page.getByRole("option", { name: "All teams" })).not.toBeInTheDocument();
     await page.getByRole("option", { name: "OPS", exact: true }).click();
     await expect
       .poll(() => api.issues.list.mock.lastCall?.[0])
@@ -779,6 +780,111 @@ it("binds additional verified Linear teams and switches between bound teams in t
     await expect.element(page.getByRole("heading", { name: opsIssue.title })).toBeVisible();
     await expect.element(teamSelect).toHaveTextContent("OPS");
     expect(webScope.scope).toBe("WEB");
+  } finally {
+    environments.project = undefined;
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("browses all Linear teams and uses the selected issue or creation team for actions", async () => {
+  const web = { projectId, tracker: "linear", host: "linear.app", scope: "WEB" } as const;
+  const ops = { ...web, scope: "OPS" } as const;
+  const webIssue = { ...issue, ...web, key: "WEB-1", displayKey: "WEB-1", title: "Web issue" };
+  const opsIssue = {
+    ...issue,
+    ...ops,
+    key: "OPS-2",
+    displayKey: "OPS-2",
+    title: "Operations issue",
+  };
+  const opsRef = { ...ops, key: opsIssue.key };
+  environments.project = {
+    environment: {
+      environmentId,
+      label: "Local",
+      capabilities: { issueTrackerAccounts: true, linearAllTeams: true },
+    },
+  } as ServerConfig;
+  api.issues.trackers.mockResolvedValue([web, ops]);
+  api.issues.list.mockImplementation(async (input) => {
+    if (!input.allLinearTeams) return { entries: [webIssue], errors: [], nextCursor: null };
+    return input.cursor
+      ? { entries: [opsIssue], errors: [], nextCursor: null }
+      : { entries: [webIssue], errors: [], nextCursor: "all-next" };
+  });
+  api.issues.detail.mockResolvedValue(opsIssue);
+  api.issues.templates.mockResolvedValue({ templates: [], blankIssuesEnabled: true });
+  api.issues.templates.mockClear();
+  api.issues.create.mockResolvedValue({ key: "OPS-3", displayKey: "OPS-3", url: opsIssue.url });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <IssuesDialog
+        projectId={projectId}
+        environmentId={environmentId}
+        projectName="All teams"
+        initialIssue={null}
+        threads={[]}
+        onClose={() => {}}
+        onStartAgent={async () => {}}
+        onOpenThread={async () => {}}
+        onLinkThread={async () => {}}
+        onUnlinkThread={async () => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    const teamSelect = page.getByRole("combobox", { name: "Team", exact: true });
+    await expect.element(teamSelect).toHaveTextContent("WEB");
+    await teamSelect.click();
+    await userEvent.keyboard("{Home}{Enter}");
+    await expect.element(teamSelect).toHaveTextContent("All teams");
+    await expect.element(page.getByRole("button", { name: /Web issue/ })).toBeVisible();
+    expect(api.issues.list.mock.lastCall?.[0]).toEqual({
+      projectId,
+      tracker: "linear",
+      allLinearTeams: true,
+      state: "open",
+    });
+
+    await page.getByRole("button", { name: "More issues" }).click();
+    await page.getByRole("button", { name: /Operations issue/ }).click();
+    await expect.element(page.getByRole("heading", { name: opsIssue.title })).toBeVisible();
+    expect(api.issues.detail).toHaveBeenCalledWith(opsRef);
+    expect(api.issues.list.mock.lastCall?.[0]).toMatchObject({
+      allLinearTeams: true,
+      cursor: "all-next",
+    });
+
+    await page.getByRole("button", { name: "New issue" }).click();
+    await expect
+      .element(page.getByRole("heading", { name: "Choose a team for the new issue" }))
+      .toHaveFocus();
+    expect(api.issues.templates).not.toHaveBeenCalled();
+    await page.getByRole("combobox", { name: "New issue team" }).click();
+    await page.getByRole("option", { name: "OPS", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Another ops issue");
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect
+      .poll(() => api.issues.create.mock.lastCall?.[0])
+      .toMatchObject({
+        ...ops,
+        title: "Another ops issue",
+      });
+    await expect.element(teamSelect).toHaveTextContent("All teams");
+
+    await teamSelect.click();
+    await page.getByRole("option", { name: "OPS", exact: true }).click();
+    await expect.element(teamSelect).toHaveTextContent("OPS");
+    await expect
+      .poll(() => api.issues.list.mock.lastCall?.[0])
+      .toEqual({
+        projectId,
+        tracker: "linear",
+        scope: "OPS",
+        state: "open",
+      });
   } finally {
     environments.project = undefined;
     await view.unmount();

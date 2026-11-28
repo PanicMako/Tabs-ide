@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   IssueOperationError,
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   type IssueCandidates,
   type IssueCommentInput,
   type IssueCommentsInput,
@@ -44,7 +45,7 @@ import { forgejoIssues } from "./ForgejoIssues.ts";
 import { githubIssues, issueError } from "./GitHubIssues.ts";
 import { gitlabIssues } from "./GitLabIssues.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
-import { findLinearTeam, linearHost, linearIssues } from "./LinearIssues.ts";
+import { findLinearTeam, linearHost, linearIssues, listAllLinearTeams } from "./LinearIssues.ts";
 
 type IssueEffect<A> = Effect.Effect<A, IssueOperationError>;
 type LinearTeamCredentials = {
@@ -408,6 +409,24 @@ const make = Effect.gen(function* () {
       return { ...scope, key: issue.key };
     }),
     list: Effect.fn("IssueService.list")(function* (input) {
+      if (input.allLinearTeams) {
+        if (input.tracker !== "linear" || input.scope !== undefined) {
+          return yield* issueError(
+            "Choose Linear and omit the team when listing all Linear teams.",
+          );
+        }
+        yield* projectRoot(input.projectId);
+        const credentials = yield* connections.projectCredentials(input.projectId);
+        if (Option.isNone(credentials)) {
+          return yield* issueError("Bind Linear teams to this project to browse all teams.");
+        }
+        const { token, teams } = credentials.value;
+        if (teams.length === 0 || teams.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES + 1) {
+          return yield* issueError("Invalid number of connected Linear teams.");
+        }
+        const page = yield* listAllLinearTeams(token, teams, input);
+        return { ...page, errors: [] };
+      }
       const { api, scope } = yield* openDriver(input.projectId, input.tracker, input.scope);
       if (input.scope !== undefined && input.scope.toLowerCase() !== scope.scope.toLowerCase()) {
         return yield* issueError("This issue tracker scope is no longer connected to the project.");

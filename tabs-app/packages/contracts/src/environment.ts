@@ -196,6 +196,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadIssueLinks: Schema.optionalKey(Schema.Boolean),
   threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  linearAllTeams: Schema.optionalKey(Schema.Boolean),
   /** Server streams invalidations for linked pull request and issue thread lists. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   vcsBranchStatus: Schema.optionalKey(Schema.Boolean),

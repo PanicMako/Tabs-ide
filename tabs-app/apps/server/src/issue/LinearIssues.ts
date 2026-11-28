@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import {
   IssueOperationError,
+  MAX_ISSUE_LIST_CURSOR_LENGTH,
   type IssueCandidates,
   type IssueCommentsPage,
   type IssueCreateInput,
@@ -364,23 +366,144 @@ function toLinkedPullRequests(attachments: readonly Attachment[]): IssueLinkedPu
   return [...links.values()];
 }
 
+function issueSummary(issue: Issue, scope: IssueScopeRef): IssueListEntry {
+  return {
+    ...scope,
+    key: issue.identifier,
+    displayKey: issue.identifier,
+    title: issue.title,
+    url: issue.url,
+    state: stateOf(issue.state),
+    createdAt: issue.createdAt,
+    updatedAt: issue.updatedAt,
+    labels: issue.labels.nodes.map((label) => label.name),
+    assignees: issue.assignee ? [userName(issue.assignee)] : [],
+  };
+}
+
+function issueListFilters(
+  input: IssueListInput,
+  matchesKey: (key?: string) => boolean,
+  allTeams = false,
+) {
+  const match = /^(?:([A-Za-z0-9_-]+)-|#)?(\d+)$/.exec(input.query ?? "");
+  const key = match?.[1]?.toUpperCase();
+  const number = match && matchesKey(key) ? Number(match[2]) : null;
+  return {
+    ...(input.state === "all"
+      ? {}
+      : {
+          state: {
+            type: input.state === "closed" ? { in: closedTypes } : { nin: closedTypes },
+          },
+        }),
+    and: [
+      ...(input.assignee ? [{ assignee: { displayName: { eq: input.assignee } } }] : []),
+      ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
+    ],
+    ...(input.query
+      ? {
+          or: [
+            { title: { containsIgnoreCase: input.query } },
+            { description: { containsIgnoreCase: input.query } },
+            ...(number === null || number > 2_147_483_647
+              ? []
+              : [
+                  {
+                    number: { eq: number },
+                    ...(allTeams && key ? { team: { key: { eq: key } } } : {}),
+                  },
+                ]),
+          ],
+        }
+      : {}),
+  };
+}
+
+const listIssuesPage = (
+  token: string,
+  input: IssueListInput,
+  filter: object,
+  after: string | undefined,
+) =>
+  request<{ issues: Page<Issue> }>(
+    token,
+    `query TabsIssues($first: Int!, $after: String, $filter: IssueFilter!, $order: PaginationOrderBy!) {
+      issues(first: $first, after: $after, filter: $filter, orderBy: $order) {
+        nodes { ${summaryFields} }
+        ${pageFields}
+      }
+    }`,
+    {
+      filter,
+      first: input.limit ?? 40,
+      after,
+      order: input.sort === "created" ? "createdAt" : "updatedAt",
+    },
+  ).pipe(Effect.map(({ issues }) => issues));
+
+export const listAllLinearTeams = Effect.fn("listAllLinearTeams")(function* (
+  token: string,
+  teams: readonly { team: string; teamId: string }[],
+  input: IssueListInput,
+) {
+  const teamsById = new Map(teams.map(({ team, teamId }) => [teamId, team] as const));
+  const teamKeys = new Set(teams.map(({ team }) => team.toUpperCase()));
+  const sortedTeams = [...teamsById].sort(([left], [right]) => left.localeCompare(right));
+  const filter = {
+    team: { id: { in: sortedTeams.map(([id]) => id) } },
+    ...issueListFilters(input, (key) => key === undefined || teamKeys.has(key), true),
+  };
+  // GraphQL owns a single pagination stream. Bind each cursor to the active project, query,
+  // and exact team IDs so a changed team binding cannot reuse an old page position.
+  const queryHash = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.projectId,
+        input.sort ?? "updated",
+        input.limit ?? 40,
+        sortedTeams,
+        filter,
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 32);
+  const prefix = `linear-all-v1.${queryHash}.`;
+  const after = input.cursor?.slice(prefix.length);
+  if (input.cursor !== undefined && (!input.cursor.startsWith(prefix) || !after)) {
+    return yield* error("The Linear issue list changed. Refresh to load the first page.");
+  }
+
+  const issues = yield* listIssuesPage(token, input, filter, after);
+  const cursor = nextCursor(issues);
+  const continuation = cursor ? `${prefix}${cursor}` : null;
+  if (continuation !== null && continuation.length > MAX_ISSUE_LIST_CURSOR_LENGTH) {
+    return yield* error("Linear returned an issue page cursor that exceeded the size limit.");
+  }
+  if (issues.pageInfo.hasNextPage && (!cursor || cursor === after)) {
+    return yield* error("Linear did not return a new issue page cursor.");
+  }
+  return {
+    entries: issues.nodes.slice(0, input.limit ?? 40).flatMap((issue) => {
+      const team = teamsById.get(issue.team.id);
+      return team === undefined || issue.team.key !== team
+        ? []
+        : [
+            issueSummary(issue, {
+              projectId: input.projectId,
+              tracker: "linear",
+              host: linearHost,
+              scope: team,
+            }),
+          ];
+    }),
+    nextCursor: continuation,
+  };
+});
+
 export function linearIssues(token: string, scope: IssueScopeRef, teamId?: string) {
   const matchesTeam = (team: Team) =>
     team.key === scope.scope && (teamId === undefined || team.id === teamId);
-  function summary(issue: Issue): IssueListEntry {
-    return {
-      ...scope,
-      key: issue.identifier,
-      displayKey: issue.identifier,
-      title: issue.title,
-      url: issue.url,
-      state: stateOf(issue.state),
-      createdAt: issue.createdAt,
-      updatedAt: issue.updatedAt,
-      labels: issue.labels.nodes.map((label) => label.name),
-      assignees: issue.assignee ? [userName(issue.assignee)] : [],
-    };
-  }
 
   const read = <A extends { team: Team }>(
     key: string,
@@ -471,51 +594,15 @@ export function linearIssues(token: string, scope: IssueScopeRef, teamId?: strin
 
   return {
     list: Effect.fn("linearIssues.list")(function* (input: IssueListInput) {
-      const match = /^(?:([A-Za-z0-9_-]+)-|#)?(\d+)$/.exec(input.query ?? "");
-      const number =
-        match && (match[1] === undefined || match[1].toUpperCase() === scope.scope.toUpperCase())
-          ? Number(match[2])
-          : null;
       const filter = {
         team: { key: { eq: scope.scope }, ...(teamId === undefined ? {} : { id: { eq: teamId } }) },
-        ...(input.state === "all"
-          ? {}
-          : {
-              state: {
-                type: input.state === "closed" ? { in: closedTypes } : { nin: closedTypes },
-              },
-            }),
-        and: [
-          ...(input.assignee ? [{ assignee: { displayName: { eq: input.assignee } } }] : []),
-          ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
-        ],
-        ...(input.query
-          ? {
-              or: [
-                { title: { containsIgnoreCase: input.query } },
-                { description: { containsIgnoreCase: input.query } },
-                ...(number === null || number > 2_147_483_647 ? [] : [{ number: { eq: number } }]),
-              ],
-            }
-          : {}),
+        ...issueListFilters(input, (key) => key === undefined || key === scope.scope.toUpperCase()),
       };
-      const { issues } = yield* request<{ issues: Page<Issue> }>(
-        token,
-        `query TabsIssues($first: Int!, $after: String, $filter: IssueFilter!, $order: PaginationOrderBy!) {
-          issues(first: $first, after: $after, filter: $filter, orderBy: $order) {
-            nodes { ${summaryFields} }
-            ${pageFields}
-          }
-        }`,
-        {
-          filter,
-          first: input.limit ?? 40,
-          after: input.cursor,
-          order: input.sort === "created" ? "createdAt" : "updatedAt",
-        },
-      );
+      const issues = yield* listIssuesPage(token, input, filter, input.cursor);
       return {
-        entries: issues.nodes.filter((issue) => matchesTeam(issue.team)).map(summary),
+        entries: issues.nodes
+          .filter((issue) => matchesTeam(issue.team))
+          .map((issue) => issueSummary(issue, scope)),
         nextCursor: nextCursor(issues),
       };
     }),
@@ -540,7 +627,7 @@ export function linearIssues(token: string, scope: IssueScopeRef, teamId?: strin
       );
       const page = toComments(issue.comments, viewerId);
       return {
-        ...summary(issue),
+        ...issueSummary(issue, scope),
         body: issue.description ?? "",
         ...(issue.reactions ? { reactions: toReactions(issue.reactions, viewerId) } : {}),
         comments: page.comments,

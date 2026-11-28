@@ -30,6 +30,7 @@ const IssueViewFilters = Schema.Struct({
   tracker: IssueTrackerKind,
   host: Schema.String,
   scope: Schema.String,
+  allLinearTeams: Schema.optionalKey(Schema.Literal(true)),
   state: IssueListState,
   query: Schema.String,
   labels: Schema.Array(Schema.String),
@@ -52,11 +53,13 @@ export function SavedIssueViews({
   storageKey,
   filters,
   scopes,
+  canBrowseAllLinearTeams,
   onApply,
 }: {
   storageKey: string;
   filters: IssueViewFilters | null;
   scopes: readonly IssueScopeRef[];
+  canBrowseAllLinearTeams: boolean;
   onApply: (filters: IssueViewFilters) => void;
 }) {
   const [views, setViews] = useLocalStorage(storageKey, EMPTY_VIEWS, IssueViews);
@@ -93,12 +96,14 @@ export function SavedIssueViews({
           {views.length > 0 && <MenuSeparator />}
           {views.map((view) => {
             const { tracker, host, scope } = view.filters;
-            const canApply = scopes.some(
-              (candidate) =>
-                candidate.tracker === tracker &&
-                candidate.host === host &&
-                candidate.scope === scope,
-            );
+            const canApply = view.filters.allLinearTeams
+              ? canBrowseAllLinearTeams
+              : scopes.some(
+                  (candidate) =>
+                    candidate.tracker === tracker &&
+                    candidate.host === host &&
+                    candidate.scope === scope,
+                );
             return (
               <MenuSub key={view.id}>
                 <MenuSubTrigger>{view.name}</MenuSubTrigger>

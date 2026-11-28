@@ -4,6 +4,7 @@ import {
   AuthSettingsWriteScope,
   IssueTrackerConnectInput,
   IssueTrackerConnectionList,
+  MAX_ISSUE_LIST_CURSOR_LENGTH,
   IssuesRpcGroup,
   ProjectId,
   WS_METHODS,
@@ -394,13 +395,16 @@ it("verifies, persists, lists, and resolves issues across additional Linear team
   const { env, secrets } = fixture();
   const encoder = new TextEncoder();
   const missingOpsToken = "lin_api_fixture_only_eng";
+  let oversizedCursor = false;
+  const allTeamQueries: Array<{ query: string; variables: object }> = [];
   const multiFetch = vi.fn(async (_url: string, request: RequestInit) => {
     const token = new Headers(request.headers).get("authorization");
     const body = JSON.parse(String(request.body)) as {
       query: string;
       variables: {
         after?: string | null;
-        filter?: { team?: { key?: { eq?: string }; id?: { eq?: string } } };
+        filter?: { team?: { key?: { eq?: string }; id?: { eq?: string; in?: string[] } } };
+        first?: number;
         key?: string;
       };
     };
@@ -432,6 +436,48 @@ it("verifies, persists, lists, and resolves issues across additional Linear team
       });
     }
     if (body.query.includes("TabsIssues(")) {
+      const teamIds = body.variables.filter?.team?.id?.in;
+      if (teamIds) {
+        expect(token).toBe(firstToken);
+        expect(teamIds).toEqual(["team-eng", "team-ops"]);
+        allTeamQueries.push(body);
+        const cursor = body.variables.after ?? null;
+        expect(body.variables.first).toBe(3);
+        const issue = (key: string, id: string, team: string) => ({
+          id,
+          identifier: key,
+          title: key,
+          url: `https://linear.app/first-workspace/issue/${key}`,
+          createdAt: "2026-11-28T01:00:00Z",
+          updatedAt: "2026-11-28T02:00:00Z",
+          state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
+          team: { id, key: team },
+          assignee: null,
+          labels: { nodes: [] },
+        });
+        return Response.json({
+          data: {
+            issues: {
+              nodes: cursor
+                ? [issue("ENG-2", "team-eng", "ENG")]
+                : [
+                    issue("OPS-1", "team-ops", "OPS"),
+                    issue("LEAK-1", "other-eng", "ENG"),
+                    issue("ENG-1", "team-eng", "ENG"),
+                    issue("OPS-3", "team-ops", "OPS"),
+                  ],
+              pageInfo: {
+                hasNextPage: cursor === null,
+                endCursor: cursor
+                  ? null
+                  : oversizedCursor
+                    ? "x".repeat(MAX_ISSUE_LIST_CURSOR_LENGTH)
+                    : "all-page-2",
+              },
+            },
+          },
+        });
+      }
       const teamKey = body.variables.filter?.team?.key?.eq;
       const teamId = body.variables.filter?.team?.id?.eq;
       if (teamKey === "ENG") {
@@ -587,6 +633,50 @@ it("verifies, persists, lists, and resolves issues across additional Linear team
       expect(page2.entries.map(({ key }) => key)).toEqual(["OPS-2"]);
       expect(page2.nextCursor).toBeNull();
 
+      const allTeams = {
+        projectId,
+        tracker: linear,
+        state: "all",
+        allLinearTeams: true,
+        limit: 3,
+      } as const;
+      const aggregate = yield* service.list(allTeams);
+      expect(aggregate.entries.map(({ scope, key }) => [scope, key])).toEqual([
+        ["OPS", "OPS-1"],
+        ["ENG", "ENG-1"],
+      ]);
+      const aggregateCursor = aggregate.nextCursor!;
+      expect(aggregateCursor.length).toBeLessThanOrEqual(MAX_ISSUE_LIST_CURSOR_LENGTH);
+
+      const second = yield* service.list({ ...allTeams, cursor: aggregateCursor });
+      expect(second.entries.map(({ scope, key }) => [scope, key])).toEqual([["ENG", "ENG-2"]]);
+      expect(second.nextCursor).toBeNull();
+      expect(allTeamQueries).toHaveLength(2);
+      expect(allTeamQueries[1]?.variables).toMatchObject({ after: "all-page-2" });
+
+      const invalid = yield* Effect.flip(service.list({ ...allTeams, scope: "OPS" }));
+      expect(invalid.detail).toContain("omit the team");
+      const stale = yield* Effect.flip(
+        service.list({ ...allTeams, sort: "created", cursor: aggregateCursor }),
+      );
+      expect(stale.detail).toContain("Refresh");
+      expect(allTeamQueries).toHaveLength(2);
+      yield* service.list({ ...allTeams, query: "OPS-1", sort: "created" });
+      expect(allTeamQueries[2]?.variables).toMatchObject({
+        order: "createdAt",
+        filter: {
+          or: [
+            { title: { containsIgnoreCase: "OPS-1" } },
+            { description: { containsIgnoreCase: "OPS-1" } },
+            { team: { key: { eq: "OPS" } }, number: { eq: 1 } },
+          ],
+        },
+      });
+      oversizedCursor = true;
+      const tooLong = yield* Effect.flip(service.list(allTeams));
+      expect(tooLong.detail).toContain("cursor that exceeded");
+      oversizedCursor = false;
+
       const resolved = yield* service.resolveUrl(
         "https://linear.app/first-workspace/issue/OPS-99/ops-detail",
         projectId,
@@ -626,6 +716,11 @@ it("verifies, persists, lists, and resolves issues across additional Linear team
 
       yield* bindProject({ projectId, binding: { tracker: linear, scope: "ENG" } });
       expect((yield* list).bindings[projectId]).toEqual({ tracker: linear, scope: "ENG" });
+      const removedTeam = yield* Effect.flip(
+        service.list({ ...allTeams, cursor: aggregateCursor }),
+      );
+      expect(removedTeam.detail).toContain("Refresh");
+
       expect((yield* service.trackers(projectId)).map(({ scope }) => scope)).toEqual([
         "tabs/example",
         "ENG",

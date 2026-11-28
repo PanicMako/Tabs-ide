@@ -132,17 +132,23 @@ export type IssueDetail = typeof IssueDetail.Type;
 
 export const IssueProjectInput = Schema.Struct({ projectId: ProjectId });
 export const IssueProjectTrackers = Schema.Array(IssueScopeRef);
+export const MAX_ISSUE_LIST_CURSOR_LENGTH = 1_024;
+
 export const IssueListInput = Schema.Struct({
   ...IssueProjectInput.fields,
   tracker: Schema.optionalKey(IssueTrackerKind),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Browse all verified Linear teams bound to this project. Older callers omit this. */
+  allLinearTeams: Schema.optionalKey(Schema.Literal(true)),
   state: IssueListState,
   query: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   labels: Schema.optionalKey(IssueNames),
   assignee: Schema.optionalKey(TrimmedNonEmptyString),
   sort: Schema.optionalKey(Schema.Literals(["updated", "created"])),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-  cursor: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
+  cursor: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_ISSUE_LIST_CURSOR_LENGTH)),
+  ),
 });
 export type IssueListInput = typeof IssueListInput.Type;
 export const IssueListResult = Schema.Struct({

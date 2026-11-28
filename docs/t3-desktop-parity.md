@@ -184,6 +184,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Composer keyboard behavior.** The Message box settings expose Enter, modifier-Enter for multiline prompts, and modifier-Enter for every prompt. Modified Enter uses the focused draft or active run to choose background send or the alternate follow-up. Queued-message editing and draft stash use the configured shortcuts. The two focused Chromium keyboard fixtures and 113 unit tests passed.
 
+- **Linear All teams.** The team picker can search and page across verified project teams using one Linear request per page. Saved views retain the selection. Creating an issue asks which team should receive it, and label and assignee pickers remain team-specific. Twenty-two unit and server tests and ten Chromium tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -191,7 +193,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Remaining desktop/web/server gaps:**
   - *Peer and remote transport.* Tabs exposes direct pairing and linked conversations over HTTP. T3’s `peerLinks.*` WebSocket names remain in the inventory. Verify saved-connection reuse, one-time pairing, and manual fallback across two running desktops.
   - *Orchestration and history.* Live verification of individual subagent Stop, native Stop on other providers, peer-only tag settings for environments without a direct connection, live automatic feedback delivery, live command output beyond Codex V2, Cursor, ACP, and foreground Bash in Claude, and Zen and restart edge cases.
-  - *Issues, PRs, and workflows.* Additional issue hosts, Forgejo YAML issue templates, an all-teams Linear view, host and token editors, and line-count breakdown for T3’s TanStack Source provider. The inspected T3 issue contracts have no general attachment upload.
+  - *Issues, PRs, and workflows.* Additional issue hosts, Forgejo YAML issue templates, host and token editors, and line-count breakdown for T3’s TanStack Source provider. The inspected T3 issue contracts have no general attachment upload.
   - *Projects, server, storage, and preview.* Standalone server release tracks require a Tabs-owned distribution feed and migration compatibility metadata. The reference also offers a WebSocket variant of preview profile clearing. Both products require preview Stop to have terminal ownership. Tabs also offers it on Windows.
   - *Presentation, settings, and usage:* literal shortcut rule differences. Remote preview uses the selected thread port in Browser. Cross-port previews, shared remote profiles, and Windows remote preview remain open.
 

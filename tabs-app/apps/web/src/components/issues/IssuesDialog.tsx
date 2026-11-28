@@ -33,6 +33,7 @@ interface Props extends IssueThreadActions {
 }
 
 type IssueApi = NativeApi["issues"];
+const ALL_LINEAR_TEAMS = "*";
 
 function NewIssue({
   api,
@@ -77,7 +78,9 @@ function NewIssue({
   return (
     <section aria-labelledby={titleId} className="overflow-y-auto p-5">
       <h3 id={titleId} ref={heading} tabIndex={-1} className="mb-4 font-semibold">
-        New {trackerName(scope.tracker)} issue
+        {scope.tracker === "linear"
+          ? `New issue in ${scope.scope}`
+          : `New ${trackerName(scope.tracker)} issue`}
       </h3>
       {showForm ? (
         <div className="grid gap-3">
@@ -166,6 +169,38 @@ function NewIssue({
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+function ChooseIssueTeam({
+  options,
+  onChoose,
+  onCancel,
+}: {
+  options: readonly { value: string; label: string }[];
+  onChoose: (team: string) => void;
+  onCancel: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  useEffect(() => heading.current?.focus(), []);
+  return (
+    <section aria-labelledby={titleId} className="grid content-start gap-3 overflow-y-auto p-5">
+      <h3 id={titleId} ref={heading} tabIndex={-1} className="font-semibold">
+        Choose a team for the new issue
+      </h3>
+      <TrackerSelect
+        label="New issue team"
+        value=""
+        options={[{ value: "", label: "Select a team" }, ...options]}
+        onChange={(team) => {
+          if (team) onChoose(team);
+        }}
+      />
+      <Button type="button" variant="ghost" className="justify-self-end" onClick={onCancel}>
+        Cancel
+      </Button>
     </section>
   );
 }
@@ -262,13 +297,14 @@ function LinearSettings({
 function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
   const { projectId, environmentId } = props;
   const client = useQueryClient();
-  const managedTrackers =
-    environmentConfig(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
+  const capabilities = environmentConfig(environmentId)?.environment.capabilities;
+  const managedTrackers = capabilities?.issueTrackerAccounts === true;
   const queryKey = ["issues", environmentId, projectId] as const;
   const [tracker, setTracker] = useState<IssueTrackerKind>(props.initialIssue?.tracker ?? "github");
   const [selectedScope, setSelectedScope] = useState<string | null>(
     props.initialIssue?.scope ?? null,
   );
+  const [creationTeam, setCreationTeam] = useState<string | null>(null);
   const [selected, setSelected] = useState<IssueRef | null>(props.initialIssue);
   const [state, setState] = useState<IssueListState>("open");
   const [sort, setSort] = useState<IssueViewFilters["sort"]>("updated");
@@ -304,14 +340,36 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
     : [];
   const trackerScopes =
     trackers.data && scope ? trackers.data.filter((item) => item.tracker === scope.tracker) : [];
+  const canBrowseAllTeams =
+    capabilities?.linearAllTeams === true &&
+    scope?.tracker === "linear" &&
+    trackerScopes.length > 1;
+  const allLinearTeams = canBrowseAllTeams && selectedScope === ALL_LINEAR_TEAMS;
+  const teamOptions = trackerScopes.map((item) => ({ value: item.scope, label: item.scope }));
+  const creationScope = allLinearTeams
+    ? trackerScopes.find((item) => item.scope === creationTeam)
+    : scope;
   const list = useInfiniteQuery({
-    queryKey: [...queryKey, "list", scope, state, query, labels, assignee, sort],
+    queryKey: [
+      ...queryKey,
+      "list",
+      allLinearTeams ? trackerScopes : scope,
+      state,
+      query,
+      labels,
+      assignee,
+      sort,
+    ],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       api.issues.list({
         projectId,
         ...(scope ? { tracker: scope.tracker } : {}),
-        ...(scope && trackerScopes.length > 1 ? { scope: scope.scope } : {}),
+        ...(allLinearTeams
+          ? { allLinearTeams: true as const }
+          : scope && trackerScopes.length > 1
+            ? { scope: scope.scope }
+            : {}),
         state,
         ...(sort === "created" ? { sort } : {}),
         ...(query ? { query } : {}),
@@ -335,7 +393,12 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
         setAssignee(undefined);
       }
       setTracker(ref.tracker);
-      setSelectedScope(ref.scope);
+      if (
+        !allLinearTeams ||
+        !trackerScopes.some((team) => team.tracker === ref.tracker && team.scope === ref.scope)
+      ) {
+        setSelectedScope(ref.scope);
+      }
       setShowLink(false);
       setUrl("");
     },
@@ -377,22 +440,27 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
       setAssignee(undefined);
     }
   };
+  const closeCreation = () => {
+    setSection(null);
+    newIssueButton.current?.focus();
+  };
   let rightPane: ReactNode;
-  if (section === "create" && scope) {
+  if (section === "create" && creationScope) {
     rightPane = (
       <NewIssue
-        key={`${scope.tracker}:${scope.host}:${scope.scope}`}
+        key={`${creationScope.tracker}:${creationScope.host}:${creationScope.scope}`}
         api={api}
-        scope={scope}
+        scope={creationScope}
         environmentId={environmentId}
         pending={create.isPending}
         error={create.error}
-        onCancel={() => {
-          setSection(null);
-          newIssueButton.current?.focus();
-        }}
-        onCreate={(fields) => create.mutate({ ...scope, ...fields })}
+        onCancel={closeCreation}
+        onCreate={(fields) => create.mutate({ ...creationScope, ...fields })}
       />
+    );
+  } else if (section === "create" && allLinearTeams) {
+    rightPane = (
+      <ChooseIssueTeam options={teamOptions} onChoose={setCreationTeam} onCancel={closeCreation} />
     );
   } else if (section === "binding") {
     rightPane = (
@@ -473,12 +541,14 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             {trackerScopes.length > 1 ? (
               <TrackerSelect
                 label="Team"
-                value={scope.scope}
-                options={trackerScopes.map((item) => ({
-                  value: item.scope,
-                  label: item.scope,
-                }))}
+                value={allLinearTeams ? ALL_LINEAR_TEAMS : scope.scope}
+                options={
+                  canBrowseAllTeams
+                    ? [{ value: ALL_LINEAR_TEAMS, label: "All teams" }, ...teamOptions]
+                    : teamOptions
+                }
                 onChange={(next) => {
+                  setTracker(scope.tracker);
                   setSelectedScope(next);
                   setSelected(null);
                   setSection(null);
@@ -529,6 +599,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
             disabled={!scope || create.isPending}
             onClick={() => {
               create.reset();
+              setCreationTeam(null);
               setSection("create");
             }}
           >
@@ -623,7 +694,7 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
               </Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {scope && (
+              {scope && !allLinearTeams && (
                 <>
                   <IssueCandidatePicker
                     key={`labels:${scope.tracker}:${scope.host}:${scope.scope}`}
@@ -657,7 +728,8 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                     ? {
                         tracker: scope.tracker,
                         host: scope.host,
-                        scope: scope.scope,
+                        scope: allLinearTeams ? "" : scope.scope,
+                        ...(allLinearTeams ? { allLinearTeams: true as const } : {}),
                         state,
                         query,
                         labels,
@@ -667,9 +739,14 @@ function IssueWorkspace({ props, api }: { props: Props; api: NativeApi }) {
                     : null
                 }
                 scopes={trackers.data ?? []}
+                canBrowseAllLinearTeams={
+                  capabilities?.linearAllTeams === true &&
+                  (trackers.data?.filter((item) => item.tracker === "linear").length ?? 0) > 1
+                }
                 onApply={(filters) => {
                   setTracker(filters.tracker);
-                  setSelectedScope(filters.scope);
+                  setSelectedScope(filters.allLinearTeams ? ALL_LINEAR_TEAMS : filters.scope);
+                  setSection(null);
                   setState(filters.state);
                   setQuery(filters.query);
                   setSearch(filters.query);

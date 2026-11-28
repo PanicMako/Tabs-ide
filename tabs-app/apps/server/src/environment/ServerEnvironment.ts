@@ -238,6 +238,7 @@ export const make = Effect.gen(function* () {
       threadIssueLinks: true,
       threadLinkMetadata: true,
       issueTrackerAccounts: true,
+      linearAllTeams: true,
       linkedThreadRefreshes: true,
       vcsBranchStatus: true,
       sideChats: true,
