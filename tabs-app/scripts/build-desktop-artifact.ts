@@ -588,6 +588,7 @@ function getRequiredMacArtifactPaths(productName: string, thin = false): readonl
       "Electron Framework",
     ),
     join(appRoot, "Contents", "Resources", "app.asar"),
+    join(appRoot, "Contents", "Resources", "apple-speech", "tabs-apple-speech"),
   ];
   // Thin builds don't bundle the VS Code runtime (it's downloaded on first run).
   if (thin) {
@@ -938,7 +939,10 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     productName,
     artifactName: "Tabs-${version}-${arch}.${ext}",
     detectUpdateChannel: false,
-    extraResources: [{ from: "build/notices", to: "notices" }],
+    extraResources: [
+      { from: "build/notices", to: "notices" },
+      ...(platform === "mac" ? [{ from: "build/apple-speech", to: "apple-speech" }] : []),
+    ],
     directories: {
       buildResources: "apps/desktop/resources",
     },
@@ -1016,6 +1020,8 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       extendInfo: {
         NSMicrophoneUsageDescription:
           "Tabs uses the microphone for voice input, and commands run by terminals and coding agents may use it too.",
+        NSSpeechRecognitionUsageDescription:
+          "Tabs transcribes your dictation on this Mac when you use Apple Speech.",
       },
       // Don't run Gatekeeper assessment during the build (the ad-hoc bundle
       // would fail it); the signed/notarized release passes it at runtime.
@@ -1435,6 +1441,33 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   return true;
 });
 
+const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageAppleSpeechDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-apple-speech.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageAppleSpeechDir, "tabs-apple-speech"),
+      ],
+      {
+        cwd: input.repoRoot,
+        ...commandOutputOptions(input.verbose),
+      },
+    ),
+  );
+});
+
 const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(function* (
   platform: typeof BuildPlatform.Type,
   stageResourcesDir: string,
@@ -1616,6 +1649,14 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     options.platform,
     options.thin,
   );
+  yield* stageAppleSpeech({
+    repoRoot,
+    stageAppleSpeechDir: path.join(stageAppDir, "build", "apple-speech"),
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+
   yield* assertPlatformBuildResources(
     options.platform,
     stageResourcesDir,

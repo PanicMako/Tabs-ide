@@ -1,6 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { join } from "node:path";
 
 import { desktopDir, resolveElectronPath } from "./electron-launcher.mjs";
+
+execFileSync(process.execPath, [join(desktopDir, "scripts/build-apple-speech.mjs")], {
+  stdio: "inherit",
+});
 
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;

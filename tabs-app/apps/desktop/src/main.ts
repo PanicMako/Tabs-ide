@@ -55,6 +55,7 @@ import {
   safeStorage,
   session,
   shell,
+  systemPreferences,
 } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import * as Effect from "effect/Effect";
@@ -156,6 +157,8 @@ import {
   type RuntimeInstallProgress,
 } from "./codeOssRuntimeInstaller";
 import { DesktopCaptureCoordinator } from "./capture/DesktopCaptureCoordinator";
+import { AppleSpeechManager } from "./speech/AppleSpeech";
+import { registerAppleSpeechIpcHandlers } from "./ipc/appleSpeech";
 import type { DesktopCaptureOptions } from "@tabs/contracts";
 import { CodeControlChannel } from "./codeControlChannel";
 import { getTailscaleStatus } from "./tailscale";
@@ -767,6 +770,7 @@ app.on("will-quit", () => {
   if (exchangeUpdateStartupTimer) clearTimeout(exchangeUpdateStartupTimer);
   exchangeSignedMetadataHints?.stop();
   exchangeInstallService?.dispose();
+  appleSpeechManager.dispose();
 });
 function restartExchangeHints(): void {
   exchangeSignedMetadataHints?.stop();
@@ -892,6 +896,32 @@ async function checkAllInstalledExchangeStatuses(): Promise<void> {
   );
 }
 const desktopCaptureCoordinator = new DesktopCaptureCoordinator();
+const appleSpeechManager = new AppleSpeechManager({
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath ?? "",
+  rootDir: resolveRootDir(),
+  getMicrophonePermissionStatus: () => {
+    if (process.platform !== "darwin") return "unsupported";
+    try {
+      const status = systemPreferences.getMediaAccessStatus("microphone");
+      return status === "granted" ||
+        status === "denied" ||
+        status === "restricted" ||
+        status === "not-determined"
+        ? status
+        : "unknown";
+    } catch {
+      return "unknown";
+    }
+  },
+  requestMicrophonePermission: async () => {
+    if (process.platform !== "darwin") return false;
+    return systemPreferences.askForMediaAccess("microphone");
+  },
+  logWarning: (message, details) => {
+    writeDesktopLogHeader(`apple-speech: ${message}${details ? ` (${String(details)})` : ""}`);
+  },
+});
 nativeTheme.on("updated", () => {
   updateWindowControlsOverlay(
     process.platform,
@@ -4231,6 +4261,12 @@ function registerIpcHandlers(): void {
   handleTabsIpc(DESKTOP_CAPTURE_SCREEN_CHANNEL, async (_event, options: unknown) =>
     desktopCaptureCoordinator.captureScreen((options as DesktopCaptureOptions) ?? {}),
   );
+
+  registerAppleSpeechIpcHandlers({
+    ipcMain,
+    handleTabsIpc,
+    manager: appleSpeechManager,
+  });
 
   ipcMain.removeHandler(BROWSER_HOST_GET_STATE_CHANNEL);
   ipcMain.removeHandler(BROWSER_CONTEXT_MENU_READY_CHANNEL);

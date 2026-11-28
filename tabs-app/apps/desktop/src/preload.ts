@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import type { CodeRailPresentation, DesktopBridge } from "@tabs/contracts";
+import {
+  APPLE_SPEECH_AVAILABLE_CHANNEL,
+  APPLE_SPEECH_CANCEL_CHANNEL,
+  APPLE_SPEECH_PREPARE_CHANNEL,
+  APPLE_SPEECH_REQUEST_MIC_PERMISSION_CHANNEL,
+  APPLE_SPEECH_STATUS_CHANNEL,
+  APPLE_SPEECH_TRANSCRIBE_CHANNEL,
+} from "./ipc/appleSpeechChannels";
 
 exposeClerkBridge({ passkeys: true });
 
@@ -666,5 +674,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(NOTIFICATION_OVERLAY_DISMISS_CHANNEL, handler);
     };
+  },
+  appleSpeech: {
+    getStatus: () => ipcRenderer.invoke(APPLE_SPEECH_STATUS_CHANNEL),
+    requestMicrophonePermission: () =>
+      ipcRenderer.invoke(APPLE_SPEECH_REQUEST_MIC_PERMISSION_CHANNEL),
+    supportedLocales: () => ipcRenderer.invoke(APPLE_SPEECH_AVAILABLE_CHANNEL),
+    prepare: (locale, options) =>
+      ipcRenderer.invoke(
+        APPLE_SPEECH_PREPARE_CHANNEL,
+        options?.requestId ? { locale, requestId: options.requestId } : locale,
+      ),
+    transcribe: (input) => ipcRenderer.invoke(APPLE_SPEECH_TRANSCRIBE_CHANNEL, input),
+    cancel: (requestId) => ipcRenderer.invoke(APPLE_SPEECH_CANCEL_CHANNEL, requestId),
   },
 } satisfies DesktopBridge);

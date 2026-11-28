@@ -1433,6 +1433,90 @@ export const DesktopPreviewArtifactInputSchema = Schema.Struct({
   path: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
 });
 
+export const APPLE_SPEECH_MAX_LOCALE_LENGTH = 64;
+export const APPLE_SPEECH_MAX_REQUEST_ID_LENGTH = 128;
+export const APPLE_SPEECH_SAMPLE_RATE = 16_000;
+export const APPLE_SPEECH_MAX_DURATION_SECONDS = 5 * 60;
+export const APPLE_SPEECH_MAX_PCM_BYTES =
+  APPLE_SPEECH_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * APPLE_SPEECH_MAX_DURATION_SECONDS;
+
+export const DesktopAppleSpeechPermissionStatusSchema = Schema.Literals([
+  "granted",
+  "denied",
+  "restricted",
+  "not-determined",
+  "unsupported",
+  "unknown",
+]);
+export type DesktopAppleSpeechPermissionStatus =
+  typeof DesktopAppleSpeechPermissionStatusSchema.Type;
+
+export const DesktopAppleSpeechReasonSchema = Schema.Literals([
+  "ready",
+  "unsupported-platform",
+  "unsupported-os-version",
+  "helper-missing",
+  "unavailable",
+]);
+export type DesktopAppleSpeechReason = typeof DesktopAppleSpeechReasonSchema.Type;
+
+export const DesktopAppleSpeechStatusSchema = Schema.Struct({
+  supported: Schema.Boolean,
+  available: Schema.Boolean,
+  reason: DesktopAppleSpeechReasonSchema,
+  platform: Schema.String,
+  macosSupported: Schema.Boolean,
+  helperPresent: Schema.Boolean,
+  microphonePermission: DesktopAppleSpeechPermissionStatusSchema,
+  locales: Schema.Array(Schema.String),
+});
+export type DesktopAppleSpeechStatus = typeof DesktopAppleSpeechStatusSchema.Type;
+
+/** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
+export const DesktopAppleSpeechResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals([
+      "unavailable",
+      "unsupported-locale",
+      "permission-denied",
+      "cancelled",
+      "failed",
+    ]),
+  }),
+]);
+export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Type;
+
+export const DesktopAppleSpeechLocaleSchema = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(APPLE_SPEECH_MAX_LOCALE_LENGTH),
+);
+
+export const DesktopAppleSpeechRequestIdSchema = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(APPLE_SPEECH_MAX_REQUEST_ID_LENGTH),
+);
+
+export const DesktopAppleSpeechPrepareInputSchema = Schema.Union([
+  DesktopAppleSpeechLocaleSchema,
+  Schema.Struct({
+    locale: DesktopAppleSpeechLocaleSchema,
+    requestId: Schema.optionalKey(DesktopAppleSpeechRequestIdSchema),
+  }),
+]);
+export type DesktopAppleSpeechPrepareInput = typeof DesktopAppleSpeechPrepareInputSchema.Type;
+
+export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
+  locale: DesktopAppleSpeechLocaleSchema,
+  // 16 kHz mono Float32 PCM, at most five minutes.
+  pcm: Schema.Uint8Array,
+  requestId: Schema.optionalKey(DesktopAppleSpeechRequestIdSchema),
+});
+export type DesktopAppleSpeechTranscribeInput = typeof DesktopAppleSpeechTranscribeInputSchema.Type;
+
 export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
@@ -1911,6 +1995,22 @@ export interface DesktopBridge {
     listener: (action: { toastId: string; actionId: string }) => void,
   ) => () => void;
   onNotificationOverlayDismiss?: (listener: (dismiss: { toastId: string }) => void) => () => void;
+  /** On-device dictation through macOS 26 SpeechAnalyzer; absent in non-desktop builds. */
+  appleSpeech?: {
+    getStatus: () => Promise<DesktopAppleSpeechStatus>;
+    requestMicrophonePermission: () => Promise<boolean>;
+    supportedLocales: () => Promise<readonly string[]>;
+    prepare: (
+      locale: string,
+      options?: { readonly requestId?: string },
+    ) => Promise<DesktopAppleSpeechResult>;
+    transcribe: (input: {
+      readonly locale: string;
+      readonly pcm: Uint8Array;
+      readonly requestId?: string;
+    }) => Promise<DesktopAppleSpeechResult>;
+    cancel: (requestId: string) => Promise<boolean>;
+  };
 }
 
 export interface DesktopPreviewBridge {
