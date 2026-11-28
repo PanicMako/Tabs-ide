@@ -304,6 +304,7 @@ export interface ProjectionRecordFilter {
   readonly messageRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly runIds?: ReadonlyArray<RunId>;
+  readonly subagentId?: NodeId;
   readonly latestRunLimit?: number;
   readonly latestTurnItemLimit?: number;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
@@ -3173,7 +3174,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `,
           fields !== undefined && !fields.includes("subagents")
             ? Effect.succeed([])
-            : window === undefined
+            : filter?.subagentId !== undefined
+              ? sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${threadId} AND subagent_id = ${filter.subagentId}
+          `
+              : window === undefined
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_subagents

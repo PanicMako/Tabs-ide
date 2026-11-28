@@ -5081,7 +5081,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !cancelledBeforeStart(run) &&
               runRanAfter(run, source),
           ) ||
-          (yield* stopReachedRun(command, command.threadId, source.id))
+          (yield* stopReachedRun(command, command.threadId, source.id)) ||
+          (yield* stopReachedDelegatingRun(command, projection.thread))
         ) {
           // Preserve the current row so stale automatic deliveries receive an
           // accepted receipt without changing work or repeatedly retrying.
@@ -9141,6 +9142,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.map(({ turnItems }) => turnItems.length > 0),
         mapDispatchError(command),
       );
+
+  const stopReachedDelegatingRun = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    thread: OrchestrationV2AppThread,
+  ) {
+    const { lineage, forkedFrom } = thread;
+    if (
+      lineage.relationshipToParent !== "subagent" ||
+      lineage.parentThreadId === null ||
+      forkedFrom?.type !== "node"
+    ) {
+      return false;
+    }
+    const { subagents } = yield* projectionStore
+      .getThreadRecords(lineage.parentThreadId, ["subagents"], { subagentId: forkedFrom.nodeId })
+      .pipe(
+        Effect.catchTag("ProjectionStoreThreadNotFoundError", () =>
+          Effect.succeed({ subagents: [] }),
+        ),
+        mapDispatchError(command),
+      );
+    const task = subagents[0];
+    if (
+      task?.origin !== "app_owned" ||
+      task.childThreadId !== thread.id ||
+      task.runId === null ||
+      task.result !== null ||
+      !isOrchestrationV2WorkActive(task.status)
+    ) {
+      return false;
+    }
+    return yield* stopReachedRun(command, lineage.parentThreadId, task.runId);
+  });
 
   /** Records Stop for a run without replacing a marker already written by its interrupt. */
   const markStoppedRun = Effect.fnUntraced(function* (input: {

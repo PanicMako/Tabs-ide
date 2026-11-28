@@ -217,6 +217,62 @@ it.effect("Stop ends watches, holds queues, and stops the delegated tasks under 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([false, true])(
+  "admission of a delegated restart with parent Stop recorded: %s",
+  (stop) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentId = ThreadId.make("thread:stop-parent-before-delegated-restart");
+      yield* createWatchingThread(parentId, 4);
+      yield* send(parentId, "delegate", "start_immediately");
+      const childId = yield* delegate(parentId, "recoverable child");
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      const child = (yield* orchestrator.getThreadProjection(childId)).runs[0]!;
+      if (stop) {
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop-parent-before-delegated-restart"),
+          threadId: parentId,
+          runId: parent.id,
+          holdQueue: true,
+        });
+      }
+      // Restart interrupts the child before the parent's Stop effect reaches it.
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:delegated-restart-reconcile"),
+        type: "run.updated",
+        threadId: childId,
+        runId: child.id,
+        occurredAt: now,
+        payload: { ...child, status: "cancelled", completedAt: now },
+      });
+      const before = yield* orchestrator.getThreadProjection(childId);
+      assert.isFalse(before.turnItems.some((item) => item.type === "run_interrupt_request"));
+
+      const messageId = MessageId.make("message:stale-delegated-restart");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("stale-delegated-restart"),
+        threadId: childId,
+        messageId,
+        text: "Continue where you left off.",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "start_immediately" },
+        restartContinuationOfRunId: child.id,
+      });
+      const after = yield* orchestrator.getThreadProjection(childId);
+      assert.lengthOf(after.runs, stop ? 1 : 2);
+      assert.equal(
+        after.messages.some((message) => message.id === messageId),
+        !stop,
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "thread.stop ends an idle thread's watches and accepts a thread with nothing to stop",
   () =>
