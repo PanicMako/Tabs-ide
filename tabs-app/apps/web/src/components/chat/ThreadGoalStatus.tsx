@@ -18,11 +18,13 @@ type GoalControl = "/goal pause" | "/goal resume" | "/goal clear";
 export function ThreadGoalStatus({
   goal,
   working,
+  canPauseOrResume,
   disabled,
   onCommand,
 }: {
   goal: OrchestrationV2ProviderGoal;
   working: boolean;
+  canPauseOrResume: boolean;
   disabled: boolean;
   onCommand: (text: GoalControl) => Promise<void>;
 }) {
@@ -66,7 +68,7 @@ export function ThreadGoalStatus({
         {usage.length > 0 && (
           <span className="text-muted-foreground text-xs">{usage.join(" · ")}</span>
         )}
-        {goal.status !== "complete" && (
+        {canPauseOrResume && goal.status !== "complete" && (
           <Button
             size="xs"
             variant="ghost"

@@ -8568,6 +8568,35 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
 
+    it("keeps a goal that mentions a skill in a single native prompt", () => {
+      const text = "/goal Make the tests pass.\nStart with $review and report results.";
+      const message = ClaudeAdapterV2.makeClaudeUserMessage({
+        text,
+        skillNames: new Set(["review"]),
+      });
+      assert.equal(message.message.content, text);
+    });
+
+    it.effect.each(["pause", "resume"])("rejects unsupported goal control %s", (control) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const error = yield* harness.runtime
+          .startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("goal-control-attempt"),
+              text: `/goal ${control}`,
+              attachments: [],
+            }),
+          )
+          .pipe(Effect.flip);
+        assert.include(String(error.cause), "Claude goals cannot be paused or resumed");
+        assert.lengthOf(harness.offeredMessages, 0);
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    );
+
     it.effect("tracks a /goal through unmet checks until Claude stops on its own", () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
@@ -8582,6 +8611,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [],
           }),
         );
+        assert.equal(harness.offeredMessages[0]?.message.content, `/goal ${condition}`);
         for (const frame of [
           syntheticFrame("goal-set", `Goal set: ${condition}`),
           makeAssistantTextFrame({ uuid: "goal-work-1", text: "Fixing the first test." }),

@@ -1,4 +1,5 @@
 import { modelSelectionsEqual } from "@tabs/shared/model";
+import { parseUnattachedCodexGoal } from "@tabs/shared/codexGoalCommand";
 import { projectComposerContextForProvider } from "@tabs/shared/composerContextReferences";
 import {
   CommandId,
@@ -1146,6 +1147,11 @@ export const layer: Layer.Layer<
         teammatePreface === ""
           ? visibleUserText
           : `${teammatePreface}\n\nUser message:\n${visibleUserText}`;
+      const nativeGoal =
+        (session.driver === "codex" ||
+          session.driver === "claudeAgent" ||
+          session.providerSession.capabilities.turns.supportsNativeGoals === true) &&
+        parseUnattachedCodexGoal({ text: userText, attachments: message.attachments }) !== null;
       // Use saved text and actual native attachments when telemetry is absent.
       // Legacy attempts lack native identity; exclude their explicitly recovered
       // history, whose attachments were not replayed into the replacement thread.
@@ -1236,7 +1242,7 @@ export const layer: Layer.Layer<
                 ];
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
-            deferInline: compact,
+            deferInline: compact || nativeGoal,
             providerThread: runningProviderThread,
             budget: Effect.gen(function* () {
               return handoffBudget({
@@ -1286,8 +1292,10 @@ export const layer: Layer.Layer<
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
-            sideChatHandoff === undefined || compact ? "" : sideChatHandoff.summaryText;
-          const context = [delivery.context, sideChatContext, restartNote]
+            sideChatHandoff === undefined || compact || nativeGoal
+              ? ""
+              : sideChatHandoff.summaryText;
+          const context = [delivery.context, sideChatContext, nativeGoal ? "" : restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           // A note continuation has no turn to resume; its text is the prompt.

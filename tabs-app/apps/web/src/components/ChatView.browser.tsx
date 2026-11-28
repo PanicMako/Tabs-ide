@@ -21,6 +21,7 @@ import {
   type PullRequestListResult,
   RunId,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerConfig,
   type TaskFolder,
   type ThreadId,
@@ -1904,6 +1905,7 @@ describe("ChatView browser behavior (full app)", () => {
     { provider: "OpenCode", version: "2.2.5", explicitQueue: false, controlsGoal: true },
     { provider: "OpenCode", version: "2.2.5", explicitQueue: true, controlsGoal: false },
     { provider: "OpenCode", version: "2.0.18", explicitQueue: false, controlsGoal: false },
+    { provider: "Claude", version: null, explicitQueue: false, controlsGoal: true },
   ])(
     "routes a busy $provider goal ($version, explicit Queue $explicitQueue)",
     async ({ provider, version, explicitQueue, controlsGoal }) => {
@@ -1913,13 +1915,28 @@ describe("ChatView browser behavior (full app)", () => {
         snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
         configureFixture(fixture) {
           if (provider === "Codex") return;
+          const codex = fixture.serverConfig.providers.find(
+            (entry) => entry.instanceId === "codex",
+          );
+          const decoy = codex
+            ? [{ ...codex, instanceId: ProviderInstanceId.make("other-codex") }]
+            : [];
           fixture.serverConfig = {
             ...fixture.serverConfig,
-            providers: fixture.serverConfig.providers.map((entry) =>
-              entry.driver === "codex"
-                ? { ...entry, driver: ProviderDriverKind.make("opencode"), version }
-                : entry,
-            ),
+            providers: [
+              ...decoy,
+              ...fixture.serverConfig.providers.map((entry) =>
+                entry.instanceId === "codex"
+                  ? {
+                      ...entry,
+                      driver: ProviderDriverKind.make(
+                        provider === "Claude" ? "claudeAgent" : "opencode",
+                      ),
+                      version,
+                    }
+                  : entry,
+              ),
+            ],
           };
         },
       });

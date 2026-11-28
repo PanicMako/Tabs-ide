@@ -66,7 +66,11 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@tabs/contracts";
-import { parseUnattachedCodexGoal, type CodexGoalCommand } from "@tabs/shared/codexGoalCommand";
+import {
+  claudeGoalControlError,
+  parseUnattachedCodexGoal,
+  type CodexGoalCommand,
+} from "@tabs/shared/codexGoalCommand";
 import { modelSelectionsEqual } from "@tabs/shared/model";
 import {
   derivePendingBackgroundWork,
@@ -101,7 +105,11 @@ import {
 import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import { ContextHandoffServiceV2, isSideChatContextHandoff } from "./ContextHandoffService.ts";
 import { notificationTurnItem } from "./Notification.ts";
-import { isRestartNoteSource } from "./RestartBackgroundNote.ts";
+import {
+  cancelledBeforeStart,
+  isRestartNoteSource,
+  restartContinuationThreadBlocked,
+} from "./RestartBackgroundNote.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -4894,7 +4902,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (goal === null) return null;
     const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
     if (Option.isNone(adapter)) return null;
-    if (adapter.value.driver === "codex") return goal;
+    if (adapter.value.driver === "codex" || adapter.value.driver === "claudeAgent") return goal;
     if (adapter.value.driver !== "opencode") return null;
     for (const session of sessions) {
       if (
@@ -4910,6 +4918,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return goal;
     }
     return null;
+  });
+
+  const requireSupportedGoalControl = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    message: { readonly text: string; readonly attachments: ReadonlyArray<ChatAttachment> },
+    instanceId: ProviderInstanceId,
+  ) {
+    const detail = claudeGoalControlError(parseUnattachedCodexGoal(message));
+    if (detail === undefined) return;
+    const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
+    if (Option.isSome(adapter) && adapter.value.driver === "claudeAgent") {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        detail,
+      });
+    }
   });
 
   const runToInterruptForGoal = Effect.fnUntraced(function* (input: {
@@ -5040,17 +5065,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (command.restartContinuationOfRunId !== undefined) {
         const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
+        const now = yield* DateTime.now;
         if (
           !source ||
           source.status !== "cancelled" ||
           source.contextStartRunId !== projection.thread.contextStartRunId ||
           isRestartNoteSource(source, projection.providerTurns) ||
-          projection.thread.archivedAt !== null ||
-          projection.thread.deletedAt !== null ||
+          restartContinuationThreadBlocked(projection.thread, now) ||
           projection.thread.providerInstanceId !== source.providerInstanceId ||
-          // Held queued runs never started; they wait behind the continuation.
+          // Held or cancelled queued messages never started.
           projection.runs.some(
-            (run) => run.id !== source.id && run.status !== "queued" && runRanAfter(run, source),
+            (run) =>
+              run.id !== source.id &&
+              run.status !== "queued" &&
+              !cancelledBeforeStart(run) &&
+              runRanAfter(run, source),
           ) ||
           (yield* stopReachedRun(command, command.threadId, source.id))
         ) {
@@ -5062,7 +5091,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )({
             type: "thread.metadata-updated",
             threadId: command.threadId,
-            occurredAt: yield* DateTime.now,
+            occurredAt: now,
             payload: projection.thread,
           });
           return;
@@ -5152,6 +5181,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
       yield* requireProviderDriver(command, modelSelection.instanceId);
+      yield* requireSupportedGoalControl(command, command, modelSelection.instanceId);
       const goal =
         freshContext ||
         command.scheduledFor != null ||
@@ -8242,6 +8272,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const now = yield* DateTime.now;
       const emitEvent = emit(events, command);
+      yield* requireSupportedGoalControl(
+        command,
+        queuedMessage,
+        queuedRun.modelSelection.instanceId,
+      );
       const goal = yield* nativeProviderGoal(
         queuedMessage,
         queuedRun.modelSelection.instanceId,
@@ -8573,6 +8608,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedTurnItem = projection.turnItems.find(
         (candidate) =>
           candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
+      );
+      yield* requireSupportedGoalControl(
+        command,
+        { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
+        queuedRun.modelSelection.instanceId,
       );
 
       const now = yield* DateTime.now;

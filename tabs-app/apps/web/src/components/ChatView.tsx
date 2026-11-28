@@ -335,6 +335,7 @@ import {
 import {
   getProviderModelCapabilities,
   getProviderModels,
+  getProviderSnapshot,
   resolveSelectableProvider,
 } from "../providerModels";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
@@ -545,6 +546,7 @@ function formatOutgoingPrompt(params: {
   effort: string | null;
   text: string;
 }): string {
+  if (parseCodexGoalCommand(params.text) !== null) return params.text;
   const caps = getProviderModelCapabilities(params.models, params.model, params.provider);
   if (params.effort && caps.promptInjectedEffortLevels?.includes(params.effort)) {
     return applyClaudePromptEffortPrefix(params.text, params.effort as ClaudeCodeEffort | null);
@@ -2656,12 +2658,22 @@ export default function ChatView({
     : null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeProviderStatus = useMemo(
-    () =>
-      providerStatuses.find(
-        (status) => status.instanceId === selectedProvider || status.driver === selectedProvider,
-      ) ?? null,
+    () => getProviderSnapshot(providerStatuses, selectedProvider) ?? null,
     [selectedProvider, providerStatuses],
   );
+  const goalProjection =
+    loadedActiveProjection && activeThread?.goal ? projectionRef.current : null;
+  const goalOwner = goalProjection?.providerThreads.find(
+    (providerThread) =>
+      providerThread.id === goalProjection.thread.activeProviderThreadId &&
+      providerThread.goal != null,
+  );
+  const goalModelSelection = goalOwner
+    ? activeThread?.modelSelection.instanceId === goalOwner.providerInstanceId
+      ? activeThread.modelSelection
+      : goalProjection?.runs.findLast((run) => run.providerThreadId === goalOwner.id)
+          ?.modelSelection
+    : undefined;
   const selectedProviderSkills = useMemo(() => {
     if (!activeProviderStatus) return EMPTY_PROVIDER_SKILLS;
     return resolveProviderSkillsForCwd(activeProviderStatus, gitCwd);
@@ -5377,9 +5389,7 @@ export default function ChatView({
     if (!activeProject) return;
 
     // Check provider entitlement & authentication before initiating turn dispatch
-    const activeProviderSnapshot = providerStatuses.find(
-      (p) => p.instanceId === selectedProvider || p.driver === selectedProvider,
-    );
+    const activeProviderSnapshot = getProviderSnapshot(providerStatuses, selectedProvider);
     if (activeProviderSnapshot?.capabilities?.agentSessions === "unsupported") {
       setThreadError(
         activeThread.id,
@@ -7288,8 +7298,9 @@ export default function ChatView({
         const openCodeVersion = activeProviderStatus?.version;
         const supportsGoalControl =
           goalDriver === "codex" ||
+          goalDriver === "claudeAgent" ||
           (goalDriver === "opencode" &&
-            (activeThread?.goal != null ||
+            (goalOwner?.providerInstanceId === selectedProvider ||
               (openCodeVersion != null && compareSemverVersions(openCodeVersion, "2.2.5") >= 0)));
         const nativeGoalControl =
           supportsGoalControl &&
@@ -8648,12 +8659,15 @@ export default function ChatView({
                   />
                   {!paintOnlyDisplayedTimeline && activeThread.goal && (
                     <ThreadGoalStatus
-                      key={activeThread.id}
+                      key={goalOwner?.id ?? activeThread.id}
                       goal={activeThread.goal}
                       working={isWorking}
-                      disabled={isConnecting || isSendBusy || !threadApi}
+                      canPauseOrResume={
+                        goalOwner?.driver === "codex" || goalOwner?.driver === "opencode"
+                      }
+                      disabled={isConnecting || isSendBusy || !threadApi || !goalModelSelection}
                       onCommand={async (text) => {
-                        if (!threadApi)
+                        if (!threadApi || !goalModelSelection)
                           throw new Error("Reconnect this environment and try again.");
                         await threadApi.orchestration.dispatchCommand({
                           type: "message.dispatch",
@@ -8662,7 +8676,7 @@ export default function ChatView({
                           messageId: newMessageId(),
                           text,
                           attachments: [],
-                          modelSelection: activeThread.modelSelection,
+                          modelSelection: goalModelSelection,
                           dispatchMode: { type: "start_immediately" },
                           deliveryIntent: "auto",
                         });

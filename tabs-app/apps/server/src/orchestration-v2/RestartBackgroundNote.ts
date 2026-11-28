@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RestartCancelledBackgroundWork,
@@ -7,9 +8,37 @@ import type {
   OrchestrationV2TurnItem,
 } from "@tabs/contracts";
 import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+
+/** Check the thread's current lifecycle before offering or admitting an automatic restart. */
+export function restartContinuationThreadBlocked(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil"
+  >,
+  now: DateTime.Utc,
+): boolean {
+  return (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled" ||
+    (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
+  );
+}
+
+/** A queued run cancelled before execution does not supersede work the server interrupted. */
+export function cancelledBeforeStart(
+  run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
+): boolean {
+  return (
+    run.status === "cancelled" &&
+    run.startedAt === null &&
+    run.restartContinuationOfRunId === undefined
+  );
+}
 
 const MAX_LABEL_LENGTH = 160;
 

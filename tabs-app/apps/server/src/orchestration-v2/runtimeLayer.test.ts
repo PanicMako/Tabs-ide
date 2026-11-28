@@ -3284,18 +3284,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect(
-    "admits restart continuations once and rejects a stale continuation behind newer work",
-    () =>
+  it.effect.each(["resume", "done", "snooze"] as const)(
+    "honors restart continuations after queue cancellation with the user's latest state: %s",
+    (decision) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make("runtime-layer-restart-continuation");
+        const threadId = ThreadId.make(`runtime-layer-restart-continuation-${decision}`);
+        const commandId = (suffix: string) => CommandId.make(`restart-${decision}-${suffix}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-create"),
+          commandId: commandId("create"),
           threadId,
           projectId: ProjectId.make("restart-project"),
           title: "Restart",
@@ -3309,60 +3310,117 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-user-message"),
+          commandId: commandId("user-message"),
           threadId,
-          messageId: MessageId.make("restart-user-message"),
+          messageId: MessageId.make(`restart-${decision}-user-message`),
           text: "Original work",
           attachments: [],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: commandId("queued-message"),
+          threadId,
+          messageId: MessageId.make(`restart-${decision}-queued-message`),
+          text: "Follow-up",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const interrupted = yield* orchestrator.getThreadProjection(threadId);
+        const original = interrupted.runs[0]!;
+        const queued = interrupted.runs[1]!;
+        assert.equal(queued.status, "queued");
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
-          commandId: CommandId.make("restart-cancel"),
+          commandId: commandId("cancel"),
           threadId,
           commandType: "provider-runtime.reconcile",
           acceptedAt: now,
           events: [
             {
-              id: EventId.make("restart-cancel-event"),
+              id: EventId.make(`restart-${decision}-cancel-event`),
               type: "run.updated",
               threadId,
               runId: original.id,
               occurredAt: now,
               payload: { ...original, status: "cancelled", completedAt: now },
             },
+            {
+              id: EventId.make(`restart-${decision}-hold-queue-event`),
+              type: "run.updated",
+              threadId,
+              runId: queued.id,
+              occurredAt: now,
+              payload: { ...queued, queueHeld: true },
+            },
           ],
           effects: [],
+        });
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: commandId("cancel-queued"),
+          threadId,
+          runId: queued.id,
         });
         const command = {
           type: "message.dispatch" as const,
           createdBy: "agent" as const,
           creationSource: "server" as const,
-          commandId: CommandId.make("restart-automatic-message"),
+          commandId: commandId("automatic-message"),
           threadId,
-          messageId: MessageId.make("restart-automatic-message"),
+          messageId: MessageId.make(`restart-${decision}-automatic-message`),
           text: "Continue where you left off.",
           attachments: [],
           modelSelection,
           dispatchMode: { type: "start_immediately" as const },
           restartContinuationOfRunId: original.id,
         };
+        const snoozedUntil = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
+        // The worker had already decided to resume before the user changed the thread.
+        if (decision === "done") {
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: commandId("mark-done"),
+            threadId,
+          });
+        } else if (decision === "snooze") {
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: commandId("snooze"),
+            threadId,
+            snoozedUntil,
+          });
+        }
         yield* orchestrator.dispatch(command);
         yield* orchestrator.dispatch(command);
         const admitted = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(admitted.runs, 2);
-        assert.equal(admitted.runs[1]?.restartContinuationOfRunId, original.id);
+        if (decision !== "resume") {
+          assert.lengthOf(admitted.runs, 2);
+          assert.isFalse(admitted.messages.some((message) => message.id === command.messageId));
+          if (decision === "done") {
+            assert.equal(admitted.thread.settledOverride, "settled");
+          } else {
+            assert.equal(DateTime.formatIso(admitted.thread.snoozedUntil!), snoozedUntil);
+          }
+          return;
+        }
+        assert.lengthOf(admitted.runs, 3);
+        assert.equal(admitted.runs[2]?.restartContinuationOfRunId, original.id);
         // A differently identified stale delivery still must not create another run.
         yield* orchestrator.dispatch({
           ...command,
-          commandId: CommandId.make("restart-stale-race"),
-          messageId: MessageId.make("restart-stale-race"),
+          commandId: commandId("stale-race"),
+          messageId: MessageId.make(`restart-${decision}-stale-race`),
         });
         const raced = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(raced.runs, 2);
-        assert.isFalse(raced.messages.some((message) => message.id === "restart-stale-race"));
+        assert.lengthOf(raced.runs, 3);
+        assert.isFalse(
+          raced.messages.some((message) => message.id === `restart-${decision}-stale-race`),
+        );
       }),
   );
 

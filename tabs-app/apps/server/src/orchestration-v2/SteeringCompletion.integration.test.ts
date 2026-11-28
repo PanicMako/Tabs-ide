@@ -424,7 +424,10 @@ const composerSelection = {
   options: [...runSelection.options, { id: "fastMode", value: false }],
 };
 
-const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function* (name: string) {
+const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function* (
+  name: string,
+  providerDriver = driver,
+) {
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
   const started: ProviderAdapterV2TurnInput[] = [];
@@ -440,7 +443,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   };
   const adapter: ProviderAdapterV2Shape = {
     instanceId,
-    driver,
+    driver: providerDriver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -451,14 +454,14 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             started.push(turn);
             yield* Queue.offer(events, {
               type: "provider_turn.updated",
-              driver,
+              driver: providerDriver,
               providerTurn: {
                 id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
                 providerThreadId: turn.providerThread.id,
                 nodeId: turn.rootNodeId,
                 runAttemptId: turn.attemptId,
                 nativeTurnRef: {
-                  driver,
+                  driver: providerDriver,
                   nativeId: `native:${turn.attemptId}`,
                   strength: "strong",
                 },
@@ -471,7 +474,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           });
         return {
           instanceId,
-          driver,
+          driver: providerDriver,
           providerSessionId: input.providerSessionId,
           providerSession: {
             id: input.providerSessionId,
@@ -489,12 +492,16 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           ensureThread: ({ threadId }) =>
             Effect.succeed({
               id: ProviderThreadId.make(`provider-thread:${threadId}`),
-              driver,
+              driver: providerDriver,
               providerInstanceId: instanceId,
               providerSessionId: input.providerSessionId,
               appThreadId: threadId,
               ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+              nativeThreadRef: {
+                driver: providerDriver,
+                nativeId: "native-thread",
+                strength: "strong",
+              },
               nativeConversationHeadRef: null,
               status: "idle",
               firstRunOrdinal: null,
@@ -727,6 +734,72 @@ it.effect.each([
             stops ? [firstRun.id] : [],
           );
           assert.isTrue(current.runs.every((run) => run.queueHeld !== true));
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+);
+
+it.effect(
+  "keeps Claude goals in separate turns and refuses unsupported controls before committing",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { layer, startFirstTurn, steered, interrupted } = yield* nextTurnSelectionHarness(
+          "active-claude-goal",
+          ProviderDriverKind.make("claudeAgent"),
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* startFirstTurn;
+          const send = (name: string, text: string, auto = true) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(name),
+              messageId: MessageId.make(`message:${name}`),
+              threadId,
+              text,
+              attachments: [],
+              modelSelection: runSelection,
+              dispatchMode: { type: "queue_after_active" },
+              ...(auto ? { deliveryIntent: "auto" } : {}),
+              createdBy: "user",
+              creationSource: "web",
+            });
+          const queued = yield* Effect.flip(send("resume", "/goal resume"));
+          assert.include(queued.message, "Claude goals cannot be paused or resumed");
+
+          yield* send("ordinary", "ordinary follow-up", false);
+          const active = yield* orchestrator.getThreadProjection(threadId);
+          const ordinary = active.runs.find(
+            (run) => run.userMessageId === MessageId.make("message:ordinary"),
+          );
+          assert.isDefined(ordinary);
+          const edit = yield* Effect.flip(
+            orchestrator.dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make("edit-goal"),
+              runId: ordinary!.id,
+              text: "/goal pause",
+              threadId,
+            }),
+          );
+          assert.include(edit.message, "Claude goals cannot be paused or resumed");
+
+          yield* send("goal", "/goal ship it");
+          yield* worker.drain();
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            after.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+            [MessageId.make("message:ordinary"), MessageId.make("message:goal")],
+          );
+          assert.equal(
+            after.runs.find((run) => run.userMessageId === MessageId.make("message:goal"))
+              ?.queuePosition,
+            1,
+          );
+          assert.deepEqual(steered, []);
+          assert.lengthOf(interrupted, 1);
         }).pipe(Effect.provide(layer));
       }),
     ),

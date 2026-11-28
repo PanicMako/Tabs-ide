@@ -40,6 +40,11 @@ import type {
   WebSearchOutput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { parseCliArgs } from "@tabs/shared/cliArgs";
+import {
+  claudeGoalControlError,
+  parseCodexGoalCommand,
+  parseUnattachedCodexGoal,
+} from "@tabs/shared/codexGoalCommand";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { applyClaudePromptEffortPrefix } from "@tabs/shared/model";
 import {
@@ -1514,7 +1519,7 @@ export function makeClaudeUserMessage(input: {
   // therefore split into [leading text, "/name trailing text"] so the CLI
   // runs it natively and the prose around it survives. See ClaudeSkillDispatch.
   const dispatch =
-    input.skillNames === undefined
+    input.skillNames === undefined || parseCodexGoalCommand(input.text) !== null
       ? undefined
       : planClaudeSkillDispatch(input.text, input.skillNames);
   return {
@@ -7681,6 +7686,14 @@ export function makeClaudeAdapterV2(
 
         const startTurn = Effect.fn("ClaudeAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            const goal = parseUnattachedCodexGoal(turnInput.message);
+            const unsupportedControl = claudeGoalControlError(goal);
+            if (unsupportedControl !== undefined) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: unsupportedControl,
+              });
+            }
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
@@ -7757,12 +7770,14 @@ export function makeClaudeAdapterV2(
               ? null
               : yield* makeClaudeUserMessageWithAttachments({
                   text:
-                    turnInput.message.text.trim() === "/compact"
-                      ? turnInput.message.text
-                      : applyClaudePromptEffortPrefix(
-                          turnInput.message.text,
-                          compileClaudeModelSelection(turnInput.modelSelection).promptEffort,
-                        ),
+                    goal !== null
+                      ? turnInput.message.text.trimStart()
+                      : turnInput.message.text.trim() === "/compact"
+                        ? turnInput.message.text
+                        : applyClaudePromptEffortPrefix(
+                            turnInput.message.text,
+                            compileClaudeModelSelection(turnInput.modelSelection).promptEffort,
+                          ),
                   attachments: turnInput.message.attachments,
                   attachmentsDir,
                   fileSystem,

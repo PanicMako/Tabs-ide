@@ -36,3 +36,9 @@ export function parseUnattachedCodexGoal(message: {
 }): CodexGoalCommand | null {
   return message.attachments.length === 0 ? parseCodexGoalCommand(message.text) : null;
 }
+
+export function claudeGoalControlError(command: CodexGoalCommand | null): string | undefined {
+  if (command?.type === "pause" || command?.type === "resume") {
+    return "Claude goals cannot be paused or resumed. Send /goal clear to remove the goal.";
+  }
+}

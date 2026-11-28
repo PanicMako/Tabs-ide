@@ -682,6 +682,27 @@ it.effect("continues a cut run past queued follow-ups, which stay held", () =>
   }),
 );
 
+it.effect("continues after a newer held message is cancelled before it ever starts", () =>
+  Effect.gen(function* () {
+    const cut = cutMidTurn({ startedAt: now, completedAt: now });
+    const newer = {
+      ...queuedFollowUp,
+      status: "cancelled" as const,
+      startedAt: null,
+      completedAt: DateTime.add(now, { seconds: 1 }),
+    } as unknown as OrchestrationV2ThreadProjection["runs"][number];
+    assert.deepEqual(yield* continuationTexts({ ...cut, runs: [...cut.runs, newer] }), [
+      CONTINUE_PROMPT,
+    ]);
+    for (const superseding of [
+      { ...newer, startedAt: now },
+      { ...newer, restartContinuationOfRunId: runId },
+    ]) {
+      assert.deepEqual(yield* continuationTexts({ ...cut, runs: [...cut.runs, superseding] }), []);
+    }
+  }),
+);
+
 it.effect("continues a resumed queued run that ran after an earlier continuation", () =>
   Effect.gen(function* () {
     // The continuation (ordinal 3) ran ahead of the held queue, then the user

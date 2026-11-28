@@ -16,9 +16,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
+  cancelledBeforeStart,
   isRestartNoteSource,
   restartCancelledBackgroundWorkNote,
   restartContinuationNote,
+  restartContinuationThreadBlocked,
 } from "./RestartBackgroundNote.ts";
 
 export const CONTINUE_PROMPT =
@@ -34,15 +36,7 @@ function restartContinuationBlocked(
   secretRequests: ProjectionRuntimeRecoveryState["turnItems"],
   now: DateTime.Utc,
 ): boolean {
-  const { thread } = projection;
-  if (
-    thread.archivedAt !== null ||
-    thread.deletedAt !== null ||
-    thread.settledOverride === "settled" ||
-    (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
-  ) {
-    return true;
-  }
+  if (restartContinuationThreadBlocked(projection.thread, now)) return true;
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
   if (turn?.status === "completed" || turn?.status === "failed" || turn?.status === "interrupted") {
     return true;
@@ -94,7 +88,9 @@ export function restartContinuationRun(
   // Queued runs never started; recovery holds them behind the cut run.
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
     (latest, candidate) =>
-      candidate.status !== "queued" && (!latest || runRanAfter(candidate, latest))
+      candidate.status !== "queued" &&
+      !cancelledBeforeStart(candidate) &&
+      (!latest || runRanAfter(candidate, latest))
         ? candidate
         : latest,
     undefined,
@@ -173,11 +169,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       isRestartNoteSource(source, projection.providerTurns)
     )
       return;
-    // A user submission after reconciliation takes precedence over an automatic
-    // prompt. Queued runs never started and stay held behind this one.
+    // New work takes precedence after reconciliation. Queued runs and
+    // messages cancelled before execution do not supersede the cut turn.
     if (
       projection.runs.some(
-        (run) => run.id !== source.id && run.status !== "queued" && runRanAfter(run, source),
+        (run) =>
+          run.id !== source.id &&
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run) &&
+          runRanAfter(run, source),
       )
     )
       return;
