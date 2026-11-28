@@ -104,6 +104,14 @@ describe("i18n runtime and English fallback", () => {
         "Dictated text is too long",
         "Open full editor",
         "Open the full editor to set up voice input.",
+        "Agent feedback",
+        "Check for updates",
+        "Clone protocol",
+        "Earlier steps are not shown.",
+        "No transcript yet.",
+        "Read only. These subagents cannot take messages.",
+        "Subagent work",
+        "The provider has no record of which subagents this call started.",
       ]) {
         expect(catalog?.[label], label).toEqual(expect.any(String));
       }
@@ -113,6 +121,12 @@ describe("i18n runtime and English fallback", () => {
         ["{mode}. {description}", { mode: "MODE", description: "DESCRIPTION" }],
         ["{workspace}: {description}", { workspace: "WORKSPACE", description: "DESCRIPTION" }],
         ["Saved drafts: {count}", { count: 12 }],
+        ["{speaker} · {count} characters", { speaker: "SPEAKER", count: 12 }],
+        ["Account {number}", { number: 12 }],
+        ["Forget {name}", { name: "MICROPHONE" }],
+        ["Move {name} up", { name: "MICROPHONE" }],
+        ["Move {name} down", { name: "MICROPHONE" }],
+        ["Turn {turn} · {what}", { turn: 12, what: "TASK" }],
         ["Saved drafts ({shortcut} saves the current one)", { shortcut: "⌘S" }],
         ["Drafts ({count})", { count: 12 }],
         ["{status} · {count} tasks", { status: "STATUS", count: 12 }],

@@ -7,6 +7,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 
 import { environmentApi } from "../../connection/environmentApiRegistry";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -28,16 +29,19 @@ export function NativeChildWorkDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        Subagent work
+        {t("Subagent work")}
       </Button>
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Subagent work</DialogTitle>
-          <DialogDescription>Read only. These subagents cannot take messages.</DialogDescription>
+          <DialogTitle>{t("Subagent work")}</DialogTitle>
+          <DialogDescription>
+            {t("Read only. These subagents cannot take messages.")}
+          </DialogDescription>
         </DialogHeader>
         {open ? <NativeChildWorkContent {...props} /> : null}
       </DialogPopup>
@@ -54,6 +58,7 @@ function NativeChildWorkContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const t = useT();
   const { environmentId, threadId } = props;
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [refreshCount, setRefreshCount] = useState(0);
@@ -86,10 +91,10 @@ function NativeChildWorkContent(props: {
         {state.status === "failed" ? (
           <p className="text-sm text-destructive-foreground">{state.message}</p>
         ) : state.status === "loading" ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
         ) : state.children.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            The provider has no record of which subagents this call started.
+            {t("The provider has no record of which subagents this call started.")}
           </p>
         ) : (
           state.children.map((child) => <NativeChild key={child.conversationId} child={child} />)
@@ -97,7 +102,7 @@ function NativeChildWorkContent(props: {
       </DialogPanel>
       <DialogFooter variant="bare">
         <Button size="sm" variant="outline" disabled={state.status === "loading"} onClick={refresh}>
-          Refresh
+          {t("Refresh")}
         </Button>
       </DialogFooter>
     </>
@@ -105,18 +110,20 @@ function NativeChildWorkContent(props: {
 }
 
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
+  const t = useT();
   const { child } = props;
+  const role = child.role || t("Subagent");
   return (
-    <section aria-label={child.role || "Subagent"} className="flex min-w-0 flex-col gap-2">
-      <h3 className="text-sm font-medium text-foreground">{child.role || "Subagent"}</h3>
+    <section aria-label={role} className="flex min-w-0 flex-col gap-2">
+      <h3 className="text-sm font-medium text-foreground">{role}</h3>
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
         {child.prompt}
       </p>
       {child.truncated ? (
-        <p className="text-xs text-muted-foreground">Earlier steps are not shown.</p>
+        <p className="text-xs text-muted-foreground">{t("Earlier steps are not shown.")}</p>
       ) : null}
       {child.steps === null ? (
-        <p className="text-xs text-muted-foreground">No transcript yet.</p>
+        <p className="text-xs text-muted-foreground">{t("No transcript yet.")}</p>
       ) : (
         <ol className="m-0 flex list-none flex-col gap-2 border-s border-border ps-3">
           {child.steps.map((step) => (
