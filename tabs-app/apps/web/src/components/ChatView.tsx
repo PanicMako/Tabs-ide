@@ -250,6 +250,7 @@ import { useConfirm } from "~/hooks/useConfirm";
 import { WorkspaceProjectScripts } from "./chat/WorkspaceProjectScripts";
 import { ComposerDictationButton } from "./chat/ComposerDictationButton";
 import {
+  cancelComposerDictation,
   finishComposerDictationForSend,
   useComposerDictationSession,
 } from "../speech/composerDictationSession";
@@ -2258,6 +2259,32 @@ export default function ChatView({
     activePendingUserInput?.requestId,
     activePendingQuestion?.id,
   ]);
+  const pendingDictationOwner =
+    activePendingUserInput && activePendingQuestion && activePendingAllowsCustomAnswer
+      ? JSON.stringify([
+          "pending-answer",
+          projectionKey,
+          activePendingUserInput.requestId,
+          activePendingQuestion.id,
+        ])
+      : null;
+  const pendingDictationPhase = useComposerDictationSession((snapshot) =>
+    pendingDictationOwner && snapshot.ownerKey === pendingDictationOwner
+      ? snapshot.state.phase
+      : null,
+  );
+  const pendingDictationActive =
+    pendingDictationPhase === "preparing" ||
+    pendingDictationPhase === "recording" ||
+    pendingDictationPhase === "transcribing" ||
+    pendingDictationPhase === "post-processing";
+  const pendingDictationScope = useRef(pendingDictationOwner);
+  useLayoutEffect(() => {
+    pendingDictationScope.current = pendingDictationOwner;
+    return () => {
+      pendingDictationScope.current = null;
+    };
+  }, [pendingDictationOwner]);
   const screenshotQuestionRequestId = activePendingUserInput?.requestId;
   const screenshotQuestionId = activePendingQuestion?.id;
   useLayoutEffect(() => {
@@ -2321,6 +2348,11 @@ export default function ChatView({
     hasActionableProposedPlan(activeProposedPlan);
   const activePendingApproval = pendingApprovals[0] ?? null;
   const isComposerApprovalState = activePendingApproval !== null;
+  useLayoutEffect(() => {
+    if (isComposerApprovalState || activePendingUserInput !== null) {
+      cancelComposerDictation(freshSessionKey);
+    }
+  }, [activePendingUserInput, freshSessionKey, isComposerApprovalState]);
   const hasComposerHeader =
     isComposerApprovalState ||
     pendingUserInputs.length > 0 ||
@@ -3359,7 +3391,8 @@ export default function ChatView({
     const text = snapshot?.value ?? promptRef.current;
     const cursor =
       snapshot?.expandedCursor ?? expandCollapsedComposerCursor(promptRef.current, composerCursor);
-    return { text, selection: { start: cursor, end: cursor } };
+    const selection = composerEditorRef.current?.readSelectionRange();
+    return { text, selection: selection ?? { start: cursor, end: cursor } };
   }, [composerCursor]);
   const commitDictationDraft = useCallback(
     (text: string, selection: { readonly start: number; readonly end: number }) => {
@@ -5852,6 +5885,7 @@ export default function ChatView({
       if (!activePendingUserInput) {
         return;
       }
+      if (pendingDictationOwner) cancelComposerDictation(pendingDictationOwner);
       const requestId = activePendingUserInput.requestId;
       const previous: { customAnswer?: string } = {};
       setPendingUserInputAnswersByRequestId((existing) => {
@@ -5895,6 +5929,7 @@ export default function ChatView({
       activePendingUserInput,
       attachmentDraftThreadId,
       getThreadDraftPrompt,
+      pendingDictationOwner,
       setComposerDraftPrompt,
       setPendingUserInputAnswersByRequestId,
       threadId,
@@ -5958,40 +5993,111 @@ export default function ChatView({
     ],
   );
 
-  const onAdvanceActivePendingUserInput = useCallback(() => {
-    if (
-      !activePendingUserInput ||
-      !activePendingProgress ||
-      activePendingIsResponding ||
-      (questionAttachmentsSupported && !questionAttachmentsReady)
-    ) {
-      return;
-    }
-    if (activePendingProgress.isLastQuestion) {
-      if (activePendingResolvedAnswers) {
-        void onRespondToUserInput(
-          activePendingUserInput.requestId,
-          activePendingResolvedAnswers,
-          activePendingUserInput.questions.map((question) => question.id),
-          questionAttachmentDraft,
-        );
+  const advancePendingUserInput = useCallback(
+    (dictatedText?: string) => {
+      if (
+        !activePendingUserInput ||
+        !activePendingProgress ||
+        activePendingIsResponding ||
+        (questionAttachmentsSupported && !questionAttachmentsReady)
+      ) {
+        return;
       }
+      const question = activePendingProgress.activeQuestion;
+      const dictatedAnswers =
+        dictatedText !== undefined && question
+          ? {
+              ...activePendingDraftAnswers,
+              [question.id]: setPendingUserInputCustomAnswer(
+                activePendingDraftAnswers[question.id],
+                dictatedText,
+              ),
+            }
+          : null;
+      if (activePendingProgress.isLastQuestion) {
+        const answers = dictatedAnswers
+          ? buildPendingUserInputAnswers(
+              activePendingUserInput.questions,
+              dictatedAnswers,
+              attachedQuestionIds,
+            )
+          : activePendingResolvedAnswers;
+        if (answers) {
+          void onRespondToUserInput(
+            activePendingUserInput.requestId,
+            answers,
+            activePendingUserInput.questions.map((question) => question.id),
+            questionAttachmentDraft,
+          );
+        }
+        return;
+      }
+      const canAdvance = dictatedAnswers
+        ? derivePendingUserInputProgress(
+            activePendingUserInput.questions,
+            dictatedAnswers,
+            activePendingProgress.questionIndex,
+            attachedQuestionIds,
+          ).canAdvance
+        : activePendingProgress.canAdvance;
+      if (canAdvance) {
+        setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
+      }
+    },
+    [
+      activePendingDraftAnswers,
+      activePendingIsResponding,
+      activePendingProgress,
+      activePendingResolvedAnswers,
+      activePendingUserInput,
+      attachedQuestionIds,
+      onRespondToUserInput,
+      questionAttachmentDraft,
+      questionAttachmentsReady,
+      questionAttachmentsSupported,
+      setActivePendingUserInputQuestionIndex,
+    ],
+  );
+
+  const advancePendingUserInputRef = useRef(advancePendingUserInput);
+  useLayoutEffect(() => {
+    advancePendingUserInputRef.current = advancePendingUserInput;
+  }, [advancePendingUserInput]);
+  const onAdvanceActivePendingUserInput = useCallback(() => {
+    const finishing =
+      pendingDictationOwner && finishComposerDictationForSend(pendingDictationOwner);
+    if (!finishing) {
+      advancePendingUserInputRef.current();
       return;
     }
-    if (activePendingProgress.canAdvance) {
-      setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
-    }
-  }, [
-    activePendingIsResponding,
-    activePendingProgress,
-    activePendingResolvedAnswers,
-    activePendingUserInput,
-    onRespondToUserInput,
-    questionAttachmentDraft,
-    questionAttachmentsReady,
-    questionAttachmentsSupported,
-    setActivePendingUserInputQuestionIndex,
-  ]);
+    void finishing.then((text) => {
+      if (text !== null && pendingDictationScope.current === pendingDictationOwner) {
+        advancePendingUserInputRef.current(text);
+      }
+    });
+  }, [pendingDictationOwner]);
+
+  const commitPendingAnswerDictation = (text: string, selection: { readonly end: number }) => {
+    if (
+      !activePendingQuestion ||
+      !pendingDictationOwner ||
+      pendingDictationScope.current !== pendingDictationOwner
+    )
+      return;
+    const cursor = collapseExpandedComposerCursor(text, selection.end);
+    onChangeActivePendingUserInputCustomAnswer(
+      activePendingQuestion.id,
+      text,
+      cursor,
+      selection.end,
+      false,
+    );
+    window.requestAnimationFrame(() => {
+      if (pendingDictationScope.current === pendingDictationOwner) {
+        composerEditorRef.current?.focusAt(cursor);
+      }
+    });
+  };
 
   const onPreviousActivePendingUserInputQuestion = useCallback(() => {
     if (!activePendingProgress) {
@@ -7108,7 +7214,10 @@ export default function ChatView({
     }
 
     const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = !dictationActive && (composerMenuOpenRef.current || trigger !== null);
+    const menuIsActive =
+      !dictationActive &&
+      !pendingDictationActive &&
+      (composerMenuOpenRef.current || trigger !== null);
 
     if (menuIsActive) {
       const currentItems = composerMenuItemsRef.current;
@@ -7166,6 +7275,10 @@ export default function ChatView({
       (!requiresModifier || event.metaKey || event.ctrlKey)
     ) {
       if (event.repeat) return true;
+      if (activePendingProgress) {
+        if (!isComposerApprovalState) onAdvanceActivePendingUserInput();
+        return true;
+      }
       if (promptRef.current.trim().toLowerCase() === "/clear") {
         void onSend();
         return true;
@@ -7197,7 +7310,7 @@ export default function ChatView({
   const dictationSubmitKey = useRef(onComposerCommandKey);
   dictationSubmitKey.current = onComposerCommandKey;
   useEffect(() => {
-    if (!dictationActive || !isActivePane) return;
+    if ((!dictationActive && !pendingDictationActive) || !isActivePane) return;
     const handle = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || event.defaultPrevented || isCommandPaletteOpen()) return;
       if (isTerminalFocused()) return;
@@ -7217,7 +7330,7 @@ export default function ChatView({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [dictationActive, isActivePane]);
+  }, [dictationActive, isActivePane, pendingDictationActive]);
   const onToggleWorkGroup = useCallback((groupId: string) => {
     setExpandedWorkGroups((existing) => ({
       ...existing,
@@ -7679,6 +7792,7 @@ export default function ChatView({
         }
         disabled={
           dictationActive ||
+          pendingDictationActive ||
           isConnecting ||
           isComposerApprovalState ||
           activePendingIsResponding ||
@@ -7687,26 +7801,34 @@ export default function ChatView({
       />
     </>
   );
-  const composerDictationSlot = (
+  const composerDictationSlot = isComposerApprovalState ? null : pendingDictationOwner ? (
     <ComposerDictationButton
+      key={pendingDictationOwner}
+      ownerKey={pendingDictationOwner}
+      label="custom answer"
+      {...(!isActivePane ? { targetRef: composerFormRef } : {})}
+      projectName={activeProject?.name ?? null}
+      disabled={isConnecting || !threadApi || threadDetailLoading || activePendingIsResponding}
+      keybindings={keybindings}
+      terminalOpen={Boolean(terminalState.terminalOpen)}
+      readDraft={readDictationDraft}
+      commitDraft={commitPendingAnswerDictation}
+    />
+  ) : pendingUserInputs.length === 0 ? (
+    <ComposerDictationButton
+      key={freshSessionKey}
       ownerKey={freshSessionKey}
       label={activeThread.title}
       persistentDraft={persistentDictationDraft}
       {...(!isActivePane ? { targetRef: composerFormRef } : {})}
       projectName={activeProject?.name ?? null}
-      disabled={
-        isSendBusy ||
-        isConnecting ||
-        threadDetailLoading ||
-        isComposerApprovalState ||
-        pendingUserInputs.length > 0
-      }
+      disabled={isSendBusy || isConnecting || threadDetailLoading}
       keybindings={keybindings}
       terminalOpen={Boolean(terminalState.terminalOpen)}
       readDraft={readDictationDraft}
       commitDraft={commitDictationDraft}
     />
-  );
+  ) : null;
   const composerPrimaryActionSlot = activePendingApproval ? (
     <ComposerPendingApprovalActions
       requestId={activePendingApproval.requestId}
@@ -7736,9 +7858,11 @@ export default function ChatView({
         disabled={
           activePendingIsResponding ||
           (questionAttachmentsSupported && !questionAttachmentsReady) ||
-          (activePendingProgress.isLastQuestion
-            ? !activePendingResolvedAnswers
-            : !activePendingProgress.canAdvance)
+          pendingDictationPhase === "preparing" ||
+          (!pendingDictationActive &&
+            (activePendingProgress.isLastQuestion
+              ? !activePendingResolvedAnswers
+              : !activePendingProgress.canAdvance))
         }
       >
         {activePendingIsResponding

@@ -94,6 +94,9 @@ interface TestFixture {
   workspaceFolders?: WorkspaceListFoldersResult;
   taskFolder?: TaskFolder;
   invalidateFirstTaskFolderReply?: boolean;
+  pendingRequests?: NonNullable<
+    ReturnType<Parameters<typeof attachBrowserRpcFixture>[1]>["pendingRequests"]
+  >;
 }
 
 let fixture: TestFixture;
@@ -456,6 +459,73 @@ function createEmptyThreadSnapshot(options?: {
           }
         : thread,
     ),
+  };
+}
+
+const ANSWER_REQUEST_ID = "dictation-question-request";
+
+function pendingQuestions(
+  allowCustomAnswer = true,
+  twoQuestions = false,
+): NonNullable<TestFixture["pendingRequests"]> {
+  const questions = [
+    {
+      id: "first",
+      header: "Configuration",
+      question: "Which settings should I use?",
+      allowCustomAnswer,
+      options: [{ label: "Default settings", description: "Use the defaults", value: "default" }],
+    },
+    ...(twoQuestions
+      ? [
+          {
+            id: "second",
+            header: "Validation",
+            question: "Which tests should I run?",
+            options: [],
+            allowCustomAnswer: true,
+          },
+        ]
+      : []),
+  ];
+  return {
+    threadId: THREAD_ID,
+    records: {
+      runtimeRequests: [
+        {
+          id: ANSWER_REQUEST_ID,
+          nodeId: "question-node",
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: NOW_ISO,
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [
+        {
+          type: "user_input_request",
+          id: "dictation-question-item",
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: "Agent asked a question",
+          startedAt: NOW_ISO,
+          completedAt: null,
+          updatedAt: NOW_ISO,
+          requestId: ANSWER_REQUEST_ID,
+          questions,
+        },
+      ],
+    },
   };
 }
 
@@ -1132,6 +1202,121 @@ describe("ChatView browser behavior (full app)", () => {
     await waitForLayout();
     expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
     expect(editor.textContent).toContain("keep this draft");
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("waits for dictation and sends the requested custom answer to its pending question", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions();
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Run the old suite");
+    const text = editor.querySelector('[data-lexical-text="true"]')?.firstChild;
+    if (!text) throw new Error("Unable to select the custom answer.");
+    window.getSelection()?.setBaseAndExtent(text, 8, text, 11);
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    const submit = page.getByRole("button", { name: "Submit answers" });
+    await submit.click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    expect(wsRequests.filter((request) => request.type === "runtime-request.respond")).toHaveLength(
+      0,
+    );
+
+    recording.finish("new");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        requestId: ANSWER_REQUEST_ID,
+        answers: { first: "Run the new suite" },
+      });
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("cancels a late custom-answer transcript when a fixed choice advances the question", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(true, true);
+      },
+    });
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    await page.getByRole("button", { name: "Next question" }).click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+
+    await page.getByRole("button", { name: /Default settings/ }).click();
+    await expect.element(page.getByText("Which tests should I run?")).toBeVisible();
+    recording.finish("late transcript");
+    const nextEditor = await waitForComposerEditor();
+    expect(nextEditor.textContent).not.toContain("late transcript");
+    expect(wsRequests.filter((request) => request.type === "runtime-request.respond")).toHaveLength(
+      0,
+    );
+
+    await userEvent.click(nextEditor);
+    await userEvent.keyboard("Run smoke tests");
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({
+        requestId: ANSWER_REQUEST_ID,
+        answers: { first: "default", second: "Run smoke tests" },
+      });
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("releases composer dictation when a new pending question takes over the editor", async () => {
+    mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    fixture = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, snapshotSequence: fixture.snapshot.snapshotSequence + 1 },
+      pendingRequests: pendingQuestions(),
+    };
+    rpcFixture.updateThread(THREAD_ID);
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("idle");
+    await expect.element(page.getByRole("button", { name: /^Dictate/ })).toBeEnabled();
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("offers no microphone for a choice-only question", async () => {
+    mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(false);
+      },
+    });
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Dictate/ })).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /Default settings/ }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({ requestId: ANSWER_REQUEST_ID, answers: { first: "default" } });
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
   });
 

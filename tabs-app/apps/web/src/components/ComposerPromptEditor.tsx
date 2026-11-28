@@ -1044,6 +1044,7 @@ function collectTerminalContextIds(node: LexicalNode): string[] {
 }
 
 export interface ComposerPromptEditorHandle {
+  readSelectionRange: () => { start: number; end: number } | null;
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
@@ -1664,8 +1665,22 @@ function ComposerPromptEditorInner({
         if (target) setOpenCitationComment(target);
       },
       readSnapshot,
+      readSelectionRange: () =>
+        editor.getEditorState().read(() => {
+          const selection = $getSelection();
+          if (!$isRangeSelection(selection)) return null;
+          const anchor = getExpandedAbsoluteOffsetForPoint(
+            selection.anchor.getNode(),
+            selection.anchor.offset,
+          );
+          const focus = getExpandedAbsoluteOffsetForPoint(
+            selection.focus.getNode(),
+            selection.focus.offset,
+          );
+          return { start: Math.min(anchor, focus), end: Math.max(anchor, focus) };
+        }),
     }),
-    [focusAt, readSnapshot],
+    [editor, focusAt, readSnapshot],
   );
 
   const handleEditorChange = useCallback((editorState: EditorState) => {
