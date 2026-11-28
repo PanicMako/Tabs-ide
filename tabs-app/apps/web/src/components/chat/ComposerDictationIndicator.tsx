@@ -10,6 +10,7 @@ import {
   stopComposerDictation,
   useComposerDictationSession,
 } from "../../speech/composerDictationSession";
+import { useVoiceDestinationRevision } from "../../speech/remoteVoiceDestination";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { Button } from "../ui/button";
 
@@ -17,6 +18,7 @@ const neverFocused = () => false;
 const noStart = () => Promise.resolve();
 
 export function ComposerDictationIndicator() {
+  const destinationRevision = useVoiceDestinationRevision();
   useEffect(
     () =>
       appAtomRegistry.subscribe(clientSettingsAtom, (settings) =>
@@ -24,6 +26,11 @@ export function ComposerDictationIndicator() {
       ),
     [],
   );
+  useEffect(() => {
+    cancelDictationForChangedDestination(
+      dictationDestinationKey(appAtomRegistry.get(clientSettingsAtom)),
+    );
+  }, [destinationRevision]);
   useEffect(() => () => cancelComposerDictation(), []);
 
   const keybindings = useKeybindings();

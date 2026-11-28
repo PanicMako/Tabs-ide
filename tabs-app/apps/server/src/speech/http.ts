@@ -148,6 +148,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               decoded.value.pcm,
               decoded.value.options,
               args.query.model,
+              args.query.expectedModel,
             )
             .pipe(
               Effect.catchTags({
@@ -247,7 +248,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
+            .transcribe(decoded.value.pcm, decoded.value.options, args.query.modelId)
             .pipe(mapSpeechError);
           return { text };
         }),

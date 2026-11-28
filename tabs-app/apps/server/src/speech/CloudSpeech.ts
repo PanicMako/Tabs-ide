@@ -6,6 +6,7 @@ import {
   CloudSpeechModelId,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
+  FIXED_CLOUD_SPEECH_MODELS,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
   type ServerSettings,
@@ -38,8 +39,11 @@ import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 
 const endpoints = {
-  openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
-  xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
+  openai: {
+    url: "https://api.openai.com/v1/audio/transcriptions",
+    model: FIXED_CLOUD_SPEECH_MODELS.openai,
+  },
+  xai: { url: "https://api.x.ai/v1/stt", model: FIXED_CLOUD_SPEECH_MODELS.xai },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
 };
 const OPENROUTER_CATALOG_URL =
@@ -135,6 +139,7 @@ export class CloudSpeech extends Context.Service<
       pcm: Uint8Array,
       options: SpeechTranscriptionOptions,
       model?: string | undefined,
+      expectedModel?: string,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
 >()("tabs/speech/CloudSpeech") {}
@@ -226,7 +231,11 @@ export const layer = Layer.effect(
         pcm: Uint8Array,
         options: SpeechTranscriptionOptions,
         model?: string,
+        expectedModel?: string,
       ) {
+        const actualModel = provider === "openrouter" ? model : endpoints[provider].model;
+        if (expectedModel !== undefined && expectedModel !== actualModel)
+          return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const source = yield* readKey(provider);
         if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
         if (provider === "openrouter" && (!model || !isModelId(model)))

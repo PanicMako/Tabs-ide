@@ -11,6 +11,10 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
 
 export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter"]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
+export const FIXED_CLOUD_SPEECH_MODELS = {
+  openai: "gpt-transcribe",
+  xai: "grok-voice-transcribe-2.0",
+} as const;
 export const CLOUD_SPEECH_LABELS = {
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",

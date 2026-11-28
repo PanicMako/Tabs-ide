@@ -3,6 +3,7 @@ import { createModelSelection } from "@tabs/shared/model";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { useServerConfig } from "../../state/settings";
+import { useRemoteVoiceDestination } from "../../speech/remoteVoiceDestination";
 import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
 import {
   downloadEnvironmentSpeechModel,
@@ -132,6 +133,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const catalog = useSpeechCatalog();
+  const remoteDestination = useRemoteVoiceDestination();
   const serverProviders = useServerConfig()?.providers ?? EMPTY_PROVIDERS;
   const cleanupSelection =
     settings.speechPostProcessingModelSelection ?? settings.textGenerationModelSelection;
@@ -172,6 +174,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const microphoneId = preferredMicrophoneId(order, microphones);
   const status = catalog.status;
   const canStream =
+    !remoteDestination &&
     settings.voiceTranscriptionProvider === "local" &&
     status?.supported === true &&
     status.supportsStreaming === true;
@@ -180,7 +183,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
     <div className="flex flex-col gap-7">
       <SettingsSectionHeader
         title="Voice input"
-        description="Dictate into the composer. Speech is transcribed on this device unless you choose a cloud provider below."
+        description="Dictate into the composer using the transcription destination you choose."
         preTitle={
           onBack ? (
             <Button
@@ -335,9 +338,11 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
         <SettingsRow
           title="Streaming transcription"
           description={
-            canStream
-              ? "Transcribe while recording, or turn this off to transcribe after stopping."
-              : "Available for local transcription models that support live results."
+            remoteDestination
+              ? "Connected environments transcribe the recording after you stop."
+              : canStream
+                ? "Transcribe while recording, or turn this off to transcribe after stopping."
+                : "Available for local transcription models that support live results."
           }
           control={
             <Switch
@@ -383,7 +388,10 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           </div>
         </SettingsRow>
       </SettingsSection>
-      <SettingsSection title="Speech model">
+      <SettingsSection
+        title="Speech model"
+        description={remoteDestination ? "Models on this window’s environment." : ""}
+      >
         {status && !status.supported ? (
           <SettingsRow title="Not available" description={status.reason} />
         ) : (

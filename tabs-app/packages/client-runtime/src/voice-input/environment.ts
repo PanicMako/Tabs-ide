@@ -52,13 +52,18 @@ const request = <A, E>(input: {
   readonly prepared: PreparedConnection;
   readonly path: string;
   readonly timeoutMs?: number;
-  readonly credentialRequest?: boolean;
+  readonly sensitiveRequest?: boolean;
   readonly canSend?: () => boolean;
   readonly run: (input: {
     readonly client: EnvironmentApiClient;
     readonly headers: AuthorizationHeaders;
   }) => Effect.Effect<A, E>;
 }) => {
+  const fetchRequest: typeof globalThis.fetch = async (request, init) => {
+    init?.signal?.throwIfAborted();
+    if (input.canSend?.() === false) throw new DOMException("Audio consent changed.", "AbortError");
+    return globalThis.fetch(request, init);
+  };
   const run = Effect.gen(function* () {
     const headers = yield* authorizationHeaders(input.prepared);
     const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
@@ -69,9 +74,9 @@ const request = <A, E>(input: {
         input.canSend?.() === false ? Effect.interrupt : input.run({ client, headers }),
       ),
     );
-  }).pipe(Effect.provide(remoteHttpClientLayer(globalThis.fetch.bind(globalThis))));
+  }).pipe(Effect.provide(remoteHttpClientLayer(fetchRequest)));
 
-  return input.credentialRequest
+  return input.sensitiveRequest
     ? run.pipe(
         Effect.provideService(FetchHttpClient.RequestInit, {
           cache: "no-store",
@@ -86,6 +91,7 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
   request({
     prepared,
     path: "/api/voice/status",
+    sensitiveRequest: true,
     run: ({ client, headers }) => client.voice.status({ headers }),
   });
 
@@ -146,14 +152,20 @@ export const transcribeEnvironmentPcm = (
   pcm: Uint8Array,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
+  modelId?: string,
 ) =>
   request({
     prepared,
     path: "/api/voice/transcribe",
+    sensitiveRequest: true,
     canSend,
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
-      client.voice.transcribe({ headers, payload: encodeSpeechPcmRequest(pcm, options) }),
+      client.voice.transcribe({
+        headers,
+        query: modelId === undefined ? {} : { modelId },
+        payload: encodeSpeechPcmRequest(pcm, options),
+      }),
   });
 
 export const updateEnvironmentSpeechAcceleration = (
@@ -194,19 +206,21 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.voice.removeModel({ headers, payload: { modelId } }),
   });
 
-export const getCloudSpeechCredentialSession = (prepared: PreparedConnection) =>
+export const getEnvironmentSpeechSession = (prepared: PreparedConnection) =>
   request({
     prepared,
     path: "/api/auth/session",
-    credentialRequest: true,
+    sensitiveRequest: true,
     run: ({ client, headers }) => client.auth.session({ headers }),
   });
+
+export const getCloudSpeechCredentialSession = getEnvironmentSpeechSession;
 
 export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
   request({
     prepared,
     path: "/api/voice/cloud/keys",
-    credentialRequest: true,
+    sensitiveRequest: true,
     run: ({ client, headers }) => client.voice.cloudKeys({ headers }),
   });
 
@@ -214,6 +228,7 @@ export const getCloudSpeechModels = (prepared: PreparedConnection) =>
   request({
     prepared,
     path: "/api/voice/cloud/openrouter/models",
+    sensitiveRequest: true,
     run: ({ client, headers }) => client.voice.cloudModels({ headers }),
   });
 
@@ -226,7 +241,7 @@ export const setCloudSpeechKey = (
   request({
     prepared,
     path: `/api/voice/cloud/${provider}/key`,
-    credentialRequest: true,
+    sensitiveRequest: true,
     run: ({ client, headers }) =>
       client.voice.setCloudKey({
         headers,
@@ -242,11 +257,16 @@ export const transcribeCloudPcm = (
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
   model?: CloudSpeechModelId,
+  expectedModel?: string,
 ) => {
-  const query = model === undefined ? {} : { model };
+  const query = {
+    ...(model === undefined ? {} : { model }),
+    ...(expectedModel === undefined ? {} : { expectedModel }),
+  };
   return request({
     prepared,
     path: `/api/voice/cloud/${provider}/transcribe`,
+    sensitiveRequest: true,
     canSend,
     timeoutMs: 130_000,
     run: ({ client, headers }) =>

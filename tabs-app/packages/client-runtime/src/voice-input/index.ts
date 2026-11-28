@@ -20,6 +20,7 @@ export {
   postProcessEnvironmentTranscript,
   setCloudSpeechKey,
   transcribeCloudPcm,
+  getEnvironmentSpeechSession,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   linkEnvironmentSpeechModels,

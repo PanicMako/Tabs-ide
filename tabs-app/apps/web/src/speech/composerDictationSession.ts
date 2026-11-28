@@ -21,6 +21,7 @@ import { appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import { createBrowserVoiceInputPlatform, runSpeech } from "./browserVoiceInput";
+import { readVoiceDestinationRevision } from "./remoteVoiceDestination";
 
 export const IDLE_DICTATION: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -129,6 +130,7 @@ export function dictationDestinationKey(settings: ClientSettings): string {
     settings.voiceInputEnabled,
     settings.voiceTranscriptionProvider,
     settings.voiceCloudModel,
+    readVoiceDestinationRevision(),
   ]);
 }
 
@@ -232,6 +234,9 @@ export function startComposerDictation(input: {
     },
     onError: (message) => {
       if (current()) void recording.controller.interruptRecording(message);
+    },
+    onDestinationInvalidated: () => {
+      if (current()) cancelComposerDictation(target.ownerKey);
     },
   });
   const controller = new VoiceInputController({

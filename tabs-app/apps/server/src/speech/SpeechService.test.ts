@@ -188,6 +188,19 @@ it.effect.each(["CPU", "Vulkan0"])(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("rejects audio pinned to a different model before loading one", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    yield* speech.selectModel("fallback-model");
+    const error = yield* speech
+      .transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "test-model")
+      .pipe(Effect.flip);
+    expect(error).toMatchObject({ _tag: "SpeechModelNotFoundError", modelId: "test-model" });
+    expect(loadNative).not.toHaveBeenCalled();
+    expect(native.transcribe).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("sends the chosen language in the spelling the loaded model advertises", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;

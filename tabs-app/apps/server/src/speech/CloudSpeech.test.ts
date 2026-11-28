@@ -86,6 +86,20 @@ it.effect("refuses to upload audio without a stored key", () => {
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("keeps audio off a cloud provider when the granted model differs", () => {
+  keychain.clear();
+  keychain.set("voice.openai-api-key", "fixture-openai");
+  const { requests, layer } = makeCloud(200, { text: "unused" });
+  return Effect.gen(function* () {
+    const cloud = yield* CloudSpeech.CloudSpeech;
+    const error = yield* cloud
+      .transcribe("openai", pcm, options, undefined, "different-model")
+      .pipe(Effect.flip);
+    assert.propertyVal(error, "reason", "model-unavailable");
+    assert.equal(requests.length, 0);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect(
   "stores literal keys only in the environment secret store and masks legacy keys across reloads",
   () => {

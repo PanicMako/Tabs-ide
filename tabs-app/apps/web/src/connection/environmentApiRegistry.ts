@@ -12,6 +12,7 @@ interface EnvironmentApiEntry {
   readonly api: NativeApi;
   readonly transport: WsTransport | null;
   config: ServerConfig;
+  verifiedGeneration?: number | null;
 }
 
 export type EnvironmentApiRegistryEvent =
@@ -147,6 +148,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
   const entry = {
     api,
     transport,
+    verifiedGeneration: transport.getOpenConnectionGeneration(),
     config: streamedSettings ? { ...config, settings: streamedSettings } : config,
   };
   identityVerified = true;
@@ -158,6 +160,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     if (!stillRegistering) {
       identityVerified = false;
       const reconnect = ++reconnectRevision;
+      const generation = transport.getOpenConnectionGeneration();
       const requestedAt = settingsRevision;
       // Policy is loaded at server startup. Refresh the entry if this transport reconnects
       // to a restarted server, and ignore results from a superseded connection.
@@ -167,6 +170,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
           if (
             entries.get(environmentId) !== entry ||
             reconnect !== reconnectRevision ||
+            generation !== transport.getOpenConnectionGeneration() ||
             refreshed.environment.environmentId !== environmentId
           ) {
             return;
@@ -176,6 +180,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
               ? streamedSettings
               : refreshed.settings;
           identityVerified = true;
+          entry.verifiedGeneration = generation;
           entry.config = { ...refreshed, settings };
           publishRemoteConfig(environmentId, entry.config);
           emit({
@@ -205,6 +210,21 @@ export async function environmentApi(environmentId?: string | null): Promise<Nat
 
 export function connectedEnvironmentApi(environmentId: string): NativeApi | null {
   return entries.get(environmentId)?.api ?? null;
+}
+
+/** Pins work associated with a remote environment to its currently verified socket. */
+export function bindConnectedRemoteEnvironment(environmentId: EnvironmentId) {
+  const entry = entries.get(environmentId);
+  const transport = entry?.transport;
+  const generation = entry?.verifiedGeneration;
+  if (!transport || generation == null || transport.getOpenConnectionGeneration() !== generation)
+    return null;
+  return {
+    isCurrent: () =>
+      entries.get(environmentId) === entry &&
+      transport.getOpenConnectionGeneration() === generation,
+    onDisconnect: (listener: () => void) => transport.onClose(listener),
+  };
 }
 
 export function environmentConfig(environmentId: string): ServerConfig | null {

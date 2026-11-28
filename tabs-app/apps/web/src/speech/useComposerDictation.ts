@@ -27,6 +27,11 @@ import {
 } from "./composerDictationSession";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { primaryVoiceConnection } from "./primaryVoiceConnection";
+import {
+  readRemoteVoiceDestination,
+  readVoiceDestinationRevision,
+  useRemoteVoiceDestination,
+} from "./remoteVoiceDestination";
 
 const PREPARING: VoiceInputState = { phase: "preparing", error: null, errorAction: null };
 
@@ -66,10 +71,11 @@ function microphoneSupported() {
   );
 }
 
-/** On-device dictation into a composer draft, transcribed by this window's environment. */
+/** Captures dictation on this device for the active draft and approved transcription destination. */
 export function useComposerDictation(input: ComposerDictationInput) {
   const clientSettings = useClientSettings();
   const projectWords = useServerSettings().speechProjectCustomWords;
+  const remoteDestination = useRemoteVoiceDestination();
   const [prepared, setPrepared] = useState<PreparedConnection | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [setup, setSetup] = useState<DictationSetup>(CLOSED_SETUP);
@@ -186,8 +192,11 @@ export function useComposerDictation(input: ComposerDictationInput) {
   const start = useCallback(async () => {
     if (!prepared || latest.current.input.disabled || busyElsewhere) return;
     const request = ++startRequest.current;
-    // A cloud provider needs no local model; the platform checks its key when recording starts.
-    if (latest.current.clientSettings.voiceTranscriptionProvider !== "local") {
+    const destinationRevision = readVoiceDestinationRevision();
+    if (
+      readRemoteVoiceDestination() !== null ||
+      latest.current.clientSettings.voiceTranscriptionProvider !== "local"
+    ) {
       await startRecording(prepared);
       return;
     }
@@ -198,6 +207,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
     } catch (error) {
       if (request !== startRequest.current) return;
       setPreparing(false);
+      if (destinationRevision !== readVoiceDestinationRevision()) return;
       toastManager.add({
         type: "error",
         title: "Could not start voice input",
@@ -206,8 +216,9 @@ export function useComposerDictation(input: ComposerDictationInput) {
       return;
     }
     if (request !== startRequest.current) return;
-    setStatusValue(status);
     setPreparing(false);
+    if (destinationRevision !== readVoiceDestinationRevision()) return;
+    setStatusValue(status);
     if (!status.supported) {
       toastManager.add({
         type: "error",
@@ -278,12 +289,18 @@ export function useComposerDictation(input: ComposerDictationInput) {
     setSetup(CLOSED_SETUP);
   }, [prepared, setup.downloading, setup.model?.id]);
 
+  useEffect(() => {
+    if (remoteDestination !== null && setup.open) closeSetup();
+  }, [remoteDestination, setup.open, closeSetup]);
+
   return {
     available:
       prepared !== null &&
       !busyElsewhere &&
       microphoneSupported() &&
-      (clientSettings.voiceTranscriptionProvider !== "local" || statusValue?.supported === true),
+      (remoteDestination !== null ||
+        clientSettings.voiceTranscriptionProvider !== "local" ||
+        statusValue?.supported === true),
     state,
     level,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,

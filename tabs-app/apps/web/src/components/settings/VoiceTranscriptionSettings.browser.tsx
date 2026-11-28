@@ -32,6 +32,7 @@ import { render } from "vitest-browser-react";
 import { remoteEnvironmentConfigsAtom } from "../../connection/environmentApiRegistry";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../state/atomRegistry";
 import { VoiceTranscriptionSettings } from "./VoiceTranscriptionSettings";
+import { readRemoteVoiceDestination } from "../../speech/remoteVoiceDestination";
 
 const { confirm, updateSettings, primaryVoiceConnection, api } = vi.hoisted(() => ({
   confirm: vi.fn(async () => false),
@@ -53,6 +54,10 @@ vi.mock("../../connection/environmentApiRegistry", async () => {
   const { Atom } = await import("@tabs/client-runtime/state");
   return {
     connectedEnvironmentApi: () => api,
+    bindConnectedRemoteEnvironment: () => ({
+      isCurrent: () => true,
+      onDisconnect: () => () => {},
+    }),
     remoteEnvironmentConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive),
   };
 });
@@ -212,6 +217,7 @@ afterEach(() => {
   vi.clearAllMocks();
   appAtomRegistry.set(remoteEnvironmentConfigsAtom, new Map());
   localStorage.removeItem(storageKey);
+  localStorage.removeItem("tabs:remote-voice-destination:v1");
 });
 
 it("edits the owning environment's secret reference without changing window dictation", async () => {
@@ -447,6 +453,75 @@ it("uses SSH HTTP access and abandons a save if its owner disconnects during pre
     expect(updateSettings).not.toHaveBeenCalled();
   } finally {
     delayedCatalog.resolve(catalog);
+    await view.unmount();
+  }
+});
+
+it("requires approval for the exact audio destination while credential ownership stays independent", async () => {
+  configureRemotes("build", "review", "relay");
+  const requests = mockHttp((url) => {
+    if (url.pathname === sessionPath) return session([AuthOrchestrationOperateScope]);
+    if (url.pathname === "/.well-known/t3/environment")
+      return Response.json({
+        environmentId: "build",
+        label: "build environment",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true, voiceTranscriptionModelPinning: true },
+      });
+    if (url.pathname === "/api/voice/status")
+      return Response.json({ supported: false, reason: "No local model" });
+    if (url.pathname === keysPath)
+      return Response.json({
+        openai: false,
+        xai: false,
+        openrouter: url.origin === origin("build"),
+      });
+    if (url.pathname === "/api/voice/cloud/openrouter/models")
+      return Response.json({ models: [{ id: "author/exact-model", name: "Exact model" }] });
+    throw new Error(`Unexpected request ${url.pathname}`);
+  });
+  const view = await openSettings();
+  try {
+    await selectOwner("review environment");
+    const destination = page.getByRole("combobox", { name: "Audio destination" });
+    await destination.click();
+    await expect
+      .element(page.getByRole("option", { name: "relay environment" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("option", { name: "build environment", exact: true }).click();
+    const provider = page.getByRole("combobox", { name: "Remote transcription provider" });
+    await provider.click();
+    await expect
+      .element(page.getByRole("option", { name: "OpenRouter", exact: true }))
+      .toBeEnabled();
+    await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
+    await page.getByRole("combobox", { name: "Remote OpenRouter model" }).click();
+    await page.getByRole("option", { name: "Exact model", exact: true }).click();
+
+    expect(readRemoteVoiceDestination()).toBeNull();
+    await activateButton("Allow and use");
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining("build environment (build) using author/exact-model"),
+    );
+    expect(readRemoteVoiceDestination()).toBeNull();
+
+    confirm.mockResolvedValueOnce(true);
+    await activateButton("Allow and use");
+    await expect.poll(readRemoteVoiceDestination).toMatchObject({
+      environmentId: "build",
+      model: { provider: "openrouter", model: "author/exact-model" },
+    });
+    await expect
+      .element(page.getByRole("combobox", { name: "Cloud credential environment" }))
+      .toHaveTextContent("review environment");
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+
+    await destination.click();
+    await page.getByRole("option", { name: "This window’s environment", exact: true }).click();
+    await expect.poll(readRemoteVoiceDestination).toBeNull();
+  } finally {
     await view.unmount();
   }
 });

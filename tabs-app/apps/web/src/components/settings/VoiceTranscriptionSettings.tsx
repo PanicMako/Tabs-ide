@@ -36,12 +36,18 @@ import {
 } from "../../connection/environmentApiRegistry";
 import {
   invalidateManualConnectionHttpAccess,
+  listManualConnections,
+  type SavedManualConnection,
   resolveManualPreparedHttpConnection,
 } from "../../connection/manualConnections";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { runSpeech } from "../../speech/browserVoiceInput";
 import { primaryVoiceConnection } from "../../speech/primaryVoiceConnection";
+import {
+  chooseRemoteVoiceDestination,
+  useRemoteVoiceDestination,
+} from "../../speech/remoteVoiceDestination";
 import { useServerSettings } from "../../state/settings";
 import { Button } from "../ui/button";
 import {
@@ -57,6 +63,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import { RemoteVoiceTranscriptionSettings } from "./RemoteVoiceTranscriptionSettings";
 
 type Destination = "local" | CloudSpeechProvider;
 
@@ -522,7 +529,7 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
   );
 }
 
-/** Where dictated audio is transcribed: the on-device model or an explicitly chosen provider. */
+/** Audio routing and the credential owner are independent choices. */
 export function VoiceTranscriptionSettings() {
   const destination = useSettings((settings) => settings.voiceTranscriptionProvider);
   const cloudModel = useSettings((settings) => settings.voiceCloudModel);
@@ -530,6 +537,34 @@ export function VoiceTranscriptionSettings() {
   const { confirm, confirmDialog } = useConfirm();
   const primarySettings = useServerSettings();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
+  const activeDestination = useRemoteVoiceDestination();
+  const [viewingEnvironment, setViewingEnvironment] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const targetId = viewingEnvironment ?? activeDestination?.environmentId ?? "";
+  const [connections, setConnections] = useState<readonly SavedManualConnection[]>([]);
+  const remoteDestinations = connections.filter(
+    ({ environmentId, kind }) => kind !== "relay" && remotes.has(environmentId),
+  );
+  const target = remoteDestinations.some(({ environmentId }) => environmentId === targetId)
+    ? remotes.get(targetId)
+    : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- filters connected environments through the saved direct and SSH routes
+  useEffect(() => {
+    let disposed = false;
+    void listManualConnections().then(
+      (saved) => {
+        if (!disposed) setConnections(saved);
+      },
+      () => {
+        if (!disposed) setConnections([]);
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [remotes]);
+
   const [owner, setOwner] = useState<{ environmentId: EnvironmentId; label: string } | null>(null);
   const remote = owner ? remotes.get(owner.environmentId) : undefined;
   const primaryCredentials = useCredentialAccess(readPrimaryCredentials);
@@ -568,76 +603,152 @@ export function VoiceTranscriptionSettings() {
   return (
     <>
       <SettingsSection title="Transcription">
-        <SettingsRow
-          title="Transcribe with"
-          description={
-            cloud
-              ? `The connected environment sends recordings to ${CLOUD_SPEECH_LABELS[cloud]} after you stop.`
-              : "Speech is transcribed by the environment's local model."
-          }
-          control={
-            <Select
-              value={destination}
-              onValueChange={(value) => {
-                if (value) void chooseDestination(value as Destination);
-              }}
-            >
-              <SelectTrigger size="sm" aria-label="Transcribe with" className="min-w-44">
-                {cloud ? CLOUD_SPEECH_LABELS[cloud] : "On this device"}
-              </SelectTrigger>
-              <SelectPopup align="end">
-                <SelectItem value="local">On this device</SelectItem>
-                {PROVIDERS.map((provider) => (
-                  <SelectItem
-                    key={provider}
-                    value={provider}
-                    disabled={keys !== undefined && keys[provider] === undefined}
-                  >
-                    {CLOUD_SPEECH_LABELS[provider]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        {cloud === "openrouter" && (
+        {(remoteDestinations.length > 0 || targetId) && (
           <SettingsRow
-            title="Model"
-            description="OpenRouter has no default transcription model. Only zero-retention models are listed."
+            title="Audio destination"
+            description={
+              activeDestination
+                ? `This device allows recordings to ${activeDestination.label} using ${activeDestination.model.model}.`
+                : "Use this window’s environment or allow a connected environment to receive recordings."
+            }
+            status={
+              <span role="status" className="sr-only">
+                {audioError}
+              </span>
+            }
             control={
               <Select
-                value={cloudModel ?? ""}
+                value={targetId}
                 onValueChange={(value) => {
-                  if (value) void updateSettings({ voiceCloudModel: value as CloudSpeechModelId });
+                  if (value === null) return;
+                  try {
+                    if (value === "") chooseRemoteVoiceDestination(null);
+                    setViewingEnvironment(value || null);
+                    setAudioError(null);
+                  } catch {
+                    setAudioError("Could not save your audio permission on this device.");
+                  }
                 }}
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label="OpenRouter model"
-                  className="min-w-52 max-w-72"
+                  aria-label="Audio destination"
+                  className="min-w-44 max-w-72"
                 >
-                  {models === null
-                    ? "Loading…"
-                    : (models.find((model) => model.id === cloudModel)?.name ??
-                      (models.length === 0 ? "No models available" : "Choose a model"))}
+                  <SelectValue>
+                    {target?.environment.label ??
+                      (targetId
+                        ? activeDestination?.environmentId === targetId
+                          ? activeDestination.label
+                          : targetId
+                        : "This window’s environment")}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end">
-                  {(models ?? []).map((model) => (
-                    <SelectItem key={model.id} value={model.id}>
-                      {model.name}
+                  <SelectItem value="">This window’s environment</SelectItem>
+                  {remoteDestinations.map(({ environmentId, label }) => (
+                    <SelectItem key={environmentId} value={environmentId}>
+                      {label}
                     </SelectItem>
                   ))}
+                  {targetId && !target && (
+                    <SelectItem value={targetId} disabled>
+                      Disconnected environment
+                    </SelectItem>
+                  )}
                 </SelectPopup>
               </Select>
             }
           />
+        )}
+        {audioError && <p className="px-4 pb-3 text-sm text-muted-foreground">{audioError}</p>}
+        {targetId ? (
+          target ? (
+            <RemoteVoiceTranscriptionSettings
+              key={targetId}
+              config={target}
+              active={activeDestination}
+            />
+          ) : (
+            <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+              Connect to this environment in Workspaces to use it for transcription.
+            </p>
+          )
+        ) : (
+          <>
+            <SettingsRow
+              title="Transcribe with"
+              description={
+                cloud
+                  ? `The connected environment sends recordings to ${CLOUD_SPEECH_LABELS[cloud]} after you stop.`
+                  : "Speech is transcribed by the environment's local model."
+              }
+              control={
+                <Select
+                  value={destination}
+                  onValueChange={(value) => {
+                    if (value) void chooseDestination(value as Destination);
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label="Transcribe with" className="min-w-44">
+                    {cloud ? CLOUD_SPEECH_LABELS[cloud] : "On this device"}
+                  </SelectTrigger>
+                  <SelectPopup align="end">
+                    <SelectItem value="local">On this device</SelectItem>
+                    {PROVIDERS.map((provider) => (
+                      <SelectItem
+                        key={provider}
+                        value={provider}
+                        disabled={keys !== undefined && keys[provider] === undefined}
+                      >
+                        {CLOUD_SPEECH_LABELS[provider]}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+            {cloud === "openrouter" && (
+              <SettingsRow
+                title="Model"
+                description="OpenRouter has no default transcription model. Only zero-retention models are listed."
+                control={
+                  <Select
+                    value={cloudModel ?? ""}
+                    onValueChange={(value) => {
+                      if (value)
+                        void updateSettings({ voiceCloudModel: value as CloudSpeechModelId });
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="OpenRouter model"
+                      className="min-w-52 max-w-72"
+                    >
+                      {models === null
+                        ? "Loading…"
+                        : (models.find((model) => model.id === cloudModel)?.name ??
+                          (models.length === 0 ? "No models available" : "Choose a model"))}
+                    </SelectTrigger>
+                    <SelectPopup align="end">
+                      {(models ?? []).map((model) => (
+                        <SelectItem key={model.id} value={model.id}>
+                          {model.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+            )}
+          </>
         )}
       </SettingsSection>
       <SettingsSection title="Cloud transcription credentials">
         {(remotes.size > 0 || owner) && (
           <SettingsRow
             title="Owning environment"
-            description="Choose where credentials are stored. The transcription destination above applies to this window."
+            description="Choose where to view or manage API keys. Audio routing is set above."
             control={
               <Select
                 value={owner?.environmentId ?? ""}

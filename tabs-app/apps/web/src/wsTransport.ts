@@ -164,6 +164,7 @@ export class WsTransport {
   private readonly listeners = new Map<string, Set<(message: WsPush) => void>>();
   private readonly latestPushByChannel = new Map<string, WsPush>();
   private readonly openListeners = new Set<() => void>();
+  private readonly closeListeners = new Set<() => void>();
   private readonly outboundQueue: QueuedOutboundMessage[] = [];
   private reconnectAttempt = 0;
   private connectionGeneration = 0;
@@ -428,6 +429,11 @@ export class WsTransport {
     return () => this.openListeners.delete(listener);
   }
 
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
   reconnectAfterSystemResume(): void {
     if (this.disposed) return;
     if (this.reconnectTimer !== null) {
@@ -446,6 +452,8 @@ export class WsTransport {
   dispose() {
     this.disposed = true;
     this.state = "disposed";
+    for (const listener of this.closeListeners) listener();
+    this.closeListeners.clear();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -589,6 +597,7 @@ export class WsTransport {
       }
       if (this.ws === ws) {
         this.ws = null;
+        for (const listener of this.closeListeners) listener();
         this.outboundQueue.length = 0;
         this.rpcSubscriptionsById.clear();
         for (const subscription of this.rpcSubscriptions) subscription.requestId = null;
