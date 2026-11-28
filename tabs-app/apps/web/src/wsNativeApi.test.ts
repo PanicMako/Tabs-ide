@@ -2,6 +2,7 @@ import {
   CommandId,
   type ContextMenuItem,
   EventId,
+  EnvironmentId,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
@@ -63,6 +64,7 @@ vi.mock("./wsTransport", () => {
       resolveHttpUrl(path: string) {
         return new URL(path, "https://connected.test").href;
       }
+      getOpenConnectionGeneration = () => 18;
       subscribe = subscribeMock;
       subscribeRpc = subscribeRpcMock;
       onOpen(listener: () => void) {
@@ -2138,3 +2140,53 @@ it.each(["missing", "stale", "unversioned", "evicted"] as const)(
     close();
   },
 );
+
+it("keeps a standalone server update on the verified connection and accepts its result before restart", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const owner = EnvironmentId.make("release-owner");
+  const other = EnvironmentId.make("other-server");
+  const list = api.server.listStandaloneReleaseTracks!;
+  const update = api.server.updateStandaloneServer!;
+
+  requestMock.mockResolvedValueOnce({
+    environment: {
+      environmentId: owner,
+      capabilities: { standaloneServerReleaseTracks: true, serverSelfUpdate: "boot-service" },
+    },
+    providers: [],
+  });
+  await api.server.getConfig();
+
+  await expect(list(other)).rejects.toThrow("Verify the standalone server connection");
+  expect(requestMock).toHaveBeenCalledTimes(1);
+
+  requestMock.mockResolvedValueOnce([
+    { channel: "nightly", targetVersion: "2.0.0-nightly.20261128.5" },
+  ]);
+  await expect(list(owner)).resolves.toHaveLength(1);
+  expect(requestMock).toHaveBeenLastCalledWith(
+    WS_METHODS.serverListStandaloneReleaseTracks,
+    {},
+    { connectionGeneration: 18, timeoutMs: 25_000 },
+  );
+
+  const result = { method: "boot-service", targetVersion: "2.0.0-nightly.20261128.5" };
+  requestMock.mockImplementationOnce(async (_method, _input, options) => {
+    (options as { onChunk: (values: unknown[]) => void }).onChunk([
+      { type: "progress", stage: "installing" },
+      { type: "complete", result },
+    ]);
+    throw new Error("WebSocket connection closed.");
+  });
+  const progress = vi.fn();
+  await expect(update(owner, { targetVersion: result.targetVersion }, progress)).resolves.toEqual(
+    result,
+  );
+  expect(progress).toHaveBeenCalledWith("installing");
+  expect(requestMock).toHaveBeenLastCalledWith(
+    WS_METHODS.serverUpdateServerWithProgress,
+    { targetVersion: result.targetVersion },
+    expect.objectContaining({ connectionGeneration: 18, timeoutMs: null }),
+  );
+});

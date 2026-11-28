@@ -143,7 +143,7 @@ import {
   ProviderSetupError,
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
-  type ServerSelfUpdateError,
+  ServerSelfUpdateError,
   type ServerSelfUpdateProgressEvent,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
@@ -177,7 +177,9 @@ import {
   WsRpcGroup,
 } from "@tabs/contracts";
 import { resolveServerBackgroundActivitySettings } from "@tabs/shared/backgroundActivitySettings";
+import { cliArchivePlatformKey } from "@tabs/shared/cliRelease";
 import {
+  FetchHttpClient,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
@@ -267,6 +269,7 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import { makeProviderInstallation } from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import { loadStandaloneReleaseTracks } from "./cloud/standaloneReleaseTracks.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -3844,6 +3847,30 @@ const layerWsRpc = (
             observeRpcEffect(WS_METHODS.providerInstallRemove, providerInstallation.remove(input), {
               "rpc.aggregate": "provider",
             }),
+          [WS_METHODS.serverListStandaloneReleaseTracks]: () =>
+            observeRpcEffect(
+              WS_METHODS.serverListStandaloneReleaseTracks,
+              Effect.gen(function* () {
+                const { capabilities } = yield* serverEnvironment.getDescriptor;
+                if (capabilities.standaloneServerReleaseTracks !== true) {
+                  return yield* new ServerSelfUpdateError({
+                    reason: "Release tracks require a standalone Tabs background service.",
+                  });
+                }
+                const channels = ["stable", "nightly"] as const;
+                const platform = cliArchivePlatformKey(process.platform, process.arch);
+                const tracks = platform
+                  ? yield* loadStandaloneReleaseTracks(platform, channels).pipe(
+                      Effect.provide(FetchHttpClient.layer),
+                    )
+                  : new Map();
+                return channels.map((channel) => ({
+                  channel,
+                  targetVersion: tracks.get(channel) ?? null,
+                }));
+              }),
+              { "rpc.aggregate": "server" },
+            ),
           [WS_METHODS.serverUpdateServer]: (input) =>
             observeRpcEffect(WS_METHODS.serverUpdateServer, serverSelfUpdate.update(input), {
               "rpc.aggregate": "server",

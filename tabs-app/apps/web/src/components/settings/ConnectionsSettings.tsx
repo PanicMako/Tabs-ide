@@ -12,6 +12,7 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { ServerVersionStatus } from "./ServerVersionStatus";
+import { StandaloneReleaseTracks } from "./StandaloneReleaseTracks";
 import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
 import {
   ConnectedEnvironmentManagedPolicy,
@@ -529,6 +530,12 @@ export function ConnectionsSettings() {
                       </div>
                       <ServerVersionStatus environmentId={connection.environmentId} />
                       <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
+                      {connection.kind !== "relay" ? (
+                        <StandaloneReleaseTracks
+                          environmentId={connection.environmentId}
+                          label={connection.label}
+                        />
+                      ) : null}
                     </div>
                     <EnvironmentTriageButton environmentId={connection.environmentId} />
                     <Button

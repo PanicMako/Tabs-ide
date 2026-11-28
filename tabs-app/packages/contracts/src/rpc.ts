@@ -395,6 +395,7 @@ import {
   ServerSelfUpdateInput,
   ServerSelfUpdateProgressEvent,
   ServerSelfUpdateResult,
+  StandaloneServerReleaseTracks,
   ServerPrepareTriageError,
   ServerPrepareTriageResult,
   ServerTraceDiagnosticsResult,
@@ -713,6 +714,7 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   serverUpdateProvider: "server.updateProvider",
   serverRunProviderMaintenance: "server.runProviderMaintenance",
+  serverListStandaloneReleaseTracks: "server.listStandaloneReleaseTracks",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
@@ -1061,6 +1063,15 @@ const WsProviderInstallRemoveRpc = Rpc.make(WS_METHODS.providerInstallRemove, {
   success: ProviderInstallState,
   error: ProviderSetupRpcError,
 });
+
+const WsServerListStandaloneReleaseTracksRpc = Rpc.make(
+  WS_METHODS.serverListStandaloneReleaseTracks,
+  {
+    payload: Schema.Struct({}),
+    success: StandaloneServerReleaseTracks,
+    error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsServerUpdateServerRpc = Rpc.make(WS_METHODS.serverUpdateServer, {
   payload: ServerSelfUpdateInput,
@@ -2945,6 +2956,7 @@ export const CoreWsRpcGroup = RpcGroup.make(
   WsProviderInstallCancelRpc,
   WsProviderInstallSubscribeRpc,
   WsProviderInstallRemoveRpc,
+  WsServerListStandaloneReleaseTracksRpc,
   WsServerUpdateServerRpc,
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,

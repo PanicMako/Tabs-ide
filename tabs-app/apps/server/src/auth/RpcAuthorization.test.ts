@@ -27,6 +27,15 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("applies the server update scope to release discovery", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverListStandaloneReleaseTracks)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverUpdateServerWithProgress)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("requires orchestration read scope for workspace repository discovery", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceListFolders)).toBe(
       AuthOrchestrationReadScope,

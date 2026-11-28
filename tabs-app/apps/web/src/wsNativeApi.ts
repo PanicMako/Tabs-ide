@@ -50,6 +50,9 @@ import {
   ServerProviderUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
+  ServerSelfUpdateProgressEvent,
+  StandaloneServerReleaseTracks,
+  type ServerSelfUpdateResult,
   type WsWelcomePayload,
   type TerminalEvent,
   TerminalEvent as TerminalEventSchema,
@@ -304,6 +307,13 @@ export function createWsNativeApi(options?: {
       throw new Error("Verify the environment before transferring the project.");
     }
     return { connectionGeneration: verifiedTransferConnection.generation };
+  };
+  let verifiedStandaloneServer: { environmentId: string; generation: number } | null = null;
+  const standaloneRequestOptions = (environmentId: string) => {
+    if (verifiedStandaloneServer?.environmentId !== environmentId) {
+      throw new Error("Verify the standalone server connection and try again.");
+    }
+    return { connectionGeneration: verifiedStandaloneServer.generation };
   };
   let terminalObservationSupported: boolean | undefined;
   let threadFindStreamingSupported = false;
@@ -988,11 +998,65 @@ export function createWsNativeApi(options?: {
           generation !== null
             ? { environmentId: config.environment.environmentId, generation }
             : null;
+        const standaloneGeneration =
+          config.environment.capabilities.standaloneServerReleaseTracks === true &&
+          config.environment.capabilities.serverSelfUpdate === "boot-service"
+            ? transport.getOpenConnectionGeneration()
+            : null;
+        verifiedStandaloneServer =
+          standaloneGeneration !== null
+            ? { environmentId: config.environment.environmentId, generation: standaloneGeneration }
+            : null;
         terminalObservationSupported = config.environment.capabilities.terminalObservation === true;
         threadFindStreamingSupported = config.environment.capabilities.threadFindStreaming === true;
         configureLinkedThreadRefreshes(config);
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, config);
         return { ...config, providers: workspaceProviders };
+      },
+      listStandaloneReleaseTracks: async (environmentId) => {
+        const tracks = await transport.request(
+          WS_METHODS.serverListStandaloneReleaseTracks,
+          {},
+          {
+            ...standaloneRequestOptions(environmentId),
+            timeoutMs: 25_000,
+          },
+        );
+        return Schema.decodeUnknownSync(StandaloneServerReleaseTracks)(tracks);
+      },
+      updateStandaloneServer: async (environmentId, input, onProgress) => {
+        let complete: ServerSelfUpdateResult | undefined;
+        try {
+          await transport.request(WS_METHODS.serverUpdateServerWithProgress, input, {
+            ...standaloneRequestOptions(environmentId),
+            timeoutMs: null,
+            onChunk: (values) => {
+              for (const value of values) {
+                const event = Schema.decodeUnknownSync(ServerSelfUpdateProgressEvent)(value);
+                if (event.type === "complete") complete = event.result;
+                else onProgress(event.stage);
+              }
+            },
+          });
+        } catch (cause) {
+          // The verified acknowledgement may arrive just before the server
+          // closes the socket, before the stream's terminal envelope.
+          if (
+            !(
+              complete &&
+              cause instanceof Error &&
+              cause.message === "WebSocket connection closed."
+            )
+          ) {
+            throw cause;
+          }
+        }
+        if (complete?.method !== "boot-service" || complete.targetVersion !== input.targetVersion) {
+          throw new Error(
+            "The server did not acknowledge the requested release. Check its version before retrying.",
+          );
+        }
+        return complete;
       },
       refreshProviders: async (input) => {
         const payload = await transport.request<ServerProviderUpdatedPayload>(

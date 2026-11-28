@@ -352,6 +352,10 @@ import type {
   OtlpEndpointCheckResult,
   ListTextGeneratorModelsResult,
   ServerConfig,
+  ServerSelfUpdateInput,
+  ServerSelfUpdateProgressStage,
+  ServerSelfUpdateResult,
+  StandaloneServerReleaseTracks,
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
@@ -2000,6 +2004,14 @@ export interface LocalApi {
   };
   server: {
     getConfig: () => Promise<ServerConfig>;
+    listStandaloneReleaseTracks?: (
+      environmentId: EnvironmentId,
+    ) => Promise<StandaloneServerReleaseTracks>;
+    updateStandaloneServer?: (
+      environmentId: EnvironmentId,
+      input: ServerSelfUpdateInput,
+      onProgress: (stage: ServerSelfUpdateProgressStage) => void,
+    ) => Promise<ServerSelfUpdateResult>;
     /**
      * Refresh provider snapshots. When `input.instanceId` is supplied only that
      * configured instance is probed; otherwise every configured instance is

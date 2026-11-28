@@ -1020,9 +1020,17 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
   }
 }
 
+export const StandaloneServerReleaseTrack = Schema.Struct({
+  channel: Schema.Literals(["stable", "nightly"]),
+  targetVersion: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type StandaloneServerReleaseTrack = typeof StandaloneServerReleaseTrack.Type;
+
+export const StandaloneServerReleaseTracks = Schema.Array(StandaloneServerReleaseTrack);
+export type StandaloneServerReleaseTracks = typeof StandaloneServerReleaseTracks.Type;
+
 export const ServerSelfUpdateInput = Schema.Struct({
-  /** Exact npm version of the `t3` package to install (never a dist-tag, so
-      the server and the acknowledging client agree on what was requested). */
+  /** Exact server release version used for standalone updates. */
   targetVersion: TrimmedNonEmptyString,
   /** Opt-in recovery for provider turns that are running when the server
       hands off to its replacement. Missing and false keep restart behavior

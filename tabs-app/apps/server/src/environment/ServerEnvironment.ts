@@ -280,6 +280,7 @@ export const make = Effect.gen(function* () {
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }
         : {}),
+      ...(serverSelfUpdate === "boot-service" ? { standaloneServerReleaseTracks: true } : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true } : {}),
     },
   };
