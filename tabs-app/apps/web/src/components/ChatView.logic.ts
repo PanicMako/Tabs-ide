@@ -1,5 +1,6 @@
 import {
   ProjectId,
+  type ClientSettings,
   type EnvironmentId,
   type ModelSelection,
   type ServerProviderSkill,
@@ -143,6 +144,15 @@ export function cloneComposerImageForRetry(
   } catch {
     return image;
   }
+}
+
+export function composerRequiresModifier(
+  preference: ClientSettings["sendShortcut"],
+  prompt: string,
+): boolean {
+  return (
+    preference === "mod-enter" || (preference === "mod-enter-multiline" && /[\r\n]/.test(prompt))
+  );
 }
 
 export function deriveComposerSendState(options: {

@@ -182,6 +182,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Desktop navigation shortcuts.** The Agents sidebar responds to its configurable shortcut and keeps focus reachable when it collapses. Usage accepts the reference’s contextual keys without taking over text input or the queued-message shortcut. The workspace accepts modified F6 navigation. Ninety-four focused tests passed.
 
+- **Composer keyboard behavior.** The Message box settings expose Enter, modifier-Enter for multiline prompts, and modifier-Enter for every prompt. Modified Enter uses the focused draft or active run to choose background send or the alternate follow-up. Queued-message editing and draft stash use the configured shortcuts. The two focused Chromium keyboard fixtures and 113 unit tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -312,10 +314,10 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `composer.host` | `mod+shift+h when !terminalFocus` | `mod+alt+h when !terminalFocus` |
 | `composer.mode` | `mod+shift+a when !terminalFocus` | `mod+alt+p when !terminalFocus` |
 | `composer.previousWorktree` | `mod+shift+l when !terminalFocus` | `mod+alt+j when !terminalFocus` |
-| `composer.sendAlternate` | `mod+enter when composerFocus && turnRunning` | `mod+shift+enter when !terminalFocus` |
+| `composer.sendAlternate` | `mod+enter when composerFocus && turnRunning` | `mod+enter when composerFocus && turnRunning`<br>`mod+shift+enter when !terminalFocus` |
 | `composer.sendAndNewThread` | `mod+alt+enter when composerFocus && !draftThreadRoute` | `mod+alt+enter when !terminalFocus` |
-| `composer.sendBackground` | `mod+enter when composerFocus && draftThreadRoute`<br>`mod+alt+enter when composerFocus && draftThreadRoute` | `mod+alt+shift+enter when !terminalFocus` |
-| `composer.stash` | `mod+s when !terminalFocus` | `mod+alt+s when !terminalFocus` |
+| `composer.sendBackground` | `mod+enter when composerFocus && draftThreadRoute`<br>`mod+alt+enter when composerFocus && draftThreadRoute` | Same draft chords, plus `mod+alt+shift+enter when !terminalFocus` |
+| `composer.stash` | `mod+s when !terminalFocus` | `mod+s when !terminalFocus`<br>`mod+alt+s when !terminalFocus` |
 | `composer.workspace` | `mod+shift+x when !terminalFocus` | `mod+alt+o when !terminalFocus` |
 | `editor.openFavorite` | `mod+o` | `mod+shift+f` |
 | `filePicker.toggle` | `mod+p when !terminalFocus` | — |
@@ -332,7 +334,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `sidebar.toggle` | `mod+b` | `mod+b when !editableFocus && !terminalFocus && shellChromeFocus` |
 | `theme.select` | `mod+alt+a when !terminalFocus` | `mod+alt+y` |
 | `themeEditor.toggle` | `mod+alt+shift+t` | `mod+alt+e` |
-| `thread.editQueuedMessage` | `alt+arrowup when composerFocus` | `mod+alt+q when !terminalFocus` |
+| `thread.editQueuedMessage` | `alt+arrowup when composerFocus` | `alt+arrowup when composerFocus`<br>`mod+alt+q when !terminalFocus` |
 | `thread.next` | `mod+shift+]` | `mod+alt+pagedown when !terminalFocus` |
 | `thread.previous` | `mod+shift+[` | `mod+alt+pageup when !terminalFocus` |
 | `thread.steerQueuedMessage` | `mod+shift+enter when !terminalFocus` | `mod+alt+shift+q when !terminalFocus` |

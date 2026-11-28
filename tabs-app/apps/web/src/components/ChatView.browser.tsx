@@ -1148,7 +1148,10 @@ describe("ChatView browser behavior (full app)", () => {
     });
     await using _mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
-      snapshot: { ...base, threads: base.threads.map((thread) => ({ ...thread, messages: [message] })) },
+      snapshot: {
+        ...base,
+        threads: base.threads.map((thread) => ({ ...thread, messages: [message] })),
+      },
     });
     const editor = await waitForComposerEditor();
     await userEvent.click(editor);
@@ -1487,6 +1490,53 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.poll(() => editor.textContent?.trim()).toBe("/goal");
     expect(goal()).toBeNull();
   });
+
+  it.each([
+    { preference: "enter", shift: false },
+    { preference: "mod-enter", shift: true },
+  ] as const)(
+    "dispatches the alternate follow-up from the composer with $preference",
+    async ({ preference, shift }) => {
+      updateClientSettings((settings) => ({
+        ...settings,
+        sendShortcut: preference,
+        followUpBehavior: "queue",
+      }));
+      await using mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
+        configureFixture(nextFixture) {
+          nextFixture.serverConfig = {
+            ...nextFixture.serverConfig,
+            keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+          };
+        },
+      });
+      await waitForServerConfigToApply();
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      await userEvent.keyboard("Follow up from the keyboard");
+      const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+      const dispatched = () =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "message.dispatch" &&
+            typeof request.text === "string" &&
+            request.text.includes("Follow up from the keyboard"),
+        );
+      if (preference === "mod-enter") {
+        await userEvent.keyboard("{Enter}on another line");
+        expect(dispatched()).toBeUndefined();
+        await expect.poll(() => editor.textContent).toContain("on another line");
+      }
+      await userEvent.keyboard(
+        `{${modifier}>}${shift ? "{Shift>}" : ""}{Enter}${shift ? "{/Shift}" : ""}{/${modifier}}`,
+      );
+      await expect.poll(dispatched).toMatchObject({ deliveryIntent: "steer" });
+      expect(mounted.host.querySelector('[data-chat-composer-form="true"]')).not.toBeNull();
+    },
+  );
 
   it.each([
     { provider: "Codex", version: null, explicitQueue: false, controlsGoal: true },

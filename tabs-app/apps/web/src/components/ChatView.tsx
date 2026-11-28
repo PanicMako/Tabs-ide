@@ -61,6 +61,7 @@ import {
 import {
   type ApprovalRequestId,
   type ClaudeCodeEffort,
+  type KeybindingCommand,
   type MessageId,
   type ModelSelection,
   type ProjectScript,
@@ -249,6 +250,7 @@ import { ComposerDictationButton } from "./chat/ComposerDictationButton";
 import type { Project } from "../types";
 import { workspaceShellActions } from "../state/workspaceShell";
 import BranchToolbar from "./BranchToolbar";
+import { isEditableTarget } from "../lib/editContextMenu";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import PlanSidebar from "./PlanSidebar";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
@@ -292,7 +294,7 @@ import { resolveWorktreeRepositories } from "./chat/composer/worktreeRepositorie
 import { SettingsNavIcon } from "./settings/SettingsNavIcon";
 import { SchedulePicker } from "./ui/SchedulePicker";
 import { Dialog, DialogTrigger, DialogPopup, DialogTitle } from "./ui/dialog";
-import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { toastManager } from "./ui/toast";
 import { useChatRunStop } from "./chat/useChatRunStop";
@@ -487,6 +489,7 @@ import {
   buildTemporaryWorktreeBranchName,
   cloneComposerImageForRetry,
   collectUserMessageBlobPreviewUrls,
+  composerRequiresModifier,
   deriveComposerSendState,
   isPaintOnlyThreadTimeline,
   LAST_INVOKED_SCRIPT_BY_PROJECT_KEY,
@@ -1817,8 +1820,7 @@ export default function ChatView({
     isLocalDraftThread && !hasThreadStarted && selectedProviderByThreadId === null
       ? resolveUsageFallback({
           defaultSelection: draftDefaultSelection,
-          fallbackSelection:
-            (environmentSettings ?? settings).fallbackModelSelection ?? null,
+          fallbackSelection: (environmentSettings ?? settings).fallbackModelSelection ?? null,
           providers: providerStatuses,
           now: nowTick,
         })
@@ -4270,32 +4272,72 @@ export default function ChatView({
     terminalOpenByThreadRef.current[activeThreadId] = current;
   }, [activeThreadId, focusComposer, terminalState.terminalOpen]);
 
+  const hasQueuedMessage =
+    threadQueuedMessages.length > 0 || (activeThread?.queuedRuns?.length ?? 0) > 0;
+  const composerShortcutContext = useCallback(
+    (target: EventTarget | null) => ({
+      terminalFocus: isTerminalFocused(),
+      terminalOpen: Boolean(terminalState.terminalOpen),
+      editableFocus: isEditableTarget(target instanceof Element ? target : null),
+      composerFocus:
+        target instanceof HTMLElement &&
+        target.closest('[data-testid="composer-editor"]') !== null &&
+        composerFormRef.current?.contains(target) === true,
+      draftThreadRoute: !isServerThread,
+      turnRunning: isWorkingRef.current,
+      composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
+    }),
+    [isServerThread, settings.sendShortcut, terminalState.terminalOpen],
+  );
+
+  const runComposerSendShortcut = useCallback(
+    (command: KeybindingCommand | null, event: KeyboardEvent) => {
+      if (command === "composer.sendAlternate") {
+        if (!event.repeat) {
+          if (isWorkingRef.current) {
+            queueMessageRef.current?.(settings.followUpBehavior !== "steer");
+          } else {
+            void sendRef.current?.();
+          }
+        }
+        return true;
+      }
+      if (
+        (command === "composer.sendAndNewThread" && isServerThread) ||
+        (command === "composer.sendBackground" && !isServerThread)
+      ) {
+        if (activeProject && !event.repeat) {
+          const { id: projectId, environmentId } = activeProject;
+          void (async () => {
+            if ((await sendRef.current?.()) !== true) return;
+            await handleNewThread(projectId, {
+              environmentId,
+              envMode: settings.defaultThreadEnvMode ?? "local",
+            });
+          })();
+        }
+        return true;
+      }
+      return false;
+    },
+    [
+      activeProject,
+      handleNewThread,
+      isServerThread,
+      settings.defaultThreadEnvMode,
+      settings.followUpBehavior,
+    ],
+  );
+
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
       if (!activeThreadId || event.defaultPrevented || !isActivePane) return;
       // The main chat and an embedded side chat both listen on the window.
       if (!ownsFocusedShortcut({ isSideChat: hostedSideThread }, document.activeElement)) return;
 
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "s" &&
-        !event.shiftKey &&
-        !event.altKey
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        void stashCurrentPrompt();
-        return;
-      }
-
-      const shortcutContext = {
-        terminalFocus: isTerminalFocused(),
-        terminalOpen: Boolean(terminalState.terminalOpen),
-      };
-
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: shortcutContext,
-      });
+      if (event.isComposing) return;
+      const shortcutContext = composerShortcutContext(event.target);
+      const command = resolveShortcutCommand(event, keybindings, { context: shortcutContext });
       if (!command) return;
 
       if (command === "pullRequest.copyNumber") {
@@ -4449,6 +4491,14 @@ export default function ChatView({
       }
 
       if (command === "thread.editQueuedMessage" || command === "thread.steerQueuedMessage") {
+        if (
+          command === "thread.editQueuedMessage" &&
+          shortcutContext.composerFocus &&
+          event.key === "ArrowUp" &&
+          !hasQueuedMessage
+        ) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
@@ -4474,41 +4524,9 @@ export default function ChatView({
         return;
       }
 
-      if (command === "composer.sendAlternate") {
+      if (runComposerSendShortcut(command, event)) {
         event.preventDefault();
         event.stopPropagation();
-        if (event.repeat) return;
-        // Enter does what Follow-up behavior says; this does the other one.
-        if (isWorkingRef.current) {
-          queueMessageRef.current?.(settings.followUpBehavior !== "steer");
-        } else {
-          void sendRef.current?.();
-        }
-        return;
-      }
-
-      if (
-        command === "composer.sendAndNewThread" ||
-        (command === "composer.sendBackground" && !isServerThread)
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (
-          (command === "composer.sendAndNewThread" && !isServerThread) ||
-          !activeProject ||
-          event.repeat
-        )
-          return;
-        const projectId = activeProject.id;
-        const environmentId = activeProject.environmentId;
-        void (async () => {
-          // Nothing to send, or the send failed: stay where you are.
-          if ((await sendRef.current?.()) !== true) return;
-          await handleNewThread(projectId, {
-            environmentId,
-            envMode: settings.defaultThreadEnvMode ?? "local",
-          });
-        })();
         return;
       }
 
@@ -4655,8 +4673,9 @@ export default function ChatView({
     keybindings,
     onToggleDiff,
     stashCurrentPrompt,
-    handleNewThread,
-    settings.defaultThreadEnvMode,
+    composerShortcutContext,
+    hasQueuedMessage,
+    runComposerSendShortcut,
     settings.confirmThreadUnpin,
     toggleInteractionMode,
     toggleTerminalVisibility,
@@ -4921,7 +4940,10 @@ export default function ChatView({
         ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
       )
     ) {
-      setThreadError(threadId, "Stop the current run and clear the message queue before rewinding.");
+      setThreadError(
+        threadId,
+        "Stop the current run and clear the message queue before rewinding.",
+      );
       return;
     }
     if (!beginCheckpointRewind(rewindKey)) return;
@@ -4937,7 +4959,9 @@ export default function ChatView({
         (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + attachments.length >
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
       ) {
-        throw new Error("Make room for this message’s attachments in the composer before rewinding.");
+        throw new Error(
+          "Make room for this message’s attachments in the composer before rewinding.",
+        );
       }
       await waitForCheckpointRewind({
         api: api.orchestration,
@@ -6525,8 +6549,11 @@ export default function ChatView({
     !paintOnlyDisplayedTimeline &&
     !isComposerApprovalState &&
     pendingUserInputs.length === 0 &&
-    !(loadedActiveProjection && workspaceAgentContext &&
-      isProviderNativeSubagentThread(workspaceAgentContext.thread));
+    !(
+      loadedActiveProjection &&
+      workspaceAgentContext &&
+      isProviderNativeSubagentThread(workspaceAgentContext.thread)
+    );
   const insertArtifactTemplate = useCallback(
     (template: CodexArtifactTemplate) => {
       if (!canUseArtifactTemplate) return;
@@ -7035,6 +7062,28 @@ export default function ChatView({
       }
     }
 
+    const requiresModifier = composerRequiresModifier(
+      settings.sendShortcut,
+      activePendingProgress?.customAnswer ?? promptRef.current,
+    );
+    if (event.isComposing || event.keyCode === 229) return false;
+    if (!menuIsActive && !event.isComposing && isActivePane && pendingUserInputs.length === 0) {
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: { ...composerShortcutContext(event.target), composerFocus: true },
+      });
+      if (runComposerSendShortcut(command, event)) return true;
+      if (command === "thread.editQueuedMessage" && key === "ArrowUp") {
+        if (hasQueuedMessage) {
+          if (!event.repeat) {
+            openRightPanelSurface("queue");
+            requestQueueShortcut(threadId, "edit");
+          }
+          return true;
+        }
+        return false;
+      }
+    }
+
     if (!menuIsActive && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       if (key === "Tab" && acceptPromptSuggestion()) return true;
       if (key === "Escape" && offeredPromptSuggestion !== null) {
@@ -7043,7 +7092,13 @@ export default function ChatView({
       }
     }
 
-    if (key === "Enter" && !event.shiftKey) {
+    if (
+      key === "Enter" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (!requiresModifier || event.metaKey || event.ctrlKey)
+    ) {
+      if (event.repeat) return true;
       if (promptRef.current.trim().toLowerCase() === "/clear") {
         void onSend();
         return true;
@@ -7981,9 +8036,9 @@ export default function ChatView({
               canSave:
                 prompt.trim().length > 0 || composerImages.length > 0 || composerFiles.length > 0,
               saveShortcut:
-                typeof navigator !== "undefined" && isMacPlatform(navigator.platform)
-                  ? "⌘S"
-                  : "Ctrl+S",
+                typeof navigator === "undefined"
+                  ? null
+                  : shortcutLabelForCommand(keybindings, "composer.stash"),
               onSave: () => void stashCurrentPrompt(),
               onRestore: (id) => void restoreStashedPrompt(id),
               onDelete: (id) => removeStashedPrompt(id),
@@ -8215,7 +8270,8 @@ export default function ChatView({
 
             {usageFallback && (
               <div role="status" className="px-4 py-2 text-sm text-muted-foreground">
-                Default model usage limit reached. Using {usageFallback.model} for this conversation.
+                Default model usage limit reached. Using {usageFallback.model} for this
+                conversation.
               </div>
             )}
             {isRevertingCheckpoint && (

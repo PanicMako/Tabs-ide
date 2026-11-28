@@ -102,9 +102,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "composer.stash", when: "!terminalFocus" },
+  { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
   { key: "mod+alt+enter", command: "composer.sendAndNewThread", when: "!terminalFocus" },
   { key: "mod+shift+enter", command: "composer.sendAlternate", when: "!terminalFocus" },
   { key: "mod+alt+shift+enter", command: "composer.sendBackground", when: "!terminalFocus" },
+  { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
+  {
+    key: "mod+enter",
+    command: "composer.sendBackground",
+    when: "composerFocus && draftThreadRoute",
+  },
+  {
+    key: "mod+alt+enter",
+    command: "composer.sendBackground",
+    when: "composerFocus && draftThreadRoute",
+  },
+  { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+alt+shift+e", command: "composer.effort", when: "!terminalFocus" },
   { key: "mod+alt+arrowup", command: "composer.increaseEffort", when: "!terminalFocus" },
@@ -555,6 +568,27 @@ export function matchesWhenClause(
   return evaluateWhenNode(whenAst, context);
 }
 
+export function shortcutForContext(
+  binding: ResolvedKeybindingRule,
+  context: Readonly<Record<string, boolean | undefined>>,
+): KeybindingShortcut {
+  const shortcut = binding.shortcut;
+  if (
+    context.composerRequiresModifier &&
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -565,7 +599,7 @@ export function resolveShortcutCommand(
     const binding = keybindings[index];
     if (!binding) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
-    if (!matchesShortcut(event, binding.shortcut, platform)) continue;
+    if (!matchesShortcut(event, shortcutForContext(binding, context), platform)) continue;
     return binding.command;
   }
   return null;

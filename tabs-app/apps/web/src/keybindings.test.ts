@@ -73,6 +73,57 @@ describe("desktop workspace shortcuts", () => {
   });
 });
 
+describe("composer send shortcuts", () => {
+  it("routes modified Enter by focused composer, draft status, and active turn", () => {
+    const resolve = (options: {
+      composerFocus: boolean;
+      draftThreadRoute?: boolean;
+      turnRunning?: boolean;
+      altKey?: boolean;
+      shiftKey?: boolean;
+      composerRequiresModifier?: boolean;
+    }) =>
+      resolveShortcutCommand(
+        event({
+          key: "Enter",
+          metaKey: true,
+          altKey: options.altKey ?? false,
+          shiftKey: options.shiftKey ?? false,
+        }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: options },
+      );
+
+    assert.strictEqual(
+      resolve({ composerFocus: true, turnRunning: true }),
+      "composer.sendAlternate",
+    );
+    assert.strictEqual(
+      resolve({ composerFocus: true, draftThreadRoute: true, turnRunning: true }),
+      "composer.sendBackground",
+    );
+    assert.strictEqual(
+      resolve({ composerFocus: true, draftThreadRoute: true, altKey: true }),
+      "composer.sendBackground",
+    );
+    assert.strictEqual(resolve({ composerFocus: true, altKey: true }), "composer.sendAndNewThread");
+    assert.isNull(
+      resolve({ composerFocus: true, draftThreadRoute: true, composerRequiresModifier: true }),
+    );
+    assert.strictEqual(
+      resolve({
+        composerFocus: true,
+        draftThreadRoute: true,
+        composerRequiresModifier: true,
+        shiftKey: true,
+      }),
+      "composer.sendBackground",
+    );
+    assert.isNull(resolve({ composerFocus: true }));
+    assert.isNull(resolve({ composerFocus: false, draftThreadRoute: true, turnRunning: true }));
+  });
+});
+
 describe("cycling focused terminals", () => {
   it.each([
     [

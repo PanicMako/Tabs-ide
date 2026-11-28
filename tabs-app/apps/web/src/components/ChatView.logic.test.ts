@@ -8,6 +8,7 @@ import {
   MAX_REMEMBERED_SCROLL_POSITIONS,
   MAX_REMEMBERED_THREAD_TIMELINES,
   buildExpiredTerminalContextToastCopy,
+  composerRequiresModifier,
   deriveComposerSendState,
   isPaintOnlyThreadTimeline,
   peekHeldThreadTimeline,
@@ -493,5 +494,14 @@ describe("local draft machine ownership", () => {
     );
     expect(thread.environmentId).toBe("remote-machine");
     expect(thread.projectId).toBe("shared-project-id");
+  });
+});
+
+describe("composer send preference", () => {
+  it("uses the modifier for every prompt or for multiline prompts only", () => {
+    expect(composerRequiresModifier("enter", "first\nsecond")).toBe(false);
+    expect(composerRequiresModifier("mod-enter", "one line")).toBe(true);
+    expect(composerRequiresModifier("mod-enter-multiline", "one line")).toBe(false);
+    expect(composerRequiresModifier("mod-enter-multiline", "first\nsecond")).toBe(true);
   });
 });

@@ -5,6 +5,8 @@ import {
 } from "@tabs/contracts/settings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SimpleSelect } from "../ui/simple-select";
+import { isMacPlatform } from "~/lib/utils";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./SettingsLayout";
 
@@ -25,11 +27,14 @@ export function ComposerFormattingSettings() {
   const {
     composerRichTextEnabled: enabled,
     showSkillsInSlashMenu: showSkills,
+    sendShortcut,
     toolCallVisibility,
     screenReaderAnnouncements: announcements,
     screenReaderWindowTitle: titleAnnouncesStatus,
   } = useSettings();
   const { updateSettings } = useUpdateSettings();
+  const modifier =
+    typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "Cmd" : "Ctrl";
   return (
     <SettingsSection
       title="Message box"
@@ -57,6 +62,36 @@ export function ComposerFormattingSettings() {
               updateSettings({ composerRichTextEnabled: Boolean(checked) })
             }
             aria-label="Formatting shortcuts in the message box"
+          />
+        }
+      />
+      <SettingsRow
+        title="Send shortcut"
+        description="Choose when Enter sends a message or starts a new line."
+        resetAction={
+          sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? (
+            <SettingResetButton
+              label="Send shortcut"
+              onClick={() =>
+                updateSettings({ sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut })
+              }
+            />
+          ) : null
+        }
+        control={
+          <SimpleSelect
+            aria-label="Send shortcut"
+            value={sendShortcut}
+            options={[
+              { value: "enter", label: "Enter" },
+              { value: "mod-enter-multiline", label: `${modifier}+Enter for multiline messages` },
+              { value: "mod-enter", label: `${modifier}+Enter always` },
+            ]}
+            onValueChange={(value) => {
+              if (value === "enter" || value === "mod-enter" || value === "mod-enter-multiline") {
+                updateSettings({ sendShortcut: value });
+              }
+            }}
           />
         }
       />

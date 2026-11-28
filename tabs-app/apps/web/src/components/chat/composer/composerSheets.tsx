@@ -23,7 +23,7 @@ export interface ComposerDraftsModel {
   }>;
   /** There is something in the composer worth saving. */
   readonly canSave: boolean;
-  readonly saveShortcut: string;
+  readonly saveShortcut: string | null;
   readonly onSave: () => void;
   readonly onRestore: (id: string) => void;
   readonly onDelete: (id: string) => void;
@@ -160,7 +160,9 @@ export function ComposerSheet(props: {
     rows =
       drafts.entries.length === 0 ? (
         <p className="composer-sheet-empty" data-sheet-row>
-          Nothing saved yet. Press {drafts.saveShortcut} while writing to keep a prompt for later.
+          {drafts.saveShortcut
+            ? `Nothing saved yet. Press ${drafts.saveShortcut} while writing to keep a prompt for later.`
+            : "Nothing saved yet."}
         </p>
       ) : (
         drafts.entries.slice(0, 8).map((entry) => (
@@ -209,7 +211,7 @@ export function ComposerSheet(props: {
         >
           <BookmarkPlusIcon className="size-3.5" aria-hidden="true" />
           Save this draft
-          <kbd>{drafts.saveShortcut}</kbd>
+          {drafts.saveShortcut ? <kbd>{drafts.saveShortcut}</kbd> : null}
         </button>
         <button
           type="button"
@@ -380,7 +382,11 @@ export function DraftsButton(props: {
       onClick={props.onToggle}
       className="composer-icon-button"
       aria-label={count > 0 ? `Saved drafts: ${count}` : "Saved drafts"}
-      title={`Saved drafts (${props.drafts.saveShortcut} saves the current one)`}
+      title={
+        props.drafts.saveShortcut
+          ? `Saved drafts (${props.drafts.saveShortcut} saves the current one)`
+          : "Saved drafts"
+      }
     >
       <BookmarkIcon className="size-4" aria-hidden="true" />
       {count > 0 && <span className="composer-badge">{count}</span>}

@@ -5,6 +5,7 @@ import {
   matchesWhenClause,
   normalizeEventKey,
   resolveShortcutCommand as resolveSharedShortcutCommand,
+  shortcutForContext,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
 } from "@tabs/shared/keybindings";
@@ -98,14 +99,15 @@ function findEffectiveShortcutForCommand(
     if (!binding) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
-    const conflictKey = shortcutConflictKey(binding.shortcut, platform);
+    const shortcut = shortcutForContext(binding, context);
+    const conflictKey = shortcutConflictKey(shortcut, platform);
     if (claimedShortcuts.has(conflictKey)) {
       continue;
     }
 
     claimedShortcuts.add(conflictKey);
     if (binding.command === command) {
-      return binding.shortcut;
+      return shortcut;
     }
   }
 
