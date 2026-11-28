@@ -80,6 +80,7 @@ export { cursorSdkModelSelection } from "../../provider/cursorSdkModel.ts";
 
 export const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
 export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIVER_KIND);
+const MAX_CURSOR_STREAMED_OUTPUT_CHARS = 256 * 1024;
 const DEFAULT_CURSOR_SETTINGS = Schema.decodeSync(CursorSettings)({});
 
 export const CursorProviderCapabilitiesV2 = {
@@ -788,6 +789,11 @@ function textFromAgentMessage(message: AgentMessage): string {
     .join("");
 }
 
+// Newer SDKs emit attributed shell deltas alongside the legacy shell event type.
+type CursorInteractionUpdate =
+  | InteractionUpdate
+  | { readonly type: "shell-tool-call-delta"; readonly callId: string; readonly content: string };
+
 interface CursorProjectionTarget {
   readonly threadId: ThreadId;
   readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
@@ -838,6 +844,7 @@ interface ActiveCursorTurn {
   // Item ordinals allocated in this turn. No later turn looks items up here.
   readonly itemOrdinals: Map<string, number>;
   readonly tools: Map<string, ActiveCursorToolCall>;
+  anonymousShellCallId: string | undefined;
   readonly subagents: Map<string, ActiveCursorSubagent>;
   readonly assistant: ActiveCursorTextStream;
   readonly assistantReply: CursorTransportFailure;
@@ -1203,7 +1210,8 @@ export function makeCursorAdapterV2(
             | "completedAt"
             | "updatedAt"
           >;
-          const outputText = cursorToolOutputText(toolCall) || active.streamedOutput;
+          const outputText =
+            cursorToolOutputText(toolCall) || (input.completed ? active.streamedOutput : "");
           let turnItem: OrchestrationV2TurnItem;
           switch (toolCall.type) {
             case "shell":
@@ -1211,7 +1219,9 @@ export function makeCursorAdapterV2(
                 ...base,
                 type: "command_execution",
                 input: toolCall.args.command,
-                ...(outputText.length === 0 ? {} : { output: outputText }),
+                ...(outputText.length === 0
+                  ? {}
+                  : { output: outputText.slice(-MAX_CURSOR_STREAMED_OUTPUT_CHARS) }),
                 ...(toolCall.result?.status === "success"
                   ? { exitCode: toolCall.result.value.exitCode }
                   : {}),
@@ -1338,6 +1348,15 @@ export function makeCursorAdapterV2(
             startedAt,
             streamedOutput: "",
           };
+          if (toolCall.type === "shell") {
+            // The legacy stream has no call ID. A shell that overlapped another
+            // cannot claim it even after one of the two completes.
+            context.anonymousShellCallId = [...context.tools.values()].some(
+              (candidate) => candidate.toolCall.type === "shell",
+            )
+              ? undefined
+              : callId;
+          }
           context.tools.set(callId, active);
           yield* emitToolArtifacts({ active, completed: false });
           return active;
@@ -1869,6 +1888,11 @@ export function makeCursorAdapterV2(
         });
 
         const shellOutputText = (event: Record<string, unknown>): string => {
+          if (event.case !== undefined) {
+            return event.case === "stdout" || event.case === "stderr"
+              ? (nestedString(event, ["value", "data"]) ?? "")
+              : "";
+          }
           const candidates = [
             event.text,
             event.output,
@@ -1882,7 +1906,7 @@ export function makeCursorAdapterV2(
 
         const handleInteractionUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
-          update: InteractionUpdate,
+          update: CursorInteractionUpdate,
         ) {
           if (context.finalized) {
             return;
@@ -1924,23 +1948,38 @@ export function makeCursorAdapterV2(
               yield* completeAssistant(context);
               yield* completeReasoning(context);
               return;
+            case "shell-tool-call-delta":
             case "shell-output-delta": {
-              const shell = Array.from(context.tools.values())
-                .toReversed()
-                .find((candidate) => candidate.toolCall.type === "shell");
-              if (shell === undefined) {
-                return;
+              const callId =
+                update.type === "shell-tool-call-delta"
+                  ? update.callId
+                  : update.event.toolCallId === undefined
+                    ? context.anonymousShellCallId
+                    : update.event.toolCallId;
+              const shell = typeof callId === "string" ? context.tools.get(callId) : undefined;
+              if (shell?.toolCall.type !== "shell") return;
+
+              const chunk =
+                update.type === "shell-tool-call-delta"
+                  ? update.content
+                  : shellOutputText(update.event);
+              if (chunk.length === 0) return;
+
+              // Retain a terminal snapshot and send live chunks through the output hub.
+              // Amortize trimming so small deltas do not copy the retained tail each time.
+              shell.streamedOutput += chunk;
+              if (shell.streamedOutput.length > 2 * MAX_CURSOR_STREAMED_OUTPUT_CHARS) {
+                shell.streamedOutput = shell.streamedOutput.slice(
+                  -MAX_CURSOR_STREAMED_OUTPUT_CHARS,
+                );
               }
-              const delta = shellOutputText(update.event);
-              shell.streamedOutput += delta;
-              if (delta.length > 0 && input.publishCommandOutput) {
+              if (input.publishCommandOutput !== undefined) {
                 const itemId = idAllocator.derive.turnItemFromProviderItem({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
                   nativeItemId: shell.callId,
                 });
-                yield* input.publishCommandOutput(shell.target.threadId, itemId, delta);
+                yield* input.publishCommandOutput(shell.target.threadId, itemId, chunk);
               }
-              yield* emitToolArtifacts({ active: shell, completed: false });
               return;
             }
             default:
@@ -2229,6 +2268,7 @@ export function makeCursorAdapterV2(
             const mcpServers = cursorMcpServers(turnInput.threadId);
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
+            let updatesReady = false;
             const sdkRun = yield* agent.session.send({
               message,
               options: {
@@ -2236,14 +2276,14 @@ export function makeCursorAdapterV2(
                 mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
                 ...(mcpServers === undefined ? {} : { mcpServers }),
               },
-              onDelta: (update) => {
-                if (context === null) {
-                  return Effect.sync(() => {
+              onDelta: (update) =>
+                Effect.suspend(() => {
+                  if (context === null || !updatesReady) {
                     pendingUpdates.push(update);
-                  });
-                }
-                return handleInteractionUpdate(context, update);
-              },
+                    return Effect.void;
+                  }
+                  return handleInteractionUpdate(context, update);
+                }),
             });
             const startedAt = yield* DateTime.now;
             const completed = yield* Deferred.make<void, never>();
@@ -2259,6 +2299,7 @@ export function makeCursorAdapterV2(
               completed,
               itemOrdinals: new Map(),
               tools: new Map(),
+              anonymousShellCallId: undefined,
               subagents: new Map(),
               assistant: {
                 current: null,
@@ -2295,6 +2336,8 @@ export function makeCursorAdapterV2(
             for (const update of pendingUpdates) {
               yield* handleInteractionUpdate(context, update);
             }
+            pendingUpdates.length = 0;
+            updatesReady = true;
 
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
