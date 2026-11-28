@@ -36,6 +36,23 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
 }
 
 describe("desktop workspace shortcuts", () => {
+  it("offers direct palette modes alongside the existing command and editor shortcuts", () => {
+    const resolve = (key: string, modifiers: Partial<ShortcutEventLike> = {}) =>
+      resolveShortcutCommand(
+        event({ key, metaKey: true, ...modifiers }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+        },
+      );
+
+    assert.strictEqual(resolve("k"), "commandPalette.toggle");
+    assert.strictEqual(resolve("p"), "commandPalette.toggle");
+    assert.strictEqual(resolve("P", { shiftKey: true, altKey: true }), "filePicker.toggle");
+    assert.strictEqual(resolve("F", { shiftKey: true }), "editor.openFavorite");
+    assert.strictEqual(resolve("F", { shiftKey: true, altKey: true }), "projectSearch.toggle");
+  });
+
   it("lets Usage claim its quarter chord without overriding the queued message action elsewhere", () => {
     const chord = event({ key: "Q", code: "KeyQ", metaKey: true, altKey: true, shiftKey: true });
     const resolve = (usagePageOpen: boolean) =>

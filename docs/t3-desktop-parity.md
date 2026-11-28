@@ -194,6 +194,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Bitbucket account settings.** Source Control can edit the Atlassian email independently of tokens on the chosen environment. Remote writes verify the connected identity, use its secret-provider definitions, and stop when that environment disconnects. Seventy-four focused tests and two Chromium tests passed.
 
+- **Desktop shortcut aliases.** Tabs accepts the reference chords for command palette, composer controls, usage, theme selection, PR reference copy, and model-provider navigation where those chords were free. Direct file picking and content search have their own shortcuts so the existing palette and favorite-editor commands remain available. Ninety focused tests passed.
+
 ## Still differs
 
 - **Canonical reference exclusions:** The native phone application and T3 Connect remain excluded (`device.easAccount`, `device.simlockIdentity`, `guestShare.create`, `thread.guest-message.dismiss`, `thread.guest-share.close`, `easDeviceHosts`, `enablePreviewTunnel`, `guestSharingEnabled`, `requireConnectDeviceApproval`, `simlockDeviceHosts`, `simlockDeviceHostsEnabled`).
@@ -318,7 +320,7 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `appearance.cycle` | `mod+alt+shift+a when !terminalFocus` | `mod+alt+t` |
 | `chat.newLocal` | `mod+shift+n when !terminalFocus` | `mod+shift+l when !terminalFocus` |
 | `chat.newWithoutProject` | `mod+alt+n when !terminalFocus` | `mod+alt+shift+n when !terminalFocus` |
-| `commandPalette.toggle` | `mod+k when !terminalFocus` | `mod+p` |
+| `commandPalette.toggle` | `mod+k when !terminalFocus` | `mod+p`<br>`mod+k when !terminalFocus` |
 | `composer.branch` | `mod+shift+g when !terminalFocus` | `mod+alt+g when !terminalFocus` |
 | `composer.effort` | `mod+shift+e when !terminalFocus` | `mod+alt+shift+e when !terminalFocus` |
 | `composer.host` | `mod+shift+h when !terminalFocus` | `mod+alt+h when !terminalFocus` |
@@ -330,13 +332,13 @@ Inventory recomputed on this branch with `bun scripts/compare-t3-contracts.ts /p
 | `composer.stash` | `mod+s when !terminalFocus` | `mod+s when !terminalFocus`<br>`mod+alt+s when !terminalFocus` |
 | `composer.workspace` | `mod+shift+x when !terminalFocus` | `mod+alt+o when !terminalFocus` |
 | `editor.openFavorite` | `mod+o` | `mod+shift+f` |
-| `filePicker.toggle` | `mod+p when !terminalFocus` | — |
-| `modelPicker.nextProvider` | `mod+shift+arrowdown when modelPickerOpen` | `mod+] when modelPickerOpen` |
-| `modelPicker.previousProvider` | `mod+shift+arrowup when modelPickerOpen` | `mod+[ when modelPickerOpen` |
+| `filePicker.toggle` | `mod+p when !terminalFocus` | `mod+alt+shift+p when !terminalFocus` |
+| `modelPicker.nextProvider` | `mod+shift+arrowdown when modelPickerOpen` | `mod+] when modelPickerOpen`<br>`mod+shift+arrowdown when modelPickerOpen` |
+| `modelPicker.previousProvider` | `mod+shift+arrowup when modelPickerOpen` | `mod+[ when modelPickerOpen`<br>`mod+shift+arrowup when modelPickerOpen` |
 | `preview.find` | `mod+f when previewFocus` | `mod+alt+f when !terminalFocus`<br>`mod+f when previewFocus` |
 | `preview.toggle` | `mod+shift+j` | `mod+shift+j when previewFocus`<br>`mod+alt+shift+j when !terminalFocus` |
 | `preview.zoomIn` | `mod+= when previewFocus`<br>`mod++ when previewFocus` | `mod+= when previewFocus`<br>`mod++ when previewFocus`<br>`mod+shift+= when previewFocus` |
-| `projectSearch.toggle` | `mod+shift+f when !terminalFocus` | — |
+| `projectSearch.toggle` | `mod+shift+f when !terminalFocus` | `mod+alt+shift+f when !terminalFocus` |
 | `pullRequest.copyNumber` | `mod+shift+k when !terminalFocus` | `mod+alt+c when !terminalFocus` |
 | `rightPanel.close` | `mod+w when !terminalFocus` | `mod+alt+w when !terminalFocus` |
 | `rightPanel.new` | `mod+t when rightPanelOpen && !terminalFocus` | `mod+alt+n when !terminalFocus` |
