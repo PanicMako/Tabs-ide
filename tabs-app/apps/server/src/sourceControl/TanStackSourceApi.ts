@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -16,6 +17,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 const ORIGIN = `https://${TANSTACK_SOURCE_HOST}`;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_PROBLEM_TEXT = 300;
 export const TANSTACK_SOURCE_SIGN_IN =
   "Set SRC_TOKEN on the server or install the src CLI and run src auth login --web.";
 
@@ -29,10 +31,11 @@ export class TanStackSourceApiError extends Schema.TaggedError<TanStackSourceApi
 ) {}
 
 export interface TanStackSourceApiRequest {
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** Below `/api/v1`, starting with `/`. */
   readonly path: string;
-  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly body?: unknown;
+  readonly accept?: string;
 }
 
 export class TanStackSourceApi extends Context.Service<
@@ -47,6 +50,21 @@ export class TanStackSourceApi extends Context.Service<
 const fail = (detail: string) => new TanStackSourceApiError({ reason: "failed", detail });
 const authFailure = () =>
   new TanStackSourceApiError({ reason: "unauthenticated", detail: TANSTACK_SOURCE_SIGN_IN });
+
+const decodeProblem = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.optional(Schema.String),
+      message: Schema.optional(Schema.String),
+    }),
+  ),
+);
+
+function boundedProblemText(text: string | undefined): string | undefined {
+  const line = text?.replace(/\s+/gu, " ").trim();
+  if (!line) return undefined;
+  return line.length > MAX_PROBLEM_TEXT ? `${line.slice(0, MAX_PROBLEM_TEXT)}…` : line;
+}
 
 function validToken(value: string | undefined): Redacted.Redacted<string> | null {
   const token = value?.trim();
@@ -86,17 +104,38 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const readText = (stream: Stream.Stream<Uint8Array, unknown>) =>
+    Effect.gen(function* () {
+      const decoder = new TextDecoder();
+      const body: string[] = [];
+      let size = 0;
+      yield* Stream.runForEach(stream, (chunk) =>
+        Effect.suspend(() => {
+          size += chunk.byteLength;
+          if (size > MAX_BODY_BYTES)
+            return Effect.fail(fail("TanStack Source response was too large."));
+          body.push(decoder.decode(chunk, { stream: true }));
+          return Effect.void;
+        }),
+      ).pipe(
+        Effect.mapError((error) =>
+          error instanceof TanStackSourceApiError
+            ? error
+            : fail("Could not read the TanStack Source response."),
+        ),
+      );
+      body.push(decoder.decode());
+      return body.join("");
+    });
+
   const request = Effect.fn("TanStackSourceApi.request")(function* (
     input: string | TanStackSourceApiRequest,
   ) {
-    const {
-      path,
-      method = "GET",
-      body: requestBody,
-    } = typeof input === "string" ? { path: input } : input;
-    const url = URL.parse(`${ORIGIN}/api/v1${path}`);
+    const req: TanStackSourceApiRequest = typeof input === "string" ? { path: input } : input;
+    const method = req.method ?? "GET";
+    const url = URL.parse(`${ORIGIN}/api/v1${req.path}`);
     if (
-      !path.startsWith("/") ||
+      !req.path.startsWith("/") ||
       url === null ||
       url.origin !== ORIGIN ||
       !url.pathname.startsWith("/api/v1/") ||
@@ -107,30 +146,46 @@ export const make = Effect.gen(function* () {
     const configured = envHost === TANSTACK_SOURCE_HOST ? validToken(env.SRC_TOKEN) : null;
     const token = configured ?? (yield* Cache.get(cliToken, TANSTACK_SOURCE_HOST));
 
-    const authorizedRequest = HttpClientRequest.make(method)(url).pipe(
+    const base = HttpClientRequest.make(method)(url).pipe(
       HttpClientRequest.bearerToken(Redacted.value(token)),
-      HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "tabs" }),
+      HttpClientRequest.setHeaders({
+        accept: req.accept ?? "application/json",
+        "user-agent": "tabs",
+      }),
     );
-    const request =
-      requestBody === undefined
-        ? authorizedRequest
-        : yield* HttpClientRequest.bodyJson(authorizedRequest, requestBody).pipe(
+    const httpRequest =
+      req.body === undefined
+        ? base
+        : yield* HttpClientRequest.bodyJson(base, req.body).pipe(
             Effect.mapError(() => fail("Could not encode the TanStack Source request.")),
           );
+
     const reply = yield* http
-      .execute(request)
+      .execute(httpRequest)
       .pipe(Effect.mapError(() => fail("Could not reach TanStack Source.")));
 
-    if (reply.status === 403 && method !== "GET")
-      return yield* fail("TanStack Source denied permission for this operation.");
-    if (reply.status === 401 || reply.status === 403) {
+    if (reply.status === 401) {
       if (configured === null) yield* Cache.invalidate(cliToken, TANSTACK_SOURCE_HOST);
       return yield* authFailure();
+    }
+
+    const text = reply.status === 204 || reply.status === 205 ? "" : yield* readText(reply.stream);
+    if (reply.status >= 200 && reply.status < 300) {
+      return text;
+    }
+
+    const problem = Option.getOrUndefined(decodeProblem(text));
+    const problemText = boundedProblemText(
+      (problem?.error ?? problem?.message)?.replaceAll(Redacted.value(token), "[redacted]"),
+    );
+
+    if (reply.status === 403) {
+      return yield* fail(problemText ?? "TanStack Source refused the request.");
     }
     if (reply.status === 404) {
       return yield* new TanStackSourceApiError({
         reason: "not-found",
-        detail: "TanStack Source could not find the requested resource.",
+        detail: problemText ?? "TanStack Source could not find the requested resource.",
       });
     }
     if (reply.status === 429) {
@@ -138,38 +193,13 @@ export const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       return yield* new TanStackSourceApiError({
         reason: "rate-limited",
-        detail: "TanStack Source is rate limiting requests.",
+        detail: problemText ?? "TanStack Source is rate limiting requests.",
         ...(Number.isFinite(seconds) && seconds >= 0 && seconds <= 86_400
           ? { retryAt: now + seconds * 1_000 }
           : {}),
       });
     }
-    if (reply.status < 200 || reply.status >= 300) {
-      return yield* fail(`TanStack Source returned HTTP ${reply.status}.`);
-    }
-
-    if (reply.status === 204 || reply.status === 205) return "";
-
-    const decoder = new TextDecoder();
-    const body: string[] = [];
-    let size = 0;
-    yield* Stream.runForEach(reply.stream, (chunk) =>
-      Effect.suspend(() => {
-        size += chunk.byteLength;
-        if (size > MAX_BODY_BYTES)
-          return Effect.fail(fail("TanStack Source response was too large."));
-        body.push(decoder.decode(chunk, { stream: true }));
-        return Effect.void;
-      }),
-    ).pipe(
-      Effect.mapError((error) =>
-        error instanceof TanStackSourceApiError
-          ? error
-          : fail("Could not read the TanStack Source response."),
-      ),
-    );
-    body.push(decoder.decode());
-    return body.join("");
+    return yield* fail(problemText ?? `TanStack Source returned HTTP ${reply.status}.`);
   });
 
   return TanStackSourceApi.of({
@@ -191,10 +221,10 @@ export const layer = Layer.effect(TanStackSourceApi, make).pipe(
 
 export function read<S extends Schema.Codec<unknown, unknown, never, never>>(
   api: TanStackSourceApi["Service"],
-  path: string,
+  input: string | TanStackSourceApiRequest,
   schema: S,
 ) {
-  return api.request(path).pipe(
+  return api.request(input).pipe(
     Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))),
     Effect.mapError((error) =>
       error instanceof TanStackSourceApiError

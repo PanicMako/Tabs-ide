@@ -16,6 +16,7 @@ const PUBLISH_PROVIDERS = [
   "bitbucket",
   "forgejo",
   "gitcafe",
+  "tanstack-source",
   "cursor-origin",
 ] as const satisfies ReadonlyArray<SourceControlProviderKind>;
 

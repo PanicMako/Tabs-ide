@@ -78,12 +78,15 @@ import type {
   PullRequestReportStateInput,
   PullRequestSetFilesViewedInput,
   PullRequestReactionInput,
+  PullRequestLabelChangeInput,
   PullRequestPreview,
   PullRequestRef,
+  PullRequestReviewerCandidateList,
+  PullRequestReviewerRequestInput,
   PullRequestSubmitReviewInput,
   PullRequestThreadReplyInput,
   PullRequestThreadResolutionInput,
-  PullRequestReviewerCandidateList,
+  PullRequestUpdateInput,
 } from "./pullRequest.ts";
 import type { SecretReference } from "./secretReference.ts";
 import type { SecretSourceCheckResult } from "./settingsSecretValue.ts";
@@ -2322,10 +2325,13 @@ export interface EnvironmentApi {
     activity: (input: PullRequestRef) => Promise<PullRequestActivity>;
     diff: (input: PullRequestDiffInput) => Promise<PullRequestDiffResult>;
     runAction: (input: PullRequestActionInput) => Promise<void>;
+    update: (input: PullRequestUpdateInput) => Promise<void>;
     comment: (input: PullRequestCommentInput) => Promise<void>;
     submitReview: (input: PullRequestSubmitReviewInput) => Promise<void>;
     replyToThread: (input: PullRequestThreadReplyInput) => Promise<void>;
     setThreadResolution: (input: PullRequestThreadResolutionInput) => Promise<void>;
+    requestReviewers: (input: PullRequestReviewerRequestInput) => Promise<void>;
+    setLabels: (input: PullRequestLabelChangeInput) => Promise<void>;
     /** Rewrites one of the viewer's own conversation comments; the host refuses anyone else's. */
     updateComment: (input: PullRequestCommentUpdateInput) => Promise<void>;
     /** Drops what the server holds for pull requests, so the next read asks the host again. */

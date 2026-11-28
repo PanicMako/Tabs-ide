@@ -141,6 +141,7 @@ export function PublishRepositoryDialog({
   const errors = provider ? validatePublishFields(provider, repository, remote) : null;
   const orgVisibility = provider === "azure-devops";
   const privateOnly = provider === "cursor-origin";
+  const httpsOnly = privateOnly || provider === "tanstack-source";
   const result = mutation.data;
   const failure = mutation.error;
   const finalFailure = failure instanceof PublishRequestError && failure.stage !== "validate";
@@ -182,7 +183,7 @@ export function PublishRepositoryDialog({
         repository: repository.trim(),
         visibility: orgVisibility || privateOnly ? "private" : visibility,
         remoteName: remote.trim() || "origin",
-        protocol: privateOnly ? "https" : protocol,
+        protocol: httpsOnly ? "https" : protocol,
       });
       if (!visible.current) {
         toastManager.update(toastId, {
@@ -431,7 +432,7 @@ export function PublishRepositoryDialog({
                         {errors.remoteError}
                       </p>
                     )}
-                    {!privateOnly && (
+                    {!httpsOnly && (
                       <div className={labelClass}>
                         <span>Git protocol</span>
                         <SimpleSelect

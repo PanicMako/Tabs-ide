@@ -11,11 +11,17 @@ import type {
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
   PullRequestReviewVerdict,
+  PullRequestUpdateMethod,
 } from "@tabs/contracts";
 import { toastManager } from "../ui/toast";
 import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdown";
+import { PullRequestEditDialog } from "./PullRequestEditDialog";
+import {
+  PullRequestLabelsSection,
+  PullRequestReviewersSection,
+} from "./PullRequestMetadataControls";
 import {
   parsePullRequestFilterSearch,
   PullRequestFilterSearch,
@@ -62,8 +68,7 @@ function hostLabel(provider: string): string {
 
 /**
  * The pull requests of a project on a host the git layer has no support for. Rows come from the
- * server's own pull-request service and open on the host; actions stay on the host's pages until
- * this surface can drive them.
+ * server's own pull-request service and drive host-supported actions, reviews, and metadata.
  */
 export function HostPullRequestsPanel({
   api,
@@ -332,6 +337,8 @@ export function HostPullRequestsPanel({
 
 const ACTION_LABELS: Partial<Record<PullRequestAction, string>> = {
   merge: "Merge",
+  "enable-auto-merge": "Enable auto-merge",
+  "disable-auto-merge": "Disable auto-merge",
   close: "Close",
   reopen: "Reopen",
   ready: "Mark ready",
@@ -370,12 +377,20 @@ export function HostPullRequestDetail({
   });
   const [body, setBody] = useState("");
   const [mergeMethod, setMergeMethod] = useState<PullRequestMergeMethod | null>(null);
+  const [updateMethod, setUpdateMethod] = useState<PullRequestUpdateMethod | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [tab, setTab] = useState<"overview" | "files" | "checks">("overview");
   const [drafts, setDrafts] = useState<ReadonlyArray<PullRequestReviewCommentDraft>>([]);
   const [verdict, setVerdict] = useState<PullRequestReviewVerdict>("comment");
   const [reviewBody, setReviewBody] = useState("");
+  const [labelSuggestions, setLabelSuggestions] = useState<ReadonlyArray<string> | undefined>(
+    undefined,
+  );
+  const [reviewerSuggestions, setReviewerSuggestions] = useState<ReadonlyArray<string> | undefined>(
+    undefined,
+  );
 
   const detail = detailQuery.data;
   const activity = activityQuery.data;
@@ -384,6 +399,8 @@ export function HostPullRequestDetail({
     setBusy(true);
     try {
       await work();
+      setLabelSuggestions(undefined);
+      setReviewerSuggestions(undefined);
       await Promise.all([detailQuery.refetch(), activityQuery.refetch()]);
       onChanged();
       return true;
@@ -416,10 +433,50 @@ export function HostPullRequestDetail({
 
   const permissions = detail.viewerPermissions;
   const methods = (["merge", "squash", "rebase"] as const).filter(
-    (method) => detail.mergeCapabilities[method],
+    (candidate) =>
+      detail.capabilities.mergeMethods.includes(candidate) && detail.mergeCapabilities[candidate],
   );
-  const method = mergeMethod ?? methods[0] ?? undefined;
+  const fallbackMethods = (["merge", "squash", "rebase"] as const).filter((candidate) =>
+    detail.capabilities.mergeMethods.includes(candidate),
+  );
+  const selectableMergeMethods = methods.length > 0 ? methods : fallbackMethods;
+  const method = mergeMethod ?? selectableMergeMethods[0] ?? undefined;
+  const updateMethods = permissions.updateMethods ?? detail.capabilities.updateMethods ?? [];
+  const chosenUpdateMethod = updateMethod ?? updateMethods[0] ?? undefined;
   const actions = permissions.actions.filter((action) => ACTION_LABELS[action] !== undefined);
+  const canEditPullRequest = detail.capabilities.edit?.changeRequest === true;
+  const canEditLabels = detail.capabilities.labels === true && permissions.labels !== false;
+  const canRequestReviewers = detail.capabilities.reviewers.request && permissions.requestReviewers;
+
+  const loadLabelSuggestions = () => {
+    if (!canEditLabels || labelSuggestions !== undefined) return;
+    void api.pullRequests
+      .labelCandidates(ref)
+      .then((list) =>
+        setLabelSuggestions(
+          list.candidates.filter((candidate) => !candidate.isApplied).map((c) => c.name),
+        ),
+      )
+      .catch(() => undefined);
+  };
+
+  const loadReviewerSuggestions = () => {
+    if (
+      !canRequestReviewers ||
+      !detail.capabilities.reviewers.listCandidates ||
+      reviewerSuggestions !== undefined
+    ) {
+      return;
+    }
+    void api.pullRequests
+      .reviewerCandidates(ref)
+      .then((list) =>
+        setReviewerSuggestions(
+          list.candidates.filter((candidate) => !candidate.isRequested).map((c) => c.login),
+        ),
+      )
+      .catch(() => undefined);
+  };
 
   const tabs = (
     <div className="space-y-2">
@@ -457,6 +514,11 @@ export function HostPullRequestDetail({
           deletions={detail.deletions}
           eager
         />
+        {canEditPullRequest ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditOpen(true)}>
+            Edit
+          </Button>
+        ) : null}
       </div>
     </div>
   );
@@ -530,27 +592,101 @@ export function HostPullRequestDetail({
         <p className="text-muted-foreground">No description provided.</p>
       )}
 
-      {detail.labels.length > 0 || detail.reviewers.length > 0 ? (
+      {detail.autoMergeEnabled === true || detail.baseComparison === "behind" ? (
         <p className="text-muted-foreground">
-          {detail.reviewers.length > 0
-            ? `Reviewers: ${detail.reviewers.map((reviewer) => `@${reviewer.login}`).join(", ")}`
+          {detail.autoMergeEnabled === true
+            ? `Auto-merge enabled (${detail.autoMergeMethod ?? "merge"})`
             : null}
-          {detail.reviewers.length > 0 && detail.labels.length > 0 ? " · " : null}
-          {detail.labels.length > 0
-            ? `Labels: ${detail.labels.map((label) => label.name).join(", ")}`
-            : null}
+          {detail.autoMergeEnabled === true && detail.baseComparison === "behind" ? " · " : null}
+          {detail.baseComparison === "behind" ? "Branch is behind base" : null}
         </p>
+      ) : null}
+
+      {canRequestReviewers || detail.reviewers.length > 0 ? (
+        <PullRequestReviewersSection
+          reviewers={detail.reviewers.map((reviewer) => ({
+            login: reviewer.login,
+            ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
+          }))}
+          isOpen={detail.state === "open"}
+          isPending={busy}
+          supportsAction={(action) =>
+            (action === "add_reviewer" || action === "remove_reviewer") && canRequestReviewers
+          }
+          suggestions={reviewerSuggestions}
+          onRequestSuggestions={loadReviewerSuggestions}
+          onAddReviewer={(id) =>
+            attempt("Could not request reviewer", () =>
+              api.pullRequests.requestReviewers({
+                ...ref,
+                reviewers: [{ id, kind: "user" }],
+                requested: true,
+              }),
+            )
+          }
+          onRemoveReviewer={(id) =>
+            attempt("Could not remove reviewer", () =>
+              api.pullRequests.requestReviewers({
+                ...ref,
+                reviewers: [{ id, kind: "user" }],
+                requested: false,
+              }),
+            )
+          }
+        />
+      ) : null}
+
+      {canEditLabels || detail.labels.length > 0 ? (
+        <PullRequestLabelsSection
+          labels={detail.labels.map((label) => ({
+            name: label.name,
+            ...(label.color ? { color: label.color } : {}),
+          }))}
+          isOpen={canEditLabels}
+          isPending={busy}
+          supportsAction={(action) =>
+            (action === "add_label" || action === "remove_label") && canEditLabels
+          }
+          suggestions={labelSuggestions}
+          onRequestSuggestions={loadLabelSuggestions}
+          onAddLabel={(name) =>
+            attempt("Could not add label", () =>
+              api.pullRequests.setLabels({ ...ref, labels: [name], applied: true }),
+            )
+          }
+          onRemoveLabel={(name) =>
+            attempt("Could not remove label", () =>
+              api.pullRequests.setLabels({ ...ref, labels: [name], applied: false }),
+            )
+          }
+        />
       ) : null}
 
       {actions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Actions">
-          {methods.length > 1 && actions.includes("merge") ? (
+          {selectableMergeMethods.length > 1 &&
+          (actions.includes("merge") || actions.includes("enable-auto-merge")) ? (
             <SimpleSelect
               aria-label="Merge method"
               size="xs"
               value={method ?? ""}
               onValueChange={(next) => setMergeMethod(next as PullRequestMergeMethod)}
-              options={methods.map((candidate) => ({ value: candidate, label: candidate }))}
+              options={selectableMergeMethods.map((candidate) => ({
+                value: candidate,
+                label: candidate,
+              }))}
+            />
+          ) : null}
+          {updateMethods.length > 1 && actions.includes("update-branch") ? (
+            <SimpleSelect
+              aria-label="Update branch method"
+              size="xs"
+              value={chosenUpdateMethod ?? ""}
+              onValueChange={(next) => setUpdateMethod(next as PullRequestUpdateMethod)}
+              options={updateMethods.map((candidate) => ({
+                value: candidate,
+                label: candidate,
+              }))}
             />
           ) : null}
           {actions.map((action) => (
@@ -560,11 +696,16 @@ export function HostPullRequestDetail({
               variant={action === "merge" ? "secondary" : "outline"}
               disabled={busy}
               onClick={() =>
-                void attempt(`Could not ${action.replace("-", " ")}`, () =>
+                void attempt(`Could not ${action.replaceAll("-", " ")}`, () =>
                   api.pullRequests.runAction({
                     ...ref,
                     action,
-                    ...(action === "merge" && method ? { mergeMethod: method } : {}),
+                    ...((action === "merge" || action === "enable-auto-merge") && method
+                      ? { mergeMethod: method }
+                      : {}),
+                    ...(action === "update-branch" && chosenUpdateMethod
+                      ? { updateMethod: chosenUpdateMethod }
+                      : {}),
                   }),
                 )
               }
@@ -764,6 +905,35 @@ export function HostPullRequestDetail({
             Comment
           </Button>
         </div>
+      ) : null}
+
+      {canEditPullRequest ? (
+        <PullRequestEditDialog
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          prNumber={number}
+          initialTitle={detail.title}
+          initialBody={detail.body}
+          isPending={busy}
+          cwd={detail.workspaceRoot}
+          onSave={async (nextTitle, nextBody) => {
+            const titleChanged = nextTitle !== detail.title;
+            const bodyChanged = nextBody !== detail.body;
+            if (!titleChanged && !bodyChanged) {
+              setEditOpen(false);
+              return true;
+            }
+            const ok = await attempt("Could not update the pull request", () =>
+              api.pullRequests.update({
+                ...ref,
+                ...(titleChanged ? { title: nextTitle } : {}),
+                ...(bodyChanged ? { body: nextBody } : {}),
+              }),
+            );
+            if (ok) setEditOpen(false);
+            return ok;
+          }}
+        />
       ) : null}
     </div>
   );

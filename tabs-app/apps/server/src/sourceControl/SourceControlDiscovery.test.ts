@@ -2126,10 +2126,13 @@ it.effect("discovers the signed-in account and constructs a credential-free HTTP
     });
     assert.equal(pull.headRefName, "fix/review");
   }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Effect.provideService(
       TanStackSourceApi.TanStackSourceApi,
       TanStackSourceApi.TanStackSourceApi.of({
-        request: (path) => {
+        request: (input) => {
+          const path = typeof input === "string" ? input : input.path;
           if (path === "/user") return Effect.succeed(JSON.stringify({ username: "alice" }));
           if (path === "/repos/Acme/Web")
             return Effect.succeed(
@@ -2170,7 +2173,13 @@ it.effect(
       assert.isTrue(requests.some((path) => path.includes("query=review&state=open")));
       const detail = yield* provider.getChangeRequest(sourcePull);
       assert.deepEqual([detail.changedFiles, detail.additions, detail.deletions], [2, 3, 1]);
-      assert.deepEqual(detail.viewerPermissions.actions, []);
+      assert.deepEqual(detail.viewerPermissions.actions, [
+        "draft",
+        "close",
+        "merge",
+        "update-branch",
+        "enable-auto-merge",
+      ]);
       assert.deepEqual(
         page.items.map(({ additions, deletions }) => [additions, deletions]),
         [[3, 1]],
@@ -2191,14 +2200,15 @@ it.effect(
       assert.deepEqual(files.files[0], { oldPath: "old.ts", newPath: "new.ts" });
       const before = requests.length;
       yield* Effect.flip(provider.getChangeRequest({ ...sourcePull, host: "other.test" }));
-      yield* Effect.flip(provider.comment({ ...sourcePull, body: "text" }));
       assert.equal(requests.length, before);
     }).pipe(
       Effect.provideService(
         TanStackSourceApi.TanStackSourceApi,
         TanStackSourceApi.TanStackSourceApi.of({
-          request: (path) => {
+          request: (input) => {
+            const path = typeof input === "string" ? input : input.path;
             requests.push(path);
+            if (path === "/user") return Effect.succeed(JSON.stringify({ username: "bob" }));
             if (path.startsWith("/repos/Acme/Web/pulls?"))
               return Effect.succeed(JSON.stringify({ items: [sourceItem], next: null }));
             if (path === "/repos/Acme/Web/pulls/42")
@@ -2211,6 +2221,13 @@ it.effect(
               return Effect.succeed(
                 JSON.stringify({ available: true, truncated: true, patch: sourcePatch }),
               );
+            if (path.includes("/check-runs?")) return Effect.succeed(JSON.stringify([]));
+            if (path.includes("/ci/runs?"))
+              return Effect.succeed(JSON.stringify({ items: [], next: null }));
+            if (path.endsWith("/pulls/42/checks"))
+              return Effect.succeed(JSON.stringify({ checks: [], mayMerge: true }));
+            if (path.endsWith("/pulls/42/stack"))
+              return Effect.succeed(JSON.stringify({ members: [] }));
             return Effect.die(`Unexpected Source route ${path}`);
           },
         }),
@@ -2254,7 +2271,8 @@ it.effect("continues the Source listing across open and closed pages", () => {
     Effect.provideService(
       TanStackSourceApi.TanStackSourceApi,
       TanStackSourceApi.TanStackSourceApi.of({
-        request: (path) => {
+        request: (input) => {
+          const path = typeof input === "string" ? input : input.path;
           if (path.endsWith("/files"))
             return Effect.succeed(
               JSON.stringify({ available: false, files: null, truncated: null }),
@@ -2276,3 +2294,331 @@ it.effect("continues the Source listing across open and closed pages", () => {
     ),
   );
 });
+
+it.effect("sends Source API mutations with JSON bodies and handles 403 vs 401 cleanly", () => {
+  const seen: Array<{ method: string; url: string; body: string | null }> = [];
+  let status = 200;
+  let replyBody: unknown = { ok: true };
+  const fakeFetch = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+    const bodyText =
+      init?.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : typeof init?.body === "string"
+          ? init.body
+          : null;
+    seen.push({ method: init?.method ?? "GET", url: String(input), body: bodyText });
+    return new Response(JSON.stringify(replyBody), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return Effect.gen(function* () {
+    const api = yield* TanStackSourceApi.make;
+    yield* api.request({ method: "POST", path: "/repos/Acme/Web/pulls", body: { title: "PR" } });
+    status = 403;
+    replyBody = { error: "Write access required." };
+    const forbidden = yield* Effect.flip(
+      api.request({ method: "PUT", path: "/repos/Acme/Web/pulls/42/merge", body: { sha: "abc" } }),
+    );
+    assert.equal(forbidden.reason, "failed");
+    assert.equal(forbidden.detail, "Write access required.");
+    status = 401;
+    const unauth = yield* Effect.flip(api.request("/user"));
+    assert.equal(unauth.reason, "unauthenticated");
+    assert.deepEqual(seen, [
+      {
+        method: "POST",
+        url: "https://source.tanstack.com/api/v1/repos/Acme/Web/pulls",
+        body: JSON.stringify({ title: "PR" }),
+      },
+      {
+        method: "PUT",
+        url: "https://source.tanstack.com/api/v1/repos/Acme/Web/pulls/42/merge",
+        body: JSON.stringify({ sha: "abc" }),
+      },
+      {
+        method: "GET",
+        url: "https://source.tanstack.com/api/v1/user",
+        body: null,
+      },
+    ]);
+  }).pipe(
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(fakeFetch, { preconnect: () => undefined }),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
+    Effect.provideService(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: () => Effect.die("Environment credential should avoid the CLI."),
+      }),
+    ),
+  );
+});
+
+it.effect("creates repositories and pull requests on the fixed TanStack Source HTTPS host", () => {
+  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-create-" });
+    const bodyFile = path.join(root, "pr-body.md");
+    yield* fs.writeFileString(bodyFile, "Describe the change\n");
+
+    const provider = yield* TanStackSourceSourceControlProvider.make;
+    const urls = yield* provider.createRepository({
+      cwd: root,
+      repository: "@Acme/NewRepo",
+      visibility: "private",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "Acme/NewRepo",
+      url: "https://source.tanstack.com/@Acme/NewRepo.git",
+      sshUrl: "https://source.tanstack.com/@Acme/NewRepo.git",
+    });
+
+    const crossRepoError = yield* Effect.flip(
+      provider.createChangeRequest({
+        cwd: root,
+        context: {
+          provider: {
+            kind: "tanstack-source",
+            name: "TanStack Source",
+            baseUrl: "https://source.tanstack.com",
+          },
+          remoteName: "origin",
+          remoteUrl: sourceRemote,
+        },
+        baseRefName: "main",
+        headSelector: "fork-owner:feature",
+        title: "Cross-repo PR",
+        bodyFile,
+      }),
+    );
+    assert.include(crossRepoError.detail, "same repository");
+
+    yield* provider.createChangeRequest({
+      cwd: root,
+      context: {
+        provider: {
+          kind: "tanstack-source",
+          name: "TanStack Source",
+          baseUrl: "https://source.tanstack.com",
+        },
+        remoteName: "origin",
+        remoteUrl: sourceRemote,
+      },
+      baseRefName: "main",
+      headSelector: "Acme:fix/review",
+      title: "Fix review",
+      bodyFile,
+    });
+
+    assert.deepEqual(requests, [
+      {
+        method: "POST",
+        path: "/repos",
+        body: { name: "NewRepo", owner: "Acme", visibility: "private" },
+      },
+      {
+        method: "POST",
+        path: "/repos/Acme/Web/pulls",
+        body: {
+          title: "Fix review",
+          head: "fix/review",
+          base: "main",
+          body: "Describe the change\n",
+        },
+      },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Effect.provideService(
+      TanStackSourceApi.TanStackSourceApi,
+      TanStackSourceApi.TanStackSourceApi.of({
+        request: (input) => {
+          const req: TanStackSourceApi.TanStackSourceApiRequest =
+            typeof input === "string" ? { method: "GET", path: input } : input;
+          requests.push({ method: req.method ?? "GET", path: req.path, body: req.body });
+          if (req.method === "POST" && req.path === "/repos") {
+            return Effect.succeed(
+              JSON.stringify({
+                owner: "Acme",
+                name: "NewRepo",
+                defaultBranch: "main",
+                cloneUrl: "https://untrusted.example.test/ignored.git",
+              }),
+            );
+          }
+          if (req.method === "POST" && req.path === "/repos/Acme/Web/pulls") {
+            return Effect.succeed(JSON.stringify({ number: 43 }));
+          }
+          return Effect.die(`Unexpected Source route ${req.path}`);
+        },
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "checks out TanStack Source same-repo and fork pull requests while guarding local pr-n branches",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* VcsProcess.VcsProcess;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-checkout-" });
+      const remoteRepo = path.join(root, "remote");
+      const localRepo = path.join(root, "local");
+      yield* fs.makeDirectory(remoteRepo);
+
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+      yield* fs.writeFileString(path.join(remoteRepo, "base.txt"), "base\n");
+      for (const args of [
+        ["add", "base.txt"],
+        ["commit", "-m", "base"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: root,
+        args: ["clone", remoteRepo, localRepo],
+      });
+      for (const args of [
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: localRepo, args });
+
+      // Same-repo branch commit on remote
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "-b", "fix/review"],
+      });
+      yield* fs.writeFileString(path.join(remoteRepo, "same.txt"), "same repo\n");
+      for (const args of [
+        ["add", "same.txt"],
+        ["commit", "-m", "same repo"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      // Fork PR ref on remote
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "main"],
+      });
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "-b", "fork-work"],
+      });
+      yield* fs.writeFileString(path.join(remoteRepo, "fork.txt"), "fork pr\n");
+      for (const args of [
+        ["add", "fork.txt"],
+        ["commit", "-m", "fork pr"],
+        ["update-ref", "refs/pull/44/head", "HEAD"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      const provider = yield* TanStackSourceSourceControlProvider.make.pipe(
+        Effect.provideService(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) =>
+              git.run({
+                ...input,
+                args: input.args.map((arg) =>
+                  arg.toLowerCase() === sourceRemote.toLowerCase() ? remoteRepo : arg,
+                ),
+              }),
+          }),
+        ),
+      );
+
+      yield* provider.checkoutChangeRequest({
+        cwd: localRepo,
+        reference: "https://source.tanstack.com/@Acme/Web/pull/42",
+      });
+      assert.equal(
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["branch", "--show-current"],
+        })).stdout.trim(),
+        "fix/review",
+      );
+      assert.equal(yield* fs.readFileString(path.join(localRepo, "same.txt")), "same repo\n");
+
+      // Unrelated local branch named pr-44 blocks non-forced checkout.
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: localRepo,
+        args: ["branch", "pr-44", "main"],
+      });
+      const guardError = yield* Effect.flip(
+        provider.checkoutChangeRequest({
+          cwd: localRepo,
+          reference: "https://source.tanstack.com/@Acme/Web/pull/44",
+        }),
+      );
+      assert.include(guardError.detail, "was not made for pull request #44");
+
+      yield* provider.checkoutChangeRequest({
+        cwd: localRepo,
+        reference: "https://source.tanstack.com/@Acme/Web/pull/44",
+        force: true,
+      });
+      assert.equal(
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["branch", "--show-current"],
+        })).stdout.trim(),
+        "pr-44",
+      );
+      assert.equal(yield* fs.readFileString(path.join(localRepo, "fork.txt")), "fork pr\n");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+      Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.provideService(
+        TanStackSourceApi.TanStackSourceApi,
+        TanStackSourceApi.TanStackSourceApi.of({
+          request: (input) => {
+            const path = typeof input === "string" ? input : input.path;
+            if (path.endsWith("/pulls/42")) return Effect.succeed(JSON.stringify(sourceDetail));
+            if (path.endsWith("/pulls/44")) {
+              return Effect.succeed(
+                JSON.stringify({
+                  ...sourceDetail,
+                  number: 44,
+                  head: "contributor:fork-work",
+                  headRepo: "contributor/Web",
+                }),
+              );
+            }
+            return Effect.die(`Unexpected Source route ${path}`);
+          },
+        }),
+      ),
+    ),
+);

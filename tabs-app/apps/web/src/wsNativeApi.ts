@@ -828,6 +828,8 @@ export function createWsNativeApi(options?: {
       diff: (input) => transport.request(WS_METHODS.pullRequestsDiff, input),
       runAction: (input) =>
         transport.request(WS_METHODS.pullRequestsRunAction, input).then(() => undefined),
+      update: (input) =>
+        transport.request(WS_METHODS.pullRequestsUpdate, input).then(() => undefined),
       comment: (input) =>
         transport.request(WS_METHODS.pullRequestsComment, input).then(() => undefined),
       submitReview: (input) =>
@@ -836,6 +838,10 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.pullRequestsReplyToThread, input).then(() => undefined),
       setThreadResolution: (input) =>
         transport.request(WS_METHODS.pullRequestsSetThreadResolution, input).then(() => undefined),
+      requestReviewers: (input) =>
+        transport.request(WS_METHODS.pullRequestsRequestReviewers, input).then(() => undefined),
+      setLabels: (input) =>
+        transport.request(WS_METHODS.pullRequestsSetLabels, input).then(() => undefined),
       authorCandidates: (input) =>
         transport.request(WS_METHODS.pullRequestsAuthorCandidates, input),
       labelCandidates: (input) => transport.request(WS_METHODS.pullRequestsLabelCandidates, input),

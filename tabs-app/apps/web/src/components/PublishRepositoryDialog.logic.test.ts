@@ -72,6 +72,9 @@ describe("publish repository", () => {
     expect(
       selectPublishProviders([provider("bitbucket", "unauthenticated")], undefined, null).selection,
     ).toBeUndefined();
+    expect(
+      selectPublishProviders([provider("tanstack-source")], undefined, null).selection?.kind,
+    ).toBe("tanstack-source");
   });
 
   it("accepts an unborn checked-out branch and rejects unsuitable Git state", () => {
