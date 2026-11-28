@@ -4659,3 +4659,187 @@ it.effect(
       }
     }),
 );
+
+it.effect("browses an owning-host token's PRs across equal-time pages without gh", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const timestamp = "2026-07-02T00:00:00Z";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-enterprise",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const node = (number: number, repository = "Acme/Web") => ({
+      number,
+      title: `PR ${number}`,
+      url: `https://${host}/acme/web/pull/${number}`,
+      state: "OPEN",
+      headRefName: "feature",
+      baseRefName: "main",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      additions: 5,
+      deletions: 3,
+      repository: { nameWithOwner: repository },
+    });
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      expect(url).toBe(`https://${host}/api/graphql`);
+      expect(request.headers).toMatchObject({ authorization: "bearer test-enterprise" });
+      expect(request.redirect).toBe("manual");
+      const { query, variables } = JSON.parse(String(request.body));
+      expect(query).toContain("query PullRequestBrowsing");
+      if (variables.owner) {
+        expect(variables).toEqual({ owner: "acme", name: "web", after: null });
+        return Response.json({
+          data: {
+            repository: {
+              pullRequests: {
+                nodes: [node(22)],
+                pageInfo: { hasNextPage: false, endCursor: "end" },
+              },
+            },
+          },
+        });
+      }
+      expect(variables.q).toContain("is:open");
+      expect(variables.q).toContain("sort:updated-desc repo:acme/web");
+      const across = variables.q.includes("repo:acme/api");
+      const fallback = !variables.q.includes("updated:");
+      const initial = variables.after === null;
+      return Response.json({
+        data: {
+          search: {
+            nodes: fallback
+              ? []
+              : initial
+                ? [node(7), node(8)]
+                : across
+                  ? [node(7, "Acme/Api"), node(9)]
+                  : [node(9), node(10)],
+            pageInfo: { hasNextPage: initial && !fallback, endCursor: "boundary" },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = {
+        cwd: "/repo",
+        host,
+        repository: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        limit: 2,
+      } as const;
+      const next = yield* cli.listPullRequests({
+        ...input,
+        cursor: { updatedBefore: timestamp, delivered: 2, seenAt: [7, 8] },
+      });
+      expect(next.items.map((item) => item.number)).toEqual([9, 10]);
+      expect(next.items[0]?.additions).toBe(5);
+      expect(next).toMatchObject({ continues: true, truncated: false });
+      const across = yield* cli.searchPullRequests({
+        ...input,
+        repositories: ["acme/web", "acme/api"],
+        cursor: {
+          updatedBefore: timestamp,
+          delivered: 2,
+          seenAcross: [7, 8].map((number) => ({ repository: "acme/web", number })),
+        },
+      });
+      expect(across.items.map(({ repository, number }) => [repository, number])).toEqual([
+        ["Acme/Api", 7],
+        ["Acme/Web", 9],
+      ]);
+      const unindexed = yield* cli.listPullRequests(input);
+      expect(unindexed.items.map((item) => item.number)).toEqual([22]);
+      expect(unindexed).toMatchObject({ continues: false, truncated: false });
+      expect(fetch).toHaveBeenCalledTimes(6);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect("pages direct PR detail checks and rejects a head change without gh", () =>
+  Effect.gen(function* () {
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, { GH_TOKEN: "test-public" }),
+    );
+    const commits = (name: string, result: string, head: string, hasNextPage: boolean) => ({
+      nodes: [
+        {
+          commit: {
+            oid: head,
+            statusCheckRollup: {
+              contexts: {
+                nodes: [{ __typename: "CheckRun", name, status: "COMPLETED", conclusion: result }],
+                pageInfo: { hasNextPage, endCursor: hasNextPage ? "second-page" : "end" },
+              },
+            },
+          },
+        },
+      ],
+    });
+    let nextHead = "abc123";
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      expect(url).toBe("https://api.github.com/graphql");
+      expect(request.headers).toMatchObject({ authorization: "bearer test-public" });
+      const { query, variables } = JSON.parse(String(request.body));
+      if (!query.includes("query PullRequestChecks")) {
+        expect(variables.headRef).toBe("refs/pull/7/head");
+        expect(query).toContain("isRequired(pullRequestNumber: $number)");
+        return Response.json({
+          ...coreResponse({
+            baseRef: { compare: null },
+            commits: commits("Lint", "SUCCESS", "abc123", true),
+          }),
+          errors: [
+            { type: "NOT_FOUND", path: ["repository", "pullRequest", "baseRef", "compare"] },
+          ],
+        });
+      }
+      expect(variables).toEqual({ owner: "acme", name: "web", number: 7, after: "second-page" });
+      return Response.json({
+        data: {
+          repository: {
+            pullRequest: {
+              headRefOid: nextHead,
+              commits: commits("Build", "FAILURE", nextHead, false),
+            },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = { cwd: "/repo", host: "github.com", repository: "acme/web", number: 7 };
+      const detail = yield* cli.getPullRequestDetail(input);
+      expect(detail.checks.map(({ name }) => name)).toEqual(["Lint", "Build"]);
+      expect(detail).toMatchObject({
+        checksState: "failing",
+        checksTruncated: false,
+        comparison: null,
+      });
+      nextHead = "new-head";
+      const changed = yield* cli.getPullRequestDetail(input).pipe(Effect.flip);
+      expect(changed._tag).toBe("GitHubPullRequestReadError");
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);

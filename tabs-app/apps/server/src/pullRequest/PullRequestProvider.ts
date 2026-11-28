@@ -212,8 +212,17 @@ export interface ProviderListCursor {
    * count too when the provider reports a `cursorAdvance`.
    */
   readonly delivered: number;
+  /** Numbers already delivered at the inclusive timestamp boundary. */
+  readonly seenAt?: ReadonlyArray<number> | undefined;
   /** The `resumeAfter` the previous page handed back, for a host that continues by position. */
   readonly resumeAfter?: string | undefined;
+}
+
+export interface ProviderBatchedListCursor extends ProviderListCursor {
+  /** Repository-qualified numbers already delivered at the common boundary. */
+  readonly seenAcross?:
+    | ReadonlyArray<{ readonly repository: string; readonly number: number }>
+    | undefined;
 }
 
 /** One repository's row inside an answer that spans several of them. */
@@ -432,7 +441,7 @@ export interface PullRequestProviderApi {
     readonly viewer: string;
     readonly limit: number;
     readonly query?: string | undefined;
-    readonly cursor?: ProviderListCursor | undefined;
+    readonly cursor?: ProviderBatchedListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 

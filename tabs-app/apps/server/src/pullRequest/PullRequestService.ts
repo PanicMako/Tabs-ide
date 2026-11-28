@@ -1472,14 +1472,14 @@ export const make = Effect.gen(function* () {
               // answers unnarrowed rather than failing.
               query: input.query,
               filters: input.filters,
-              // Only the two fields a host can act on: which rows have already been sent at the
-              // boundary instant is this service's business, not a provider's.
+              // The GitHub token transport reads past the rows it already sent at the boundary.
               ...(cursor === undefined
                 ? {}
                 : {
                     cursor: {
                       updatedBefore: cursor.updatedBefore,
                       delivered: cursor.delivered,
+                      ...(project.api.kind === "github" ? { seenAt: cursor.seenAt } : {}),
                       ...(cursor.resumeAfter === undefined
                         ? {}
                         : { resumeAfter: cursor.resumeAfter }),
@@ -1575,6 +1575,16 @@ export const make = Effect.gen(function* () {
                 cursor: {
                   updatedBefore: cursor.updatedBefore,
                   delivered: cursor.delivered,
+                  ...(first.api.kind === "github"
+                    ? {
+                        seenAcross: chunk.flatMap((project) =>
+                          (cursorOf(project)?.seenAt ?? []).map((number) => ({
+                            repository: project.repository,
+                            number,
+                          })),
+                        ),
+                      }
+                    : {}),
                   ...(cursor.resumeAfter === undefined ? {} : { resumeAfter: cursor.resumeAfter }),
                 },
               }),

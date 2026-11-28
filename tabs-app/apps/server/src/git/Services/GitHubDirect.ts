@@ -174,16 +174,37 @@ function restBase(host: string): string {
   return githubCloudApiBase(host) ?? `https://${host}/api/v3`;
 }
 
-/** A REST read with an already resolved credential. Do not follow redirects with that token. */
-export async function githubRestResponse(input: {
+type BoundedGitHubRequest = {
   readonly host: string;
   readonly token: string;
-  readonly path: string;
-  readonly accept?: "application/vnd.github.diff" | undefined;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   readonly signal: AbortSignal;
-}) {
+};
+
+/** A GraphQL read whose caller has resolved and pinned the credential. */
+export async function githubGraphqlResponse(
+  input: BoundedGitHubRequest & {
+    readonly query: string;
+    readonly variables: Readonly<Record<string, unknown>>;
+  },
+) {
+  const host = normalizeGitHubHost(input.host);
+  if (!isGitHubHost(host)) throw new Error("Invalid GitHub API target.");
+  return githubApiResponse(endpointFor(host), input, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query: input.query, variables: input.variables }),
+  });
+}
+
+/** A REST read with an already resolved credential. */
+export async function githubRestResponse(
+  input: BoundedGitHubRequest & {
+    readonly path: string;
+    readonly accept?: "application/vnd.github.diff" | undefined;
+  },
+) {
   const host = normalizeGitHubHost(input.host);
   const pathname = input.path.split("?", 1)[0] ?? "";
   if (
@@ -196,11 +217,26 @@ export async function githubRestResponse(input: {
     throw new Error("Invalid GitHub API target.");
   }
 
-  const response = await fetch(`${restBase(host)}/${input.path}`, {
+  return githubApiResponse(`${restBase(host)}/${input.path}`, input, {
+    headers: { accept: input.accept ?? "application/vnd.github+json" },
+  });
+}
+
+async function githubApiResponse(
+  url: string,
+  input: BoundedGitHubRequest,
+  request: {
+    readonly method?: "POST";
+    readonly body?: string;
+    readonly headers: Record<string, string>;
+  },
+) {
+  const response = await fetch(url, {
+    ...request,
     headers: {
       authorization: `bearer ${input.token}`,
-      accept: input.accept ?? "application/vnd.github+json",
       "user-agent": "tabs-git",
+      ...request.headers,
     },
     redirect: "manual",
     signal: AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs)]),

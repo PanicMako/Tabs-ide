@@ -16,6 +16,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Hex from "@tabs/shared/encoding/Hex";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import {
   resolvePullRequestAuthorFilter,
   PositiveInt,
@@ -57,7 +58,13 @@ import {
   decodePullRequestActivityJson,
   decodePullRequestDetailJson,
   decodePullRequestCoreJson,
+  decodePullRequestCoreWithChecksJson,
+  decodePullRequestCheckPageJson,
+  decodePullRequestBrowsingJson,
   pullRequestCoreGraphQlQuery,
+  pullRequestChecksGraphQlQuery,
+  pullRequestBrowsingGraphQlQuery,
+  rollupPullRequestChecks,
   type GitHubPullRequestCore,
   type GitHubPullRequestSummary,
   type GitHubPullRequestWatchFingerprint,
@@ -132,7 +139,11 @@ import {
   type GitHubViewerAccess,
 } from "./gitHubPullRequestJson.ts";
 import type { ProviderFileStats } from "./PullRequestProvider.ts";
-import type { ProviderChangeRequestSummary, ProviderListCursor } from "./PullRequestProvider.ts";
+import type {
+  ProviderBatchedListCursor,
+  ProviderChangeRequestSummary,
+  ProviderListCursor,
+} from "./PullRequestProvider.ts";
 
 /**
  * Names the read that produced unusable output, so a failure reports the call it came from
@@ -412,6 +423,8 @@ const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 /** A search-free fallback may scan older rows for local filters, but never the whole repository. */
 const PULL_REQUEST_FALLBACK_MAX_ROWS = 1_000;
+const PULL_REQUEST_READ_MAX_PAGES = 10;
+const PULL_REQUEST_READ_MAX_BYTES = 4 * 1024 * 1024;
 
 /** What the files API serves at most in one response, which is what one slice is made of. */
 const DIFF_FILES_PAGE_SIZE = 100;
@@ -561,7 +574,7 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly viewer: string;
       readonly limit: number;
       readonly query?: string | undefined;
-      readonly cursor?: ProviderListCursor | undefined;
+      readonly cursor?: ProviderBatchedListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestCliError>;
 
@@ -1216,7 +1229,62 @@ export const make = Effect.gen(function* () {
   const graphQlBudget = yield* GitHubGraphQlBudget.GitHubGraphQlBudget;
   const crypto = yield* Crypto.Crypto;
   const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
+  const processEnvironment = yield* HostProcessEnvironment;
   const revalidateChecks = yield* makeChecksRevalidator;
+  const withTokenReads = <A, E, R>(
+    input: { readonly cwd: string; readonly host: string },
+    direct: Effect.Effect<A, E, R>,
+    legacy: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | GitHubCli.GitHubCliError, R> =>
+    Effect.gen(function* () {
+      const host = GitHubCredentials.normalizeGitHubHost(input.host);
+      const pinned = yield* GitHubCli.PinnedGitHubCredential;
+      if (pinned !== null && pinned.host !== host) {
+        return yield* new GitHubCli.GitHubCliCommandError({
+          command: "gh",
+          cwd: input.cwd,
+          cause: new Error("The GitHub read does not target the verified credential's host."),
+        });
+      }
+      const selected = yield* Effect.gen(function* () {
+        if (pinned !== null) return pinned;
+        if (Option.isNone(credentials) || !GitHubCredentials.isGitHubHost(host)) return null;
+        const saved = yield* credentials.value.saved(host).pipe(
+          Effect.mapError((error) =>
+            error._tag === "GitHubHostDisabledError"
+              ? new GitHubCli.GitHubCliHostDisabledError({
+                  command: "gh",
+                  cwd: input.cwd,
+                  host,
+                  cause: error,
+                })
+              : new GitHubCli.GitHubCliSecretUnresolvedError({
+                  command: "gh",
+                  cwd: input.cwd,
+                  provider: error.provider,
+                  cause: error,
+                }),
+          ),
+        );
+        if (saved !== null) return saved;
+        const env = GitHubCredentials.environmentGitHubToken(host, processEnvironment);
+        return env === undefined
+          ? null
+          : {
+              host,
+              token: Redacted.make(env.token),
+              credentialFingerprint: GitHubCredentials.fingerprintGitHubToken(env.token),
+            };
+      });
+      if (selected === null) return yield* legacy;
+      return yield* direct.pipe(
+        Effect.provideService(GitHubCli.PinnedGitHubCredential, selected),
+        Effect.provideService(
+          SourceControlRateLimit.CredentialScope,
+          selected.credentialFingerprint,
+        ),
+      );
+    });
   const routingIdentities = new Map<
     string,
     {
@@ -1514,9 +1582,13 @@ export const make = Effect.gen(function* () {
      * process-runner failure message.
      */
     readonly privateVariables?: Readonly<Record<string, string>>;
+    readonly directVariables?: Readonly<Record<string, unknown>>;
+    readonly ignoreMissingPath?: string;
     readonly query: string;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }): Effect.Effect<A, GitHubPullRequestCliError> => {
+    const host = GitHubCredentials.normalizeGitHubHost(input.host);
+    const directVariables = input.directVariables;
     return graphQlBudget
       .query(
         input.host,
@@ -1526,27 +1598,40 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.flatMap((query) =>
           github.execute(
-            input.privateVariables === undefined
+            directVariables !== undefined
               ? {
                   cwd: input.cwd,
-                  args: [
-                    "api",
-                    "graphql",
-                    "--hostname",
-                    input.host,
-                    ...(input.variables ?? []).flat(),
-                    "-f",
-                    `query=${query}`,
-                  ],
-                }
-              : {
-                  cwd: input.cwd,
-                  args: ["api", "graphql", "--hostname", input.host, "--input", "-"],
-                  stdin: encodeGraphQlRequestJson({
+                  args: ["api", "graphql", "--hostname", host],
+                  graphqlRead: {
+                    host,
                     query,
-                    variables: input.privateVariables,
-                  }),
-                },
+                    variables: directVariables,
+                    ignoreMissingPath: input.ignoreMissingPath,
+                  },
+                  maxOutputBytes: PULL_REQUEST_READ_MAX_BYTES,
+                  ...(input.allowReserve === true ? { allowReserve: true } : {}),
+                }
+              : input.privateVariables === undefined
+                ? {
+                    cwd: input.cwd,
+                    args: [
+                      "api",
+                      "graphql",
+                      "--hostname",
+                      input.host,
+                      ...(input.variables ?? []).flat(),
+                      "-f",
+                      `query=${query}`,
+                    ],
+                  }
+                : {
+                    cwd: input.cwd,
+                    args: ["api", "graphql", "--hostname", input.host, "--input", "-"],
+                    stdin: encodeGraphQlRequestJson({
+                      query,
+                      variables: input.privateVariables,
+                    }),
+                  },
           ),
         ),
         Effect.tap((result) => graphQlBudget.observe(input.host, result.stdout)),
@@ -1772,7 +1857,7 @@ export const make = Effect.gen(function* () {
 
   const getPullRequestDetail: GitHubPullRequestCli["Service"]["getPullRequestDetail"] = (input) => {
     const { owner, name } = parseRepositorySelector(input.repository);
-    return GitHubCli.AllowGitHubReserve.pipe(
+    const legacy = GitHubCli.AllowGitHubReserve.pipe(
       Effect.flatMap((allowReserve) =>
         graphqlRead({
           allowReserve,
@@ -1814,6 +1899,58 @@ export const make = Effect.gen(function* () {
           ),
       ),
     );
+    const direct = Effect.gen(function* () {
+      const operation = "getPullRequestDetail";
+      const allowReserve = yield* GitHubCli.AllowGitHubReserve;
+      const read = { cwd: input.cwd, host: input.host, operation, allowReserve };
+      const variables = { owner, name, number: input.number };
+      const { core, checks: first } = yield* graphqlRead({
+        ...read,
+        directVariables: { ...variables, headRef: `refs/pull/${input.number}/head` },
+        ignoreMissingPath: "repository.pullRequest.baseRef.compare",
+        query: pullRequestCoreGraphQlQuery(input.host, true),
+        decode: decodePullRequestCoreWithChecksJson,
+      });
+      if (!first.hasNextPage) return core;
+
+      const headChanged = () =>
+        new GitHubPullRequestReadError({
+          command: "gh",
+          cwd: read.cwd,
+          operation,
+          cause: new Error("Pull request head changed while reading checks."),
+        });
+      if (first.headSha === null || first.commitSha !== first.headSha) return yield* headChanged();
+      const checks = [...first.checks];
+      const cursors = new Set<string>();
+      let page = first;
+      while (
+        page.hasNextPage &&
+        page.nextCursor &&
+        cursors.size < PULL_REQUEST_READ_MAX_PAGES - 1
+      ) {
+        if (cursors.has(page.nextCursor)) break;
+        cursors.add(page.nextCursor);
+        page = yield* graphqlRead({
+          ...read,
+          directVariables: { ...variables, after: page.nextCursor },
+          query: pullRequestChecksGraphQlQuery(input.host),
+          decode: decodePullRequestCheckPageJson,
+        });
+        if (page.headSha !== first.headSha || page.commitSha !== first.headSha)
+          return yield* headChanged();
+        checks.push(...page.checks);
+      }
+      const rollup = rollupPullRequestChecks(checks);
+      return {
+        ...core,
+        ...rollup,
+        checksState:
+          page.hasNextPage && rollup.checksState === "passing" ? null : rollup.checksState,
+        checksTruncated: page.hasNextPage,
+      };
+    });
+    return withTokenReads(input, direct, legacy);
   };
 
   const workflowApprovalLimit = 1_000;
@@ -2131,6 +2268,138 @@ export const make = Effect.gen(function* () {
   const getPullRequestWatchFingerprint: GitHubPullRequestCli["Service"]["getPullRequestWatchFingerprint"] =
     (input) => Effect.request(new PullRequestWatchFingerprintRead(input), watchFingerprintResolver);
 
+  const readDirectListing = (
+    input: Parameters<GitHubPullRequestCli["Service"]["searchPullRequests"]>[0],
+    operation: "listPullRequests" | "searchPullRequests",
+    selection: { readonly search: boolean; readonly stats: boolean; readonly stacks: boolean },
+  ): Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestCliError> => {
+    const { search, stats, stacks } = selection;
+    const query = searchQuery(input);
+    if (query === null) {
+      return Effect.fail(
+        new GitHubRepositorySelectorError({
+          command: "gh",
+          cwd: input.cwd,
+          operation,
+        }),
+      );
+    }
+    const { owner, name } = parseRepositorySelector(input.repositories[0]!);
+    const repositories = new Set(
+      input.repositories.map((repository) => repository.trim().toLowerCase()),
+    );
+    const keyOf = (repository: string, number: number) =>
+      `${repository.trim().toLowerCase()}#${number}`;
+    const seenAt = new Set(
+      (input.cursor?.seenAcross ?? []).map(({ repository, number }) => keyOf(repository, number)),
+    );
+    return Effect.gen(function* () {
+      const items: GitHubPullRequestSearchItem[] = [];
+      const cursors = new Set<string>();
+      const seen = new Set<string>();
+      let consumed = 0;
+      let rawRemaining = 0;
+      let after: string | null = null;
+      let hasNextPage = false;
+      for (let index = 0; index < PULL_REQUEST_READ_MAX_PAGES; index += 1) {
+        const requested = search
+          ? input.limit + 1 - items.length + seenAt.size
+          : input.limit + 1 - items.length;
+        const rows = Math.min(
+          search || after === null ? requested : PULL_REQUEST_SEARCH_MAX_ROWS,
+          PULL_REQUEST_FALLBACK_MAX_ROWS - consumed,
+        );
+        if (rows <= 0) break;
+        const page: Result.Result.Success<ReturnType<typeof decodePullRequestBrowsingJson>> =
+          yield* graphqlRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation,
+            directVariables: search ? { q: query, after } : { owner, name, after },
+            query: pullRequestBrowsingGraphQlQuery({
+              rows,
+              state: search ? undefined : input.state,
+              stats,
+              stacks,
+            }),
+            decode: (raw) => decodePullRequestBrowsingJson(raw, search),
+          });
+        consumed += page.rawCount;
+        rawRemaining += page.rawCount;
+        for (const item of page.items) {
+          if (!repositories.has(item.repository.trim().toLowerCase())) continue;
+          const key = keyOf(item.repository, item.number);
+          if (
+            seen.has(key) ||
+            (search && item.updatedAt === input.cursor?.updatedBefore && seenAt.has(key))
+          ) {
+            rawRemaining -= 1;
+            continue;
+          }
+          seen.add(key);
+          if (search || matchesUnsortedListing(item, input)) items.push(item);
+        }
+        hasNextPage = page.hasNextPage;
+        if (
+          items.length > input.limit ||
+          !hasNextPage ||
+          page.nextCursor === null ||
+          cursors.has(page.nextCursor)
+        )
+          break;
+        cursors.add(page.nextCursor);
+        after = page.nextCursor;
+      }
+      return {
+        items: items.slice(0, input.limit),
+        truncated: hasNextPage || (search ? rawRemaining : items.length) > input.limit,
+      };
+    });
+  };
+
+  const listDirect = (
+    input: Parameters<GitHubPullRequestCli["Service"]["listPullRequests"]>[0],
+  ): Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestCliError> => {
+    const read = (search: boolean) =>
+      readDirectListing(
+        {
+          ...input,
+          repositories: [input.repository],
+          cursor:
+            input.cursor === undefined
+              ? undefined
+              : {
+                  ...input.cursor,
+                  seenAcross: (input.cursor.seenAt ?? []).map((number) => ({
+                    repository: input.repository,
+                    number,
+                  })),
+                },
+        },
+        "listPullRequests",
+        { search, stats: true, stacks: false },
+      ).pipe(
+        Effect.map(({ items, truncated }) => ({
+          items: items.map(({ repository: _repository, ...item }) => item),
+          truncated,
+          continues: search,
+        })),
+      );
+    const canList = input.cursor === undefined && !input.query?.trim();
+    return read(true).pipe(
+      Effect.matchEffect({
+        onSuccess: (batch) =>
+          canList && batch.items.length === 0 && !batch.truncated
+            ? read(false)
+            : Effect.succeed(batch),
+        onFailure: (error) =>
+          canList && error._tag === "GitHubCliCommandError" && (error.httpStatus ?? 0) >= 500
+            ? read(false)
+            : Effect.fail(error),
+      }),
+    );
+  };
+
   return GitHubPullRequestCli.of({
     withVerifiedCredential,
     revalidateChecks,
@@ -2219,52 +2488,58 @@ export const make = Effect.gen(function* () {
       // judge locally — it lists rows, it does not search their text — so a query still rules
       // the fallback out: an empty answer under one is already the answer.
       const hasQuery = (input.query?.trim().length ?? 0) > 0;
-      return read(true).pipe(
+      const legacy = read(true).pipe(
         Effect.filterOrElse(
           (batch) => batch.items.length > 0 || input.cursor !== undefined || hasQuery,
           () => read(false),
         ),
-        Effect.flatMap((batch) => {
-          // Match the search query's host support, and enrich only rows that survived paging.
-          if (input.host !== "github.com" || batch.items.length === 0) return Effect.succeed(batch);
-          const chunks: Array<ReadonlyArray<GitHubPullRequestListItem>> = [];
-          for (let start = 0; start < batch.items.length; start += STAT_ALIASES_PER_REQUEST) {
-            chunks.push(batch.items.slice(start, start + STAT_ALIASES_PER_REQUEST));
-          }
-          return Effect.forEach(
-            chunks,
-            (chunk) => {
-              const query = buildPullRequestStackMembershipsGraphQlQuery(
-                input.repository,
-                chunk.map((item) => item.number),
-              );
-              if (query === null) return Effect.succeed(chunk);
-              return graphqlRead({
-                cwd: input.cwd,
-                host: input.host,
-                operation: "listPullRequestStackMemberships",
-                query,
-                decode: decodePullRequestStackMembershipsJson,
-              }).pipe(
-                Effect.map((memberships) =>
-                  chunk.map((item, index) => {
-                    const stack = memberships.get(index);
-                    return stack === undefined ? item : { ...item, stack };
-                  }),
-                ),
-                // Optional badges must not take down a listing that already read successfully.
-                Effect.catch(() =>
-                  Effect.logWarning("Pull request stack membership enrichment failed", {
-                    operation: "listPullRequestStackMemberships",
-                    host: input.host,
-                    rows: chunk.length,
-                  }).pipe(Effect.as(chunk)),
-                ),
-              );
-            },
-            { concurrency: STAT_REQUEST_CONCURRENCY },
-          ).pipe(Effect.map((chunks) => ({ ...batch, items: chunks.flat() })));
-        }),
+      );
+      const enrich = (batch: GitHubPullRequestListBatch, direct: boolean) => {
+        // Match the search query's host support, and enrich only rows that survived paging.
+        if (input.host !== "github.com" || batch.items.length === 0) return Effect.succeed(batch);
+        const chunks: Array<ReadonlyArray<GitHubPullRequestListItem>> = [];
+        for (let start = 0; start < batch.items.length; start += STAT_ALIASES_PER_REQUEST) {
+          chunks.push(batch.items.slice(start, start + STAT_ALIASES_PER_REQUEST));
+        }
+        return Effect.forEach(
+          chunks,
+          (chunk) => {
+            const query = buildPullRequestStackMembershipsGraphQlQuery(
+              input.repository,
+              chunk.map((item) => item.number),
+            );
+            if (query === null) return Effect.succeed(chunk);
+            return graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "listPullRequestStackMemberships",
+              ...(direct ? { directVariables: {} } : {}),
+              query,
+              decode: decodePullRequestStackMembershipsJson,
+            }).pipe(
+              Effect.map((memberships) =>
+                chunk.map((item, index) => {
+                  const stack = memberships.get(index);
+                  return stack === undefined ? item : { ...item, stack };
+                }),
+              ),
+              // Optional badges must not take down a listing that already read successfully.
+              Effect.catch(() =>
+                Effect.logWarning("Pull request stack membership enrichment failed", {
+                  operation: "listPullRequestStackMemberships",
+                  host: input.host,
+                  rows: chunk.length,
+                }).pipe(Effect.as(chunk)),
+              ),
+            );
+          },
+          { concurrency: STAT_REQUEST_CONCURRENCY },
+        ).pipe(Effect.map((chunks) => ({ ...batch, items: chunks.flat() })));
+      };
+      return withTokenReads(
+        input,
+        listDirect(input).pipe(Effect.flatMap((batch) => enrich(batch, true))),
+        legacy.pipe(Effect.flatMap((batch) => enrich(batch, false))),
       );
     },
 
@@ -2283,7 +2558,7 @@ export const make = Effect.gen(function* () {
       // per-repository read does — up to GitHub's own ceiling on a search page, past which
       // `hasNextPage` is what says there is more.
       const rows = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS);
-      return graphqlRead({
+      const legacy = graphqlRead({
         cwd: input.cwd,
         host: input.host,
         operation: "searchPullRequests",
@@ -2296,6 +2571,15 @@ export const make = Effect.gen(function* () {
           items: batch.items.slice(0, input.limit),
           truncated: batch.rawCount > input.limit || batch.hasNextPage,
         })),
+      );
+      return withTokenReads(
+        input,
+        readDirectListing(input, "searchPullRequests", {
+          search: true,
+          stats: false,
+          stacks: input.host.toLowerCase() === "github.com",
+        }),
+        legacy,
       );
     },
 
@@ -2360,15 +2644,15 @@ export const make = Effect.gen(function* () {
 
     getPullRequestStack: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
+      const stacksEndpoint = `repos/${owner}/${name}/stacks?pull_request=${input.number}`;
+      const host = GitHubCredentials.normalizeGitHubHost(input.host);
       return github
         .execute({
           cwd: input.cwd,
-          args: [
-            "api",
-            "--hostname",
-            input.host,
-            `repos/${owner}/${name}/stacks?pull_request=${input.number}`,
-          ],
+          args: ["api", "--hostname", host, stacksEndpoint],
+          ...(SEARCH_REPOSITORY.test(input.repository)
+            ? { restRead: { host, path: stacksEndpoint } }
+            : {}),
         })
         .pipe(
           Effect.flatMap((result) => {
@@ -2387,15 +2671,12 @@ export const make = Effect.gen(function* () {
           // @effect-diagnostics-next-line flatMapConditionalToFilterOrFail:off - the fallback needs a non-null stack, which a predicate that also reads includeDetails cannot refine.
           Effect.flatMap((stack) => {
             if (!input.includeDetails || stack === null) return Effect.succeed(stack);
+            const path = `repos/${owner}/${name}/stacks/${stack.number}`;
             return github
               .execute({
                 cwd: input.cwd,
-                args: [
-                  "api",
-                  "--hostname",
-                  input.host,
-                  `repos/${owner}/${name}/stacks/${stack.number}`,
-                ],
+                args: ["api", "--hostname", host, path],
+                ...(SEARCH_REPOSITORY.test(input.repository) ? { restRead: { host, path } } : {}),
               })
               .pipe(
                 Effect.flatMap((result) => {

@@ -818,7 +818,9 @@ it.effect("reads only the repositories it was asked to carry on with", () =>
     // is here to avoid. The host summaries stay over the workspace, because the switcher they
     // fill is about the workspace rather than about this slice.
     assert.deepStrictEqual(listed, ["acme/web"]);
-    assert.deepStrictEqual(cursors, [{ updatedBefore: "2026-07-02T00:00:00Z", delivered: 99 }]);
+    assert.deepStrictEqual(cursors, [
+      { updatedBefore: "2026-07-02T00:00:00Z", delivered: 99, seenAt: [7] },
+    ]);
     assert.strictEqual(result.providers.length, 1);
   }),
 );
@@ -4246,7 +4248,13 @@ it.effect("carries a slice on without sending the rows it already sent", () =>
 
     // The boundary instant is asked for inclusively, so the row already sent at it comes back and
     // is dropped here — and stays named in the next cursor, which has not moved off that instant.
-    assert.deepStrictEqual(cursors, [{ updatedBefore: "2026-07-02T00:00:00Z", delivered: 1 }]);
+    assert.deepStrictEqual(cursors, [
+      {
+        updatedBefore: "2026-07-02T00:00:00Z",
+        delivered: 1,
+        seenAcross: [{ repository: "acme/web", number: 3 }],
+      },
+    ]);
     assert.deepStrictEqual(
       result.entries.map((entry) => entry.number),
       [4],
@@ -4285,6 +4293,7 @@ it.effect("carries a host's resume position from one page's cursor into the next
     assert.deepStrictEqual(cursors[1], {
       updatedBefore: "2026-07-02T00:00:00Z",
       delivered: 1,
+      seenAt: [1],
       resumeAfter: "2026-07-02T00:00:00Z~1",
     });
   }),

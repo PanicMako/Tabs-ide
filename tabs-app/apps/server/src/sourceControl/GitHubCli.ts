@@ -1,4 +1,8 @@
-import { directGraphqlFromGhArgs, githubRestResponse } from "../git/Services/GitHubDirect.ts";
+import {
+  directGraphqlFromGhArgs,
+  githubGraphqlResponse,
+  githubRestResponse,
+} from "../git/Services/GitHubDirect.ts";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -41,6 +45,21 @@ import {
 import { decodePullRequestReadinessJson } from "../pullRequest/gitHubPullRequestJson.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+const decodeGraphqlErrors = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      errors: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            type: Schema.optionalKey(Schema.String),
+            path: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
 
 /** Server-local credential scope; never put its value in RPC payloads or cache keys. */
 export const PinnedGitHubCredential = Context.Reference<{
@@ -342,6 +361,13 @@ export class GitHubCli extends Context.Service<
         readonly host: string;
         readonly path: string;
         readonly accept?: "application/vnd.github.diff";
+      };
+      /** Explicit token read for a caller that has already pinned its host credential. */
+      readonly graphqlRead?: {
+        readonly host: string;
+        readonly query: string;
+        readonly variables: Readonly<Record<string, unknown>>;
+        readonly ignoreMissingPath?: string | undefined;
       };
     }) => Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError>;
 
@@ -652,7 +678,7 @@ export const make = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
   const budget = yield* GitHubGraphQlBudget.GitHubGraphQlBudget;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
-  const restRequests = yield* Semaphore.make(4);
+  const directRequests = yield* Semaphore.make(4);
   const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
     Effect.flatMap((existing) =>
       Option.isSome(existing) ? Effect.succeed(existing.value) : GitHubCredentials.make,
@@ -880,9 +906,9 @@ export const make = Effect.gen(function* () {
       return candidateHost === undefined ? {} : { targetHost: candidateHost };
     });
 
-  const readRest = (
+  const readDirect = (
     input: Parameters<GitHubCli["Service"]["execute"]>[0],
-    target: NonNullable<typeof input.restRead>,
+    target: NonNullable<typeof input.restRead | typeof input.graphqlRead>,
     token: string,
     credentialFingerprint: string,
   ): Effect.Effect<VcsProcess.VcsProcessOutput, GitHubCliError> =>
@@ -892,19 +918,37 @@ export const make = Effect.gen(function* () {
       const allowPaused = input.allowReserve ?? (yield* AllowGitHubReserve);
       const lease = yield* limits.check(key, { allowPaused });
       const response = yield* Effect.tryPromise({
-        try: (signal) =>
-          githubRestResponse({
+        try: (signal) => {
+          const request = {
             ...target,
             token,
             signal,
             timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
             maxResponseBytes: input.maxOutputBytes ?? VcsProcess.DEFAULT_MAX_OUTPUT_BYTES,
-          }),
+          };
+          return "query" in target
+            ? githubGraphqlResponse({
+                ...request,
+                query: target.query,
+                variables: target.variables,
+              })
+            : githubRestResponse({ ...request, path: target.path, accept: target.accept });
+        },
         catch: () => new GitHubCliCommandError(context),
       });
       const { status, headers } = response;
+      const graphqlErrors =
+        "query" in target
+          ? (Option.getOrUndefined(decodeGraphqlErrors(response.text))?.errors?.filter(
+              (error) =>
+                error.type !== "NOT_FOUND" ||
+                target.ignoreMissingPath === undefined ||
+                error.path?.join(".") !== target.ignoreMissingPath,
+            ) ?? [])
+          : [];
       if (
         status === 429 ||
+        graphqlErrors.some((error) => error.type === "RATE_LIMITED") ||
         (status === 403 &&
           (headers.get("x-ratelimit-remaining") === "0" ||
             headers.has("retry-after") ||
@@ -922,11 +966,20 @@ export const make = Effect.gen(function* () {
         });
       }
       if (status === 401) return yield* new GitHubCliAuthenticationError(context);
-      if (status === 404 && input.args[0] !== "repo") {
+      if (
+        (status === 404 && input.args[0] !== "repo") ||
+        (graphqlErrors.length > 0 && graphqlErrors.every((error) => error.type === "NOT_FOUND"))
+      ) {
         return yield* new GitHubPullRequestNotFoundError(context);
       }
       if (status < 200 || status >= 300) {
         return yield* new GitHubCliCommandError({ ...context, httpStatus: status });
+      }
+      if (
+        "query" in target &&
+        (graphqlErrors.length > 0 || response.truncated || response.invalidUtf8)
+      ) {
+        return yield* new GitHubCliCommandError(context);
       }
       yield* limits.recordSuccess({ ...key, lease });
       return {
@@ -938,7 +991,7 @@ export const make = Effect.gen(function* () {
         stderrTruncated: false,
       };
     }).pipe(
-      restRequests.withPermit,
+      directRequests.withPermit,
       Effect.provideService(SourceControlRateLimit.CredentialScope, credentialFingerprint),
       Effect.catchTag("SourceControlRateLimitPausedError", (cause) =>
         Effect.fail(
@@ -1164,11 +1217,12 @@ export const make = Effect.gen(function* () {
   const execute: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.execute")(
     function* (input) {
       const [command, action] = input.args;
-      const target = input.restRead;
+      const target = input.graphqlRead ?? input.restRead;
       if (
         target !== undefined &&
         (!GitHubCredentials.isGitHubHost(target.host) ||
-          !targetsVerifiedHost(input.args, target.host))
+          !targetsVerifiedHost(input.args, target.host) ||
+          (input.graphqlRead !== undefined && (command !== "api" || action !== "graphql")))
       ) {
         return yield* new GitHubCliCommandError({
           command: "gh",
@@ -1183,7 +1237,14 @@ export const make = Effect.gen(function* () {
         auth.token !== undefined &&
         auth.credentialFingerprint !== undefined
       ) {
-        return yield* readRest(input, target, auth.token, auth.credentialFingerprint);
+        return yield* readDirect(input, target, auth.token, auth.credentialFingerprint);
+      }
+      if (input.graphqlRead !== undefined) {
+        return yield* new GitHubCliAuthenticationError({
+          command: "gh",
+          cwd: input.cwd,
+          cause: undefined,
+        });
       }
       if (
         !(
@@ -1484,7 +1545,7 @@ export const make = Effect.gen(function* () {
             auth.token !== undefined &&
             auth.credentialFingerprint !== undefined
           ) {
-            const result = yield* readRest(
+            const result = yield* readDirect(
               { cwd: input.cwd, args },
               target,
               auth.token,

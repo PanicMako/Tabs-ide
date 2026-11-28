@@ -153,6 +153,8 @@ const RawSearchItemSchema = Schema.Struct({
   isDraft: Schema.optional(Schema.Boolean),
   mergeable: Schema.optional(Schema.NullOr(Schema.String)),
   reviewDecision: Schema.optional(Schema.NullOr(Schema.String)),
+  additions: Schema.optional(Schema.Int),
+  deletions: Schema.optional(Schema.Int),
   latestReviews: Schema.optional(
     Schema.NullOr(Schema.Struct({ nodes: Schema.Array(Schema.NullOr(RawLatestReviewSchema)) })),
   ),
@@ -168,7 +170,7 @@ const RawSearchItemSchema = Schema.Struct({
             Schema.Array(
               Schema.NullOr(
                 Schema.Struct({
-                  requestedReviewer: Schema.optional(Schema.NullOr(RawActorSchema)),
+                  requestedReviewer: Schema.optional(Schema.NullOr(RawReviewRequestSchema)),
                 }),
               ),
             ),
@@ -216,16 +218,29 @@ const RawSearchItemSchema = Schema.Struct({
   ),
 });
 
+const RawListPageInfoSchema = Schema.Struct({
+  hasNextPage: Schema.Boolean,
+  endCursor: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const RawPullRequestListConnectionSchema = Schema.Struct({
+  pageInfo: Schema.optional(Schema.NullOr(RawListPageInfoSchema)),
+  // Keep independently decodable rows so one malformed result cannot blank the page.
+  nodes: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+});
 const RawSearchSchema = Schema.Struct({
   data: Schema.Struct({
-    search: Schema.Struct({
-      pageInfo: Schema.optional(Schema.NullOr(Schema.Struct({ hasNextPage: Schema.Boolean }))),
-      // Row by row, like the listing's own: a node that is not a pull request — or one field
-      // GitHub changes — is skipped rather than blanking every repository at once.
-      nodes: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
-    }),
+    search: RawPullRequestListConnectionSchema,
   }),
 });
+const decodeRepositoryPullRequests = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.Struct({
+        pullRequests: RawPullRequestListConnectionSchema,
+      }),
+    }),
+  }),
+);
 
 /** One aliased lookup per row, so the response is keyed by the position it was asked in. */
 const RawStatsSchema = Schema.Struct({
@@ -608,6 +623,36 @@ const RawRepositoryAccessSchema = Schema.Struct({
   viewerPermission: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const RawCheckContextsSchema = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      ...RawCheckSchema.fields,
+      checkSuite: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            workflowRun: Schema.NullOr(
+              Schema.Struct({
+                workflow: Schema.NullOr(Schema.Struct({ name: Schema.String })),
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  ),
+  pageInfo: RawListPageInfoSchema,
+});
+const RawCheckCommitsSchema = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      commit: Schema.Struct({
+        oid: Schema.optional(Schema.String),
+        statusCheckRollup: Schema.NullOr(Schema.Struct({ contexts: RawCheckContextsSchema })),
+      }),
+    }),
+  ),
+});
+
 const RawCoreSchema = Schema.Struct({
   data: Schema.Struct({
     repository: Schema.Struct({
@@ -627,42 +672,21 @@ const RawCoreSchema = Schema.Struct({
           ),
         }),
         labels: Schema.Struct({ nodes: Schema.Array(RawLabelSchema) }),
-        commits: Schema.Struct({
-          nodes: Schema.Array(
-            Schema.Struct({
-              commit: Schema.Struct({
-                statusCheckRollup: Schema.NullOr(
-                  Schema.Struct({
-                    contexts: Schema.Struct({
-                      nodes: Schema.Array(
-                        Schema.Struct({
-                          ...RawCheckSchema.fields,
-                          checkSuite: Schema.optional(
-                            Schema.NullOr(
-                              Schema.Struct({
-                                workflowRun: Schema.NullOr(
-                                  Schema.Struct({
-                                    workflow: Schema.NullOr(Schema.Struct({ name: Schema.String })),
-                                  }),
-                                ),
-                              }),
-                            ),
-                          ),
-                        }),
-                      ),
-                      pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean }),
-                    }),
-                  }),
-                ),
-              }),
-            }),
-          ),
-        }),
+        commits: RawCheckCommitsSchema,
       }),
     }),
   }),
 });
 const decodeCore = decodeJsonResult(RawCoreSchema);
+const decodeCheckPage = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.Struct({
+        pullRequest: Schema.Struct({ headRefOid: Schema.String, commits: RawCheckCommitsSchema }),
+      }),
+    }),
+  }),
+);
 
 const RawPullRequestFileSchema = Schema.Struct({
   filename: Schema.String,
@@ -718,9 +742,25 @@ export const PULL_REQUEST_DETAIL_JSON_FIELDS = `${PULL_REQUEST_LIST_JSON_FIELDS}
  * `isRequired` is asked for on github.com only: an older Enterprise server may not know it, and
  * an unknown field fails the whole read.
  */
-export const pullRequestCoreGraphQlQuery = (host: string) => {
+function pullRequestCheckSelection(host: string, paged: boolean, after = false): string {
   const required =
     host.toLowerCase() === "github.com" ? " isRequired(pullRequestNumber: $number)" : "";
+  return `commits(last: 1) {
+    nodes { commit { ${paged ? "oid" : ""} statusCheckRollup { contexts(first: 100${after ? ", after: $after" : ""}) {
+      nodes {
+        __typename
+        ... on StatusContext { context state targetUrl createdAt description${required} }
+        ... on CheckRun {
+          name status conclusion startedAt completedAt detailsUrl${required}
+          checkSuite { workflowRun { workflow { name } } }
+        }
+      }
+      pageInfo { hasNextPage${paged ? " endCursor" : ""} }
+    } } } }
+  }`;
+}
+
+export const pullRequestCoreGraphQlQuery = (host: string, pagedChecks = false) => {
   return `query($owner: String!, $name: String!, $number: Int!, $headRef: String!) {
   repository(owner: $owner, name: $name) {
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerPermission
@@ -737,23 +777,59 @@ export const pullRequestCoreGraphQlQuery = (host: string) => {
         nodes { requestedReviewer { ... on User { login name } ... on Bot { login } ... on Team { slug name } } }
       }
       labels(first: 100) { nodes { name color } }
-      commits(last: 1) {
-        nodes { commit { statusCheckRollup { contexts(first: 100) {
-          nodes {
-            __typename
-            ... on StatusContext { context state targetUrl createdAt description${required} }
-            ... on CheckRun {
-              name status conclusion startedAt completedAt detailsUrl${required}
-              checkSuite { workflowRun { workflow { name } } }
-            }
-          }
-          pageInfo { hasNextPage }
-        } } } }
-      }
+      ${pullRequestCheckSelection(host, pagedChecks)}
     }
   }
 }`;
 };
+
+export const pullRequestChecksGraphQlQuery = (host: string) =>
+  `query PullRequestChecks($owner: String!, $name: String!, $number: Int!, $after: String!) {
+    repository(owner: $owner, name: $name) {
+      pullRequest(number: $number) {
+        headRefOid ${pullRequestCheckSelection(host, true, true)}
+      }
+    }
+  }`;
+
+/** The two paged list modes use the same fields and GitHub's own verdict for the head checks. */
+export function pullRequestBrowsingGraphQlQuery(input: {
+  readonly rows: number;
+  readonly state?: "open" | "closed" | "merged" | "all" | undefined;
+  readonly stats: boolean;
+  readonly stacks: boolean;
+}): string {
+  const { rows, state, stats, stacks } = input;
+  const first = Math.min(Math.max(Math.trunc(rows), 1), PULL_REQUEST_SEARCH_MAX_ROWS);
+  const states = state === undefined || state === "all" ? "" : `states: [${state.toUpperCase()}], `;
+  const connection =
+    state === undefined
+      ? `search(query: $q, type: ISSUE, first: ${first}, after: $after)`
+      : `repository(owner: $owner, name: $name) {
+          pullRequests(${states}first: ${first}, after: $after, orderBy: {field: CREATED_AT, direction: DESC})`;
+  const variables = state === undefined ? "$q: String!" : "$owner: String!, $name: String!";
+  return `query PullRequestBrowsing(${variables}, $after: String) {
+    ${connection} {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${state === undefined ? "... on PullRequest {" : ""}
+        number title url state isDraft mergeable reviewDecision
+        ${stats ? "additions deletions" : ""}
+        ${stacks ? "stack { number size baseRefName } stackEntry { position }" : ""}
+        headRefName baseRefName createdAt updatedAt mergedAt
+        author { __typename login avatarUrl ... on User { name } }
+        repository { nameWithOwner }
+        latestReviews(first: 20) { nodes { state author { login } } }
+        reviewRequests(first: 20) {
+          nodes { requestedReviewer { ... on User { login } ... on Team { slug } } }
+        }
+        labels(first: 20) { nodes { name color } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        ${state === undefined ? "}" : ""}
+      }
+    }
+    ${state === undefined ? "" : "}"}
+  }`;
+}
 
 export const PULL_REQUEST_PREVIEW_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -1723,7 +1799,29 @@ export function decodePullRequestSearchJson(
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-  const nodes = decoded.success.data.search.nodes ?? [];
+  return Result.succeed(toPullRequestSearchBatch(decoded.success.data.search));
+}
+
+export function decodePullRequestBrowsingJson(
+  raw: string,
+  search: boolean,
+): Result.Result<
+  GitHubPullRequestSearchBatch & { readonly nextCursor: string | null },
+  DecodeFailure
+> {
+  const connection = search
+    ? Result.map(decodeSearch(raw), ({ data }) => data.search)
+    : Result.map(decodeRepositoryPullRequests(raw), ({ data }) => data.repository.pullRequests);
+  return Result.map(connection, (page) => ({
+    ...toPullRequestSearchBatch(page),
+    nextCursor: page.pageInfo?.hasNextPage === true ? (page.pageInfo.endCursor ?? null) : null,
+  }));
+}
+
+function toPullRequestSearchBatch(
+  page: Schema.Schema.Type<typeof RawPullRequestListConnectionSchema>,
+): GitHubPullRequestSearchBatch {
+  const nodes = page.nodes ?? [];
   const items: GitHubPullRequestSearchItem[] = [];
   for (const entry of nodes) {
     const decodedNode = decodeSearchItem(entry);
@@ -1739,8 +1837,8 @@ export function decodePullRequestSearchJson(
           review === null ? [] : [review],
         ),
         reviewRequests: (node.reviewRequests?.nodes ?? []).flatMap((request) => {
-          const login = trimmed(request?.requestedReviewer?.login);
-          return login === null ? [] : [{ login }];
+          const reviewer = request?.requestedReviewer;
+          return reviewer == null ? [] : [reviewer];
         }),
         labels: (node.labels?.nodes ?? []).flatMap((label) => (label === null ? [] : [label])),
         // The search asks for the verdict rather than the checks behind it, so it arrives as one
@@ -1754,11 +1852,11 @@ export function decodePullRequestSearchJson(
       repository,
     });
   }
-  return Result.succeed({
+  return {
     items,
     rawCount: nodes.length,
-    hasNextPage: decoded.success.data.search.pageInfo?.hasNextPage ?? false,
-  });
+    hasNextPage: page.pageInfo?.hasNextPage ?? false,
+  };
 }
 
 function toStackMembership(
@@ -2139,22 +2237,58 @@ export function decodePullRequestCoreJson(
   raw: string,
 ): Result.Result<GitHubPullRequestCore, DecodeFailure> {
   const decoded = decodeCore(raw);
-  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  const repository = decoded.success.data.repository;
+  return Result.map(decoded, ({ data }) => toPullRequestCore(data.repository));
+}
+
+export function decodePullRequestCoreWithChecksJson(raw: string) {
+  return Result.map(decodeCore(raw), ({ data: { repository } }) => ({
+    core: toPullRequestCore(repository),
+    checks: toCheckPage(repository.pullRequest),
+  }));
+}
+
+export function decodePullRequestCheckPageJson(raw: string) {
+  return Result.map(decodeCheckPage(raw), ({ data }) => toCheckPage(data.repository.pullRequest));
+}
+
+function toCheckPage(pr: {
+  readonly headRefOid?: string | null | undefined;
+  readonly commits: Schema.Schema.Type<typeof RawCheckCommitsSchema>;
+}) {
+  const commit = pr.commits.nodes[0]?.commit;
+  const contexts = commit?.statusCheckRollup?.contexts;
+  return {
+    headSha: pr.headRefOid ?? null,
+    commitSha: commit?.oid ?? null,
+    hasNextPage: contexts?.pageInfo.hasNextPage === true,
+    nextCursor: contexts?.pageInfo.endCursor ?? null,
+    checks:
+      contexts?.nodes.map((check) => ({
+        ...check,
+        workflowName: check.checkSuite?.workflowRun?.workflow?.name ?? null,
+      })) ?? [],
+  };
+}
+
+export function rollupPullRequestChecks(
+  raw: ReadonlyArray<Schema.Schema.Type<typeof RawCheckSchema>>,
+) {
+  return { checks: toChecks(raw), checksState: rollupChecksState(raw) };
+}
+
+function toPullRequestCore(
+  repository: Schema.Schema.Type<typeof RawCoreSchema>["data"]["repository"],
+): GitHubPullRequestCore {
   const pr = repository.pullRequest;
-  const contexts = pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
-  return Result.succeed({
+  const checkPage = toCheckPage(pr);
+  return {
     ...toDetail({
       ...pr,
       reviewRequests: pr.reviewRequests.nodes.flatMap(({ requestedReviewer }) =>
         requestedReviewer === null ? [] : [requestedReviewer],
       ),
       labels: pr.labels.nodes,
-      statusCheckRollup:
-        contexts?.nodes.map((check) => ({
-          ...check,
-          workflowName: check.checkSuite?.workflowRun?.workflow?.name ?? null,
-        })) ?? [],
+      statusCheckRollup: checkPage.checks,
     }),
     viewerAccess: {
       canWrite: toCanWrite(repository.viewerPermission),
@@ -2173,8 +2307,8 @@ export function decodePullRequestCoreJson(
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
-    checksTruncated: contexts?.pageInfo.hasNextPage === true,
-  });
+    checksTruncated: checkPage.hasNextPage,
+  };
 }
 
 // The workspace summary uses the same check and review normalization as the PR detail view.
@@ -2851,15 +2985,13 @@ const decodeRepositoryLabelsResponse = decodeJsonResult(
 );
 
 export function decodeRepositoryLabelsJson(raw: string) {
-  return decodeRepositoryLabelsResponse(raw).pipe(
-    Result.map(({ data }) => {
-      const labels = data.repository?.labels;
-      return {
-        items: toLabels((labels?.nodes ?? []).filter((label) => label !== null)),
-        truncated: labels?.pageInfo.hasNextPage ?? false,
-      };
-    }),
-  );
+  return Result.map(decodeRepositoryLabelsResponse(raw), ({ data }) => {
+    const labels = data.repository?.labels;
+    return {
+      items: toLabels((labels?.nodes ?? []).filter((label) => label !== null)),
+      truncated: labels?.pageInfo.hasNextPage ?? false,
+    };
+  });
 }
 
 export const LABEL_CANDIDATES_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
