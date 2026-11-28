@@ -6,6 +6,7 @@ import type {
   ProjectId,
   PullRequestAction,
   PullRequestListEntry,
+  PullRequestListInput,
   PullRequestMergeMethod,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
@@ -21,7 +22,7 @@ import {
   type PullRequestFilterScope,
 } from "./PullRequestFilterSearch";
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -89,21 +90,55 @@ export function HostPullRequestsPanel({
     setOpenNumber(null);
   };
   const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ["host-pull-requests", environmentId, projectId, state, search.filters, search.text],
+  const query = useInfiniteQuery({
+    queryKey: [
+      "host-pull-requests",
+      environmentId,
+      projectId,
+      provider,
+      state,
+      search.filters,
+      search.text,
+    ],
     enabled: api !== null && projectId !== null,
-    queryFn: () =>
+    initialPageParam: undefined as PullRequestListInput["cursors"],
+    queryFn: ({ pageParam }) =>
       api!.pullRequests.list({
+        ...(pageParam === undefined ? {} : { cursors: pageParam }),
         state,
         projectId: projectId!,
         limit: 50,
         ...(search.filters ? { filters: search.filters } : {}),
         ...(search.text ? { query: search.text } : {}),
       }),
+    getNextPageParam: (last, _pages, _lastParam, previous) => {
+      const cursors = last.nextCursors ?? {};
+      const keys = Object.keys(cursors);
+      if (
+        keys.length === 0 ||
+        previous.some(
+          (page) =>
+            page &&
+            Object.keys(page).length === keys.length &&
+            keys.every((key) => page[key] === cursors[key]),
+        )
+      )
+        return undefined;
+      return cursors;
+    },
     staleTime: 15_000,
   });
 
-  const listedEntries: ReadonlyArray<PullRequestListEntry> = query.data?.entries ?? [];
+  const entriesById = new Map<string, PullRequestListEntry>();
+  for (const page of query.data?.pages ?? []) {
+    for (const entry of page.entries) {
+      const key = `${entry.host}/${entry.repository}#${entry.number}`;
+      if (!entriesById.has(key)) entriesById.set(key, entry);
+    }
+  }
+  const listedEntries = [...entriesById.values()].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
   const first = listedEntries[0];
   const scope: PullRequestFilterScope | null = first
     ? { projectId: first.projectId, host: first.host, repository: first.repository }
@@ -121,7 +156,8 @@ export function HostPullRequestsPanel({
     search.reference === undefined
       ? listedEntries
       : listedEntries.filter((entry) => entry.number === search.reference);
-  const failure = query.data?.errors[0]?.message ?? query.data?.providers[0]?.detail ?? null;
+  const firstPage = query.data?.pages[0];
+  const failure = firstPage?.errors[0]?.message ?? firstPage?.providers[0]?.detail ?? null;
 
   return (
     <div className="space-y-3">
@@ -188,7 +224,7 @@ export function HostPullRequestsPanel({
         />
       ) : query.isLoading ? (
         <p className="text-xs text-muted-foreground">Loading pull requests…</p>
-      ) : query.isError ? (
+      ) : query.isError && !firstPage ? (
         <p className="text-xs text-destructive-foreground">
           {query.error instanceof Error ? query.error.message : "Could not read pull requests."}
         </p>
@@ -271,6 +307,24 @@ export function HostPullRequestsPanel({
             </li>
           ))}
         </ul>
+      )}
+      {!exact && query.hasNextPage && (
+        <div className="space-y-2">
+          {query.isFetchNextPageError && (
+            <p role="alert" className="text-xs text-destructive-foreground">
+              Could not load more pull requests.
+            </p>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? "Loading more…" : "Load more pull requests"}
+          </Button>
+        </div>
       )}
     </div>
   );
