@@ -6,6 +6,7 @@ import { vi } from "vitest";
 import { ServerConfig } from "./config";
 import {
   redactServerSettingsForClient,
+  SECRET_REDACTED,
   ServerSettingsLive,
   ServerSettingsService,
 } from "./serverSettings";
@@ -425,8 +426,27 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("loads an older GitCafe settings file with only the original token", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* service.getSettings;
+      yield* fs.writeFileString(settingsPath, '{"gitcafe":{"token":"old-cafe-token"}}');
+
+      const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+      const settings = yield* ServerSettingsService.use((current) => current.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.deepEqual(settings.gitcafe, { token: "old-cafe-token", stagingToken: "" });
+      assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-token")));
+      assert.notInclude(yield* fs.readFileString(settingsPath), "old-cafe-token");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect(
-    "keeps the GitCafe token in the secret store and tells clients only that one is set",
+    "preserves the legacy GitCafe slot and stores, masks, and clears host tokens independently",
     () =>
       Effect.gen(function* () {
         const serverSettings = yield* ServerSettingsService;
@@ -436,18 +456,32 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 
         const saved = yield* serverSettings.updateSettings({ gitcafe: { token: "cafe-secret" } });
         assert.equal(saved.gitcafe.token, "cafe-secret");
+        assert.equal(saved.gitcafe.stagingToken, "");
+
+        const configured = yield* serverSettings.updateSettings({
+          gitcafe: { stagingToken: "staging-secret" },
+        });
+        assert.deepEqual(configured.gitcafe, {
+          token: "cafe-secret",
+          stagingToken: "staging-secret",
+        });
+        assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-token")));
+        assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-staging-token")));
+
         const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
-        assert.equal(raw.includes("cafe-secret"), false);
-        const forClient = redactServerSettingsForClient(saved).gitcafe;
-        assert.equal(forClient.token.includes("cafe-secret"), false);
-        assert.isAbove(forClient.token.length, 0);
+        assert.isFalse(raw.includes("cafe-secret"));
+        assert.isFalse(raw.includes("staging-secret"));
+        const forClient = redactServerSettingsForClient(configured).gitcafe;
+        assert.equal(forClient.token, SECRET_REDACTED);
+        assert.equal(forClient.stagingToken, SECRET_REDACTED);
 
         // The marker keeps the saved token; an empty token removes it.
-        const kept = yield* serverSettings.updateSettings({ gitcafe: { token: forClient.token } });
-        assert.equal(kept.gitcafe.token, "cafe-secret");
+        const kept = yield* serverSettings.updateSettings({ gitcafe: forClient });
+        assert.deepEqual(kept.gitcafe, configured.gitcafe);
         const cleared = yield* serverSettings.updateSettings({ gitcafe: { token: "" } });
-        assert.equal(cleared.gitcafe.token, "");
+        assert.deepEqual(cleared.gitcafe, { token: "", stagingToken: "staging-secret" });
         assert.isTrue(Option.isNone(yield* secrets.get("gitcafe-token")));
+        assert.isTrue(Option.isSome(yield* secrets.get("gitcafe-staging-token")));
       }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 });

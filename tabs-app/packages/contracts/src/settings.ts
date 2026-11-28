@@ -1799,12 +1799,16 @@ export const BitbucketSettings = Schema.Struct({
 });
 export type BitbucketSettings = typeof BitbucketSettings.Type;
 
-/**
- * A git.cafe token for this environment, used before `CAFE_TOKEN` and the `cafe` login. It lives
- * in the server's secret store; settings and clients only see a redaction marker when one is set.
- */
+/** GitCafe accepts credentials for these hosts in independent settings slots. */
+export const GITCAFE_TOKEN_FIELDS = {
+  "git.cafe": "token",
+  "staging.git.cafe": "stagingToken",
+} as const;
+
 export const GitCafeSettings = Schema.Struct({
+  // Keep the original field for existing git.cafe settings and clients.
   token: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  stagingToken: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 export type GitCafeSettings = typeof GitCafeSettings.Type;
 
@@ -2991,7 +2995,12 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   /** An empty token clears it; an omitted one keeps what the server has. */
-  gitcafe: Schema.optionalKey(Schema.Struct({ token: Schema.optionalKey(TrimmedString) })),
+  gitcafe: Schema.optionalKey(
+    Schema.Struct({
+      token: Schema.optionalKey(TrimmedString),
+      stagingToken: Schema.optionalKey(TrimmedString),
+    }),
+  ),
   providers: Schema.optionalKey(
     Schema.Struct({
       codex: Schema.optionalKey(CodexSettingsPatch),

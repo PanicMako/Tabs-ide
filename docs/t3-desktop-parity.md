@@ -194,6 +194,8 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 
 - **Bitbucket account settings.** Source Control can edit the Atlassian email independently of tokens on the chosen environment. Remote writes verify the connected identity, use its secret-provider definitions, and stop when that environment disconnects. Seventy-four focused tests and two Chromium tests passed.
 
+- **GitCafe credential settings.** Choose the owning environment and store independent tokens for `git.cafe` and `staging.git.cafe`. Existing production tokens retain their secret-store slot. Secret references use the selected environment's provider. Sixty server tests, seven settings tests, and two Chromium Bitbucket regression tests passed.
+
 - **Desktop shortcut aliases.** Tabs accepts the reference chords for command palette, composer controls, usage, theme selection, PR reference copy, and model-provider navigation where those chords were free. Direct file picking and content search have their own shortcuts so the existing palette and favorite-editor commands remain available. Ninety focused tests passed.
 
 - **Azure Boards issue actions.** The desktop Issues dialog can create and edit items, read bounded revision history and related pull requests, suggest sampled project tags and members, and react to a comment. Fourteen focused server and link tests and eleven Chromium tests passed with mocked Azure CLI responses.

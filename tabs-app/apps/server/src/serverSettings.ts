@@ -178,12 +178,36 @@ function usageLimitSourceSecretName(sourceId: string): string {
   return `usage-limit-source-${Buffer.from(sourceId, "utf8").toString("base64url")}`;
 }
 
-const BITBUCKET_SECRET_NAMES = {
-  accessToken: "bitbucket-access-token",
-  apiToken: "bitbucket-api-token",
-} as const;
-const BITBUCKET_SECRET_FIELDS = ["accessToken", "apiToken"] as const;
-const GITCAFE_SECRET_NAME = "gitcafe-token";
+type SourceControlSettings = Pick<ServerSettings, "bitbucket" | "gitcafe">;
+
+function sourceControlSecretSlot<K extends keyof SourceControlSettings>(
+  provider: K,
+  field: keyof SourceControlSettings[K],
+  secretName: string,
+) {
+  return {
+    provider,
+    field,
+    secretName,
+    read: (settings: SourceControlSettings) => settings[provider][field] as string,
+    write: (settings: SourceControlSettings, value: string) => {
+      settings[provider] = { ...settings[provider], [field]: value };
+    },
+  };
+}
+
+// Keep the secret-store names stable for existing installations. Public fields such as
+// Bitbucket's account email go through the ordinary settings path.
+const SOURCE_CONTROL_SECRET_SLOTS = [
+  sourceControlSecretSlot("bitbucket", "accessToken", "bitbucket-access-token"),
+  sourceControlSecretSlot("bitbucket", "apiToken", "bitbucket-api-token"),
+  sourceControlSecretSlot("gitcafe", "token", "gitcafe-token"),
+  sourceControlSecretSlot("gitcafe", "stagingToken", "gitcafe-staging-token"),
+];
+
+function copySourceControlSettings(settings: ServerSettings): SourceControlSettings {
+  return { bitbucket: settings.bitbucket, gitcafe: settings.gitcafe };
+}
 
 export const cloudSpeechSecretName = (provider: CloudSpeechProvider) => `cloud-speech-${provider}`;
 
@@ -302,19 +326,16 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
       },
     ]),
   );
-  const bitbucket = {
-    ...settings.bitbucket,
-    accessToken: redactSecret(settings.bitbucket.accessToken),
-    apiToken: redactSecret(settings.bitbucket.apiToken),
-  };
-  const gitcafe = { ...settings.gitcafe, token: redactSecret(settings.gitcafe.token) };
+  const sourceControl = copySourceControlSettings(settings);
+  for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+    slot.write(sourceControl, redactSecret(slot.read(settings)));
+  }
   return {
     ...settings,
     providerInstances,
     usageLimitSources,
     textGenerators,
-    bitbucket,
-    gitcafe,
+    ...sourceControl,
     secretProviders: withoutUnknownSecretProviderConfigs(settings.secretProviders),
   };
 }
@@ -841,50 +862,30 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Moves Bitbucket tokens hand-edited into settings.json into the secret store as they load,
-   * so plaintext does not stay on disk. If the store is unavailable, the token keeps working
-   * from the file and the move is retried on the next load.
+   * Moves source-control tokens from hand-edited settings into the secret store. If the
+   * store is unavailable, keep the inline value and retry on the next load.
    */
-  const moveInlineBitbucketTokens = (settings: ServerSettings) =>
+  const moveInlineSourceControlTokens = (settings: ServerSettings) =>
     Effect.gen(function* () {
-      const bitbucket = { ...settings.bitbucket };
+      const sourceControl = copySourceControlSettings(settings);
       let moved = false;
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        const value = bitbucket[field];
+      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+        const value = slot.read(settings);
         if (value.length === 0 || value === SECRET_REDACTED) continue;
-        const stored = yield* secretStore
-          .set(BITBUCKET_SECRET_NAMES[field], textEncoder.encode(value))
-          .pipe(
-            Effect.as(true),
-            Effect.catch(() =>
-              Effect.logWarning("failed to move a Bitbucket token into the secret store", {
-                field,
-              }).pipe(Effect.as(false)),
-            ),
-          );
+        const stored = yield* secretStore.set(slot.secretName, textEncoder.encode(value)).pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("failed to move a source control token into the secret store", {
+              provider: slot.provider,
+              field: slot.field,
+            }).pipe(Effect.as(false)),
+          ),
+        );
         if (!stored) continue;
-        bitbucket[field] = SECRET_REDACTED;
+        slot.write(sourceControl, SECRET_REDACTED);
         moved = true;
       }
-      const gitcafeToken = settings.gitcafe.token;
-      let gitcafe = settings.gitcafe;
-      if (gitcafeToken.length > 0 && gitcafeToken !== SECRET_REDACTED) {
-        const stored = yield* secretStore
-          .set(GITCAFE_SECRET_NAME, textEncoder.encode(gitcafeToken))
-          .pipe(
-            Effect.as(true),
-            Effect.catch(() =>
-              Effect.logWarning("failed to move a GitCafe token into the secret store").pipe(
-                Effect.as(false),
-              ),
-            ),
-          );
-        if (stored) {
-          gitcafe = { ...gitcafe, token: SECRET_REDACTED };
-          moved = true;
-        }
-      }
-      return moved ? { ...settings, bitbucket, gitcafe } : settings;
+      return moved ? { ...settings, ...sourceControl } : settings;
     });
 
   const loadSettingsFromDisk = Effect.gen(function* () {
@@ -978,7 +979,7 @@ const make = Effect.gen(function* () {
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
     // Only rewrite a file that decoded cleanly; an untrusted one stays for the user to repair.
-    const migrated = settingsFileTrusted ? yield* moveInlineBitbucketTokens(folded) : folded;
+    const migrated = settingsFileTrusted ? yield* moveInlineSourceControlTokens(folded) : folded;
     if (migrated !== loaded) {
       yield* writeSettingsAtomically(migrated, choices);
     }
@@ -1071,39 +1072,24 @@ const make = Effect.gen(function* () {
           apiKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
         };
       }
-      const bitbucket = { ...settings.bitbucket };
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        if (bitbucket[field] !== SECRET_REDACTED) continue;
+      const sourceControl = copySourceControlSettings(settings);
+      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+        if (slot.read(settings) !== SECRET_REDACTED) continue;
         const secret = yield* secretStore
-          .get(BITBUCKET_SECRET_NAMES[field])
+          .get(slot.secretName)
           .pipe(
             Effect.mapError(
               (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
             ),
           );
-        bitbucket[field] = Option.isSome(secret) ? textDecoder.decode(secret.value) : "";
-      }
-      let gitcafe = settings.gitcafe;
-      if (gitcafe.token === SECRET_REDACTED) {
-        const secret = yield* secretStore
-          .get(GITCAFE_SECRET_NAME)
-          .pipe(
-            Effect.mapError(
-              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
-            ),
-          );
-        gitcafe = {
-          ...gitcafe,
-          token: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
-        };
+        slot.write(sourceControl, Option.isSome(secret) ? textDecoder.decode(secret.value) : "");
       }
       return {
         ...settings,
         providerInstances: providerInstances as ServerSettings["providerInstances"],
         usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
         textGenerators: textGenerators as ServerSettings["textGenerators"],
-        bitbucket,
-        gitcafe,
+        ...sourceControl,
       };
     });
 
@@ -1303,48 +1289,30 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const bitbucket = { ...next.bitbucket };
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        let value = bitbucket[field];
-        if (value === SECRET_REDACTED) {
-          // The marker keeps what is saved. A plaintext value hand-edited into settings.json
-          // is not in the secret store yet, so move it there instead of dropping it.
-          const inline = current.bitbucket[field];
-          if (inline === SECRET_REDACTED || inline.length === 0) continue;
-          value = inline;
-        }
-        const secretName = BITBUCKET_SECRET_NAMES[field];
+      const sourceControl = copySourceControlSettings(next);
+      for (const slot of SOURCE_CONTROL_SECRET_SLOTS) {
+        const requested = slot.read(next);
+        // A client marker keeps the current slot. If it still holds an inline
+        // value, move it into the secret store as part of this transaction.
+        const value = requested === SECRET_REDACTED ? slot.read(current) : requested;
+        if (value === SECRET_REDACTED) continue;
         if (value.length === 0) {
-          changes.push({ kind: "remove", secretName, operation: "remove-secret" });
-          continue;
-        }
-        changes.push({ kind: "write", secretName, value: textEncoder.encode(value) });
-        bitbucket[field] = SECRET_REDACTED;
-      }
-
-      let gitcafe = next.gitcafe;
-      {
-        let value = gitcafe.token;
-        if (value === SECRET_REDACTED) {
-          const inline = current.gitcafe.token;
-          value = inline === SECRET_REDACTED ? SECRET_REDACTED : inline;
-        }
-        if (value !== SECRET_REDACTED) {
-          if (value.length === 0) {
+          if (slot.read(current).length > 0) {
             changes.push({
               kind: "remove",
-              secretName: GITCAFE_SECRET_NAME,
+              secretName: slot.secretName,
               operation: "remove-secret",
             });
-          } else {
-            changes.push({
-              kind: "write",
-              secretName: GITCAFE_SECRET_NAME,
-              value: textEncoder.encode(value),
-            });
-            gitcafe = { ...gitcafe, token: SECRET_REDACTED };
           }
+          slot.write(sourceControl, "");
+          continue;
         }
+        changes.push({
+          kind: "write",
+          secretName: slot.secretName,
+          value: textEncoder.encode(value),
+        });
+        slot.write(sourceControl, SECRET_REDACTED);
       }
 
       return {
@@ -1353,8 +1321,7 @@ const make = Effect.gen(function* () {
           providerInstances: providerInstances as ServerSettings["providerInstances"],
           usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
           textGenerators: textGenerators as ServerSettings["textGenerators"],
-          bitbucket,
-          gitcafe,
+          ...sourceControl,
         },
         changes,
       };

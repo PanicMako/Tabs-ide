@@ -1,80 +1,195 @@
-import type { SecretProviderId } from "@tabs/contracts";
-import { builtInSecretProviderDefinitions } from "@tabs/shared/secretProviders/registry";
-import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
+import { useAtomValue } from "@effect/atom-react";
+import { GITCAFE_TOKEN_FIELDS, type GitCafeSettings } from "@tabs/contracts";
 import { useState } from "react";
 
-import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import {
+  applyRemoteSettingsFields,
+  connectedEnvironmentApi,
+  remoteEnvironmentConfigsAtom,
+} from "~/connection/environmentApiRegistry";
+import { ensureNativeApi } from "~/nativeApi";
+import { patchServerSettings, useServerConfig } from "../../state/settings";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { SimpleSelect } from "../ui/simple-select";
+import { saveGitCafeToken } from "./GitCafeTokenSettings.logic";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import {
+  resolveSelectedSourceControlEnvironment,
+  resolveSourceControlEnvironments,
+  type SourceControlEnvironmentOption,
+} from "./sourceControlEnvironmentSettings";
 
-/**
- * A git.cafe token for the connected server, used before `CAFE_TOKEN` and the `cafe` login. The
- * server keeps it in its secret store and only tells clients that one is set.
- */
 export function GitCafeTokenSettings({ readOnly = false }: { readonly readOnly?: boolean } = {}) {
-  const hasToken = (useSettings((settings) => settings.gitcafe?.token) ?? "").length > 0;
-  const secretProviders = useSettings((settings) => settings.secretProviders) ?? {};
-  const { updateSettings } = useUpdateSettings();
-  const [draft, setDraft] = useState("");
+  const primary = useServerConfig();
+  const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
+  const environments = resolveSourceControlEnvironments(primary, remotes);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = resolveSelectedSourceControlEnvironment(environments, selectedId);
+  const activeId = selected?.environmentId ?? selectedId;
+  const connected =
+    selected && (selected.isPrimary || connectedEnvironmentApi(selected.environmentId))
+      ? selected
+      : null;
+  const options = environments.map(({ environmentId, label }) => ({
+    value: environmentId,
+    label,
+  }));
+  if (!selected && selectedId) {
+    options.push({ value: selectedId, label: "Disconnected environment" });
+  }
 
-  const save = () => {
-    const typed = draft.trim();
-    if (typed.length === 0) return;
-    // A pasted reference such as op://vault/item/field stays in the secret provider.
-    const owner = Object.entries(secretProviders).find(
-      ([, config]) =>
-        builtInSecretProviderDefinitions.find(config.kind)?.isReference(typed) === true,
-    );
-    const token = owner
-      ? encodeStoredReference({ provider: owner[0] as SecretProviderId, reference: typed })
-      : typed;
-    updateSettings({ gitcafe: { token } });
-    setDraft("");
+  return (
+    <SettingsSection
+      title="GitCafe"
+      description={
+        connected ? undefined : "Connect the environment to manage its GitCafe credentials."
+      }
+    >
+      {environments.length > 1 || selectedId !== null ? (
+        <SettingsRow
+          title="Environment"
+          description="Choose which connected server stores these GitCafe tokens."
+          control={
+            <SimpleSelect
+              aria-label="GitCafe environment"
+              value={activeId ?? ""}
+              options={options}
+              onValueChange={setSelectedId}
+            />
+          }
+        />
+      ) : null}
+      {connected
+        ? Object.entries(GITCAFE_TOKEN_FIELDS).map(([host, field]) => (
+            <GitCafeTokenRow
+              key={`${connected.environmentId}:${host}`}
+              environment={connected}
+              field={field}
+              host={host}
+              readOnly={readOnly}
+            />
+          ))
+        : null}
+    </SettingsSection>
+  );
+}
+
+function GitCafeTokenRow({
+  environment,
+  field,
+  host,
+  readOnly,
+}: {
+  readonly environment: SourceControlEnvironmentOption;
+  readonly field: keyof GitCafeSettings;
+  readonly host: string;
+  readonly readOnly: boolean;
+}) {
+  const { environmentId, isPrimary, config } = environment;
+  const hasToken = (config.settings.gitcafe?.[field] ?? "").length > 0;
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (value: string) => {
+    if (saving || readOnly) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const api = isPrimary ? ensureNativeApi() : connectedEnvironmentApi(environmentId);
+      if (!api) {
+        setError("This environment disconnected before the token could be saved.");
+        return;
+      }
+      const isCurrentConnection = () =>
+        isPrimary ? ensureNativeApi() === api : connectedEnvironmentApi(environmentId) === api;
+      const result = await saveGitCafeToken({
+        api: api.server,
+        environmentId,
+        isCurrentConnection,
+        field,
+        draft: value,
+      });
+      if (!result.ok) {
+        setError(
+          result.reason === "missing-secret-provider"
+            ? "Configure a secret provider on this environment to use this reference."
+            : "This environment changed before the token could be saved.",
+        );
+        return;
+      }
+      if (isCurrentConnection()) {
+        if (isPrimary) {
+          patchServerSettings({ gitcafe: result.settings }, (current) =>
+            current === config.settings ? { ...current, gitcafe: result.settings } : current,
+          );
+        } else {
+          applyRemoteSettingsFields(environmentId, config.settings, { gitcafe: result.settings });
+        }
+      }
+      setDraft("");
+    } catch (cause) {
+      setError(
+        cause instanceof Error && /settings:write|permission|forbidden/i.test(cause.message)
+          ? "This connection needs permission to write settings."
+          : "Could not save the token on this environment.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <SettingsSection title="GitCafe">
-      <SettingsRow
-        title="Access token"
-        description={
-          hasToken
-            ? "Saved on the server. It is never shown again. It is used before CAFE_TOKEN and the cafe login."
-            : "Optional. Lets the server reach git.cafe without the cafe CLI signed in."
-        }
-        control={
-          readOnly ? null : hasToken ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => updateSettings({ gitcafe: { token: "" } })}
-            >
-              Remove token
+    <SettingsRow
+      title={`Access token for ${host}`}
+      description={
+        hasToken
+          ? "Saved on the server. It is never shown again."
+          : "Optional. Used before CAFE_TOKEN and the cafe login for this host."
+      }
+      status={
+        error ? (
+          <span role="alert" className="text-destructive">
+            {error}
+          </span>
+        ) : null
+      }
+      control={
+        readOnly ? null : hasToken ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`Remove token for ${host}`}
+            disabled={saving}
+            onClick={() => void save("")}
+          >
+            Remove token
+          </Button>
+        ) : (
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (draft.trim()) void save(draft);
+            }}
+          >
+            <Input
+              type="password"
+              autoComplete="off"
+              aria-label={`GitCafe access token for ${host}`}
+              placeholder="Paste token or op:// reference"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              disabled={saving}
+              className="w-52"
+            />
+            <Button size="sm" type="submit" disabled={saving || draft.trim().length === 0}>
+              Save
             </Button>
-          ) : (
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                save();
-              }}
-            >
-              <Input
-                type="password"
-                autoComplete="off"
-                aria-label="GitCafe access token"
-                placeholder="Paste token or op:// reference"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                className="w-52"
-              />
-              <Button size="sm" type="submit" disabled={draft.trim().length === 0}>
-                Save
-              </Button>
-            </form>
-          )
-        }
-      />
-    </SettingsSection>
+          </form>
+        )
+      }
+    />
   );
 }
