@@ -21,6 +21,9 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { appAtomRegistry } from "../state/atomRegistry";
+import { clientSettingsAtom } from "../state/settings";
+import { prepareAppleSpeechVoiceInput } from "./appleSpeechVoiceInput";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import {
   bindVoiceRecordingDestination,
@@ -43,6 +46,7 @@ export function createBrowserVoiceInputPlatform(input: {
     readonly provider: CloudSpeechProvider;
     readonly model: CloudSpeechModelId | null;
   } | null;
+  readonly getAppleSpeechEnabled?: () => boolean;
   readonly getStreamingEnabled: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
@@ -59,12 +63,25 @@ export function createBrowserVoiceInputPlatform(input: {
       if (input.onDestinationInvalidated) input.onDestinationInvalidated();
       else input.onError("The transcription destination changed or disconnected.");
     });
+    const recordingOptions = input.getTranscriptionOptions();
+    const appleSpeechEnabled =
+      input.getAppleSpeechEnabled ??
+      (() => appAtomRegistry.get(clientSettingsAtom).voiceAppleSpeechEnabled);
+
+    if (destination === null && appleSpeechEnabled()) {
+      return prepareAppleSpeechVoiceInput({
+        binding,
+        signal: options.signal,
+        speechLanguage: recordingOptions.speechLanguage,
+        enabled: appleSpeechEnabled,
+      });
+    }
+
     const prepared =
       destination && connection
         ? await prepareRemoteVoiceConnection(destination.environmentId, connection, options.signal)
         : input.prepared;
     const remoteModel = destination?.model;
-    const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
     const cloud = remoteModel
       ? remoteModel.provider === "local"

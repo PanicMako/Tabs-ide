@@ -933,6 +933,9 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceTranscriptionProvider: Schema.Union([Schema.Literal("local"), CloudSpeechProvider]).pipe(
     Schema.withDecodingDefault(Effect.succeed("local" as const)),
   ),
+  // On-device dictation on macOS 26+ via Apple Speech. Explicit opt-in; approved remote
+  // destinations still take precedence when active.
+  voiceAppleSpeechEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // OpenRouter has no default transcription model, so the user picks one.
   voiceCloudModel: Schema.NullOr(CloudSpeechModelId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -3257,6 +3260,7 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceTranscriptionProvider: Schema.optionalKey(
     Schema.Union([Schema.Literal("local"), CloudSpeechProvider]),
   ),
+  voiceAppleSpeechEnabled: Schema.optionalKey(Schema.Boolean),
   voiceCloudModel: Schema.optionalKey(Schema.NullOr(CloudSpeechModelId)),
   voiceMicrophones: Schema.optionalKey(Schema.Array(VoiceMicrophoneEntry)),
   voiceShortcutMode: Schema.optionalKey(VoiceShortcutMode),

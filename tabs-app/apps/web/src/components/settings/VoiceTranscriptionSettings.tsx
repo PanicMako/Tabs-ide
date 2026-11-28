@@ -42,6 +42,11 @@ import {
 } from "../../connection/manualConnections";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import {
+  requestAppleSpeechMicrophonePermission,
+  supportsAppleSpeechLocale,
+  useAppleSpeechStatus,
+} from "../../speech/appleSpeech";
 import { runSpeech } from "../../speech/browserVoiceInput";
 import { primaryVoiceConnection } from "../../speech/primaryVoiceConnection";
 import {
@@ -65,7 +70,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 import { RemoteVoiceTranscriptionSettings } from "./RemoteVoiceTranscriptionSettings";
 
-type Destination = "local" | CloudSpeechProvider;
+type Destination = "apple-speech" | "local" | CloudSpeechProvider;
 
 const PROVIDERS: ReadonlyArray<CloudSpeechProvider> = ["openai", "xai", "openrouter"];
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -532,12 +537,15 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
 /** Audio routing and the credential owner are independent choices. */
 export function VoiceTranscriptionSettings() {
   const destination = useSettings((settings) => settings.voiceTranscriptionProvider);
+  const appleSpeechEnabled = Boolean(useSettings((settings) => settings.voiceAppleSpeechEnabled));
+  const speechLanguage = useSettings((settings) => settings.speechLanguage) ?? "auto";
   const cloudModel = useSettings((settings) => settings.voiceCloudModel);
   const { updateSettings } = useUpdateSettings();
   const { confirm, confirmDialog } = useConfirm();
   const primarySettings = useServerSettings();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
   const activeDestination = useRemoteVoiceDestination();
+  const appleSpeechStatus = useAppleSpeechStatus();
   const [viewingEnvironment, setViewingEnvironment] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const targetId = viewingEnvironment ?? activeDestination?.environmentId ?? "";
@@ -588,17 +596,36 @@ export function VoiceTranscriptionSettings() {
     };
   }, [destination, models]);
 
+  const selectedDestination: Destination = appleSpeechEnabled ? "apple-speech" : destination;
+  const showAppleSpeechOption = appleSpeechStatus.supported || appleSpeechEnabled;
+  const appleSpeechLabel = appleSpeechStatus.available
+    ? "Apple Speech"
+    : "Apple Speech (unavailable)";
+  const appleSpeechUnsupportedLanguage =
+    appleSpeechEnabled &&
+    appleSpeechStatus.available &&
+    speechLanguage !== "auto" &&
+    appleSpeechStatus.locales.length > 0 &&
+    !supportsAppleSpeechLocale(appleSpeechStatus.locales, speechLanguage);
+
   const chooseDestination = async (next: Destination) => {
-    if (next === destination) return;
+    if (next === selectedDestination) return;
+    if (next === "apple-speech") {
+      await updateSettings({ voiceAppleSpeechEnabled: true });
+      return;
+    }
     if (
       next !== "local" &&
       !(await confirm(cloudSpeechDisclosure(next, "The connected environment")))
     )
       return;
-    await updateSettings({ voiceTranscriptionProvider: next });
+    await updateSettings({
+      voiceTranscriptionProvider: next,
+      ...(appleSpeechEnabled ? { voiceAppleSpeechEnabled: false } : {}),
+    });
   };
 
-  const cloud = destination === "local" ? null : destination;
+  const cloud = appleSpeechEnabled || destination === "local" ? null : destination;
 
   return (
     <>
@@ -679,33 +706,71 @@ export function VoiceTranscriptionSettings() {
             <SettingsRow
               title="Transcribe with"
               description={
-                cloud
-                  ? `The connected environment sends recordings to ${CLOUD_SPEECH_LABELS[cloud]} after you stop.`
-                  : "Speech is transcribed by the environment's local model."
+                appleSpeechEnabled
+                  ? !appleSpeechStatus.available
+                    ? appleSpeechStatus.reason === "unsupported-platform" ||
+                      appleSpeechStatus.reason === "unsupported-os-version"
+                      ? "Apple Speech requires the Tabs desktop app on macOS 26 or later."
+                      : "Apple Speech is not available on this Mac."
+                    : appleSpeechStatus.microphonePermission === "denied" ||
+                        appleSpeechStatus.microphonePermission === "restricted"
+                      ? "Microphone access is denied. Allow Tabs in System Settings → Privacy & Security."
+                      : "On-device dictation via Apple Speech. Audio never leaves this Mac."
+                  : cloud
+                    ? `The connected environment sends recordings to ${CLOUD_SPEECH_LABELS[cloud]} after you stop.`
+                    : "Speech is transcribed by the environment's local model."
+              }
+              status={
+                appleSpeechUnsupportedLanguage ? (
+                  <span role="alert">
+                    Apple Speech does not support the selected language ({speechLanguage}) on this
+                    Mac.
+                  </span>
+                ) : undefined
               }
               control={
-                <Select
-                  value={destination}
-                  onValueChange={(value) => {
-                    if (value) void chooseDestination(value as Destination);
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="Transcribe with" className="min-w-44">
-                    {cloud ? CLOUD_SPEECH_LABELS[cloud] : "On this device"}
-                  </SelectTrigger>
-                  <SelectPopup align="end">
-                    <SelectItem value="local">On this device</SelectItem>
-                    {PROVIDERS.map((provider) => (
-                      <SelectItem
-                        key={provider}
-                        value={provider}
-                        disabled={keys !== undefined && keys[provider] === undefined}
+                <div className="flex items-center gap-2">
+                  {appleSpeechEnabled &&
+                    appleSpeechStatus.available &&
+                    appleSpeechStatus.microphonePermission === "not-determined" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void requestAppleSpeechMicrophonePermission()}
                       >
-                        {CLOUD_SPEECH_LABELS[provider]}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                        Allow microphone
+                      </Button>
+                    )}
+                  <Select
+                    value={selectedDestination}
+                    onValueChange={(value) => {
+                      if (value) void chooseDestination(value as Destination);
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label="Transcribe with" className="min-w-44">
+                      {appleSpeechEnabled
+                        ? appleSpeechLabel
+                        : cloud
+                          ? CLOUD_SPEECH_LABELS[cloud]
+                          : "On this device"}
+                    </SelectTrigger>
+                    <SelectPopup align="end">
+                      {showAppleSpeechOption && (
+                        <SelectItem value="apple-speech">{appleSpeechLabel}</SelectItem>
+                      )}
+                      <SelectItem value="local">On this device</SelectItem>
+                      {PROVIDERS.map((provider) => (
+                        <SelectItem
+                          key={provider}
+                          value={provider}
+                          disabled={keys !== undefined && keys[provider] === undefined}
+                        >
+                          {CLOUD_SPEECH_LABELS[provider]}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
               }
             />
             {cloud === "openrouter" && (

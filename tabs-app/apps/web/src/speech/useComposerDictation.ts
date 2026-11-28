@@ -14,6 +14,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings, useServerSettings } from "../state/settings";
+import {
+  readAppleSpeechStatus,
+  refreshAppleSpeechStatus,
+  requestAppleSpeechMicrophonePermission,
+  supportsAppleSpeechLocale,
+  useAppleSpeechStatus,
+} from "./appleSpeech";
 import { runSpeech } from "./browserVoiceInput";
 import {
   IDLE_DICTATION,
@@ -76,6 +83,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
   const clientSettings = useClientSettings();
   const projectWords = useServerSettings().speechProjectCustomWords;
   const remoteDestination = useRemoteVoiceDestination();
+  const appleSpeechStatus = useAppleSpeechStatus();
   const [prepared, setPrepared] = useState<PreparedConnection | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [setup, setSetup] = useState<DictationSetup>(CLOSED_SETUP);
@@ -189,14 +197,83 @@ export function useComposerDictation(input: ComposerDictationInput) {
     [],
   );
 
+  const previousAppleSpeech = useRef(clientSettings.voiceAppleSpeechEnabled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates in-flight model and permission probes when the local transcriber changes
+  useEffect(() => {
+    if (previousAppleSpeech.current === clientSettings.voiceAppleSpeechEnabled) return;
+    previousAppleSpeech.current = clientSettings.voiceAppleSpeechEnabled;
+    if (readRemoteVoiceDestination() !== null) return;
+    startRequest.current += 1;
+    setPreparing(false);
+  }, [clientSettings.voiceAppleSpeechEnabled]);
+
   const start = useCallback(async () => {
     if (!prepared || latest.current.input.disabled || busyElsewhere) return;
     const request = ++startRequest.current;
     const destinationRevision = readVoiceDestinationRevision();
-    if (
-      readRemoteVoiceDestination() !== null ||
-      latest.current.clientSettings.voiceTranscriptionProvider !== "local"
-    ) {
+    if (readRemoteVoiceDestination() !== null) {
+      await startRecording(prepared);
+      return;
+    }
+    if (latest.current.clientSettings.voiceAppleSpeechEnabled) {
+      setPreparing(true);
+      await refreshAppleSpeechStatus().catch(() => undefined);
+      if (request !== startRequest.current) return;
+      let appleStatus = readAppleSpeechStatus();
+      if (appleStatus.available && appleStatus.microphonePermission === "not-determined") {
+        await requestAppleSpeechMicrophonePermission().catch(() => false);
+        if (request !== startRequest.current) return;
+        appleStatus = readAppleSpeechStatus();
+      }
+      setPreparing(false);
+      if (
+        destinationRevision !== readVoiceDestinationRevision() ||
+        !latest.current.clientSettings.voiceAppleSpeechEnabled ||
+        readRemoteVoiceDestination() !== null
+      ) {
+        return;
+      }
+      if (!appleStatus.available) {
+        toastManager.add({
+          type: "error",
+          title: "Apple Speech is not available",
+          description:
+            appleStatus.reason === "unsupported-platform" ||
+            appleStatus.reason === "unsupported-os-version"
+              ? "Apple Speech requires the Tabs desktop app on macOS 26 or later."
+              : "Apple Speech is not available on this Mac.",
+        });
+        return;
+      }
+      if (
+        appleStatus.microphonePermission === "denied" ||
+        appleStatus.microphonePermission === "restricted"
+      ) {
+        toastManager.add({
+          type: "error",
+          title: "Microphone access denied",
+          description:
+            "Allow Tabs to access your microphone in System Settings → Privacy & Security.",
+        });
+        return;
+      }
+      const speechLanguage = latest.current.clientSettings.speechLanguage;
+      if (
+        speechLanguage !== "auto" &&
+        appleStatus.locales.length > 0 &&
+        !supportsAppleSpeechLocale(appleStatus.locales, speechLanguage)
+      ) {
+        toastManager.add({
+          type: "error",
+          title: "Unsupported Apple Speech language",
+          description: `Apple Speech does not support "${speechLanguage}" on this Mac.`,
+        });
+        return;
+      }
+      await startRecording(prepared);
+      return;
+    }
+    if (latest.current.clientSettings.voiceTranscriptionProvider !== "local") {
       await startRecording(prepared);
       return;
     }
@@ -290,8 +367,10 @@ export function useComposerDictation(input: ComposerDictationInput) {
   }, [prepared, setup.downloading, setup.model?.id]);
 
   useEffect(() => {
-    if (remoteDestination !== null && setup.open) closeSetup();
-  }, [remoteDestination, setup.open, closeSetup]);
+    if ((remoteDestination !== null || clientSettings.voiceAppleSpeechEnabled) && setup.open) {
+      closeSetup();
+    }
+  }, [remoteDestination, clientSettings.voiceAppleSpeechEnabled, setup.open, closeSetup]);
 
   return {
     available:
@@ -299,8 +378,10 @@ export function useComposerDictation(input: ComposerDictationInput) {
       !busyElsewhere &&
       microphoneSupported() &&
       (remoteDestination !== null ||
-        clientSettings.voiceTranscriptionProvider !== "local" ||
-        statusValue?.supported === true),
+        (clientSettings.voiceAppleSpeechEnabled
+          ? appleSpeechStatus.available
+          : clientSettings.voiceTranscriptionProvider !== "local" ||
+            statusValue?.supported === true)),
     state,
     level,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,

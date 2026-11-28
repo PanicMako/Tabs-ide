@@ -21,7 +21,7 @@ import { appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import { createBrowserVoiceInputPlatform, runSpeech } from "./browserVoiceInput";
-import { readVoiceDestinationRevision } from "./remoteVoiceDestination";
+import { readRemoteVoiceDestination, readVoiceDestinationRevision } from "./remoteVoiceDestination";
 
 export const IDLE_DICTATION: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -128,9 +128,12 @@ export function cancelComposerDictation(ownerKey?: string) {
 export function dictationDestinationKey(settings: ClientSettings): string {
   return JSON.stringify([
     settings.voiceInputEnabled,
-    settings.voiceTranscriptionProvider,
-    settings.voiceCloudModel,
     readVoiceDestinationRevision(),
+    readRemoteVoiceDestination() !== null
+      ? null
+      : settings.voiceAppleSpeechEnabled
+        ? "apple-speech"
+        : [settings.voiceTranscriptionProvider, settings.voiceCloudModel],
   ]);
 }
 

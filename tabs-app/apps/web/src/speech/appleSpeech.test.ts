@@ -9,7 +9,7 @@ import {
   resolveAppleSpeechLocale,
   supportsAppleSpeechLocale,
 } from "./appleSpeech";
-import { createAppleSpeechVoiceInputPlatform } from "./appleSpeechVoiceInput";
+import { prepareAppleSpeechVoiceInput } from "./appleSpeechVoiceInput";
 
 const mocks = vi.hoisted(() => ({
   capturedPrepare: null as
@@ -147,22 +147,16 @@ describe("web appleSpeech adapter", () => {
       })),
     );
 
-    const platform = createAppleSpeechVoiceInputPlatform({
-      getTranscriptionOptions: () => ({
-        speechLanguage: "auto",
-        speechTranslateToEnglish: false,
-        speechCustomWords: [],
-        speechRemoveFillerWords: false,
-        speechSilenceFiltering: false,
-      }),
-      getMicrophoneId: () => "",
-      onLevel: () => undefined,
-      onDurationLimit: () => undefined,
-      onError: () => undefined,
-    });
-
     const controller = new AbortController();
-    const prepared = await platform.transcriber.prepare({ signal: controller.signal });
+    const prepared = await prepareAppleSpeechVoiceInput({
+      binding: {
+        isCurrent: () => true,
+        watch: (signal) => ({ signal, release: () => undefined }),
+      },
+      signal: controller.signal,
+      speechLanguage: "auto",
+      enabled: () => true,
+    });
     expect(prepared.locale).toBe("en-US");
     expect(prepare).toHaveBeenCalledWith("en-US", {
       requestId: expect.stringMatching(/^prepare-/),
