@@ -1,5 +1,6 @@
 import type { ServerProvider } from "@tabs/contracts";
 import { createModelSelection } from "@tabs/shared/model";
+import { cloudSpeechLanguages } from "@tabs/shared/speech";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { useServerConfig } from "../../state/settings";
@@ -24,6 +25,8 @@ import { ArrowLeftIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import { useT } from "../../i18n/I18nProvider";
+import { useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { runSpeech } from "../../speech/browserVoiceInput";
 import {
   listAudioInputs,
@@ -40,6 +43,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 import { MicrophoneTest } from "./MicrophoneTest";
@@ -130,6 +134,7 @@ function useSpeechCatalog() {
 }
 
 export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) {
+  const t = useT();
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const catalog = useSpeechCatalog();
@@ -173,11 +178,40 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
   const order = microphoneOrder(settings);
   const microphoneId = preferredMicrophoneId(order, microphones);
   const status = catalog.status;
+  const usesAppleSpeech = remoteDestination === null && settings.voiceAppleSpeechEnabled;
+  const appleLocales = useAppleSpeechLocales();
+  const usesOpenAi =
+    (remoteDestination?.model.provider ?? settings.voiceTranscriptionProvider) === "openai" &&
+    !usesAppleSpeech;
+  const usesPrimaryLocal =
+    remoteDestination === null &&
+    !usesAppleSpeech &&
+    settings.voiceTranscriptionProvider === "local";
+  const voiceLanguages = usesAppleSpeech
+    ? appleLocales.map((locale) => locale.replaceAll("_", "-"))
+    : usesPrimaryLocal && status?.supported && status.languages?.length
+      ? status.languages
+      : cloudSpeechLanguages.languages;
+  const languageNames = new Intl.DisplayNames([settings.language], {
+    type: "language",
+    fallback: "code",
+  });
+  const languageChoices = [...new Set([settings.speechLanguage, ...voiceLanguages])]
+    .filter((code) => code !== "auto" && code.length >= 2 && code.length <= 16)
+    .map((code) => {
+      let label = code;
+      try {
+        label = languageNames.of(code) ?? code;
+      } catch {
+        // A manually saved language identifier can outlive a model's catalog.
+      }
+      return { code, label };
+    })
+    .sort((left, right) => left.label.localeCompare(right.label, settings.language));
+  const chosenLanguage =
+    languageChoices.find(({ code }) => code === settings.speechLanguage)?.label ?? t("Automatic");
   const canStream =
-    !remoteDestination &&
-    settings.voiceTranscriptionProvider === "local" &&
-    status?.supported === true &&
-    status.supportsStreaming === true;
+    usesPrimaryLocal && status?.supported === true && status.supportsStreaming === true;
 
   return (
     <div className="flex flex-col gap-7">
@@ -257,6 +291,49 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           }
         />
         <SettingsRow
+          title={t("Dictation language")}
+          description={t(
+            usesAppleSpeech
+              ? "Automatic uses your Mac’s language. Apple Speech downloads languages on first use."
+              : "Choose the language you speak or let your transcription model detect it.",
+          )}
+          control={
+            <Select
+              value={settings.speechLanguage}
+              onValueChange={(speechLanguage) => {
+                if (speechLanguage) void updateSettings({ speechLanguage });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={t("Dictation language")} className="min-w-36">
+                {chosenLanguage}
+              </SelectTrigger>
+              <SelectPopup align="end">
+                <SelectItem value="auto">{t("Automatic")}</SelectItem>
+                {languageChoices.map(({ code, label }) => (
+                  <SelectItem key={code} value={code}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        {usesPrimaryLocal && status?.supported && status.supportsTranslation ? (
+          <SettingsRow
+            title={t("Translate to English")}
+            description={t("Speak in another language and get English text.")}
+            control={
+              <Switch
+                aria-label={t("Translate to English")}
+                checked={settings.speechTranslateToEnglish}
+                onCheckedChange={(speechTranslateToEnglish) =>
+                  void updateSettings({ speechTranslateToEnglish })
+                }
+              />
+            }
+          />
+        ) : null}
+        <SettingsRow
           title="Clean up with AI"
           description="Your writing model fixes punctuation and recognition errors using the nearby draft. Sends the transcript and surrounding text to that model."
           control={
@@ -304,6 +381,49 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
         />
         {settings.speechCleanupEnabled ? (
           <SettingsRow
+            title="Cleanup instructions"
+            description="Choose the instructions your writing model uses to clean up the transcript."
+            control={
+              <Select
+                value={settings.speechPostProcessingPrompt.mode}
+                onValueChange={(mode) => {
+                  if (mode === "default" || mode === "custom") {
+                    void updateSettings({
+                      speechPostProcessingPrompt: { ...settings.speechPostProcessingPrompt, mode },
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="Cleanup instructions" className="min-w-36">
+                  {settings.speechPostProcessingPrompt.mode === "custom" ? "Custom" : "Default"}
+                </SelectTrigger>
+                <SelectPopup align="end">
+                  <SelectItem value="default">Default</SelectItem>
+                  <SelectItem value="custom">Custom</SelectItem>
+                </SelectPopup>
+              </Select>
+            }
+          >
+            {settings.speechPostProcessingPrompt.mode === "custom" ? (
+              <Textarea
+                className="mt-3"
+                aria-label="Custom cleanup instructions"
+                maxLength={10_000}
+                value={settings.speechPostProcessingPrompt.customInstructions}
+                onChange={(event) =>
+                  void updateSettings({
+                    speechPostProcessingPrompt: {
+                      mode: "custom",
+                      customInstructions: event.currentTarget.value,
+                    },
+                  })
+                }
+              />
+            ) : null}
+          </SettingsRow>
+        ) : null}
+        {settings.speechCleanupEnabled ? (
+          <SettingsRow
             title="Correction cue"
             description="Say this phrase to correct a mistake, such as “scratch that”."
             control={
@@ -324,10 +444,15 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
         ) : null}
         <SettingsRow
           title="Remove filler words"
-          description="Drops um, uh and similar from transcripts."
+          description={
+            usesAppleSpeech
+              ? "Apple Speech returns its own transcript."
+              : "Drops um, uh and similar from transcripts."
+          }
           control={
             <Switch
               aria-label="Remove filler words"
+              disabled={usesAppleSpeech}
               checked={settings.speechRemoveFillerWords}
               onCheckedChange={(checked) =>
                 void updateSettings({ speechRemoveFillerWords: checked })
@@ -340,9 +465,11 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           description={
             remoteDestination
               ? "Connected environments transcribe the recording after you stop."
-              : canStream
-                ? "Transcribe while recording, or turn this off to transcribe after stopping."
-                : "Available for local transcription models that support live results."
+              : usesAppleSpeech
+                ? "Apple Speech transcribes the recording after you stop."
+                : canStream
+                  ? "Transcribe while recording, or turn this off to transcribe after stopping."
+                  : "Available for local transcription models that support live results."
           }
           control={
             <Switch
@@ -355,10 +482,17 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
         />
         <SettingsRow
           title="Skip silence"
-          description="Trims pauses before transcribing, which is faster on long recordings."
+          description={
+            usesAppleSpeech
+              ? "Apple Speech handles silence itself."
+              : usesOpenAi
+                ? "OpenAI handles silence itself."
+                : "Trims pauses before transcribing, which is faster on long recordings."
+          }
           control={
             <Switch
               aria-label="Skip silence"
+              disabled={usesAppleSpeech || usesOpenAi}
               checked={settings.speechSilenceFiltering}
               onCheckedChange={(checked) =>
                 void updateSettings({ speechSilenceFiltering: checked })
