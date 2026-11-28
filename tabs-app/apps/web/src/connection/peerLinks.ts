@@ -58,7 +58,7 @@ export interface LinkedThreadOpenTarget {
   readonly viaEnvironmentId?: EnvironmentId | undefined;
 }
 
-type PeerThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
+export type PeerThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
 
 async function peerSource(viaEnvironmentId?: EnvironmentId) {
   if (isPrimaryEnvironment(viaEnvironmentId)) {
@@ -74,6 +74,37 @@ async function peerSource(viaEnvironmentId?: EnvironmentId) {
 }
 
 class PeerClientPairingUnavailable extends Error {}
+
+/** The peer no longer authorizes this content or cannot verify its identity. */
+export class PeerThreadAccessError extends Error {}
+
+const deniedPeerReasons = new Set([
+  "denied",
+  "missing",
+  "expired",
+  "revoked",
+  "unknown_link",
+  "wrong_environment",
+  "disabled",
+  "incompatible",
+]);
+
+function peerResponseError(status: number, body: unknown) {
+  const decoded = Schema.decodeUnknownOption(Schema.Union([PeerLinkError, PeerThreadError]))(body);
+  const refused = Option.getOrUndefined(decoded);
+  const permissionDenied = status === 401 || status === 403;
+  const message =
+    refused?.message ??
+    (permissionDenied
+      ? "This connection does not have permission for the linked environment operation."
+      : `The server could not complete the request (${status}).`);
+  return permissionDenied ||
+    status === 404 ||
+    status === 410 ||
+    (refused && deniedPeerReasons.has(refused.reason))
+    ? new PeerThreadAccessError(message)
+    : new Error(message);
+}
 
 export async function requestPeerLinkApi<A>(
   path: string,
@@ -104,19 +135,10 @@ export async function requestPeerLinkApi<A>(
     throw new PeerClientPairingUnavailable();
   }
   if (!response.ok) {
-    const error = Schema.decodeUnknownOption(Schema.Union([PeerLinkError, PeerThreadError]))(
-      result,
-    );
-    if (Option.isSome(error)) throw new Error(error.value.message);
     if (response.status === 401 && viaEnvironmentId) {
       invalidateManualConnectionHttpAccess(viaEnvironmentId);
     }
-    if (response.status === 401 || response.status === 403) {
-      throw new Error(
-        "This connection does not have permission for the linked environment operation.",
-      );
-    }
-    throw new Error(`The server could not complete the request (${response.status}).`);
+    throw peerResponseError(response.status, result);
   }
   try {
     return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
@@ -142,8 +164,16 @@ export const createPeerLinkInvite = (input: typeof PeerLinkInviteInput.Encoded) 
 export const linkPeerEnvironment = (input: typeof PeerLinkCreateInput.Encoded) =>
   requestPeerLinkApi(PEER_LINKS_PATH, PeerLink, input);
 
-export const unlinkPeerEnvironment = (environmentId: EnvironmentId) =>
-  requestPeerLinkApi(PEER_LINK_UNLINK_PATH, PeerLinkRemoveResult, { environmentId });
+export async function unlinkPeerEnvironment(environmentId: EnvironmentId) {
+  const result = await requestPeerLinkApi(PEER_LINK_UNLINK_PATH, PeerLinkRemoveResult, {
+    environmentId,
+  });
+  const target = readLinkedThreadTarget();
+  if (target?.environmentId === environmentId && isPrimaryEnvironment(target.viaEnvironmentId)) {
+    openLinkedThread(null);
+  }
+  return result;
+}
 
 type LinkedPeerConnection =
   | { readonly type: "connected" }
@@ -263,24 +293,26 @@ export const getPeerThreadSnapshot = (
 export const getPeerThreadHistory = (
   { viaEnvironmentId, ...target }: PeerThreadTarget,
   cursor: string,
+  signal?: AbortSignal,
 ) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_HISTORY_PATH, { ...target, cursor }),
     OrchestrationV2ThreadHistoryPage,
     undefined,
-    undefined,
+    signal,
     viaEnvironmentId,
   );
 
 export const getPeerThreadItem = (
   { viaEnvironmentId, ...target }: PeerThreadTarget,
   itemId: TurnItemId,
+  signal?: AbortSignal,
 ) =>
   requestPeerLinkApi(
     withQuery(PEER_THREAD_ITEM_PATH, { ...target, itemId }),
     OrchestrationV2GetTurnItemResult,
     undefined,
-    undefined,
+    signal,
     viaEnvironmentId,
   );
 
@@ -353,11 +385,12 @@ export async function streamPeerThread(
         signal: streamSignal,
       },
     );
-    if (!response.ok || !response.body) {
+    if (!response.ok) {
       if (response.status === 401 && viaEnvironmentId)
         invalidateManualConnectionHttpAccess(viaEnvironmentId);
-      throw new Error("Could not open the linked thread stream.");
+      throw peerResponseError(response.status, await response.json().catch(() => null));
     }
+    if (!response.body) throw new Error("Could not open the linked thread stream.");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     try {
       let buffer = "";

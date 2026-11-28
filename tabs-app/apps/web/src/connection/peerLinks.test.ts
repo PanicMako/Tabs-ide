@@ -2,11 +2,20 @@ import {
   AuthSettingsWriteScope,
   AuthStandardClientScopes,
   EnvironmentId,
+  ThreadId,
   PEER_LINK_PAIR_CLIENT_PATH,
 } from "@tabs/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerManualRemote } from "./manualConnections";
-import { connectLinkedPeer } from "./peerLinks";
+import {
+  connectLinkedPeer,
+  getPeerThreadSnapshot,
+  openLinkedThread,
+  PeerThreadAccessError,
+  readLinkedThreadTarget,
+  streamPeerThread,
+  unlinkPeerEnvironment,
+} from "./peerLinks";
 
 const { connect } = vi.hoisted(() => ({
   connect: vi.fn(async (_id: string) => undefined),
@@ -295,5 +304,58 @@ describe("direct desktop pairing for settings access", () => {
       "desktop app",
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("linked thread authorization failures", () => {
+  const target = { environmentId: destination, threadId: ThreadId.makeUnsafe("linked-thread") };
+
+  it("preserves a typed missing or revoked read failure", async () => {
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { _tag: "PeerThreadError", reason: "missing", message: "Share ended." },
+        { status: 400 },
+      ),
+    );
+    await expect(getPeerThreadSnapshot(target)).rejects.toBeInstanceOf(PeerThreadAccessError);
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { _tag: "PeerLinkError", reason: "revoked", message: "Link ended." },
+        { status: 400 },
+      ),
+    );
+    await expect(
+      streamPeerThread(target, new AbortController().signal, () => {}),
+    ).rejects.toBeInstanceOf(PeerThreadAccessError);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(
+      streamPeerThread(target, new AbortController().signal, () => {}),
+    ).rejects.toBeInstanceOf(PeerThreadAccessError);
+  });
+
+  it("keeps a peer outage eligible for recovery", async () => {
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { _tag: "PeerThreadError", reason: "unreachable", message: "Offline." },
+        { status: 400 },
+      ),
+    );
+    const failure = await getPeerThreadSnapshot(target).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "Offline." });
+    expect(failure).not.toBeInstanceOf(PeerThreadAccessError);
+  });
+
+  it("closes only the active matching peer viewer after the server confirms unlink", async () => {
+    try {
+      openLinkedThread(target);
+      fetch.mockResolvedValueOnce(Response.json({ removed: true, endedThere: true }));
+      await unlinkPeerEnvironment(EnvironmentId.makeUnsafe("a-different-peer"));
+      expect(readLinkedThreadTarget()).toEqual(target);
+      fetch.mockResolvedValueOnce(Response.json({ removed: true, endedThere: false }));
+      await unlinkPeerEnvironment(target.environmentId);
+      expect(readLinkedThreadTarget()).toBeNull();
+    } finally {
+      openLinkedThread(null);
+    }
   });
 });

@@ -1,9 +1,7 @@
-import { applyOrchestrationV2ProjectionEvent } from "@tabs/client-runtime/state/orchestrationV2Projection";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
-  PeerThreadSnapshot,
   PeerThreadAction,
   PeerThreadManifest,
   PeerThreadRef,
@@ -22,19 +20,23 @@ import {
   connectLinkedPeer,
   getPeerThreadHistory,
   getPeerThreadItem,
-  getPeerThreadSnapshot,
+  PeerThreadAccessError,
   type LinkedThreadOpenTarget,
   listPeerLinkNames,
   listPeerThreads,
   openLinkedThread,
   readLinkedThreadTarget,
-  streamPeerThread,
   subscribeToLinkedThreadOpens,
 } from "~/connection/peerLinks";
 import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
 import { threadTagVisibilityAtom } from "~/state/threadVisibility";
 import { cn, newCommandId } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
+import {
+  loadingLinkedThread,
+  readLinkedThread,
+  type LinkedThreadReadState,
+} from "./linkedThreadReader";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -152,12 +154,19 @@ function LinkedQuestion({
   );
 }
 
+interface LinkedThreadAccess {
+  readonly canReadMore: boolean;
+  readonly onReadDenied: (error: PeerThreadAccessError) => void;
+}
+
 function LinkedCommand({
   item,
   target,
+  access,
 }: {
   readonly item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
   readonly target: ThreadTarget;
+  readonly access: LinkedThreadAccess;
 }) {
   const [open, setOpen] = useState(false);
   const detail = useQuery({
@@ -169,9 +178,17 @@ function LinkedCommand({
       item.id,
       item.updatedAt.epochMilliseconds,
     ],
-    queryFn: () => getPeerThreadItem(target, item.id),
-    enabled: open && item.outputOmitted === true,
+    queryFn: ({ signal }) => getPeerThreadItem(target, item.id, signal),
+    enabled: access.canReadMore && open && item.outputOmitted === true,
+    gcTime: 0,
+    retry: 0,
   });
+  const denied = detail.error instanceof PeerThreadAccessError ? detail.error : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a refused item read invalidates its owning transcript
+  useEffect(() => {
+    if (denied) access.onReadDenied(denied);
+  }, [access, denied]);
+  if (denied) return null;
   const loaded = detail.data?.item;
   const output = loaded?.type === "command_execution" ? loaded.output : item.output;
   return (
@@ -196,12 +213,14 @@ function LinkedTurnRow({
   busy,
   pending,
   onAct,
+  access,
 }: {
   readonly row: OrchestrationV2TurnItem;
   readonly target: ThreadTarget;
   readonly busy: boolean;
   readonly pending: ReadonlySet<RuntimeRequestId>;
   readonly onAct: (action: LinkedAction) => void;
+  readonly access: LinkedThreadAccess;
 }) {
   switch (row.type) {
     case "user_message":
@@ -252,7 +271,7 @@ function LinkedTurnRow({
         </ul>
       );
     case "command_execution":
-      return <LinkedCommand item={row} target={target} />;
+      return <LinkedCommand item={row} target={target} access={access} />;
     case "user_input_request":
       return pending.has(row.requestId) ? (
         <LinkedQuestion
@@ -339,89 +358,44 @@ function LinkedThreadView({
   readonly actionError: Error | null;
 }) {
   const [draft, setDraft] = useState("");
-  const [live, setLive] = useState<typeof PeerThreadSnapshot.Type | null>(null);
-  const [reconnecting, setReconnecting] = useState(false);
+  const [state, setState] = useState<LinkedThreadReadState>(loadingLinkedThread);
+  const controller = useRef<ReturnType<typeof readLinkedThread> | null>(null);
+  const history = useRef<AbortController | null>(null);
   const { environmentId, threadId, viaEnvironmentId } = target;
   const [previous, setPrevious] = useState<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>([]);
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const visibility = useAtomValue(threadTagVisibilityAtom);
-  const snapshot = useQuery({
-    queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, target.threadId],
-    queryFn: ({ signal }) => getPeerThreadSnapshot(target, signal),
-    refetchInterval: reconnecting ? 4_000 : false,
-    retry: 0,
-  });
 
-  const refreshSnapshot = snapshot.refetch;
-  const isHidden =
-    snapshot.data?.isTagHidden === true ||
-    !visibility.allowsLinkedRow(target.threadId, target.environmentId);
-  const shouldStream = snapshot.data !== undefined && !isHidden;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live updates come from a server stream, with one reconnect timer for the open thread
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the verified snapshot and one reconnect loop for this thread
   useEffect(() => {
-    if (!shouldStream) return;
-    const controller = new AbortController();
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let backoff = 750;
-    function connect() {
-      void streamPeerThread(
-        { environmentId, threadId, viaEnvironmentId },
-        controller.signal,
-        (update) => {
-          if (controller.signal.aborted || update.type !== "thread") return;
-          const { item } = update;
-          if (item.kind === "snapshot") {
-            backoff = 750;
-            setReconnecting(false);
-            setLive({
-              snapshotSequence: item.snapshotSequence,
-              projection: item.projection,
-              historyCursor: item.historyCursor ?? null,
-              latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null,
-              hasMoreHistory: item.hasMoreHistory ?? false,
-              ...(item.payloadBudgetExceeded === undefined
-                ? {}
-                : { payloadBudgetExceeded: item.payloadBudgetExceeded }),
-              canOperate: update.canOperate,
-            });
-          } else if (item.kind === "event") {
-            setLive((current) => {
-              if (!current || item.sequence <= current.snapshotSequence) return current;
-              const projection = applyOrchestrationV2ProjectionEvent(
-                current.projection,
-                item.event,
-              );
-              return projection
-                ? { ...current, projection, snapshotSequence: item.sequence }
-                : current;
-            });
-          }
-        },
-      )
-        .catch(() => undefined)
-        .finally(() => {
-          if (controller.signal.aborted) return;
-          setLive(null);
-          setReconnecting(true);
-          void refreshSnapshot();
-          retry = setTimeout(connect, backoff);
-          backoff = Math.min(backoff * 2, 15_000);
-        });
-    }
-    connect();
+    const reader = readLinkedThread({ environmentId, threadId, viaEnvironmentId }, (next) => {
+      if (next.phase === "denied" || next.phase === "hidden") {
+        history.current?.abort();
+        history.current = null;
+        setPrevious([]);
+        setOlderCursor(undefined);
+        setHistoryBusy(false);
+        setHistoryError(null);
+      }
+      setState(next);
+    });
+    controller.current = reader;
     return () => {
-      controller.abort();
-      if (retry !== undefined) clearTimeout(retry);
+      reader.dispose();
+      controller.current = null;
+      history.current?.abort();
     };
-  }, [environmentId, threadId, viaEnvironmentId, refreshSnapshot, shouldStream]);
+  }, [environmentId, threadId, viaEnvironmentId]);
 
-  const current = live ?? snapshot.data;
+  const current = state.snapshot;
   const projection = current?.projection;
   const cursor = olderCursor === undefined ? current?.historyCursor : olderCursor;
-  const loadingError = live ? null : snapshot.error;
-  const canEdit = canOperate && current?.canOperate === true && !loadingError;
+  const access: LinkedThreadAccess = {
+    canReadMore: state.phase === "live",
+    onReadDenied: (error) => controller.current?.deny(error),
+  };
+  const canEdit = access.canReadMore && canOperate && current?.canOperate === true;
   const pending = new Set(
     canEdit
       ? projection?.runtimeRequests
@@ -442,7 +416,7 @@ function LinkedThreadView({
       run.status === "preparing",
   );
 
-  if (isHidden && !snapshot.isPending) {
+  if (state.phase === "hidden") {
     return (
       <div className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
         This thread is hidden by tag preferences.
@@ -454,9 +428,7 @@ function LinkedThreadView({
     <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
-        {current && !current.canOperate && (
-          <span className="text-xs text-muted-foreground">Read only</span>
-        )}
+        {current && !canEdit && <span className="text-xs text-muted-foreground">Read only</span>}
         {canEdit && running && (
           <Button
             size="xs"
@@ -469,39 +441,55 @@ function LinkedThreadView({
         )}
       </header>
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
-        {reconnecting && !loadingError && (
-          <p role="status" className="text-xs text-muted-foreground">
-            Reconnecting live updates…
-          </p>
-        )}
-        {snapshot.isPending && !current && (
+        {state.phase === "loading" && (
           <p role="status" className="text-sm text-muted-foreground">
             Loading linked thread…
           </p>
         )}
-        {loadingError && (
-          <div className="space-y-2 text-sm" role="alert">
-            <p>{failureText(loadingError)}</p>
-            <Button size="sm" variant="outline" onClick={() => void snapshot.refetch()}>
-              Retry
+        {state.phase !== "loading" && state.phase !== "live" && (
+          <div className="space-y-2 text-sm">
+            {state.phase === "denied" ? (
+              <p role="alert">{state.error.message}</p>
+            ) : (
+              <p role="status" className="text-muted-foreground">
+                {current
+                  ? "Showing the last verified transcript while reconnecting."
+                  : "Reconnecting to the linked thread…"}
+              </p>
+            )}
+            {state.phase === "recovering" && <p>{failureText(state.error)}</p>}
+            <Button size="sm" variant="outline" onClick={() => controller.current?.retry()}>
+              Retry linked thread
             </Button>
           </div>
         )}
-        {!loadingError && cursor && (
+        {access.canReadMore && cursor && (
           <Button
             size="xs"
             variant="outline"
             disabled={historyBusy}
             onClick={() => {
+              if (history.current) return;
+              const attempt = new AbortController();
+              history.current = attempt;
               setHistoryBusy(true);
               setHistoryError(null);
-              void getPeerThreadHistory(target, cursor)
+              void getPeerThreadHistory(target, cursor, attempt.signal)
                 .then((page) => {
+                  if (attempt.signal.aborted) return;
                   setPrevious((current) => [...page.items, ...current, ...latest]);
                   setOlderCursor(page.nextCursor);
                 })
-                .catch((error: unknown) => setHistoryError(failureText(error)))
-                .finally(() => setHistoryBusy(false));
+                .catch((error: unknown) => {
+                  if (attempt.signal.aborted) return;
+                  if (error instanceof PeerThreadAccessError) access.onReadDenied(error);
+                  else setHistoryError(failureText(error));
+                })
+                .finally(() => {
+                  if (history.current !== attempt) return;
+                  history.current = null;
+                  setHistoryBusy(false);
+                });
             }}
           >
             <Clock3Icon className="size-3.5" aria-hidden="true" />
@@ -513,7 +501,7 @@ function LinkedThreadView({
             {historyError}
           </p>
         )}
-        {!loadingError &&
+        {projection &&
           rows.map((row) => (
             <LinkedTurnRow
               key={row.id}
@@ -522,9 +510,10 @@ function LinkedThreadView({
               busy={pendingAction}
               pending={pending}
               onAct={onAct}
+              access={access}
             />
           ))}
-        {!loadingError && projection && rows.length === 0 && (
+        {projection && rows.length === 0 && (
           <p className="text-sm text-muted-foreground">No messages yet.</p>
         )}
       </div>
@@ -774,8 +763,27 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
     queryFn: ({ signal }) => listPeerThreads(target.environmentId, signal, target.viaEnvironmentId),
     refetchInterval: 12_000,
     retry: 0,
+    gcTime: 0,
   });
-  const visibleRows = manifest.data?.threads.filter(
+  const manifestDenied = manifest.error instanceof PeerThreadAccessError;
+  const previouslyListed = useRef(new Set<ThreadId>());
+  const listed = manifest.data?.threads;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers which threads a verified manifest listed
+  useEffect(() => {
+    if (!manifest.isSuccess || !listed) return;
+    for (const thread of listed) previouslyListed.current.add(thread.threadId);
+  }, [listed, manifest.isSuccess]);
+  const selectedRow = listed?.find((thread) => thread.threadId === target.threadId);
+  const missingThread =
+    target.threadId !== undefined &&
+    manifest.isSuccess &&
+    selectedRow === undefined &&
+    previouslyListed.current.has(target.threadId);
+  const hiddenThread =
+    target.threadId !== undefined &&
+    (selectedRow?.isTagHidden === true ||
+      !visibility.allowsLinkedRow(target.threadId, target.environmentId));
+  const visibleRows = (manifestDenied ? undefined : listed)?.filter(
     (thread) =>
       thread.isSubagent !== true &&
       thread.isSideChat !== true &&
@@ -800,12 +808,14 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         : { ...input, commandId: newCommandId() };
     previousAction.current = { fingerprint, action };
     operation.mutate(action, {
+      onError: (error) => {
+        if (error instanceof PeerThreadAccessError) {
+          void queryClient.invalidateQueries({ queryKey: manifestKey });
+        }
+      },
       onSuccess: ({ threadId }) => {
         previousAction.current = null;
         void queryClient.invalidateQueries({ queryKey: manifestKey });
-        void queryClient.invalidateQueries({
-          queryKey: ["peer-thread", target.viaEnvironmentId, target.environmentId, threadId],
-        });
         if (input.type === "launch") {
           setCreating(false);
           openLinkedThread({ ...target, threadId });
@@ -864,7 +874,7 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <h3 className="text-sm font-medium">Threads</h3>
-            {manifest.data?.canOperate && manifest.data.projects.length > 0 && (
+            {!manifest.error && manifest.data?.canOperate && manifest.data.projects.length > 0 && (
               <Button
                 size="xs"
                 variant="outline"
@@ -917,13 +927,23 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
           </div>
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!creating && target.threadId && (
+          {!creating && target.threadId && !manifestDenied && !missingThread && !hiddenThread && (
             <LinkedThreadHandoff
               key={target.threadId}
               target={{ ...target, threadId: target.threadId }}
             />
           )}
-          {creating && manifest.data ? (
+          {manifestDenied || missingThread ? (
+            <p role="alert" className="p-4 text-sm">
+              {manifestDenied
+                ? failureText(manifest.error)
+                : "This link does not have access to that thread."}
+            </p>
+          ) : hiddenThread && !creating ? (
+            <p className="p-4 text-sm text-muted-foreground">
+              This thread is hidden by tag preferences.
+            </p>
+          ) : creating && manifest.data ? (
             <StartLinkedThread
               projects={manifest.data.projects}
               onAct={onAct}
@@ -964,7 +984,7 @@ export function LinkedThreadsHost() {
       <DialogContent className="h-[min(720px,85dvh)] max-w-4xl" bottomStickOnMobile={false}>
         {target && (
           <LinkedThreadBrowser
-            key={`${target.viaEnvironmentId ?? ""}/${target.environmentId}`}
+            key={JSON.stringify([target.viaEnvironmentId, target.environmentId])}
             target={target}
           />
         )}
