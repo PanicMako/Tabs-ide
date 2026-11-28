@@ -427,7 +427,7 @@ it.effect("prepares no continuation for background work another provider thread 
     );
     yield* recovery.prepareForShutdown;
     assert.lengthOf(writes, 0);
-    // Work on the settled run's own provider thread must not wake it either.
+    // A native subagent on the settled run's own provider can wake it.
     const ownWork = {
       ...projection,
       turnItems: [{ ...projection.turnItems[0]!, providerThreadId }],
@@ -454,7 +454,11 @@ it.effect("prepares no continuation for background work another provider thread 
       ),
     );
     yield* ownRecovery.prepareForShutdown;
-    assert.lengthOf(writes, 0);
+    assert.deepEqual(writes[0]?.effects[0]?.request, {
+      type: "provider-runtime.continue",
+      sourceRunId: runId,
+      processLossCount: 0,
+    });
   }),
 );
 
@@ -464,7 +468,7 @@ it.effect.each([
   ["waiting", scratchProjectId],
   ["waiting", ProjectId.make("restart-project")],
 ] as const)(
-  "cleans up background work without waking a %s run in project %s",
+  "records a lost native subagent and prepares to wake a %s run in project %s",
   ([status, projectId]) =>
     Effect.gen(function* () {
       const base = makeProjection();
@@ -482,6 +486,7 @@ it.effect.each([
             providerInstanceId: instanceId,
             type: "subagent",
             subagentId: "subagent:background",
+            origin: "provider_native",
             title: "Background reviewer",
             status: "running",
           },
@@ -532,9 +537,18 @@ it.effect.each([
         );
         if (trigger === "shutdown") yield* recovery.prepareForShutdown;
         yield* recovery.reconcile(trigger);
-        assert.lengthOf(writes, 0);
         assert.lengthOf(commits, 1);
-        assert.lengthOf(commits[0]!.effects, 0);
+        const effects = [...writes.flatMap((write) => write.effects), ...commits[0]!.effects];
+        assert.deepEqual(
+          effects.map(({ request }) => request),
+          [
+            {
+              type: "provider-runtime.continue",
+              sourceRunId: runId,
+              processLossCount: trigger === "startup" ? 1 : 0,
+            },
+          ],
+        );
         const events = commits[0]!.events;
         for (const type of ["turn-item.updated", "subagent.updated"] as const)
           assert.isTrue(
@@ -655,6 +669,59 @@ const cutMidTurn = (extra: Record<string, unknown> = {}) => {
     providerTurns: [{ ...base.providerTurns[0]!, status: "cancelled" }],
   } as unknown as OrchestrationV2ThreadProjection;
 };
+
+it.effect("wakes a settled owner for awaited work and sends the lost-work note as its prompt", () =>
+  Effect.gen(function* () {
+    const projection = makeProjection();
+    const [providerThread] = projection.providerThreads;
+    const [run] = projection.runs;
+    const settled = {
+      ...projection,
+      runs: [{ ...run!, status: "completed" as const }],
+      providerTurns: [{ ...projection.providerTurns[0]!, status: "completed" as const }],
+    };
+    const command = { kind: "command" as const, taskId: "shell:checks", description: "Run checks" };
+    assert.isUndefined(
+      restartContinuationRun(
+        {
+          ...settled,
+          providerThreads: [{ ...providerThread!, pendingBackgroundTasks: [command] }],
+        },
+        now,
+      ),
+    );
+    assert.equal(
+      restartContinuationRun(
+        {
+          ...settled,
+          providerThreads: [
+            {
+              ...providerThread!,
+              pendingBackgroundTasks: [{ ...command, awaited: true }],
+            },
+          ],
+        },
+        now,
+      )?.id,
+      runId,
+    );
+    const continued = {
+      ...settled,
+      runs: [
+        {
+          ...settled.runs[0]!,
+          restartCancelledBackgroundWork: [
+            { kind: "shell" as const, label: "Run checks", awaited: true as const },
+          ],
+        },
+      ],
+    };
+    const texts = yield* continuationTexts(continued);
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "Run checks");
+    assert.notInclude(texts[0]!, CONTINUE_PROMPT);
+  }),
+);
 
 const queuedFollowUp = {
   id: RunId.make("run:queued"),

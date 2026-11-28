@@ -2,6 +2,7 @@ import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import {
   CommandId,
+  isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
   type OrchestrationV2Run,
@@ -16,7 +17,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
+  awaitingProviderThreadId,
+  awaitsRestartCancelledWork,
   cancelledBeforeStart,
+  cancelledRosterTaskWork,
+  cancelledTurnItemWork,
+  isRestartContinuationSource,
   isRestartNoteSource,
   restartCancelledBackgroundWorkNote,
   restartContinuationNote,
@@ -65,10 +71,15 @@ function restartContinuationBlocked(
   source: OrchestrationV2Run,
   secretRequests: ProjectionRuntimeRecoveryState["turnItems"],
   now: DateTime.Utc,
+  settled: boolean,
 ): boolean {
   if (restartContinuationThreadBlocked(projection.thread, now)) return true;
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-  if (turn?.status === "completed" || turn?.status === "failed" || turn?.status === "interrupted") {
+  if (
+    (!settled && turn?.status === "completed") ||
+    turn?.status === "failed" ||
+    turn?.status === "interrupted"
+  ) {
     return true;
   }
   if (
@@ -99,8 +110,8 @@ function restartContinuationBlocked(
 }
 
 /**
- * Resume only an unfinished root turn. Leftover background work is cleaned up
- * separately and reported on the next user turn; it must not wake a settled run.
+ * Resume an unfinished root or report lost background work the provider was awaiting.
+ * Dev servers, ordinary monitors and app-owned delegates need no automatic wake.
  */
 export function restartContinuationRun(
   projection: Pick<
@@ -125,11 +136,13 @@ export function restartContinuationRun(
         : latest,
     undefined,
   );
-  if (!run || restartContinuationBlocked(projection, run, projection.turnItems, now)) return;
+  if (!run) return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
-  if (run.status !== "running" && !preparedContinuation) return;
-  const liveTurnRequired = !preparedContinuation;
+  const settled = run.status === "completed" || run.status === "waiting";
+  if (run.status !== "running" && !preparedContinuation && !settled) return;
+  if (restartContinuationBlocked(projection, run, projection.turnItems, now, settled)) return;
+  const liveTurnRequired = !preparedContinuation && !settled;
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === run.providerThreadId,
@@ -156,9 +169,26 @@ export function restartContinuationRun(
     session === undefined ||
     session.providerInstanceId !== run.providerInstanceId ||
     session.driver !== providerThread.driver ||
-    (liveTurnRequired && (session.status === "stopped" || session.status === "error"))
+    (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
+  if (settled) {
+    const awaitedItem = projection.turnItems.some((item) => {
+      if (
+        !isOrchestrationV2WorkActive(item.status) ||
+        (item.type === "subagent" && item.origin === "app_owned" && item.childThreadId !== null) ||
+        awaitingProviderThreadId(item, projection.runs) !== providerThread.id
+      ) {
+        return false;
+      }
+      const work = cancelledTurnItemWork(item);
+      return work !== undefined && awaitsRestartCancelledWork(work);
+    });
+    const awaitedRosterTask = providerThread.pendingBackgroundTasks?.some((task) =>
+      awaitsRestartCancelledWork(cancelledRosterTaskWork(task)),
+    );
+    return awaitedItem || awaitedRosterTask ? run : undefined;
+  }
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
@@ -195,14 +225,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return;
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
-    // Pending effects from older versions may target settled background work,
-    // including waiting runs that reconciliation subsequently cancelled.
-    if (
-      !source ||
-      source.status !== "cancelled" ||
-      isRestartNoteSource(source, projection.providerTurns)
-    )
-      return;
+    if (!source || !isRestartContinuationSource(source, projection.providerTurns)) return;
     // New work takes precedence after reconciliation. Queued runs and
     // messages cancelled before execution do not supersede the cut turn.
     if (
@@ -233,7 +256,13 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       },
     );
     if (
-      restartContinuationBlocked(projection, source, sourceRecords.turnItems, yield* DateTime.now)
+      restartContinuationBlocked(
+        projection,
+        source,
+        sourceRecords.turnItems,
+        yield* DateTime.now,
+        isRestartNoteSource(source, projection.providerTurns),
+      )
     ) {
       return;
     }

@@ -169,7 +169,7 @@ describe("isAutoSettlementCandidate", () => {
       ThreadSettlementService.isAutoSettlementCandidate(
         shell({
           pendingBackgroundTasks: [
-            { taskId: "pull-request-watch:github.com/acme/app#12", kind: "monitor" },
+            { taskId: "pull-request-watch:github.com/acme/app#12", kind: "monitor", awaited: true },
           ],
         }),
         NOW_MS,

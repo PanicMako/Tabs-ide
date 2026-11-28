@@ -549,6 +549,7 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   label: TrimmedNonEmptyString,
   /** Stable identity (turn item or provider task id) so same-named work is not merged. */
   id: Schema.optional(TrimmedNonEmptyString),
+  awaited: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2RestartCancelledBackgroundWork =
   typeof OrchestrationV2RestartCancelledBackgroundWork.Type;
@@ -900,6 +901,8 @@ function kindUnionWithFallback<
 
 const PendingBackgroundTaskFields = {
   taskId: TrimmedNonEmptyString,
+  /** The provider or agent declared that completion of this work matters to the conversation. */
+  awaited: Schema.optionalKey(Schema.Literal(true)),
   /** The work's name: a subagent's title, a command's description, a monitor's. */
   description: Schema.optional(TrimmedNonEmptyString),
 };
@@ -931,9 +934,10 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, description }) => ({
+  ({ taskId, description, awaited }) => ({
     taskId,
     ...(description === undefined ? {} : { description }),
+    ...(awaited === undefined ? {} : { awaited }),
     kind: "background_task",
   }),
 );

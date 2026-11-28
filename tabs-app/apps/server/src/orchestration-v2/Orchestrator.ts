@@ -107,7 +107,7 @@ import { ContextHandoffServiceV2, isSideChatContextHandoff } from "./ContextHand
 import { notificationTurnItem } from "./Notification.ts";
 import {
   cancelledBeforeStart,
-  isRestartNoteSource,
+  isRestartContinuationSource,
   restartContinuationThreadBlocked,
 } from "./RestartBackgroundNote.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -5068,9 +5068,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         if (
           !source ||
-          source.status !== "cancelled" ||
+          !isRestartContinuationSource(source, projection.providerTurns) ||
           source.contextStartRunId !== projection.thread.contextStartRunId ||
-          isRestartNoteSource(source, projection.providerTurns) ||
           restartContinuationThreadBlocked(projection.thread, now) ||
           projection.thread.providerInstanceId !== source.providerInstanceId ||
           // Held or cancelled queued messages never started.

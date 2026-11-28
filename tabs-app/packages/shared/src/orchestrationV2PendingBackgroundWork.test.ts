@@ -23,15 +23,26 @@ describe("backgroundWorkHoldsCompletion", () => {
   const task = (
     taskId: string,
     kind: OrchestrationV2PendingBackgroundTask["kind"],
-  ): OrchestrationV2PendingBackgroundTask => ({ taskId, kind });
+    awaited?: true,
+  ): OrchestrationV2PendingBackgroundTask => ({
+    taskId,
+    kind,
+    ...(awaited === undefined ? {} : { awaited }),
+  });
 
   it.each([
     ["nothing pending", false, []],
     ["a dev server", false, [task("dev", "command")]],
     ["two long-lived shells", false, [task("web", "command"), task("api", "command")]],
     ["a subagent", true, [task("review", "subagent")]],
-    ["a monitor", true, [task("watch", "monitor")]],
-    ["a command and a monitor", true, [task("dev", "command"), task("watch", "monitor")]],
+    ["an ordinary monitor", false, [task("watch", "monitor")]],
+    ["an awaited monitor", true, [task("watch", "monitor", true)]],
+    ["an awaited command", true, [task("build", "command", true)]],
+    [
+      "a command and an ordinary monitor",
+      false,
+      [task("dev", "command"), task("watch", "monitor")],
+    ],
     ["a command and a subagent", true, [task("dev", "command"), task("review", "subagent")]],
     // Also what an unknown or missing kind decodes to.
     ["work the provider cannot name", true, [task("opaque", "background_task")]],
@@ -611,6 +622,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          awaited: true,
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);

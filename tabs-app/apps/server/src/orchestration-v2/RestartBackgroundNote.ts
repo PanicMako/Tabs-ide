@@ -1,6 +1,7 @@
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RestartCancelledBackgroundWork,
   OrchestrationV2Run,
@@ -12,6 +13,21 @@ import * as DateTime from "effect/DateTime";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+
+export function awaitsRestartCancelledWork(work: Pick<Work, "kind" | "awaited">): boolean {
+  return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
+}
+
+/** Native subagents may execute in a child provider thread while their launching run awaits them. */
+export function awaitingProviderThreadId(
+  item: OrchestrationV2TurnItem,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "providerThreadId">>,
+): OrchestrationV2ProviderThread["id"] | null | undefined {
+  const launchProviderThreadId = runs.find((run) => run.id === item.runId)?.providerThreadId;
+  return item.type === "subagent" && item.origin === "provider_native"
+    ? (launchProviderThreadId ?? item.providerThreadId)
+    : (item.providerThreadId ?? launchProviderThreadId);
+}
 
 /** Check the thread's current lifecycle before offering or admitting an automatic restart. */
 export function restartContinuationThreadBlocked(
@@ -107,6 +123,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
+    ...(task.awaited === true ? { awaited: true } : {}),
   };
 }
 
@@ -150,6 +167,15 @@ export function isRestartNoteSource(
       (turn) => turn.runAttemptId === source.activeAttemptId && turn.status === "cancelled",
     )
   );
+}
+
+export function isRestartContinuationSource(
+  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+): boolean {
+  return isRestartNoteSource(source, providerTurns)
+    ? (source.restartCancelledBackgroundWork ?? []).some(awaitsRestartCancelledWork)
+    : source.status === "cancelled";
 }
 
 /**

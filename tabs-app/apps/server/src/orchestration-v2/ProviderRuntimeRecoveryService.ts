@@ -24,6 +24,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 import {
+  awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   mergeRestartCancelledBackgroundWork,
@@ -252,15 +253,18 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
-      // Background work that outlived its settled turn. The provider transcript
-      // cannot record its death, so the next provider turn is told instead.
+      // The provider transcript cannot record lost background work. An awaited
+      // task can wake its owner. Other work is reported on the next provider turn.
       // Shutdown records it too: a graceful restart cancels it there first.
       // Keyed by the provider thread that lost the work: only its turns are told.
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
         Array<OrchestrationV2RestartCancelledBackgroundWork>
       >();
-      const cancelledBackgroundNativeIds = new Set<string>();
+      const cancelledBackgroundTaskIds = new Map<ProviderThreadId, Set<string>>();
+      const providerThreadsById = new Map(
+        (projection.providerThreads ?? []).map((thread) => [thread.id, thread]),
+      );
       const recordCancelledBackgroundWork = (
         providerThreadId: ProviderThreadId | null | undefined,
         work: OrchestrationV2RestartCancelledBackgroundWork,
@@ -275,14 +279,27 @@ export const make = Effect.gen(function* () {
       ) => {
         if (!isBackgroundCapableTurnItemType(item.type)) return;
         const work = cancelledTurnItemWork(item);
-        if (work === undefined) return;
+        const providerThreadId = awaitingProviderThreadId(item, projection.runs);
+        if (work === undefined || providerThreadId == null) return;
+        const rosterTask = providerThreadsById
+          .get(providerThreadId)
+          ?.pendingBackgroundTasks?.find(
+            (task) =>
+              task.taskId === item.nativeItemRef?.nativeId ||
+              (task.kind === "command" && task.itemId === item.id),
+          );
         recordCancelledBackgroundWork(
-          item.providerThreadId ??
-            projection.runs.find((run) => run.id === item.runId)?.providerThreadId,
-          work,
+          providerThreadId,
+          rosterTask?.awaited === true ? { ...work, awaited: true } : work,
         );
-        if (item.nativeItemRef?.nativeId != null) {
-          cancelledBackgroundNativeIds.add(item.nativeItemRef.nativeId);
+        const taskId = rosterTask?.taskId ?? item.nativeItemRef?.nativeId;
+        if (taskId != null) {
+          let recorded = cancelledBackgroundTaskIds.get(providerThreadId);
+          if (recorded === undefined) {
+            recorded = new Set();
+            cancelledBackgroundTaskIds.set(providerThreadId, recorded);
+          }
+          recorded.add(taskId);
         }
       };
       // Queued runs have not started provider work. Preserve their execution
@@ -595,8 +612,7 @@ export const make = Effect.gen(function* () {
         }
         if (providerThread.ownerNodeId === null) {
           for (const task of providerThread.pendingBackgroundTasks ?? []) {
-            if (cancelledBackgroundNativeIds.has(task.taskId)) continue;
-            cancelledBackgroundNativeIds.add(task.taskId);
+            if (cancelledBackgroundTaskIds.get(providerThread.id)?.has(task.taskId)) continue;
             recordCancelledBackgroundWork(providerThread.id, cancelledRosterTaskWork(task));
           }
         }
@@ -654,7 +670,11 @@ export const make = Effect.gen(function* () {
           ? restartContinuationRun(projection, now)
           : undefined;
       let processLossCount = 1;
-      if (continuationRun?.restartContinuationOfRunId !== undefined) {
+      if (
+        continuationRun?.restartContinuationOfRunId !== undefined &&
+        continuationRun.status !== "completed" &&
+        continuationRun.status !== "waiting"
+      ) {
         const prior = yield* outbox
           .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
           .pipe(
