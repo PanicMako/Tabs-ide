@@ -231,6 +231,7 @@ Desktop release status passed 16 focused updater logic tests and four Chromium A
 - **Additional clone hosts.** Forgejo, GitCafe, Cursor Origin, and TanStack Source can be offered in the project picker for a selected environment. The original four hosts retain their default visibility. Repository lookup and registration follow the owning connection. Sixty-six server tests, twenty-nine web tests, and three Chromium fixtures passed.
 - **Source-host PR pagination.** The desktop host panel carries server cursors into later pages, deduplicates rows, and resets pagination when the filters change. A Chromium fixture verified the load-more path.
 - **Remote Browser isolation.** The desktop reserves its remote partition namespace and binds each remote tab and its popups to the same isolated session. Elevated permissions are denied in remote partitions, independently of local browser profile approvals. A failed proxy setup closes the replacement view and leaves the previous tab usable. The Browser host and loopback tunnel suites passed 66 tests, and the WebSocket bridge passed 68 tests.
+- **Conversation localization.** Nine locale catalogs cover the composer toolbar, permission labels, Background work, command output, dictation and its offscreen controls, and side and docked conversation actions. Thirteen integrated locale tests and ten Chromium component tests passed.
 
 ## Still differs
 

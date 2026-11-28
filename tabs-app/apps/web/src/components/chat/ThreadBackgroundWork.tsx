@@ -45,7 +45,7 @@ export function ThreadBackgroundWork({
   const t = useT();
   const [open, setOpen] = useState(false);
   const [stopRequest, setStopRequest] = useState<StopRequest | null>(null);
-  const [stopError, setStopError] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<{ detail?: string } | null>(null);
   const submitting = useRef(false);
   const stopping =
     stopRequest !== null &&
@@ -73,9 +73,7 @@ export function ThreadBackgroundWork({
       setStopRequest({ taskIds, accepted: true });
     } catch (error) {
       setStopRequest(null);
-      setStopError(
-        error instanceof Error ? error.message : t("The environment rejected the request."),
-      );
+      setStopError(error instanceof Error && error.message ? { detail: error.message } : {});
     } finally {
       submitting.current = false;
     }
@@ -131,12 +129,14 @@ export function ThreadBackgroundWork({
           </Button>
           {stopError && (
             <p role="alert" className="basis-full pb-1 text-destructive">
-              {t("Could not stop background work.")} {stopError}
+              {t("Could not stop background work. {error}", {
+                error: stopError.detail ?? t("The environment rejected the request."),
+              })}
             </p>
           )}
         </section>
       )}
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" closeLabel={t("Close")}>
         <DialogHeader>
           <DialogTitle>{t("Background work")}</DialogTitle>
         </DialogHeader>

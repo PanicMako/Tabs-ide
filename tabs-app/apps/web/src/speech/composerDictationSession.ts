@@ -17,6 +17,7 @@ import { useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import { toastManager } from "../components/ui/toast";
+import { m, msg, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom } from "../state/settings";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
@@ -24,6 +25,21 @@ import { createBrowserVoiceInputPlatform, runSpeech } from "./browserVoiceInput"
 import { readRemoteVoiceDestination, readVoiceDestinationRevision } from "./remoteVoiceDestination";
 
 export const IDLE_DICTATION: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+
+export function composerDictationStatus(phase: VoiceInputState["phase"], t: MessageResolver) {
+  switch (phase) {
+    case "preparing":
+      return t("Preparing dictation");
+    case "recording":
+      return t("Recording");
+    case "transcribing":
+      return t("Transcribing");
+    case "post-processing":
+      return t("Cleaning transcript");
+    default:
+      return null;
+  }
+}
 
 export type DictationSelection = { readonly start: number; readonly end: number };
 export type DictationDraft = {
@@ -272,8 +288,8 @@ export function startComposerDictation(input: {
     onPostProcessingError: () =>
       toastManager.add({
         type: "warning",
-        title: "Transcript clean-up failed",
-        description: "The original transcript was added.",
+        title: m(msg("Transcript clean-up failed")),
+        description: m(msg("The original transcript was added.")),
       }),
     recorder: platform.recorder,
     getTranscriber: () => platform.transcriber,
@@ -301,7 +317,11 @@ export function startComposerDictation(input: {
         ...(state.phase === "recording" || state.phase === "transcribing" ? {} : { preview: null }),
       });
       if (state.phase === "error") {
-        toastManager.add({ type: "error", title: "Voice input", description: state.error ?? "" });
+        toastManager.add({
+          type: "error",
+          title: m(msg("Voice input")),
+          description: state.error ?? "",
+        });
       }
       if (state.phase !== "idle" && state.phase !== "error") return;
       const resolve = recording.pending;

@@ -13,6 +13,13 @@ import * as DateTime from "effect/DateTime";
 import { beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import {
+  applyLanguageSetting,
+  getLatestLocaleReadyPromise,
+  resetI18nForTesting,
+} from "~/i18n/runtime";
+import { appAtomRegistry } from "~/state/atomRegistry";
+import { clientSettingsAtom } from "~/state/settings";
 import { ThreadBackgroundWork } from "./ThreadBackgroundWork";
 
 const fixture = vi.hoisted(() => ({
@@ -198,4 +205,30 @@ it("keeps old running commands accessible through shell details", async () => {
       threadId: source,
       itemId: commandId,
     });
+});
+
+it("updates mounted background controls and keeps environment error details intact", async () => {
+  const settings = appAtomRegistry.get(clientSettingsAtom);
+  fixture.dispatch.mockRejectedValueOnce(new Error("Permission denied"));
+  const screen = await render(view());
+  try {
+    await page.getByRole("button", { name: "Stop background work" }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(/Permission denied/);
+
+    appAtomRegistry.set(clientSettingsAtom, { ...settings, language: "ja" });
+    applyLanguageSetting();
+    await getLatestLocaleReadyPromise();
+    await expect.element(page.getByRole("status")).toHaveTextContent("待機中 · 2 件のタスク");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("バックグラウンドの作業を停止できませんでした。Permission denied");
+    await page.getByRole("button", { name: "詳細" }).click();
+    const dialog = page.getByRole("dialog", { name: "バックグラウンドの作業" });
+    await expect.element(dialog.getByRole("button", { name: "閉じる" })).toBeVisible();
+    await expect.element(dialog.getByText("bun run dev")).toBeVisible();
+  } finally {
+    await screen.unmount();
+    appAtomRegistry.set(clientSettingsAtom, settings);
+    resetI18nForTesting();
+  }
 });

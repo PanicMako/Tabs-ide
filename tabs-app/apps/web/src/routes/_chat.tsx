@@ -7,9 +7,12 @@ import { SidebarProvider } from "../components/ui/sidebar";
 import { TeammatesHost } from "../components/teammates/TeammatesHost";
 import { WorkflowsDialog } from "../components/workflows/WorkflowsDialog";
 import { toastManager } from "../components/ui/toast";
+import { useT } from "../i18n/I18nProvider";
+import { m, msg } from "../i18n/messages";
 import { isPopoutMode, isConversationPopout } from "../lib/utils";
 
 function ChatRouteLayout() {
+  const t = useT();
   if (isPopoutMode()) {
     return (
       <SidebarProvider defaultOpen={false}>
@@ -27,13 +30,13 @@ function ChatRouteLayout() {
                     .catch((error: unknown) => {
                       toastManager.add({
                         type: "error",
-                        title: "Could not dock conversation",
+                        title: m(msg("Could not dock conversation")),
                         description: String(error),
                       });
                     });
                 }}
               >
-                Dock conversation
+                {t("Dock conversation")}
               </button>
             </div>
           )}

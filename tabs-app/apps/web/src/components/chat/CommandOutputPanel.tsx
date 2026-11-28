@@ -5,6 +5,7 @@ import type {
 } from "@tabs/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { environmentApi } from "../../connection/environmentApiRegistry";
+import { useT } from "~/i18n/I18nProvider";
 import { Button } from "../ui/button";
 
 export function CommandOutputPanel({
@@ -18,9 +19,10 @@ export function CommandOutputPanel({
   fallback?: string | undefined;
   active: boolean;
 }) {
+  const t = useT();
   const [state, setState] = useState<{
     frame?: OrchestrationV2CommandOutputFrame | undefined;
-    error?: string | undefined;
+    error?: { detail?: string } | undefined;
     legacy?: boolean | undefined;
   }>({});
   const [retry, setRetry] = useState(0);
@@ -47,12 +49,14 @@ export function CommandOutputPanel({
           (frame) => {
             setState({ frame });
           },
-          (error) => setState((previous) => ({ ...previous, error: error.message })),
+          (error) => setState((previous) => ({ ...previous, error: { detail: error.message } })),
         );
       })
       .catch((error: unknown) => {
         if (!disposed) {
-          setState({ error: error instanceof Error ? error.message : "Could not read output." });
+          setState({
+            error: error instanceof Error && error.message ? { detail: error.message } : {},
+          });
         }
       });
     return () => {
@@ -70,20 +74,20 @@ export function CommandOutputPanel({
     state.frame?.running === false || (state.legacy && !active)
       ? text
         ? ""
-        : "No output."
+        : t("No output.")
       : state.frame || state.legacy
         ? state.legacy
-          ? "Output will appear when the command finishes."
-          : "Command is running."
-        : "Loading command output…";
+          ? t("Output will appear when the command finishes.")
+          : t("Command is running.")
+        : t("Loading command output…");
 
   return (
-    <div className="mt-1 grid gap-1" aria-label="Command output">
+    <div className="mt-1 grid gap-1" aria-label={t("Command output")}>
       {state.error ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-          <p role="alert">{state.error}</p>
+          <p role="alert">{state.error.detail || t("Could not read output.")}</p>
           <Button variant="ghost" size="xs" onClick={() => setRetry((value) => value + 1)}>
-            Retry
+            {t("Retry")}
           </Button>
         </div>
       ) : (
@@ -92,13 +96,13 @@ export function CommandOutputPanel({
         </p>
       )}
       {state.frame?.truncated && (
-        <p className="text-xs text-muted-foreground">Earlier output is omitted.</p>
+        <p className="text-xs text-muted-foreground">{t("Earlier output is omitted.")}</p>
       )}
       {text && (
         <div
           ref={output}
           role="region"
-          aria-label="Scroll command output"
+          aria-label={t("Scroll command output")}
           tabIndex={0}
           className="max-h-72 overflow-auto rounded-[var(--radius-control)] border border-border bg-background p-2 focus-visible:outline focus-visible:outline-ring"
           onScroll={({ currentTarget }) => {

@@ -4762,6 +4762,7 @@ function CodeWorkbenchSkeleton(props: { error: string | null }) {
 let cachedDesktopCodeHostState: DesktopCodeHostState | null = null;
 
 function DesktopCodeTool(props: { project: Project }) {
+  const t = useT();
   const aiProvider = useSettings((s) => s.aiProvider ?? "copilot");
   const api = readNativeApi();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -4840,7 +4841,7 @@ function DesktopCodeTool(props: { project: Project }) {
   const sideChatThreadId = sideChatThreadIdOverride ?? defaultSideChatThread?.id ?? null;
   const sideChatThreadTitle =
     projectThreads.find((thread) => thread.id === sideChatThreadId)?.title ||
-    (sideChatThreadId ? "New chat" : "Chat");
+    (sideChatThreadId ? t("New chat") : t("Chat"));
 
   // Fix 1: Auto-create a thread when side chat opens with no thread
   useEffect(() => {
@@ -5291,7 +5292,7 @@ function DesktopCodeTool(props: { project: Project }) {
               onPointerDown={startSideChatResize}
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize chat"
+              aria-label={t("Resize chat")}
               className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize hover:bg-primary/40"
             />
             {/* Compact header: current thread, a history toggle (opens a full
@@ -5300,11 +5301,11 @@ function DesktopCodeTool(props: { project: Project }) {
             <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 pl-3 pr-1.5">
               <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                {showSideChatHistory ? "History" : sideChatThreadTitle}
+                {showSideChatHistory ? t("History") : sideChatThreadTitle}
               </span>
               <button
                 type="button"
-                aria-label="Thread history"
+                aria-label={t("Thread history")}
                 aria-pressed={showSideChatHistory}
                 onClick={() => setShowSideChatHistory((open) => !open)}
                 className={cn(
@@ -5316,7 +5317,7 @@ function DesktopCodeTool(props: { project: Project }) {
               </button>
               <button
                 type="button"
-                aria-label="New chat thread"
+                aria-label={t("New chat thread")}
                 onClick={() => void onNewSideChatThread()}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -5331,7 +5332,7 @@ function DesktopCodeTool(props: { project: Project }) {
                     if (sideChatThreads.length === 0) {
                       return (
                         <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-                          No threads yet. Hit + to start one.
+                          {t("No threads yet. Hit + to start one.")}
                         </div>
                       );
                     }
@@ -5352,7 +5353,7 @@ function DesktopCodeTool(props: { project: Project }) {
                       >
                         <AssistantBubbleIcon className="size-3.5 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">
-                          {thread.title || "Untitled"}
+                          {thread.title || t("Untitled")}
                         </span>
                       </button>
                     ));
@@ -5379,9 +5380,9 @@ function DesktopCodeTool(props: { project: Project }) {
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
                   <AssistantBubbleIcon className="size-6 text-muted-foreground" />
-                  <div className="text-sm font-medium text-foreground">No chat yet</div>
+                  <div className="text-sm font-medium text-foreground">{t("No chat yet")}</div>
                   <div className="text-xs text-muted-foreground">
-                    Hit + to start a thread, or open one from history.
+                    {t("Hit + to start a thread, or open one from history.")}
                   </div>
                 </div>
               )}

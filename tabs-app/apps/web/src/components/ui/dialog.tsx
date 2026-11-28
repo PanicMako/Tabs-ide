@@ -60,11 +60,13 @@ function DialogPopup({
   className,
   children,
   showCloseButton = true,
+  closeLabel = "Close",
   bottomStickOnMobile = true,
   backdropClassName,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  closeLabel?: string;
   bottomStickOnMobile?: boolean;
   backdropClassName?: string;
 }) {
@@ -90,7 +92,7 @@ function DialogPopup({
           {children}
           {showCloseButton && (
             <DialogPrimitive.Close
-              aria-label="Close"
+              aria-label={closeLabel}
               className="absolute end-3 top-3 rounded-full size-8"
               render={<Button size="icon" variant="ghost" />}
             >

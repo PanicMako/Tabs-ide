@@ -87,6 +87,43 @@ describe("i18n runtime and English fallback", () => {
     expect(m(msg("Settings"))).toBe("Configurações");
   });
 
+  it.each(SUPPORTED_LOCALES.filter((locale) => locale !== "en"))(
+    "loads conversation control templates with their placeholders in %s",
+    async (locale) => {
+      appAtomRegistry.set(clientSettingsAtom, { ...DEFAULT_CLIENT_SETTINGS, language: locale });
+      applyLanguageSetting();
+      await getLatestLocaleReadyPromise();
+
+      const catalog = getI18nSnapshot().translations[locale];
+      expect(catalog).toBeDefined();
+      const templates = [
+        ["Mode and access: {mode}, {access}", { mode: "MODE", access: "ACCESS" }],
+        ["{mode} — click to change", { mode: "MODE" }],
+        ["{mode}. {description}", { mode: "MODE", description: "DESCRIPTION" }],
+        ["{workspace}: {description}", { workspace: "WORKSPACE", description: "DESCRIPTION" }],
+        ["Saved drafts: {count}", { count: 12 }],
+        ["Saved drafts ({shortcut} saves the current one)", { shortcut: "⌘S" }],
+        ["Drafts ({count})", { count: 12 }],
+        ["{status} · {count} tasks", { status: "STATUS", count: 12 }],
+        ["{status} · {task}", { status: "STATUS", task: "bun run dev" }],
+        ["Could not stop background work. {error}", { error: "RPC error" }],
+        ["Dictate ({shortcut})", { shortcut: "⌘D" }],
+        ["Downloading {percent}%", { percent: 45 }],
+        ['Apple Speech does not support "{language}" on this Mac.', { language: "ja" }],
+      ] as const;
+      for (const [source, variables] of templates) {
+        const translation = catalog?.[source];
+        expect(translation, source).toBeDefined();
+        expect(placeholdersOf(translation!), source).toEqual(placeholdersOf(source));
+        const interpolated = m(msg(source), variables);
+        for (const value of Object.values(variables)) {
+          expect(interpolated, source).toContain(String(value));
+        }
+        expect(placeholdersOf(interpolated), source).toEqual([]);
+      }
+    },
+  );
+
   it("keeps all nine locale catalogs in key and placeholder parity for Settings Connections and Source Control", async () => {
     const nonEnglishLocales = SUPPORTED_LOCALES.filter((locale) => locale !== "en");
     const catalogs = await Promise.all(

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useT } from "~/i18n/I18nProvider";
 import { cn } from "../../../lib/utils";
 
 /** Saved drafts (the stash) as the composer layouts show them. */
@@ -97,6 +98,7 @@ export function ComposerSheet(props: {
   readonly reducedMotion: boolean;
   readonly onClose: () => void;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   const onClose = props.onClose;
 
@@ -153,7 +155,7 @@ export function ComposerSheet(props: {
     header = (
       <>
         <BookmarkIcon className="size-3.5" aria-hidden="true" />
-        <span>Saved drafts</span>
+        <span>{t("Saved drafts")}</span>
         <span className="composer-sheet-count">{drafts.entries.length}</span>
       </>
     );
@@ -276,7 +278,7 @@ export function ComposerSheet(props: {
     <div
       ref={ref}
       role="dialog"
-      aria-label={props.kind === "drafts" ? "Saved drafts" : "Queued messages"}
+      aria-label={props.kind === "drafts" ? t("Saved drafts") : "Queued messages"}
       className="composer-sheet"
       data-shape="preview"
     >
@@ -360,6 +362,7 @@ export function DraftsButton(props: {
   readonly onToggle: () => void;
   readonly variant?: "icon" | "word";
 }) {
+  const t = useT();
   const count = props.drafts.entries.length;
   if (props.variant === "word") {
     return (
@@ -370,7 +373,7 @@ export function DraftsButton(props: {
         onClick={props.onToggle}
         className="composer-textlink"
       >
-        Drafts{count > 0 ? ` (${count})` : ""}
+        {count > 0 ? t("Drafts ({count})", { count }) : t("Drafts")}
       </button>
     );
   }
@@ -381,11 +384,13 @@ export function DraftsButton(props: {
       aria-expanded={props.open}
       onClick={props.onToggle}
       className="composer-icon-button"
-      aria-label={count > 0 ? `Saved drafts: ${count}` : "Saved drafts"}
+      aria-label={count > 0 ? t("Saved drafts: {count}", { count }) : t("Saved drafts")}
       title={
         props.drafts.saveShortcut
-          ? `Saved drafts (${props.drafts.saveShortcut} saves the current one)`
-          : "Saved drafts"
+          ? t("Saved drafts ({shortcut} saves the current one)", {
+              shortcut: props.drafts.saveShortcut,
+            })
+          : t("Saved drafts")
       }
     >
       <BookmarkIcon className="size-4" aria-hidden="true" />

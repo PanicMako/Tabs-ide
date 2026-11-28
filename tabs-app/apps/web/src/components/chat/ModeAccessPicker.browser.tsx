@@ -4,6 +4,13 @@ import { page } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import {
+  applyLanguageSetting,
+  getLatestLocaleReadyPromise,
+  resetI18nForTesting,
+} from "~/i18n/runtime";
+import { appAtomRegistry } from "~/state/atomRegistry";
+import { clientSettingsAtom } from "~/state/settings";
 import { ModeAccessPicker } from "./ModeAccessPicker";
 
 describe("ModeAccessPicker", () => {
@@ -42,4 +49,31 @@ describe("ModeAccessPicker", () => {
     await page.getByRole("radio", { name: "Plan" }).click();
     expect(toggle).not.toHaveBeenCalled();
   });
+});
+
+it("localizes mode and permission names without changing the selected mode", async () => {
+  const settings = appAtomRegistry.get(clientSettingsAtom);
+  const onRuntimeModeChange = vi.fn();
+  const screen = await render(
+    <ModeAccessPicker
+      interactionMode="plan"
+      onToggleInteractionMode={vi.fn()}
+      runtimeMode="full-access"
+      onRuntimeModeChange={onRuntimeModeChange}
+    />,
+  );
+  try {
+    appAtomRegistry.set(clientSettingsAtom, { ...settings, language: "ja" });
+    applyLanguageSetting();
+    await getLatestLocaleReadyPromise();
+    await page.getByRole("button", { name: "モード: 計画、アクセス権限: フルアクセス" }).click();
+    const plan = page.getByRole("radio", { name: "計画", exact: true });
+    await expect.element(plan).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: /^要承認/ }).click();
+    expect(onRuntimeModeChange).toHaveBeenCalledWith("approval-required");
+  } finally {
+    await screen.unmount();
+    appAtomRegistry.set(clientSettingsAtom, settings);
+    resetI18nForTesting();
+  }
 });

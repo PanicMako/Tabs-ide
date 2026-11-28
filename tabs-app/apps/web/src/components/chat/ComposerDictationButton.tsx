@@ -3,7 +3,9 @@ import { LoaderIcon, MicIcon, SquareIcon } from "lucide-react";
 import type { RefObject } from "react";
 
 import { useComposerDictation, type ComposerDictationInput } from "~/speech/useComposerDictation";
+import { composerDictationStatus } from "~/speech/composerDictationSession";
 import { useDictationShortcut } from "~/speech/useDictationShortcut";
+import { useT } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useClientSettings } from "~/state/settings";
 import { Button } from "../ui/button";
@@ -36,6 +38,7 @@ export function ComposerDictationButton(props: ComposerDictationButtonProps) {
 }
 
 function ComposerDictation(props: ComposerDictationButtonProps) {
+  const t = useT();
   const dictation = useComposerDictation(props);
   const shortcut = useDictationShortcut({
     keybindings: props.keybindings,
@@ -51,11 +54,10 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
   const { phase } = dictation.state;
   const recording = phase === "recording";
   const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const status = composerDictationStatus(phase, t);
   const label = recording
-    ? "Stop dictation"
-    : busy
-      ? "Transcribing"
-      : `Dictate${shortcut ? ` (${shortcut})` : ""}`;
+    ? t("Stop dictation")
+    : (status ?? (shortcut ? t("Dictate ({shortcut})", { shortcut }) : t("Dictate")));
   const setup = dictation.setup;
   const model = setup.model;
   const progress =
@@ -109,28 +111,24 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
       {(recording || busy) && (
         <>
           <span className="sr-only" role="status">
-            {recording
-              ? "Recording"
-              : phase === "post-processing"
-                ? "Cleaning transcript"
-                : "Transcribing"}
+            {status}
           </span>
           {phase === "post-processing" && (
             <Button type="button" variant="ghost" size="sm" onClick={dictation.skipCleanup}>
-              Use original transcript
+              {t("Use original transcript")}
             </Button>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={dictation.cancel}>
-            Cancel
+            {t("Cancel")}
           </Button>
         </>
       )}
       <Dialog open={setup.open} onOpenChange={(open) => !open && setup.close()}>
-        <DialogPopup className="max-w-md">
+        <DialogPopup className="max-w-md" closeLabel={t("Close")}>
           <DialogHeader>
-            <DialogTitle>Set up voice input</DialogTitle>
+            <DialogTitle>{t("Set up voice input")}</DialogTitle>
             <DialogDescription>
-              Dictation runs on this device. It needs a speech model the first time.
+              {t("Dictation runs on this device. It needs a speech model the first time.")}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-3 text-sm">
@@ -151,13 +149,13 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
                 )}
               </div>
             ) : (
-              !setup.error && <p className="text-muted-foreground">Loading speech models…</p>
+              !setup.error && <p className="text-muted-foreground">{t("Loading speech models…")}</p>
             )}
-            {setup.error && <p className="text-destructive">{setup.error}</p>}
+            {setup.error && <p className="text-destructive">{t(setup.error)}</p>}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={setup.close}>
-              {setup.downloading ? "Cancel download" : "Not now"}
+              {setup.downloading ? t("Cancel download") : t("Not now")}
             </Button>
             <Button
               type="button"
@@ -166,9 +164,9 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
             >
               {setup.downloading
                 ? progress === null
-                  ? "Downloading…"
-                  : `Downloading ${progress}%`
-                : "Download and start"}
+                  ? t("Downloading…")
+                  : t("Downloading {percent}%", { percent: progress })
+                : t("Download and start")}
             </Button>
           </DialogFooter>
         </DialogPopup>

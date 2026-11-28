@@ -13,6 +13,7 @@ import { chooseSetupSpeechModel } from "@tabs/shared/speech";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { m, msg } from "../i18n/messages";
 import { useClientSettings, useServerSettings } from "../state/settings";
 import {
   readAppleSpeechStatus,
@@ -190,8 +191,8 @@ export function useComposerDictation(input: ComposerDictationInput) {
         error: choice
           ? null
           : catalog
-            ? "No speech model matches your language. Pick one in Settings → Voice."
-            : "Could not load speech models. Try again.",
+            ? msg("No speech model matches your language. Pick one in Settings → Voice.")
+            : msg("Could not load speech models. Try again."),
       });
     },
     [],
@@ -236,12 +237,12 @@ export function useComposerDictation(input: ComposerDictationInput) {
       if (!appleStatus.available) {
         toastManager.add({
           type: "error",
-          title: "Apple Speech is not available",
+          title: m(msg("Apple Speech is not available")),
           description:
             appleStatus.reason === "unsupported-platform" ||
             appleStatus.reason === "unsupported-os-version"
-              ? "Apple Speech requires the Tabs desktop app on macOS 26 or later."
-              : "Apple Speech is not available on this Mac.",
+              ? m(msg("Apple Speech requires the Tabs desktop app on macOS 26 or later."))
+              : m(msg("Apple Speech is not available on this Mac.")),
         });
         return;
       }
@@ -251,9 +252,10 @@ export function useComposerDictation(input: ComposerDictationInput) {
       ) {
         toastManager.add({
           type: "error",
-          title: "Microphone access denied",
-          description:
-            "Allow Tabs to access your microphone in System Settings → Privacy & Security.",
+          title: m(msg("Microphone access denied")),
+          description: m(
+            msg("Allow Tabs to access your microphone in System Settings → Privacy & Security."),
+          ),
         });
         return;
       }
@@ -265,8 +267,10 @@ export function useComposerDictation(input: ComposerDictationInput) {
       ) {
         toastManager.add({
           type: "error",
-          title: "Unsupported Apple Speech language",
-          description: `Apple Speech does not support "${speechLanguage}" on this Mac.`,
+          title: m(msg("Unsupported Apple Speech language")),
+          description: m(msg('Apple Speech does not support "{language}" on this Mac.'), {
+            language: speechLanguage,
+          }),
         });
         return;
       }
@@ -287,7 +291,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
       if (destinationRevision !== readVoiceDestinationRevision()) return;
       toastManager.add({
         type: "error",
-        title: "Could not start voice input",
+        title: m(msg("Could not start voice input")),
         description: error instanceof Error ? error.message : String(error),
       });
       return;
@@ -299,7 +303,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
     if (!status.supported) {
       toastManager.add({
         type: "error",
-        title: "Voice input is not available",
+        title: m(msg("Voice input is not available")),
         description: status.reason,
       });
       return;
@@ -350,7 +354,7 @@ export function useComposerDictation(input: ComposerDictationInput) {
       setSetup((current) => ({
         ...current,
         downloading: false,
-        error: "Could not download the speech model. Check your connection and try again.",
+        error: msg("Could not download the speech model. Check your connection and try again."),
       }));
     }
   }, [prepared, setup.downloading, setup.model?.id, startRecording]);

@@ -1,6 +1,7 @@
 import type { RuntimeMode } from "@tabs/contracts";
 import { useEffect, useRef, useState } from "react";
 
+import { useT } from "~/i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "./runtimeModeConfig";
 
@@ -19,6 +20,7 @@ export function RuntimeModePicker(props: {
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly onChange: (mode: RuntimeMode) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<RuntimeMode | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -54,7 +56,7 @@ export function RuntimeModePicker(props: {
     <div ref={rootRef} className="flex shrink-0 items-center gap-1.5">
       <div
         role={open ? "radiogroup" : undefined}
-        aria-label="Permissions"
+        aria-label={t("Permissions")}
         className={cn(
           "overflow-hidden rounded-lg transition-[width,background-color] duration-300 ease-[cubic-bezier(0.2,0.9,0.3,1.05)]",
           open ? "bg-muted/60" : "bg-transparent",
@@ -77,10 +79,13 @@ export function RuntimeModePicker(props: {
                 role={open ? "radio" : undefined}
                 aria-checked={open ? selected : undefined}
                 aria-disabled={open && unavailable ? true : undefined}
-                aria-label={`${config.label}. ${config.description}`}
+                aria-label={t("{mode}. {description}", {
+                  mode: t(config.label),
+                  description: t(config.description),
+                })}
                 aria-expanded={!open && selected ? open : undefined}
                 tabIndex={(open && !unavailable) || (!open && selected) ? 0 : -1}
-                title={open ? undefined : `${config.label} — click to change`}
+                title={open ? undefined : t("{mode} — click to change", { mode: t(config.label) })}
                 onMouseEnter={() => setHovered(mode)}
                 onMouseLeave={() => setHovered(null)}
                 onClick={() => {
@@ -117,7 +122,7 @@ export function RuntimeModePicker(props: {
           open ? "max-w-32 text-foreground" : "max-w-32",
         )}
       >
-        {runtimeModeConfig[shown].label}
+        {t(runtimeModeConfig[shown].label)}
       </span>
     </div>
   );

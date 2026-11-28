@@ -1,6 +1,8 @@
 import type { RuntimeMode } from "@tabs/contracts";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
+import { useT } from "~/i18n/I18nProvider";
+import { msg } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -21,6 +23,7 @@ export function ModeAccessPicker(props: {
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const { modes, mode } = resolveCompatibleRuntimeMode(
     props.runtimeMode,
@@ -28,6 +31,7 @@ export function ModeAccessPicker(props: {
     props.maxRuntimeMode,
   );
   const planning = props.interactionMode === "plan";
+  const modeLabel = planning ? t("plans") : t("builds");
   const AccessIcon = runtimeModeConfig[mode].icon;
   const setPlanning = (next: boolean) => {
     if (next !== planning) props.onToggleInteractionMode();
@@ -40,15 +44,16 @@ export function ModeAccessPicker(props: {
           <Button
             size="sm"
             variant="ghost"
-            aria-label={`Mode and access: ${planning ? "plans" : "builds"}, ${runtimeModeConfig[mode].label}`}
+            aria-label={t("Mode and access: {mode}, {access}", {
+              mode: modeLabel,
+              access: t(runtimeModeConfig[mode].label),
+            })}
             className="shrink-0 gap-1.5 px-2 text-muted-foreground/80 hover:text-foreground [&_svg]:mx-0"
           />
         }
       >
         <AccessIcon aria-hidden="true" className="size-4" />
-        <span className="text-[13px] font-medium text-foreground">
-          {planning ? "plans" : "builds"}
-        </span>
+        <span className="text-[13px] font-medium text-foreground">{modeLabel}</span>
         <ChevronDownIcon aria-hidden="true" className="size-3 opacity-60" />
       </PopoverTrigger>
       <PopoverPopup
@@ -60,34 +65,34 @@ export function ModeAccessPicker(props: {
       >
         <div className="mac">
           <div className="cmp-think-row">
-            <span className="cmp-think-label">Mode</span>
-            <div role="radiogroup" aria-label="Mode" className="cmp-seg">
+            <span className="cmp-think-label">{t("Mode")}</span>
+            <div role="radiogroup" aria-label={t("Mode")} className="cmp-seg">
               {[
-                { label: "Build", hint: "Builds directly", value: false },
-                { label: "Plan", hint: "Plans first, then builds", value: true },
+                { label: msg("Build"), hint: msg("Builds directly"), value: false },
+                { label: msg("Plan"), hint: msg("Plans first, then builds"), value: true },
               ].map((choice) => (
                 <button
                   key={choice.label}
                   type="button"
                   role="radio"
                   aria-checked={planning === choice.value}
-                  title={choice.hint}
+                  title={t(choice.hint)}
                   className="cmp-seg-item no-drag"
                   onClick={() => setPlanning(choice.value)}
                 >
-                  {choice.label}
+                  {t(choice.label)}
                 </button>
               ))}
             </div>
           </div>
           <div className="cmp-think-row">
-            <span className="cmp-think-label">Access</span>
+            <span className="cmp-think-label">{t("Access")}</span>
             {props.maxRuntimeMode !== undefined && !modes.includes(mode) ? (
               <p role="status" className="text-xs text-muted-foreground">
-                Lower this thread's access to continue under the managed limit.
+                {t("Lower this thread's access to continue under the managed limit.")}
               </p>
             ) : null}
-            <div role="radiogroup" aria-label="Access" className="mac-list">
+            <div role="radiogroup" aria-label={t("Access")} className="mac-list">
               {modes.map((option) => {
                 const config = runtimeModeConfig[option];
                 const Icon = config.icon;
@@ -106,8 +111,8 @@ export function ModeAccessPicker(props: {
                   >
                     <Icon aria-hidden="true" className="size-4 shrink-0 opacity-80" />
                     <span className="mac-row-text">
-                      <span className="mac-row-title">{config.label}</span>
-                      <span className="mac-row-hint">{config.description}</span>
+                      <span className="mac-row-title">{t(config.label)}</span>
+                      <span className="mac-row-hint">{t(config.description)}</span>
                     </span>
                     {selected ? (
                       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
