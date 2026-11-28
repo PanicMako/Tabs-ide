@@ -24,6 +24,7 @@ import * as ServerConfig from "../../config.ts";
 import * as OpenCode2Client from "../../provider/opencode2/OpenCode2Client.ts";
 import * as OpenCode2Server from "../../provider/opencode2/OpenCode2Server.ts";
 import * as IdAllocator from "../IdAllocator.ts";
+import type { ProviderAdapterV2OpenSessionInput } from "../ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "../testkit/ProviderReplayGate.testkit.ts";
 import {
@@ -61,6 +62,10 @@ const operationOf = (
   body: unknown,
 ) => {
   const session = /^\/api\/session\/([^/]+)(\/.*)?$/.exec(path);
+  const shellOutput = /^\/api\/shell\/([^/]+)\/output$/.exec(path);
+  if (method === "GET" && shellOutput !== null) {
+    return { type: "shell.output", input: { id: shellOutput[1], ...query } };
+  }
   if (method === "GET" && path === "/api/event") return { type: "event.subscribe" };
   if (method === "GET" && path === "/api/model") return { type: "model.list", input: query };
   if (method === "GET" && path === "/api/agent") return { type: "agent.list", input: query };
@@ -305,6 +310,7 @@ export const openCode2ReplayRuntime = (
     readonly external?: boolean;
     readonly borrowers?: { current: number };
     readonly version?: string;
+    readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
   },
 ) =>
   Effect.gen(function* () {
@@ -325,6 +331,9 @@ export const openCode2ReplayRuntime = (
         instanceId: ProviderInstanceId.make("opencode"),
         model: "opencode/big-pickle",
       },
+      ...(options?.publishCommandOutput === undefined
+        ? {}
+        : { publishCommandOutput: options.publishCommandOutput }),
       // Opened where the adapter tests' threads run, as T3 opens a session for its first thread.
       runtimePolicy: {
         runtimeMode: "full-access",

@@ -20,6 +20,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
   type ProviderReplayEntry,
 } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
@@ -39,6 +40,7 @@ import { describe } from "vitest";
 
 import type {
   ProviderAdapterV2Event,
+  ProviderAdapterV2OpenSessionInput,
   ProviderAdapterV2SessionRuntime,
 } from "../ProviderAdapter.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
@@ -64,7 +66,7 @@ const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
   frame: { type: "sdk.response", operation, data },
 });
 const replyData = (operation: string, data: unknown) => reply(operation, { data });
-const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry => ({
+const event = (type: string, data: Record<string, unknown>, version = 1): ProviderReplayEntry => ({
   type: "emit_inbound",
   frame: {
     type: "sdk.event",
@@ -73,7 +75,7 @@ const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry
       created: 1,
       type,
       data,
-      ...durable,
+      durable: { ...durable.durable, version },
       ...(type.startsWith("rpc.") ? { location: { directory: WORK } } : {}),
     },
   },
@@ -325,6 +327,7 @@ const resumed = (
     readonly supervised?: boolean;
     readonly version?: string;
     readonly initialGoal?: unknown;
+    readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
   },
 ) =>
   Effect.gen(function* () {
@@ -350,6 +353,9 @@ const resumed = (
       {
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.version === undefined ? {} : { version: options.version }),
+        ...(options?.publishCommandOutput === undefined
+          ? {}
+          : { publishCommandOutput: options.publishCommandOutput }),
       },
     );
     const thread = yield* runtime.resumeThread({
@@ -698,6 +704,123 @@ describe("OpenCode2 adapter", () => {
       yield* Fiber.join(interrupt);
       assert.equal((yield* Fiber.join(terminal))?.status, "interrupted");
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  const shellTool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+  const shellId = "sh_live";
+  const shellCommand = "echo first; echo second";
+  const launchShell = [
+    out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+    promptAccepted,
+    event("session.execution.started", { sessionID: SESSION }),
+    event("session.tool.input.started", { ...shellTool, name: "shell" }),
+    event("session.tool.called", {
+      ...shellTool,
+      input: { command: shellCommand },
+      executed: false,
+    }),
+    event("session.tool.progress", {
+      ...shellTool,
+      assistantMessageID: "msg_unrelated",
+      metadata: { shellID: "sh_unrelated" },
+    }),
+    event("session.tool.progress", { ...shellTool, metadata: { shellID: shellId } }),
+  ];
+  const readShellOutput = (cursor: number) =>
+    out("shell.output", {
+      id: shellId,
+      "location[directory]": WORK,
+      cursor: String(cursor),
+      limit: "65536",
+    });
+  const shellOutput = (output: string, cursor: number) =>
+    reply("shell.output", {
+      data: { output, cursor, size: cursor, truncated: false },
+      location: { directory: WORK },
+    });
+
+  it.live("streams native shell pages by byte cursor and keeps the final tool result", () =>
+    Effect.gen(function* () {
+      const chunks: Array<{ threadId: string; itemId: string; output: string }> = [];
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchShell,
+          readShellOutput(0),
+          shellOutput("🙂\n", 5),
+          readShellOutput(5),
+          shellOutput("second\n", 12),
+          // Leave the next read unresolved so the terminal event can overtake it.
+          readShellOutput(12),
+          reply("shell.output", "<hang>"),
+          event("session.tool.success", {
+            ...shellTool,
+            content: [{ type: "text", text: "canonical result" }],
+            metadata: { exit: 0 },
+            executed: true,
+          }, 2),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        {
+          version: "2.0.23",
+          publishCommandOutput: (threadId, itemId, output) =>
+            Effect.sync(() => {
+              chunks.push({ threadId, itemId, output });
+            }),
+        },
+      );
+      const items: OrchestrationV2TurnItem[] = [];
+      const ended = yield* runtime.events.pipe(
+        Stream.tap((value) =>
+          Effect.sync(() => {
+            if (value.type === "turn_item.updated" && value.turnItem.type === "command_execution") {
+              items.push(value.turnItem);
+            }
+          }),
+        ),
+        Stream.takeUntil((value) => value.type === "turn.terminal"),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Fiber.join(ended);
+      const command = items.at(-1);
+      assert(command?.type === "command_execution");
+      assert.equal(command.status, "completed");
+      assert.equal(command.input, shellCommand);
+      assert.equal(command.output, "canonical result");
+      assert.equal(command.exitCode, 0);
+      assert.deepEqual(chunks, [
+        { threadId, itemId: command.id, output: "🙂\n" },
+        { threadId, itemId: command.id, output: "second\n" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps the last shell output when the execution ends without a tool result", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchShell,
+          readShellOutput(0),
+          shellOutput("partial", 7),
+          readShellOutput(7),
+          reply("shell.output", "<hang>"),
+          event("session.execution.interrupted", { sessionID: SESSION, reason: "user" }),
+        ],
+        { version: "2.0.23", publishCommandOutput: () => Effect.void },
+      );
+      const completed = yield* runtime.events.pipe(
+        Stream.filter((value) => value.type === "turn_item.updated"),
+        Stream.map((value) => value.turnItem),
+        Stream.filter((item) => item.type === "command_execution"),
+        Stream.filter((item) => item.status === "interrupted"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const item = Option.getOrThrow(yield* Fiber.join(completed));
+      assert.equal(item.output, "partial");
+    }).pipe(Effect.scoped),
   );
 
   /** A subagent's session as 2.0.18 announced it in the spike's `background` run. */

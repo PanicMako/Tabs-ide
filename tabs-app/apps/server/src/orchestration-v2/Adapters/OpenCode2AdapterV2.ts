@@ -35,6 +35,7 @@ import {
   type OpenCodeEvent,
 } from "@opencode/client/effect";
 import { Mcp } from "@opencode/schema/mcp";
+import { Shell } from "@opencode/schema/shell";
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2AppThread,
@@ -147,7 +148,7 @@ const OpenCode2ProviderCapabilities = {
   streaming: {
     streamsAssistantText: true,
     streamsReasoning: true,
-    streamsToolOutput: false,
+    streamsToolOutput: true,
     streamsPlanText: false,
     emitsMessageCompleted: true,
   },
@@ -230,7 +231,7 @@ interface ActiveTurn {
   providerTurn: OrchestrationV2ProviderTurn;
   /** Open text and reasoning blocks, keyed `<assistantMessageID>:<kind>:<ordinal>`. */
   readonly texts: Map<string, OpenBlock>;
-  readonly tools: Map<string, { readonly name: string; input: Record<string, unknown> }>;
+  readonly tools: Map<string, ActiveTool>;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -287,6 +288,17 @@ interface ActiveTurn {
   readonly scope: string;
   /** Set once the turn calls `subagent`: its usage then leaves out the subagents'. */
   usedSubagents: boolean;
+}
+
+interface ActiveTool {
+  readonly name: string;
+  readonly assistantMessageId: string;
+  input: Record<string, unknown>;
+  shell?: {
+    readonly id: typeof Shell.ID.Type;
+    cursor: number;
+    output: string;
+  };
 }
 
 /** A `subagent` tool call. A background one outlives the turn that made it. */
@@ -643,6 +655,16 @@ const stringField = (record: Readonly<Record<string, unknown>> | undefined, key:
   const value = record?.[key];
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 };
+
+const decodeShellId = Schema.decodeUnknownOption(Shell.ID);
+const SHELL_OUTPUT_PAGE_BYTES = 65_536;
+const SHELL_OUTPUT_MAX_CHARS = 262_144;
+
+function bindToolShell(tool: ActiveTool, metadata: Readonly<Record<string, unknown>>) {
+  if (tool.name !== "shell" || tool.shell !== undefined) return;
+  const id = decodeShellId(metadata["shellID"]);
+  if (Option.isSome(id)) tool.shell = { id: id.value, cursor: 0, output: "" };
+}
 
 /** How a background subagent ended, from the `state` of OpenCode's report to its parent. */
 const reportOutcome = (state: string | undefined) =>
@@ -1231,6 +1253,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const startedAt = turn.startedAt.get(id) ?? updatedAt;
       const completedAt = status === "running" ? null : updatedAt;
       const nativeId = `${turn.scope}${id}`;
+      let output = result?.output;
+      if (status !== "running" && tool.shell?.output) {
+        output =
+          output && (status === "failed" || status === "interrupted")
+            ? `${tool.shell.output}\n\n${output}`
+            : output || tool.shell.output;
+      }
       yield* emitNode(state, turn, nativeId, "tool_call", status, startedAt, completedAt);
       yield* emit({
         type: "turn_item.updated",
@@ -1240,7 +1269,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           {
             name: tool.name,
             input: tool.input,
-            output: result?.output,
+            output,
             completedMetadata: status === "completed" ? result?.metadata : undefined,
           },
         ),
@@ -2269,7 +2298,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Its form is the item the user answers; the tool call would repeat it.
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
-          turn.tools.set(event.data.id, { name: event.data.name, input: {} });
+          turn.tools.set(event.data.id, {
+            name: event.data.name,
+            assistantMessageId: event.data.assistantMessageID,
+            input: {},
+          });
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
         case "session.tool.called": {
@@ -2284,13 +2317,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* emitSubagent(call);
           }
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) tool.input = event.data.input;
+          if (tool?.assistantMessageId !== event.data.assistantMessageID) return;
+          tool.input = event.data.input;
           return yield* emitTool(state, turn, event.data.id, "running");
         }
         case "session.tool.progress": {
           const call = state.calls.get(event.data.id);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
+          const tool = turn.tools.get(event.data.id);
+          if (tool?.assistantMessageId === event.data.assistantMessageID) {
+            bindToolShell(tool, event.data.metadata);
+          }
           return;
         }
         case "session.tool.success": {
@@ -2302,6 +2340,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (event.data.metadata?.["status"] === "running") return;
             return yield* settleCall(call, "completed", subagentOutput(textOf(event.data.content)));
           }
+          const tool = turn.tools.get(event.data.id);
+          if (tool?.assistantMessageId !== event.data.assistantMessageID) return;
           const output = textOf(event.data.content);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
@@ -2321,6 +2361,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               event.data.error.message,
             );
           }
+          const tool = turn.tools.get(event.data.id);
+          if (tool?.assistantMessageId !== event.data.assistantMessageID) return;
           yield* emitTool(state, turn, event.data.id, aborted ? "interrupted" : "failed", {
             output: event.data.error.message,
             metadata: event.data.metadata,
@@ -2789,11 +2831,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             continue;
           }
           if (part.type !== "tool") continue;
-          if (!turn.tools.has(part.id)) {
-            turn.tools.set(part.id, { name: part.name, input: {} });
+          let tool = turn.tools.get(part.id);
+          if (tool?.assistantMessageId !== message.id) {
+            tool = { name: part.name, assistantMessageId: message.id, input: {} };
+            turn.tools.set(part.id, tool);
             turn.startedAt.set(part.id, yield* DateTime.now);
           }
-          const tool = turn.tools.get(part.id)!;
           if (typeof part.state.input === "object" && part.state.input !== null) {
             tool.input = part.state.input as Record<string, unknown>;
           }
@@ -2810,6 +2853,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
             turn.tools.delete(part.id);
           } else {
+            if (part.state.status === "running") bindToolShell(tool, part.state.metadata);
             yield* emitTool(state, turn, part.id, "running");
           }
         }
@@ -2994,6 +3038,68 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     // Subscribed before any session or prompt call, so no event of theirs is missed.
     yield* follow(yield* connection.events).pipe(Effect.forkScoped);
+
+    const publishCommandOutput = input.publishCommandOutput;
+    if (publishCommandOutput !== undefined) {
+      yield* Effect.gen(function* () {
+        const reads = yield* lock.withPermit(
+          Effect.sync(() => {
+            if (streamFailure !== undefined) return [];
+            return Array.from(threads.values()).flatMap((state) => {
+              const turn = state.active;
+              if (turn === undefined) return [];
+              return Array.from(turn.tools).flatMap(([id, tool]) =>
+                tool.shell === undefined
+                  ? []
+                  : [{ state, turn, id, shell: tool.shell, cursor: tool.shell.cursor, client }],
+              );
+            });
+          }),
+        );
+        yield* Effect.forEach(
+          reads,
+          ({ state, turn, id, shell, cursor, client: reader }) =>
+            reader.shell
+              .output({
+                id: shell.id,
+                location: { directory: state.directory },
+                cursor,
+                limit: SHELL_OUTPUT_PAGE_BYTES,
+              })
+              .pipe(
+                Effect.timeout("2 seconds"),
+                Effect.flatMap(({ data }) =>
+                  lock.withPermit(
+                    Effect.gen(function* () {
+                      // A command can finish, or get a new provider connection, while a read is in flight.
+                      if (
+                        reader !== client ||
+                        streamFailure !== undefined ||
+                        state.active !== turn ||
+                        turn.tools.get(id)?.shell !== shell ||
+                        shell.cursor !== cursor ||
+                        data.cursor <= cursor
+                      ) {
+                        return;
+                      }
+                      // OpenCode's cursor counts bytes, independent of decoded string length.
+                      shell.cursor = data.cursor;
+                      shell.output = (shell.output + data.output).slice(-SHELL_OUTPUT_MAX_CHARS);
+                      if (!data.output) return;
+                      const itemId = idAllocator.derive.turnItemFromProviderItem({
+                        driver,
+                        nativeItemId: `${turn.scope}${id}`,
+                      });
+                      yield* publishCommandOutput(turn.input.threadId, itemId, data.output);
+                    }),
+                  ),
+                ),
+                Effect.ignore,
+              ),
+          { concurrency: 4, discard: true },
+        );
+      }).pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
+    }
 
     // A server T3 did not start keeps running after T3 stops, so stop the turns
     // it would otherwise finish unseen. A spawned server stops with its owner.
