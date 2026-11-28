@@ -649,6 +649,7 @@ describe("OpenCode2 adapter", () => {
         ],
         { external: true },
       ).pipe(Scope.provide(scope));
+      assert.isUndefined(runtime.awaitBackgroundTasks);
       yield* runtime.startTurn(turnInput(thread));
       yield* Scope.close(scope, Exit.void);
     }),
@@ -965,6 +966,132 @@ describe("OpenCode2 adapter", () => {
       assert.equal(Option.getOrThrow(item).output, "partial");
       assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("marks and releases only verified OpenCode shell waits and clears them on exit", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running", { metadata: { sessionID: "ses_unrelated" } }),
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        shellRequest("shell.get"),
+        detachedStatus("exited", { exit: 0 }),
+        readShellOutput(0),
+        shellOutput("done", 4),
+      ]);
+      const terminal = yield* Deferred.make<void>();
+      const recorded = yield* runtime.events.pipe(
+        Stream.tap((value) =>
+          value.type === "turn.terminal" ? Deferred.succeed(terminal, undefined) : Effect.void,
+        ),
+        Stream.filter(
+          (value): value is Extract<ProviderAdapterV2Event, { type: "provider_thread.updated" }> =>
+            value.type === "provider_thread.updated",
+        ),
+        Stream.map((event) => event.providerThread.pendingBackgroundTasks),
+        Stream.filter((tasks) => tasks !== undefined),
+        Stream.takeUntil((tasks) => tasks.length === 0),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Deferred.await(terminal);
+      const wait = runtime.awaitBackgroundTasks!;
+      const mark = { providerThread: thread, taskIds: [shellId], awaited: true };
+      assert.deepEqual(
+        yield* wait({
+          ...mark,
+          providerThread: { ...thread, id: ProviderThreadId.make("different-provider-thread") },
+        }),
+        { matched: [] },
+      );
+      assert.deepEqual(
+        yield* wait({
+          ...mark,
+          providerThread: { ...thread, providerSessionId: ProviderSessionId.make("stale-session") },
+        }),
+        { matched: [] },
+      );
+      assert.deepEqual(yield* wait(mark), { matched: [] });
+      assert.deepEqual(yield* wait({ ...mark, taskIds: ["unknown", shellId, shellId] }), {
+        matched: [shellId],
+      });
+      assert.deepEqual(yield* wait({ ...mark, awaited: false }), { matched: [shellId] });
+      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      assert.deepEqual(yield* wait(mark), { matched: [shellId] });
+      yield* TestClock.adjust("1 second");
+      const snapshots = yield* Fiber.join(recorded);
+      const task = { taskId: shellId, kind: "command" as const, description: shellCommand };
+      assert.deepEqual(snapshots, [
+        [task],
+        [task],
+        [{ ...task, awaited: true }],
+        [task],
+        [{ ...task, awaited: true }],
+        [],
+      ]);
+      assert.deepEqual(yield* wait(mark), { matched: [] });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retains a verified wait from a native wake until its continuation claims the shell",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<void>();
+        const { runtime, thread } = yield* resumed([
+          ...detachedLaunch.slice(2),
+          shellRequest("shell.get"),
+          detachedStatus("running"),
+        ]).pipe(
+          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+            offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+            take: Effect.never,
+          }),
+        );
+        yield* Deferred.await(offered);
+        const wait = runtime.awaitBackgroundTasks!;
+        const mark = { providerThread: thread, taskIds: [shellId], awaited: true };
+        const found = yield* Effect.gen(function* () {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const result = yield* wait(mark);
+            if (result.matched.length > 0) return result.matched;
+            yield* Effect.yieldNow;
+          }
+          return [];
+        });
+        assert.deepEqual(found, [shellId]);
+
+        const pending = yield* runtime.events.pipe(
+          Stream.filter(
+            (
+              value,
+            ): value is Extract<ProviderAdapterV2Event, { type: "provider_thread.updated" }> =>
+              value.type === "provider_thread.updated",
+          ),
+          Stream.flatMap((event) =>
+            Stream.fromIterable(event.providerThread.pendingBackgroundTasks ?? []),
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const continuation = turnInput(thread);
+        yield* runtime.startTurn({
+          ...continuation,
+          message: { ...continuation.message, createdBy: "agent", creationSource: "provider" },
+        });
+        assert.deepEqual(Option.getOrThrow(yield* Fiber.join(pending)), {
+          taskId: shellId,
+          kind: "command",
+          description: shellCommand,
+          awaited: true,
+        });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refuses to read or stop a detached ID reported under a different native session", () =>

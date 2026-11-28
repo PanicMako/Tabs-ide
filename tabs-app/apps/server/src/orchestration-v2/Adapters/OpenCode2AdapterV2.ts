@@ -304,15 +304,20 @@ interface ShellOutput {
   output: string;
 }
 
-/** An OpenCode shell whose tool returned while the native job keeps running. */
-interface DetachedShell {
+interface ShellTarget {
   readonly state: ThreadState;
+  readonly shell: { readonly id: typeof Shell.ID.Type };
+  readonly directory: string;
+}
+
+/** An OpenCode shell whose tool returned while the native job keeps running. */
+interface DetachedShell extends ShellTarget {
   readonly turn: ActiveTurn;
   readonly toolId: string;
   readonly tool: ActiveTool;
   readonly shell: ShellOutput;
-  readonly directory: string;
   readonly command: string;
+  awaited: boolean;
 }
 
 /** A `subagent` tool call. A background one outlives the turn that made it. */
@@ -343,6 +348,7 @@ interface SubagentCall {
  */
 interface Wake {
   readonly events: Array<OpenCode2StreamEvent>;
+  readonly awaitedShells: Map<string, string>;
   running: boolean;
   /** The background subagents whose end it answers, as its turn's notification names them. */
   readonly reports: Array<BackgroundWorkReport>;
@@ -680,13 +686,47 @@ function bindToolShell(tool: ActiveTool, metadata: Readonly<Record<string, unkno
   if (Option.isSome(id)) tool.shell = { id: id.value, cursor: 0, output: "" };
 }
 
-const shellLocation = (job: DetachedShell) => ({
+const shellLocation = (job: ShellTarget) => ({
   id: job.shell.id,
   location: { directory: job.directory },
 });
 
-const ownsShell = (job: DetachedShell, info: typeof Shell.Info.Type) =>
+const ownsShell = (job: ShellTarget, info: typeof Shell.Info.Type) =>
   info.id === job.shell.id && info.metadata["sessionID"] === job.state.sessionId;
+
+/** A native background shell launch still buffered on a continuation. */
+function heldShellLaunch(state: ThreadState, taskId: string) {
+  const id = decodeShellId(taskId);
+  if (Option.isNone(id)) return;
+  for (const wake of state.wakes) {
+    if (wake.dropped) continue;
+    const result = wake.events.find(
+      (event) =>
+        event.type === "session.tool.success" &&
+        event.data.sessionID === state.sessionId &&
+        event.data.metadata?.["shellID"] === taskId &&
+        event.data.metadata?.["status"] === "running",
+    );
+    if (result?.type !== "session.tool.success") continue;
+    const started = wake.events.some(
+      (event) =>
+        event.type === "session.tool.input.started" &&
+        event.data.sessionID === state.sessionId &&
+        event.data.assistantMessageID === result.data.assistantMessageID &&
+        event.data.id === result.data.id &&
+        event.data.name === "shell",
+    );
+    if (started) {
+      return {
+        state,
+        shell: { id: id.value },
+        directory: state.directory,
+        toolId: result.data.id,
+        wake,
+      };
+    }
+  }
+}
 
 /** How a background subagent ended, from the `state` of OpenCode's report to its parent. */
 const reportOutcome = (state: string | undefined) =>
@@ -1493,7 +1533,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const sessions = sessionsOf(state);
       for (const job of detachedShells.values()) {
         if (sessions.includes(job.state)) {
-          roster.push({ taskId: job.shell.id, kind: "command", description: job.command });
+          roster.push({
+            taskId: job.shell.id,
+            kind: "command",
+            description: job.command,
+            ...(job.awaited ? { awaited: true } : {}),
+          });
         }
       }
       const current = state.providerThread.pendingBackgroundTasks ?? [];
@@ -1505,6 +1550,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             task.kind === next?.kind &&
             task.taskId === next.taskId &&
             task.description === next.description &&
+            task.awaited === next.awaited &&
             (task.kind !== "subagent" ||
               (next.kind === "subagent" && task.childThreadId === next.childThreadId))
           );
@@ -1530,6 +1576,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    let replayingWake: Wake | undefined;
     const detachShell = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -1558,6 +1605,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shell,
         directory: state.directory,
         command: stringField(tool.input, "command") ?? "Shell command",
+        awaited: replayingWake?.awaitedShells.get(shell.id) === state.sessionId,
       };
       detachedShells.set(shell.id, job);
       turn.tools.delete(id);
@@ -1584,7 +1632,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncShellRoster(job.state);
     });
 
-    const shellStatus = (reader: typeof client, job: DetachedShell) =>
+    const shellStatus = (reader: typeof client, job: ShellTarget) =>
       reader.shell.get(shellLocation(job)).pipe(
         Effect.timeout("2 seconds"),
         Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
@@ -2625,6 +2673,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (stopped) return;
       const wake: Wake = {
         events: [],
+        awaitedShells: new Map(),
         running: true,
         reports: delivered.map((entry) => entry.report),
         detail: delivered.length === 0 ? null : delivered.map((entry) => entry.text).join("\n\n"),
@@ -3757,6 +3806,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const instructions = [
         buildRuntimeInstructions({ harness: "OpenCode", model: turnInput.modelSelection.model }),
         t3OrchestrationSystemPrompt(state.mcp !== undefined),
+        state.mcp !== undefined && mcpSession?.capabilities?.has("background-wait")
+          ? "To wait for a background shell whose result you need, call `t3_background_wait` with its shell ID before you end the turn. Leave long-lived servers and watchers unmarked."
+          : undefined,
       ]
         .filter((part) => part !== undefined && part.length > 0)
         .join("\n\n");
@@ -3834,7 +3886,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** Feeds a held execution's events to the turn now running on its session. */
     const replay = Effect.fnUntraced(function* (wake: Wake) {
       wake.dropped = true;
-      for (const event of wake.events) yield* route(event, sessionOfEvent(event));
+      replayingWake = wake;
+      yield* Effect.forEach(wake.events, (event) => route(event, sessionOfEvent(event)), {
+        discard: true,
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            replayingWake = undefined;
+          }),
+        ),
+      );
     });
 
     /**
@@ -4092,6 +4153,95 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .pipe(Effect.asVoid);
     });
 
+    const backgroundWaitLock = yield* Semaphore.make(1);
+    const awaitBackgroundTasks: NonNullable<
+      ProviderAdapter.ProviderAdapterV2SessionRuntime["awaitBackgroundTasks"]
+    > = Effect.fn("OpenCode2AdapterV2.awaitBackgroundTasks")(
+      function* ({ providerThread, taskIds, awaited }) {
+        const native = providerThread.nativeThreadRef;
+        const state = native?.nativeId == null ? undefined : threads.get(native.nativeId);
+        if (
+          state === undefined ||
+          native?.driver !== driver ||
+          state.providerThread.id !== providerThread.id ||
+          state.providerThread.appThreadId !== providerThread.appThreadId ||
+          providerThread.providerInstanceId !== instanceId ||
+          providerThread.providerSessionId !== input.providerSessionId ||
+          (awaited && streamFailure !== undefined)
+        ) {
+          return { matched: [] };
+        }
+
+        const owners = sessionsOf(state);
+        const reader = client;
+        const candidates = [...new Set(taskIds)].flatMap<
+          DetachedShell | NonNullable<ReturnType<typeof heldShellLaunch>>
+        >((taskId) => {
+          const job = detachedShells.get(taskId);
+          if (job !== undefined) return owners.includes(job.state) ? [job] : [];
+          const held = heldShellLaunch(state, taskId);
+          return held === undefined ? [] : [held];
+        });
+        // Keep native events flowing while the server verifies the selected shells.
+        const verified = awaited
+          ? yield* Effect.filter(
+              candidates,
+              (job) =>
+                shellStatus(reader, job).pipe(
+                  Effect.map((info) => info?.status === "running" && ownsShell(job, info)),
+                  Effect.orElseSucceed(() => false),
+                ),
+              { concurrency: 4 },
+            )
+          : candidates;
+        return yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (
+              threads.get(state.sessionId) !== state ||
+              state.providerThread.id !== providerThread.id ||
+              state.providerThread.appThreadId !== providerThread.appThreadId ||
+              (awaited && (reader !== client || streamFailure !== undefined))
+            ) {
+              return { matched: [] };
+            }
+            const liveOwners = sessionsOf(state);
+            const matched: string[] = [];
+            const changed = new Set<ThreadState>();
+            for (const candidate of verified) {
+              const job = detachedShells.get(candidate.shell.id);
+              if ("wake" in candidate) {
+                if (job === undefined) {
+                  const held = heldShellLaunch(state, candidate.shell.id);
+                  if (held?.wake !== candidate.wake || held.toolId !== candidate.toolId) continue;
+                  if (awaited) held.wake.awaitedShells.set(candidate.shell.id, state.sessionId);
+                  else held.wake.awaitedShells.delete(candidate.shell.id);
+                  matched.push(candidate.shell.id);
+                  continue;
+                }
+                if (job.state !== candidate.state || job.toolId !== candidate.toolId) continue;
+              } else if (job !== candidate) {
+                continue;
+              }
+              if (!liveOwners.includes(job.state)) continue;
+              matched.push(job.shell.id);
+              if (job.awaited === awaited) continue;
+              job.awaited = awaited;
+              for (
+                let owner: ThreadState | undefined = job.state;
+                owner;
+                owner = owner.subagent?.call.state
+              ) {
+                changed.add(owner);
+              }
+            }
+            yield* Effect.forEach(changed, syncRoster, { discard: true });
+            return { matched };
+          }).pipe(Effect.uninterruptible),
+        );
+      },
+      (effect) => effect.pipe(backgroundWaitLock.withPermit),
+    );
+
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
       sharesProcessOutsideSession: true,
       instanceId,
@@ -4101,6 +4251,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return session;
       },
       events: Stream.fromQueue(events),
+      ...(connection.external ? {} : { awaitBackgroundTasks }),
       // A background subagent keeps its session busy after its parent's turn,
       // and a held wake still needs its turn: idle release must wait for both.
       hasPendingBackgroundWork: Effect.sync(() => [...threads.values()].some(owesWork)),
