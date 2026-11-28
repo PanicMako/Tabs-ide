@@ -919,7 +919,14 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
       /** The subagent's own thread, when it has one. */
       childThreadId: Schema.optional(ThreadId),
     }),
-    Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("command") }),
+    Schema.Struct({
+      ...PendingBackgroundTaskFields,
+      kind: Schema.Literal("command"),
+      /** Output target and command text when the running item is known to the shell. */
+      itemId: Schema.optional(TurnItemId),
+      sourceThreadId: Schema.optional(ThreadId),
+      command: Schema.optional(Schema.String),
+    }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("monitor") }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],

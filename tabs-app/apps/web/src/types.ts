@@ -4,6 +4,7 @@ import type {
   IssueRef,
   ModelSelection,
   OrchestrationLatestTurn,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationProposedPlanId,
   OrchestrationSessionStatus,
@@ -163,6 +164,8 @@ export interface Thread {
   createdAt: string;
   updatedAt?: string | undefined;
   latestTurn: OrchestrationLatestTurn | null;
+  /** Background work from the owning environment's thread shell. */
+  pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined;
   /** Current work from the thread shell, available before loading its conversation. */
   sidebarWork?: {
     readonly running: boolean;

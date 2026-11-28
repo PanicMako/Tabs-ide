@@ -1579,6 +1579,7 @@ export function threadShellFromProjection(
     );
   const latestUserMessage = userMessages[0] ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
+    includeCommandDetails: true,
     latestRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
@@ -6054,6 +6055,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         }
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
+            includeCommandDetails: true,
             latestRun:
               latestRunId === null || latestRunStatus === "idle"
                 ? null

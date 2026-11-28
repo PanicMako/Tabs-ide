@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OrchestrationV2PendingBackgroundTask } from "@tabs/contracts";
+import { ThreadId, type OrchestrationV2PendingBackgroundTask } from "@tabs/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -41,6 +41,58 @@ describe("backgroundWorkHoldsCompletion", () => {
 });
 
 describe("derivePendingBackgroundWork", () => {
+  it("adds running command details to the shell without replacing roster labels", () => {
+    const sourceThreadId = ThreadId.make("owner");
+    const command = {
+      taskId: "shell",
+      kind: "command",
+      description: "Development server",
+    } as const;
+    const waiting = { taskId: "starting", kind: "command" } as const;
+    const other = { taskId: "no-owner", kind: "command" } as const;
+    const input = {
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [{ id: "pt-1" as never, pendingBackgroundTasks: [command, waiting, other] }],
+      turnItems: [
+        {
+          id: "item-1",
+          threadId: sourceThreadId,
+          providerThreadId: "pt-1",
+          type: "command_execution",
+          status: "running",
+          title: "Bash",
+          nativeItemRef: { nativeId: "shell" },
+          input: "bun run dev",
+        },
+        {
+          id: "item-2",
+          threadId: sourceThreadId,
+          providerThreadId: "pt-1",
+          type: "command_execution",
+          status: "waiting",
+          title: "Bash",
+          nativeItemRef: { nativeId: "starting" },
+          input: "npm test",
+        },
+        {
+          id: "not-owner",
+          threadId: sourceThreadId,
+          providerThreadId: "pt-2",
+          type: "command_execution",
+          status: "running",
+          title: "Bash",
+          nativeItemRef: { nativeId: "no-owner" },
+          input: "unrelated command",
+        },
+      ],
+    } as const;
+    expect(derivePendingBackgroundWork(input)).toEqual([command, waiting, other]);
+    expect(derivePendingBackgroundWork({ ...input, includeCommandDetails: true })).toEqual([
+      { ...command, itemId: "item-1", sourceThreadId, command: "bun run dev" },
+      waiting,
+      other,
+    ]);
+  });
   it("returns empty while the latest run is not settled", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },

@@ -1,5 +1,6 @@
 import {
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ShellSnapshot,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -13,6 +14,7 @@ import {
   reorderProjects,
   setError,
   setThreadBranch,
+  syncV2ShellSnapshot,
   toggleProject,
   type AppState,
 } from "./readModelTransitions";
@@ -51,9 +53,27 @@ function makeProject(environmentId: EnvironmentId, id: string, expanded = false)
 }
 
 describe("environment-scoped read model mutations", () => {
-  it("replaces a thread projection only in its owning environment", () => {
-    const state = makeState();
+  it("keeps the owning shell's background work when applying a bounded projection", () => {
     const timestamp = "2026-01-01T00:00:00.000Z";
+    const pendingBackgroundTasks = [{ taskId: "remote-task", kind: "command" }];
+    const snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: threadId,
+          projectId: ProjectId.make("project-1"),
+          providerInstanceId: "codex",
+          modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
+          lineage: {},
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          pendingBackgroundTasks,
+        },
+      ],
+    } as unknown as OrchestrationV2ShellSnapshot;
+    const state = syncV2ShellSnapshot(makeState(), snapshot, remoteEnvironment);
+    expect(state.threads[0]?.pendingBackgroundTasks).toBeUndefined();
+    expect(state.threads[1]?.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
     const projection = {
       thread: {
         id: threadId,
@@ -81,6 +101,7 @@ describe("environment-scoped read model mutations", () => {
       environmentId: remoteEnvironment,
       title: "Remote conversation",
       goal: { status: "active", objective: "Current goal" },
+      pendingBackgroundTasks,
     });
   });
   it("keeps queued and deleted-from-queue messages out of the conversation", () => {

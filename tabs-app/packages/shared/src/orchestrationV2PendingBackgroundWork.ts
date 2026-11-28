@@ -6,7 +6,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@tabs/contracts";
-import { isOrchestrationV2WorkActive } from "@tabs/contracts";
+import { isOrchestrationV2WorkActive, TurnItemId } from "@tabs/contracts";
 
 import { threadPullRequestKeyOf } from "./threadPullRequests.ts";
 
@@ -104,6 +104,8 @@ type PendingBackgroundWorkTurnItem = {
   readonly type: OrchestrationV2TurnItem["type"];
   readonly status: OrchestrationV2TurnItem["status"];
   readonly title: string | null;
+  readonly threadId?: ThreadId;
+  readonly providerThreadId?: string | null | undefined;
   /** When present and the run is rolled_back, the item is abandoned, not pending. */
   readonly runId?: OrchestrationV2Run["id"] | string | null;
   readonly nativeItemRef?: {
@@ -226,6 +228,8 @@ export function derivePendingBackgroundWork(input: {
   readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
   readonly activeProviderThreadId?: string | null;
   readonly hasActiveRun?: boolean;
+  /** Shell clients can stream running commands even when conversation history is bounded. */
+  readonly includeCommandDetails?: boolean;
   /**
    * Run rows used to exclude items owned by rolled_back runs. Optional for
    * callers that already filtered (SQL shell path); in-memory callers should
@@ -252,6 +256,8 @@ export function derivePendingBackgroundWork(input: {
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
+  const rosterOwnerByTaskId =
+    input.includeCommandDetails === true ? new Map<string, string>() : null;
 
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
@@ -263,6 +269,7 @@ export function derivePendingBackgroundWork(input: {
       if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
         continue;
       }
+      rosterOwnerByTaskId?.set(task.taskId, providerThread.id);
       const { description: rawDescription, ...named } = task;
       const description = rawDescription?.trim();
       byTaskId.set(task.taskId, {
@@ -274,11 +281,28 @@ export function derivePendingBackgroundWork(input: {
 
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
-      continue;
+    const previous = byTaskId.get(taskId);
+    const task = previous ?? pendingTaskFromTurnItem(taskId, item);
+    if (
+      input.includeCommandDetails === true &&
+      task.kind === "command" &&
+      task.itemId === undefined &&
+      (previous === undefined ||
+        (item.providerThreadId != null &&
+          rosterOwnerByTaskId?.get(taskId) === item.providerThreadId)) &&
+      item.type === "command_execution" &&
+      item.status === "running" &&
+      typeof item.input === "string"
+    ) {
+      byTaskId.set(taskId, {
+        ...task,
+        itemId: TurnItemId.make(item.id),
+        command: item.input,
+        ...(item.threadId === undefined ? {} : { sourceThreadId: item.threadId }),
+      });
+    } else if (previous === undefined) {
+      byTaskId.set(taskId, task);
     }
-
-    byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);

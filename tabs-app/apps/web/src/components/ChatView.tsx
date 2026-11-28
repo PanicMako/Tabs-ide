@@ -105,6 +105,7 @@ import {
   slashCommandItemsForPromptPosition,
 } from "./chat/composerSlashCommandSearch";
 import { ThreadGoalStatus } from "./chat/ThreadGoalStatus";
+import { ThreadBackgroundWork } from "./chat/ThreadBackgroundWork";
 import {
   readFreshSessionArmed,
   setFreshSessionArmed,
@@ -7980,6 +7981,25 @@ export default function ChatView({
               </Button>
             </div>
           </div>
+        )}
+        {serverThread && (
+          <ThreadBackgroundWork
+            key={projectionKey}
+            environmentId={environmentId ?? serverThread.environmentId}
+            threadId={serverThread.id}
+            tasks={serverThread.pendingBackgroundTasks ?? []}
+            turnItems={
+              loadedProjectionKey === projectionKey ? projectionRef.current?.turnItems : undefined
+            }
+            stopDisabled={
+              !threadApi ||
+              isWorking ||
+              phase === "connecting" ||
+              pendingApprovals.length > 0 ||
+              pendingUserInputs.length > 0
+            }
+            onOpenThread={(childId) => void routeToThread(childId)}
+          />
         )}
         <div
           className={cn("group relative isolate rounded-2xl p-0.5 transition duration-200")}
