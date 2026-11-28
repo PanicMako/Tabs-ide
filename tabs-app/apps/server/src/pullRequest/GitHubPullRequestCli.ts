@@ -72,6 +72,7 @@ import {
   type GitHubPullRequestWatchFingerprint,
   decodePullRequestPreviewJson,
   PULL_REQUEST_PREVIEW_GRAPHQL_QUERY,
+  PULL_REQUEST_WORKFLOW_HEADS_GRAPHQL_QUERY,
   decodePullRequestFilesJson,
   decodePullRequestFileStats,
   decodePullRequestFilesViewedJson,
@@ -129,6 +130,8 @@ import {
   VIEWER_PERMISSIONS_GRAPHQL_QUERY,
   decodeViewerPermissionsJson,
   decodeWorkflowRunApprovalsJson,
+  decodeWorkflowHeadsPageJson,
+  decodeWorkflowRunsPageJson,
   type GitHubBaseComparison,
   type GitHubPullRequestActivity,
   type GitHubPullRequestHead,
@@ -137,6 +140,7 @@ import {
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubRepositoryAccess,
+  type GitHubWorkflowHeadsPage,
   type GitHubWorkflowRunApproval,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
@@ -353,12 +357,16 @@ export class GitHubWorkflowApprovalRefusedError extends Schema.TaggedError<GitHu
 ) {
   get detail(): string {
     if (this.reason === "head-list-truncated") {
-      return `GitHub returned more than ${this.limit} pull requests for this head branch.`;
+      return this.observedCount > this.limit
+        ? `GitHub returned more than ${this.limit} pull requests for this head branch.`
+        : "GitHub did not return a complete list of pull requests for this head branch.";
     }
     if (this.reason === "head-not-unique") {
       return `The head revision matched ${this.observedCount} pull requests instead of uniquely matching #${this.number}.`;
     }
-    return `GitHub returned more than ${this.limit} workflow runs awaiting approval.`;
+    return this.observedCount > this.limit
+      ? `GitHub returned more than ${this.limit} workflow runs awaiting approval.`
+      : "GitHub did not return a complete list of workflow runs awaiting approval.";
   }
 
   override get message(): string {
@@ -1965,7 +1973,12 @@ export const make = Effect.gen(function* () {
     return withTokenReads(input, direct, legacy);
   };
 
+  type WorkflowApprovalInput = Parameters<
+    GitHubPullRequestCli["Service"]["listWorkflowRunsRequiringApproval"]
+  >[0];
   const workflowApprovalLimit = 1_000;
+  const workflowApprovalPageSize = 100;
+  const workflowApprovalMaxPages = workflowApprovalLimit / workflowApprovalPageSize + 1;
   const workflowApprovalProbeLimit = String(workflowApprovalLimit + 1);
   const workflowApprovalReadError = (cwd: string, cause: unknown) =>
     new GitHubPullRequestReadError({
@@ -1974,7 +1987,38 @@ export const make = Effect.gen(function* () {
       operation: "listWorkflowRunsRequiringApproval",
       cause,
     });
-  const listWorkflowRunsRequiringApproval: GitHubPullRequestCli["Service"]["listWorkflowRunsRequiringApproval"] =
+  const workflowApprovalRefused = (
+    input: WorkflowApprovalInput,
+    reason: GitHubWorkflowApprovalRefusedError["reason"],
+    observedCount: number,
+  ) =>
+    new GitHubWorkflowApprovalRefusedError({
+      command: "gh",
+      cwd: input.cwd,
+      number: input.number,
+      reason,
+      observedCount,
+      limit: workflowApprovalLimit,
+    });
+  const verifyWorkflowHeads = (
+    input: WorkflowApprovalInput,
+    heads: ReadonlyArray<GitHubPullRequestHead>,
+  ) => {
+    if (heads.length > workflowApprovalLimit) {
+      return Effect.fail(workflowApprovalRefused(input, "head-list-truncated", heads.length));
+    }
+    const exactHeads = heads.filter(
+      (pullRequest) =>
+        pullRequest.headSha === input.headSha &&
+        pullRequest.isCrossRepository === true &&
+        pullRequest.headRepositoryOwner?.toLowerCase() === input.headRepositoryOwner.toLowerCase(),
+    );
+    return exactHeads.length === 1 && exactHeads[0]?.number === input.number
+      ? Effect.void
+      : Effect.fail(workflowApprovalRefused(input, "head-not-unique", exactHeads.length));
+  };
+
+  const listLegacyWorkflowRunsRequiringApproval: GitHubPullRequestCli["Service"]["listWorkflowRunsRequiringApproval"] =
     (input) =>
       Effect.all(
         [
@@ -2000,45 +2044,13 @@ export const make = Effect.gen(function* () {
                 (
                   result,
                 ): Effect.Effect<
-                  GitHubPullRequestHead,
+                  void,
                   GitHubPullRequestReadError | GitHubWorkflowApprovalRefusedError
                 > => {
                   const decoded = decodePullRequestHeadsJson(result.stdout.trim());
-                  if (!Result.isSuccess(decoded)) {
-                    return Effect.fail(workflowApprovalReadError(input.cwd, decoded.failure));
-                  }
-                  const exactHeads = decoded.success.filter(
-                    (pullRequest) =>
-                      pullRequest.headSha === input.headSha &&
-                      pullRequest.isCrossRepository === true &&
-                      pullRequest.headRepositoryOwner?.toLowerCase() ===
-                        input.headRepositoryOwner.toLowerCase(),
-                  );
-                  if (decoded.success.length > workflowApprovalLimit) {
-                    return Effect.fail(
-                      new GitHubWorkflowApprovalRefusedError({
-                        command: "gh",
-                        cwd: input.cwd,
-                        number: input.number,
-                        reason: "head-list-truncated",
-                        observedCount: decoded.success.length,
-                        limit: workflowApprovalLimit,
-                      }),
-                    );
-                  }
-                  if (exactHeads.length !== 1 || exactHeads[0]?.number !== input.number) {
-                    return Effect.fail(
-                      new GitHubWorkflowApprovalRefusedError({
-                        command: "gh",
-                        cwd: input.cwd,
-                        number: input.number,
-                        reason: "head-not-unique",
-                        observedCount: exactHeads.length,
-                        limit: workflowApprovalLimit,
-                      }),
-                    );
-                  }
-                  return Effect.succeed(exactHeads[0]);
+                  return Result.isSuccess(decoded)
+                    ? verifyWorkflowHeads(input, decoded.success)
+                    : Effect.fail(workflowApprovalReadError(input.cwd, decoded.failure));
                 },
               ),
             ),
@@ -2077,14 +2089,11 @@ export const make = Effect.gen(function* () {
                   }
                   return decoded.success.length > workflowApprovalLimit
                     ? Effect.fail(
-                        new GitHubWorkflowApprovalRefusedError({
-                          command: "gh",
-                          cwd: input.cwd,
-                          number: input.number,
-                          reason: "run-list-truncated",
-                          observedCount: decoded.success.length,
-                          limit: workflowApprovalLimit,
-                        }),
+                        workflowApprovalRefused(
+                          input,
+                          "run-list-truncated",
+                          decoded.success.length,
+                        ),
                       )
                     : Effect.succeed(decoded.success);
                 },
@@ -2093,6 +2102,128 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       ).pipe(Effect.map(([, runs]) => runs));
+
+  const listWorkflowHeads = Effect.fn("GitHubPullRequestCli.listWorkflowHeads")(function* (
+    input: WorkflowApprovalInput,
+  ) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const allowReserve = yield* GitHubCli.AllowGitHubReserve;
+    const heads: GitHubPullRequestHead[] = [];
+    const seen = new Set<string>();
+    let after: string | null = null;
+    for (let page = 0; page < workflowApprovalMaxPages; page++) {
+      const batch: GitHubWorkflowHeadsPage = yield* graphqlRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "listWorkflowRunsRequiringApproval",
+        allowReserve,
+        directVariables: { owner, name, head: input.headBranch, after },
+        query: PULL_REQUEST_WORKFLOW_HEADS_GRAPHQL_QUERY,
+        decode: decodeWorkflowHeadsPageJson,
+      });
+      heads.push(...batch.heads);
+      if (!batch.hasNextPage) return yield* verifyWorkflowHeads(input, heads);
+      const cursor = batch.endCursor;
+      if (heads.length > workflowApprovalLimit || !cursor || seen.has(cursor)) break;
+      seen.add(cursor);
+      after = cursor;
+    }
+    return yield* workflowApprovalRefused(input, "head-list-truncated", heads.length);
+  });
+
+  const listDirectActionRequiredRuns = Effect.fn(
+    "GitHubPullRequestCli.listDirectActionRequiredRuns",
+  )(function* (input: WorkflowApprovalInput) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const host = GitHubCredentials.normalizeGitHubHost(input.host);
+    const forkOwner = input.headRepositoryOwner.toLowerCase();
+    const approvals: GitHubWorkflowRunApproval[] = [];
+    const seen = new Set<number>();
+    for (let page = 1; page <= workflowApprovalMaxPages; page++) {
+      const params = new URLSearchParams({
+        head_sha: input.headSha,
+        branch: input.headBranch,
+        event: "pull_request",
+        status: "action_required",
+        per_page: String(workflowApprovalPageSize),
+        page: String(page),
+      });
+      const path = `repos/${owner}/${name}/actions/runs?${params}`;
+      const result = yield* github.execute({
+        cwd: input.cwd,
+        args: ["api", path, "--hostname", host],
+        restRead: { host, path },
+        maxOutputBytes: PULL_REQUEST_READ_MAX_BYTES,
+      });
+      const decoded = decodeWorkflowRunsPageJson(result.stdout);
+      if (result.stdoutTruncated || result.stdoutInvalidUtf8 || Result.isFailure(decoded)) {
+        return yield* workflowApprovalReadError(
+          input.cwd,
+          new Error("GitHub returned an incomplete or invalid workflow run list."),
+        );
+      }
+      const { runs, totalCount } = decoded.success;
+      const count = seen.size + runs.length;
+      if (totalCount > workflowApprovalLimit || count > workflowApprovalLimit) {
+        return yield* workflowApprovalRefused(
+          input,
+          "run-list-truncated",
+          Math.max(count, totalCount),
+        );
+      }
+      for (const run of runs) {
+        if (seen.has(run.id)) {
+          return yield* workflowApprovalRefused(input, "run-list-truncated", seen.size);
+        }
+        seen.add(run.id);
+        if (
+          !run.isApprovalRequired ||
+          run.headSha !== input.headSha ||
+          run.headBranch !== input.headBranch ||
+          (run.headRepositoryOwner !== null && run.headRepositoryOwner.toLowerCase() !== forkOwner)
+        )
+          continue;
+        if (run.pullRequestNumbers.length > 0) {
+          if (!run.pullRequestNumbers.includes(input.number)) continue;
+        } else if (run.headRepositoryOwner === null) {
+          // GitHub can leave pull_requests empty for a fork. Require the run's fork owner then.
+          return yield* workflowApprovalReadError(
+            input.cwd,
+            new Error("GitHub omitted the workflow run's pull request and fork owner."),
+          );
+        }
+        approvals.push({ id: run.id, name: run.name, url: run.url });
+      }
+      if (runs.length < workflowApprovalPageSize) {
+        if (totalCount > seen.size) {
+          return yield* workflowApprovalRefused(input, "run-list-truncated", seen.size);
+        }
+        return approvals;
+      }
+    }
+    return yield* workflowApprovalRefused(input, "run-list-truncated", seen.size);
+  });
+
+  const listDirectWorkflowRunsRequiringApproval = (input: WorkflowApprovalInput) =>
+    SEARCH_REPOSITORY.test(input.repository)
+      ? Effect.all([listWorkflowHeads(input), listDirectActionRequiredRuns(input)], {
+          concurrency: 2,
+        }).pipe(Effect.map(([, runs]) => runs))
+      : Effect.fail(
+          new GitHubRepositorySelectorError({
+            command: "gh",
+            cwd: input.cwd,
+            operation: "listWorkflowRunsRequiringApproval",
+          }),
+        );
+
+  const listWorkflowRunsRequiringApproval: GitHubPullRequestCli["Service"]["listWorkflowRunsRequiringApproval"] =
+    (input) =>
+      withTokenReads(
+        input,
+        listDirectWorkflowRunsRequiringApproval(input),
+        listLegacyWorkflowRunsRequiringApproval(input),
+      );
 
   // One `gh pr view` either way; asking for the detail fields costs nothing extra and hands
   // the thread overview its author, diff stat, review decision and checks in the same read.

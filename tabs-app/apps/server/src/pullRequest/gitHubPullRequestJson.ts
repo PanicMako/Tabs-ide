@@ -445,6 +445,59 @@ const RawPullRequestHeadSchema = Schema.Struct({
   headRepositoryOwner: Schema.optional(Schema.NullOr(Schema.Struct({ login: Schema.String }))),
 });
 
+const decodeWorkflowHeadsPage = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.Struct({
+        pullRequests: Schema.Struct({
+          nodes: Schema.Array(RawPullRequestHeadSchema),
+          pageInfo: Schema.Struct({
+            hasNextPage: Schema.Boolean,
+            endCursor: Schema.NullOr(Schema.String),
+          }),
+        }),
+      }),
+    }),
+  }),
+);
+
+const decodeWorkflowRunsPage = decodeJsonResult(
+  Schema.Struct({
+    total_count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    workflow_runs: Schema.Array(
+      Schema.Struct({
+        id: Schema.Int.check(Schema.isGreaterThan(0)),
+        name: Schema.optional(Schema.NullOr(Schema.String)),
+        html_url: Schema.optional(Schema.NullOr(Schema.String)),
+        head_sha: Schema.String,
+        head_branch: Schema.NullOr(Schema.String),
+        event: Schema.String,
+        status: Schema.NullOr(Schema.String),
+        conclusion: Schema.NullOr(Schema.String),
+        head_repository: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              owner: Schema.Struct({ login: Schema.String }),
+            }),
+          ),
+        ),
+        pull_requests: Schema.Array(Schema.Struct({ number: Schema.Int })),
+      }),
+    ),
+  }),
+);
+
+export const PULL_REQUEST_WORKFLOW_HEADS_GRAPHQL_QUERY = `query PullRequestHeads(
+  $owner: String!, $name: String!, $head: String!, $after: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, after: $after, states: [OPEN], headRefName: $head) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number headRefOid isCrossRepository headRepositoryOwner { login } }
+    }
+  }
+}`;
+
 const RawActivitySchema = Schema.Struct({
   author: Schema.optional(Schema.NullOr(RawActorSchema)),
   comments: Schema.optional(Schema.Array(RawCommentSchema)),
@@ -1423,6 +1476,12 @@ export interface GitHubPullRequestHead {
   readonly headSha: string;
   readonly isCrossRepository?: boolean;
   readonly headRepositoryOwner: string | null;
+}
+
+export interface GitHubWorkflowHeadsPage {
+  readonly heads: ReadonlyArray<GitHubPullRequestHead>;
+  readonly hasNextPage: boolean;
+  readonly endCursor: string | null;
 }
 
 export interface GitHubPullRequestActivity {
@@ -2481,16 +2540,50 @@ export function decodePullRequestHeadsJson(
 ): Result.Result<ReadonlyArray<GitHubPullRequestHead>, DecodeFailure> {
   const decoded = decodePullRequestHeads(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  return Result.succeed(
-    decoded.success.map((pullRequest) => ({
-      number: pullRequest.number,
-      headSha: pullRequest.headRefOid,
-      ...(typeof pullRequest.isCrossRepository === "boolean"
-        ? { isCrossRepository: pullRequest.isCrossRepository }
-        : {}),
-      headRepositoryOwner: trimmed(pullRequest.headRepositoryOwner?.login),
+  return Result.succeed(decoded.success.map(toPullRequestHead));
+}
+
+function toPullRequestHead(
+  pullRequest: typeof RawPullRequestHeadSchema.Type,
+): GitHubPullRequestHead {
+  return {
+    number: pullRequest.number,
+    headSha: pullRequest.headRefOid,
+    ...(typeof pullRequest.isCrossRepository === "boolean"
+      ? { isCrossRepository: pullRequest.isCrossRepository }
+      : {}),
+    headRepositoryOwner: trimmed(pullRequest.headRepositoryOwner?.login),
+  };
+}
+
+export function decodeWorkflowHeadsPageJson(
+  raw: string,
+): Result.Result<GitHubWorkflowHeadsPage, DecodeFailure> {
+  const decoded = decodeWorkflowHeadsPage(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const { nodes, pageInfo } = decoded.success.data.repository.pullRequests;
+  return Result.succeed({ heads: nodes.map(toPullRequestHead), ...pageInfo });
+}
+
+export function decodeWorkflowRunsPageJson(raw: string) {
+  const decoded = decodeWorkflowRunsPage(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const { total_count, workflow_runs } = decoded.success;
+  return Result.succeed({
+    totalCount: total_count,
+    runs: workflow_runs.map((run) => ({
+      id: run.id,
+      name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+      url: trimmed(run.html_url),
+      headSha: run.head_sha,
+      headBranch: run.head_branch,
+      headRepositoryOwner: trimmed(run.head_repository?.owner.login),
+      isApprovalRequired:
+        run.event === "pull_request" &&
+        (run.status === "action_required" || run.conclusion === "action_required"),
+      pullRequestNumbers: run.pull_requests.map(({ number }) => number),
     })),
-  );
+  });
 }
 
 export function decodePullRequestActivityJson(
