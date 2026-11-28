@@ -875,6 +875,25 @@ describe("wsNativeApi", () => {
     unsubscribe();
   });
 
+  it("clears browser profiles on the desktop without sending an environment RPC", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const clearBrowserProfileData = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(getWindowForTest(), "desktopBridge", {
+      configurable: true,
+      value: { clearBrowserProfileData },
+    });
+    const api = createWsNativeApi({ singleton: false });
+
+    await expect(api.preview.clearProfile({ profileId: "work" })).resolves.toBeUndefined();
+    expect(clearBrowserProfileData).toHaveBeenCalledExactlyOnceWith({ profileId: "work" });
+
+    Reflect.deleteProperty(getWindowForTest(), "desktopBridge");
+    await expect(api.preview.clearProfile({ profileId: "work" })).rejects.toThrow(
+      "Browser profile data can only be cleared in the desktop app.",
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
   it("forwards orchestration dispatch commands directly and routes project commands to projectsMutate", async () => {
     requestMock.mockResolvedValue(undefined);
     const { createWsNativeApi } = await import("./wsNativeApi");

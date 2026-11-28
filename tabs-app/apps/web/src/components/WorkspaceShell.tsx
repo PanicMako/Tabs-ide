@@ -277,6 +277,7 @@ import { useSettings } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
 import { useAppClosing } from "../hooks/useAppClosing";
 import { useDebouncedValue } from "@tanstack/react-pacer";
+import { parseDiffRouteSearch } from "../diffRouteSearch";
 import { isElectron } from "../env";
 import { toGitUserFacingErrorMessage } from "../lib/gitErrorMessages";
 import { clipTestingPreviewBounds } from "../lib/testingPreviewBounds";
@@ -13512,6 +13513,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   );
 
   const { appearanceMode, setAppearanceMode } = useTheme();
+  const diffRouteOpen = parseDiffRouteSearch(location.search).diff === "1";
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -13520,6 +13522,12 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         context: {
           terminalFocus: isTerminalFocused(),
           terminalOpen,
+          rightPanelOpen:
+            activeTool?.kind === "agents" &&
+            routeThreadId !== null &&
+            !isActivePendingTab &&
+            !useSettingsLayerStore.getState().open &&
+            (panel.isOpen || diffRouteOpen),
           previewOpen: panel.isOpen && !panel.choosingSurface && panel.activeTab === "browser",
           shellChromeFocus: document.hasFocus(),
         },
@@ -13742,6 +13750,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     appearanceMode,
     setAppearanceMode,
     projects,
+    diffRouteOpen,
+    routeThreadId,
+    isActivePendingTab,
   ]);
 
   useEffect(() => {

@@ -84,6 +84,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+d", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+alt+shift+s", command: "snapshot.capture", when: "!terminalFocus" },
   { key: "mod+alt+w", command: "rightPanel.close", when: "!terminalFocus" },
+  { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
   { key: "mod+alt+n", command: "rightPanel.new", when: "!terminalFocus" },
   { key: "mod+alt+m", command: "rightPanel.toggleMaximized", when: "!terminalFocus" },
   { key: "alt+1", command: "workspace.basicMode" },

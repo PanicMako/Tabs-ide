@@ -1377,6 +1377,53 @@ describe("ChatView browser behavior (full app)", () => {
     ).toBe(false);
   });
 
+  it("opens the surface launcher with modifier T only for an open right panel outside the terminal", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    const editor = await waitForComposerEditor();
+    const allSurfaces = page.getByRole("tab", { name: "All surfaces" });
+    const isMac = isMacPlatform(navigator.platform);
+    const pressModifierT = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "t",
+          code: "KeyT",
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+    editor.focus();
+    expect(pressModifierT(editor)).toBe(true);
+    expect(useRightPanelStore.getState().isOpen).toBe(false);
+
+    useRightPanelStore.getState().openPanel("diff");
+    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "false");
+
+    const terminalInput = document.createElement("textarea");
+    terminalInput.className = "xterm-helper-textarea";
+    mounted.host.append(terminalInput);
+    terminalInput.focus();
+    expect(pressModifierT(terminalInput)).toBe(true);
+    expect(useRightPanelStore.getState().choosingSurface).toBe(false);
+    terminalInput.remove();
+
+    editor.focus();
+    expect(pressModifierT(editor)).toBe(false);
+    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "true");
+  });
+
   it("finds older conversation messages beyond the loaded transcript", async () => {
     const match = {
       sourceThreadId: THREAD_ID,
