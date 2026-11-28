@@ -648,7 +648,7 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly headSha: string;
       readonly headBranch: string;
       readonly headRepositoryOwner: string;
-      readonly isCrossRepository: true;
+      readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestCliError>;
 
     /**
@@ -2010,7 +2010,7 @@ export const make = Effect.gen(function* () {
     const exactHeads = heads.filter(
       (pullRequest) =>
         pullRequest.headSha === input.headSha &&
-        pullRequest.isCrossRepository === true &&
+        pullRequest.isCrossRepository === input.isCrossRepository &&
         pullRequest.headRepositoryOwner?.toLowerCase() === input.headRepositoryOwner.toLowerCase(),
     );
     return exactHeads.length === 1 && exactHeads[0]?.number === input.number
@@ -2185,11 +2185,12 @@ export const make = Effect.gen(function* () {
           continue;
         if (run.pullRequestNumbers.length > 0) {
           if (!run.pullRequestNumbers.includes(input.number)) continue;
-        } else if (run.headRepositoryOwner === null) {
-          // GitHub can leave pull_requests empty for a fork. Require the run's fork owner then.
+        } else if (!input.isCrossRepository || run.headRepositoryOwner === null) {
+          // GitHub can omit a fork run's pull requests. Only the verified fork owner can
+          // substitute for an explicit association.
           return yield* workflowApprovalReadError(
             input.cwd,
-            new Error("GitHub omitted the workflow run's pull request and fork owner."),
+            new Error("GitHub omitted the workflow run's pull request association."),
           );
         }
         approvals.push({ id: run.id, name: run.name, url: run.url });
@@ -2222,7 +2223,9 @@ export const make = Effect.gen(function* () {
       withTokenReads(
         input,
         listDirectWorkflowRunsRequiringApproval(input),
-        listLegacyWorkflowRunsRequiringApproval(input),
+        input.isCrossRepository
+          ? listLegacyWorkflowRunsRequiringApproval(input)
+          : Effect.succeed([]),
       );
 
   // One `gh pr view` either way; asking for the detail fields costs nothing extra and hands
@@ -3272,19 +3275,27 @@ export const make = Effect.gen(function* () {
 
     getViewerAccess: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return graphqlRead({
+      const read = {
         cwd: input.cwd,
         host: input.host,
         operation: "getViewerAccess",
         ...(input.allowReserve === true ? { allowReserve: true } : {}),
+        query: VIEWER_PERMISSIONS_GRAPHQL_QUERY,
+        decode: decodeViewerPermissionsJson,
+      };
+      const legacy = graphqlRead({
+        ...read,
         variables: [
           ["-f", `owner=${owner}`],
           ["-f", `name=${name}`],
           ["-F", `number=${input.number}`],
         ],
-        query: VIEWER_PERMISSIONS_GRAPHQL_QUERY,
-        decode: decodeViewerPermissionsJson,
       });
+      return withTokenReads(
+        input,
+        graphqlRead({ ...read, directVariables: { owner, name, number: input.number } }),
+        legacy,
+      );
     },
 
     listReviewerCandidates: (input) => {
@@ -3499,90 +3510,78 @@ export const make = Effect.gen(function* () {
         );
       }
       if (input.action === "approve-workflows") {
-        const { owner, name } = parseRepositorySelector(input.repository);
-        return getPullRequestDetail(input).pipe(
-          Effect.flatMap((detail) => {
-            if (detail.isCrossRepository !== true) return Effect.void;
-            if (detail.headSha == null || detail.headRepositoryOwner == null) {
-              return Effect.fail(
-                new GitHubWorkflowApprovalHeadUnavailableError({
+        return withTokenReadCredential(input, (fingerprint) =>
+          Effect.gen(function* () {
+            const direct = fingerprint !== null;
+            const host = GitHubCredentials.normalizeGitHubHost(input.host);
+            const { owner, name } = parseRepositorySelector(input.repository);
+            const unavailable = () =>
+              new GitHubWorkflowApprovalHeadUnavailableError({
+                command: "gh",
+                cwd: input.cwd,
+                number: input.number,
+              });
+            const forbidden = () =>
+              new GitHubCli.GitHubCliCommandError({
+                command: "gh",
+                cwd: input.cwd,
+                cause: new Error("You need write access on this repository to approve workflows."),
+              });
+            const detail = yield* getPullRequestDetail(input);
+            if (detail.state !== "open" || (!direct && detail.isCrossRepository !== true)) return;
+            if (
+              detail.headSha == null ||
+              detail.headRepositoryOwner == null ||
+              detail.isCrossRepository === undefined
+            )
+              return yield* unavailable();
+            if (direct && !detail.viewerAccess.canWrite) return yield* forbidden();
+            const target = {
+              ...input,
+              headSha: detail.headSha,
+              headBranch: detail.headBranch,
+              headRepositoryOwner: detail.headRepositoryOwner,
+              isCrossRepository: detail.isCrossRepository,
+            };
+            const runs = yield* listWorkflowRunsRequiringApproval(target);
+            for (const run of runs) {
+              const current = yield* getPullRequestDetail(input);
+              if (current.headSha == null || current.headRepositoryOwner == null) {
+                return yield* unavailable();
+              }
+              if (
+                current.state !== "open" ||
+                current.isCrossRepository !== target.isCrossRepository ||
+                current.headSha !== target.headSha ||
+                current.headBranch !== target.headBranch ||
+                current.headRepositoryOwner.toLowerCase() !==
+                  target.headRepositoryOwner.toLowerCase()
+              ) {
+                return yield* new GitHubWorkflowApprovalHeadChangedError({
                   command: "gh",
                   cwd: input.cwd,
                   number: input.number,
-                }),
-              );
+                });
+              }
+              if (direct && !current.viewerAccess.canWrite) return yield* forbidden();
+              const currentRuns = yield* listWorkflowRunsRequiringApproval(target);
+              if (!currentRuns.some((candidate) => candidate.id === run.id)) continue;
+              yield* github.execute({
+                cwd: input.cwd,
+                args: [
+                  "api",
+                  "--method",
+                  "POST",
+                  "--hostname",
+                  host,
+                  `repos/${owner}/${name}/actions/runs/${run.id}/approve`,
+                  "--silent",
+                ],
+                ...(direct
+                  ? { workflowApproval: { host, repository: `${owner}/${name}`, runId: run.id } }
+                  : {}),
+              });
             }
-            const expectedHeadSha = detail.headSha;
-            const expectedHeadBranch = detail.headBranch;
-            const expectedHeadRepositoryOwner = detail.headRepositoryOwner;
-            return listWorkflowRunsRequiringApproval({
-              ...input,
-              headSha: expectedHeadSha,
-              headBranch: expectedHeadBranch,
-              headRepositoryOwner: expectedHeadRepositoryOwner,
-              isCrossRepository: true,
-            }).pipe(
-              Effect.flatMap((runs) =>
-                Effect.forEach(
-                  runs,
-                  (run) =>
-                    getPullRequestDetail(input).pipe(
-                      Effect.flatMap((current) => {
-                        if (current.headSha == null || current.headRepositoryOwner == null) {
-                          return Effect.fail(
-                            new GitHubWorkflowApprovalHeadUnavailableError({
-                              command: "gh",
-                              cwd: input.cwd,
-                              number: input.number,
-                            }),
-                          );
-                        }
-                        if (
-                          current.isCrossRepository !== true ||
-                          current.headSha !== expectedHeadSha ||
-                          current.headBranch !== expectedHeadBranch ||
-                          current.headRepositoryOwner.toLowerCase() !==
-                            expectedHeadRepositoryOwner.toLowerCase()
-                        ) {
-                          return Effect.fail(
-                            new GitHubWorkflowApprovalHeadChangedError({
-                              command: "gh",
-                              cwd: input.cwd,
-                              number: input.number,
-                            }),
-                          );
-                        }
-                        return listWorkflowRunsRequiringApproval({
-                          ...input,
-                          headSha: current.headSha,
-                          headBranch: current.headBranch,
-                          headRepositoryOwner: current.headRepositoryOwner,
-                          isCrossRepository: true,
-                        });
-                      }),
-                      Effect.flatMap((currentRuns) =>
-                        currentRuns.some((current) => current.id === run.id)
-                          ? github
-                              .execute({
-                                cwd: input.cwd,
-                                args: [
-                                  "api",
-                                  "--method",
-                                  "POST",
-                                  "--hostname",
-                                  input.host,
-                                  `repos/${owner}/${name}/actions/runs/${run.id}/approve`,
-                                  "--silent",
-                                ],
-                              })
-                              .pipe(Effect.asVoid)
-                          : Effect.void,
-                      ),
-                    ),
-                  { concurrency: 1, discard: true },
-                ),
-              ),
-            );
           }),
         );
       }

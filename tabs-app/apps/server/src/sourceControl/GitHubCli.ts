@@ -381,6 +381,12 @@ export class GitHubCli extends Context.Service<
         readonly variables: Readonly<Record<string, unknown>>;
         readonly ignoreMissingPath?: string | undefined;
       };
+      /** Posts only to the workflow approval endpoint with a pinned host credential. */
+      readonly workflowApproval?: {
+        readonly host: string;
+        readonly repository: string;
+        readonly runId: number;
+      };
     }) => Effect.Effect<GitHubExecuteOutput, GitHubCliError>;
 
     readonly listOpenPullRequests: (input: {
@@ -918,16 +924,19 @@ export const make = Effect.gen(function* () {
       return candidateHost === undefined ? {} : { targetHost: candidateHost };
     });
 
-  const readDirect = (
+  const requestDirect = (
     input: Parameters<GitHubCli["Service"]["execute"]>[0],
-    target: NonNullable<typeof input.restRead | typeof input.graphqlRead>,
+    target:
+      | NonNullable<typeof input.restRead | typeof input.graphqlRead>
+      | { readonly host: string; readonly path: string; readonly method: "POST" },
     token: string,
     credentialFingerprint: string,
   ): Effect.Effect<GitHubExecuteOutput, GitHubCliError> =>
     Effect.gen(function* () {
       const context = { command: "gh" as const, cwd: input.cwd, cause: undefined };
       const key = { provider: "github" as const, host: target.host };
-      const conditional = "path" in target ? target.conditional : undefined;
+      const conditional = "conditional" in target ? target.conditional : undefined;
+      const method = "method" in target ? target.method : undefined;
       const allowPaused = input.allowReserve ?? (yield* AllowGitHubReserve);
       const lease = yield* limits.check(key, { allowPaused });
       const response = yield* Effect.tryPromise({
@@ -948,9 +957,10 @@ export const make = Effect.gen(function* () {
             : githubRestResponse({
                 ...request,
                 path: target.path,
-                accept: target.accept,
+                method,
+                accept: "accept" in target ? target.accept : undefined,
                 ifNoneMatch: conditional?.etag,
-                discardSuccessBody: conditional?.headersOnly,
+                discardSuccessBody: method === "POST" || conditional?.headersOnly,
               });
         },
         catch: () => new GitHubCliCommandError(context),
@@ -1245,7 +1255,32 @@ export const make = Effect.gen(function* () {
   const execute: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.execute")(
     function* (input) {
       const [command, action] = input.args;
-      const target = input.graphqlRead ?? input.restRead;
+      const approval = input.workflowApproval;
+      if (approval !== undefined) {
+        const credential = yield* PinnedGitHubCredential;
+        if (
+          credential?.host !== approval.host ||
+          !/^[\w.-]+\/[\w.-]+$/.test(approval.repository) ||
+          !Number.isSafeInteger(approval.runId) ||
+          approval.runId <= 0 ||
+          input.graphqlRead !== undefined ||
+          input.restRead !== undefined
+        ) {
+          return yield* new GitHubCliCommandError({
+            command: "gh",
+            cwd: input.cwd,
+            cause: new Error("The workflow approval does not target a verified GitHub run."),
+          });
+        }
+      }
+      const target =
+        approval === undefined
+          ? (input.graphqlRead ?? input.restRead)
+          : {
+              host: approval.host,
+              path: `repos/${approval.repository}/actions/runs/${approval.runId}/approve`,
+              method: "POST" as const,
+            };
       if (
         target !== undefined &&
         (!GitHubCredentials.isGitHubHost(target.host) ||
@@ -1255,7 +1290,7 @@ export const make = Effect.gen(function* () {
         return yield* new GitHubCliCommandError({
           command: "gh",
           cwd: input.cwd,
-          cause: new Error("The GitHub read does not target the credential's host."),
+          cause: new Error("The GitHub request does not target the credential's host."),
         });
       }
       const auth = yield* resolveInvocationAuth(input);
@@ -1265,9 +1300,9 @@ export const make = Effect.gen(function* () {
         auth.token !== undefined &&
         auth.credentialFingerprint !== undefined
       ) {
-        return yield* readDirect(input, target, auth.token, auth.credentialFingerprint);
+        return yield* requestDirect(input, target, auth.token, auth.credentialFingerprint);
       }
-      if (input.graphqlRead !== undefined) {
+      if (input.graphqlRead !== undefined || approval !== undefined) {
         return yield* new GitHubCliAuthenticationError({
           command: "gh",
           cwd: input.cwd,
@@ -1573,7 +1608,7 @@ export const make = Effect.gen(function* () {
             auth.token !== undefined &&
             auth.credentialFingerprint !== undefined
           ) {
-            const result = yield* readDirect(
+            const result = yield* requestDirect(
               { cwd: input.cwd, args },
               target,
               auth.token,

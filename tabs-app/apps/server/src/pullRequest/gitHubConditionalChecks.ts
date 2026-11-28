@@ -158,9 +158,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           const endpoints = [
             `${root}/commits/${head.head.sha}/check-runs?filter=all`,
             `${root}/commits/${head.head.sha}/status`,
-            ...(head.headRepositoryId !== head.base.repo.id
-              ? [`${root}/actions/runs?head_sha=${head.head.sha}&event=pull_request`]
-              : []),
+            `${root}/actions/runs?head_sha=${head.head.sha}&event=pull_request`,
           ];
           for (const endpoint of endpoints) {
             for (let page = 1; ; page++) {

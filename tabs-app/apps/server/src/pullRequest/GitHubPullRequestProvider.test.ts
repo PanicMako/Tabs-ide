@@ -568,7 +568,7 @@ it.effect(
     }),
 );
 
-it.effect("does not classify same-repository gates as fork workflow approvals", () =>
+it.effect("shows verified same-repository workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
     const detail = yield* provider.getChangeRequest({
@@ -578,16 +578,19 @@ it.effect("does not classify same-repository gates as fork workflow approvals", 
       number: 7,
     });
 
-    expect(detail.workflowApprovalsRequired).toBe(0);
-    expect(detail.checks).toEqual([]);
+    expect(detail.workflowApprovalsRequired).toBe(1);
+    expect(detail.checks).toMatchObject([{ name: "Build", status: "action-required" }]);
   }).pipe(
     Effect.provide(
       Layer.mock(GitHubPullRequestCli.GitHubPullRequestCli)({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed({ ...openDetail, isCrossRepository: false }),
         getPullRequestBaseComparison: () => Effect.succeed({ behindBy: 0, viewerCanUpdate: true }),
-        listWorkflowRunsRequiringApproval: () =>
-          Effect.die("same-repository pull requests must not probe fork workflow approvals"),
+        listWorkflowRunsRequiringApproval: (input) =>
+          Effect.sync(() => {
+            expect(input.isCrossRepository).toBe(false);
+            return [{ id: 1, name: "Build", url: null }];
+          }),
         getViewerAccess: () =>
           Effect.succeed({
             canWrite: true,

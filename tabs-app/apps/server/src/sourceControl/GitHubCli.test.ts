@@ -1222,6 +1222,50 @@ describe("GitHubCli per-host settings and credential policy", () => {
     }),
   );
 
+  it.effect("requires a verified host and valid workflow target before a direct approval", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const request = {
+        cwd: "/repo",
+        args: [
+          "api",
+          "--method",
+          "POST",
+          "--hostname",
+          host,
+          "repos/org/repo/actions/runs/5/approve",
+        ],
+        workflowApproval: { host, repository: "org/repo", runId: 5 },
+      };
+      const pin = { host, token: Redacted.make("test-pinned"), credentialFingerprint: "test" };
+      const fetch = vi.fn(() => Promise.reject(new Error("Unexpected network request")));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const errors = yield* Effect.all([
+          gh.execute(request).pipe(Effect.flip),
+          gh.execute(request).pipe(
+            Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+              ...pin,
+              host: "elsewhere.test",
+            }),
+            Effect.flip,
+          ),
+          gh
+            .execute({ ...request, workflowApproval: { ...request.workflowApproval, runId: -1 } })
+            .pipe(Effect.provideService(GitHubCli.PinnedGitHubCredential, pin), Effect.flip),
+        ]);
+        expect(errors).toMatchObject(
+          Array.from({ length: 3 }, () => ({ _tag: "GitHubCliCommandError" })),
+        );
+        expect(fetch).not.toHaveBeenCalled();
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("refuses disabled hosts before touching gh or budgets even with a saved token", () =>
     Effect.gen(function* () {
       const runSpy = vi.fn(() => Effect.succeed(processOutput("[]")));

@@ -2156,7 +2156,7 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("does not approve action-required runs for a same-repository pull request", () =>
+  it.effect("keeps same-repository approvals off for the legacy CLI run list", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
@@ -5031,6 +5031,7 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
     let repositoryId = 1;
     let checkStatus = "SUCCESS";
     let laterPage = 1;
+    let awaitingApproval = false;
     let probeStatus: number | undefined;
     let reads = 0;
     const fetch = vi.fn(async (url: string, request: RequestInit) => {
@@ -5039,10 +5040,13 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
       expect(headers.get("authorization")).toBe(`bearer ${token}`);
       expect(request.redirect).toBe("manual");
       if (url === `https://${host}/api/graphql`) {
+        const { query } = JSON.parse(String(request.body));
+        if (query.includes("query PullRequestHeads")) return workflowHeads([7], null, false, sha);
         reads++;
         return Response.json(
           coreResponse({
             isCrossRepository: false,
+            headRepositoryOwner: { login: "acme" },
             headRefOid: sha,
             commits: {
               nodes: [
@@ -5074,10 +5078,25 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
       const first = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=1`;
       const second = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=2`;
       const status = url === `${api}/commits/${sha}/status?per_page=100&page=1`;
-      expect(pull || first || second || status).toBe(true);
+      if (url.includes("&status=action_required&")) {
+        const runs = awaitingApproval
+          ? [
+              workflowRun(3, {
+                head_sha: sha,
+                head_branch: "feature",
+                head_repository: null,
+                pull_requests: [{ number: 7 }],
+              }),
+            ]
+          : [];
+        return Response.json({ total_count: runs.length, workflow_runs: runs });
+      }
+      const actions =
+        url === `${api}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100&page=1`;
+      expect(pull || first || second || status || actions).toBe(true);
       const etag = pull
         ? `"${token}-${sha}-${repositoryId}"`
-        : `"${token}-${sha}-${second ? laterPage : 0}"`;
+        : `"${token}-${sha}-${second ? laterPage : actions ? Number(awaitingApproval) : 0}"`;
       const prior = headers.get("if-none-match");
       if (prior === etag) return new Response(null, { status: 304 });
       return Response.json(
@@ -5095,16 +5114,16 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
     });
     const priorEtags = () =>
       fetch.mock.calls
-        .filter(([url]) => url.startsWith(api))
+        .filter(([url]) => url.startsWith(api) && !url.includes("&status=action_required&"))
         .map(([, request]) => new Headers(request.headers).get("if-none-match"));
     const poll = () => provider.getChangeRequestChecks!(input);
     vi.stubGlobal("fetch", fetch);
     try {
       expect((yield* poll()).checks[0]?.status).toBe("success");
-      expect(priorEtags()).toEqual([null, null, null, null]);
+      expect(priorEtags()).toEqual([null, null, null, null, null]);
       fetch.mockClear();
       expect((yield* poll()).checks[0]?.status).toBe("success");
-      expect(priorEtags()).toHaveLength(4);
+      expect(priorEtags()).toHaveLength(5);
       expect(priorEtags().every((etag) => etag?.startsWith('"test-env-'))).toBe(true);
       expect(reads).toBe(1);
 
@@ -5113,17 +5132,21 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
       expect((yield* poll()).checks[0]?.status).toBe("failure");
       expect(reads).toBe(2);
 
+      awaitingApproval = true;
+      expect((yield* poll()).checks[1]?.status).toBe("action-required");
+      expect(reads).toBe(3);
+
       repositoryId++;
       fetch.mockClear();
       yield* poll();
-      expect(priorEtags().slice(1)).toEqual([null, null, null]);
-      expect(reads).toBe(3);
+      expect(priorEtags().slice(1)).toEqual([null, null, null, null]);
+      expect(reads).toBe(4);
 
       sha = "b".repeat(40);
       fetch.mockClear();
       yield* poll();
-      expect(priorEtags().slice(1)).toEqual([null, null, null]);
-      expect(reads).toBe(4);
+      expect(priorEtags().slice(1)).toEqual([null, null, null, null]);
+      expect(reads).toBe(5);
 
       savedToken = "test-saved";
       fetch.mockClear();
@@ -5131,22 +5154,22 @@ it.effect("revalidates normal desktop checks with the owning token without gh", 
         expect(fingerprint).toBe(GitHubCredentials.fingerprintGitHubToken("test-saved"));
         return poll();
       });
-      expect(priorEtags()).toEqual([null, null, null, null]);
-      expect(reads).toBe(5);
+      expect(priorEtags()).toEqual([null, null, null, null, null]);
+      expect(reads).toBe(6);
 
       savedToken = "test-unsolicited-304";
       probeStatus = 304;
       fetch.mockClear();
       yield* poll();
       expect(priorEtags()).toEqual([null]);
-      expect(reads).toBe(6);
+      expect(reads).toBe(7);
 
       probeStatus = 404;
       fetch.mockClear();
       yield* poll();
       yield* poll();
       expect(priorEtags()).toEqual([null]);
-      expect(reads).toBe(8);
+      expect(reads).toBe(9);
       expect(forbiddenProcess).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
@@ -5166,16 +5189,21 @@ const workflowInput = {
   headRepositoryOwner: "octocat",
   isCrossRepository: true,
 } as const;
-const workflowHeads = (numbers: number[], cursor: string | null = null) =>
+const workflowHeads = (
+  numbers: number[],
+  cursor: string | null = null,
+  isCrossRepository = true,
+  sha = workflowInput.headSha,
+) =>
   Response.json({
     data: {
       repository: {
         pullRequests: {
           nodes: numbers.map((number) => ({
             number,
-            headRefOid: workflowInput.headSha,
-            isCrossRepository: true,
-            headRepositoryOwner: { login: "Octocat" },
+            headRefOid: sha,
+            isCrossRepository,
+            headRepositoryOwner: { login: isCrossRepository ? "Octocat" : "Acme" },
           })),
           pageInfo: { hasNextPage: cursor !== null, endCursor: cursor },
         },
@@ -5336,6 +5364,117 @@ it.effect.each([
           reason,
         });
       }
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect.each([
+  { scenario: "same repository", expectedPosts: [10], errorTag: null },
+  { scenario: "fork", expectedPosts: [10], errorTag: null },
+  { scenario: "missing association", expectedPosts: [], errorTag: "GitHubPullRequestReadError" },
+  {
+    scenario: "head pushed",
+    expectedPosts: [],
+    errorTag: "GitHubWorkflowApprovalHeadChangedError",
+  },
+  { scenario: "write access revoked", expectedPosts: [], errorTag: "GitHubCliCommandError" },
+  { scenario: "redirect", expectedPosts: [10], errorTag: "GitHubCliCommandError" },
+] as const)("uses the pinned token for a workflow approval in $scenario", (test) =>
+  Effect.gen(function* () {
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    let savedToken = "test-original";
+    const cli = yield* makeWorkflowCli(forbiddenProcess).pipe(
+      Effect.provide(
+        Layer.mock(ServerSettingsService.ServerSettingsService)({
+          getSettings: Effect.sync(() => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github: { hosts: {}, tokens: { [workflowHost]: savedToken } },
+            },
+          })),
+        }),
+      ),
+    );
+    const isCrossRepository = test.scenario === "fork";
+    const owner = isCrossRepository ? "octocat" : "acme";
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const posts: number[] = [];
+    let details = 0;
+    let runLists = 0;
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      const endpoint = new URL(url);
+      expect(endpoint.host).toBe(workflowHost);
+      expect(new Headers(request.headers).get("authorization")).toBe("bearer test-original");
+      expect(request.redirect).toBe("manual");
+      if (endpoint.pathname === "/api/graphql") {
+        const { query } = JSON.parse(String(request.body));
+        if (query.includes("{ viewerCanUpdate viewerDidAuthor }")) {
+          return Response.json(coreResponse());
+        }
+        if (query.includes("query PullRequestHeads")) {
+          return workflowHeads([7], null, isCrossRepository);
+        }
+        details++;
+        savedToken = "test-replacement";
+        const current = coreResponse({
+          headRefOid: details > 1 && test.scenario === "head pushed" ? "b".repeat(40) : workflowSha,
+          headRefName: workflowInput.headBranch,
+          isCrossRepository,
+          headRepositoryOwner: { login: owner },
+        });
+        if (details > 1 && test.scenario === "write access revoked") {
+          current.data.repository.viewerPermission = "READ";
+        }
+        return Response.json(current);
+      }
+      if (endpoint.pathname.endsWith("/approve")) {
+        expect(request.method).toBe("POST");
+        expect(endpoint.pathname).toBe("/api/v3/repos/acme/web/actions/runs/10/approve");
+        expect(runLists).toBe(2);
+        expect(details).toBe(2);
+        posts.push(10);
+        return test.scenario === "redirect"
+          ? new Response(null, { status: 307, headers: { location: "https://other.test/approve" } })
+          : new Response(null, { status: 204 });
+      }
+      expect(endpoint.pathname).toBe("/api/v3/repos/acme/web/actions/runs");
+      runLists++;
+      const source = { head_repository: { owner: { login: owner } } };
+      const association =
+        isCrossRepository || test.scenario === "missing association" ? [] : [{ number: 7 }];
+      const runs = [
+        workflowRun(9, { ...source, pull_requests: [{ number: 8 }] }),
+        workflowRun(10, { ...source, pull_requests: association }),
+        workflowRun(11, {
+          ...source,
+          pull_requests: association,
+          conclusion: runLists >= 3 ? "success" : "action_required",
+        }),
+      ];
+      return Response.json({ total_count: runs.length, workflow_runs: runs });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const permissions = yield* provider.getViewerPermissions({
+        ...workflowInput,
+        includeUpdateBranch: false,
+      });
+      expect(permissions.actions).toContain("approve-workflows");
+      const action = cli.runPullRequestAction({ ...workflowInput, action: "approve-workflows" });
+      if (test.errorTag === null) {
+        yield* action;
+        expect(runLists).toBe(3);
+      } else {
+        const error = yield* action.pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: test.errorTag });
+      }
+      expect(posts).toEqual(test.expectedPosts);
       expect(forbiddenProcess).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

@@ -198,11 +198,12 @@ export async function githubGraphqlResponse(
   });
 }
 
-/** A REST read with an already resolved credential. */
+/** A REST request with an already resolved credential. */
 export async function githubRestResponse(
   input: BoundedGitHubRequest & {
     readonly path: string;
     readonly accept?: "application/vnd.github.diff" | undefined;
+    readonly method?: "POST" | undefined;
     readonly ifNoneMatch?: string | undefined;
     readonly discardSuccessBody?: boolean | undefined;
   },
@@ -220,6 +221,7 @@ export async function githubRestResponse(
   }
 
   return githubApiResponse(`${restBase(host)}/${input.path}`, input, {
+    ...(input.method === undefined ? {} : { method: input.method }),
     headers: {
       accept: input.accept ?? "application/vnd.github+json",
       ...(input.ifNoneMatch === undefined ? {} : { "if-none-match": input.ifNoneMatch }),
