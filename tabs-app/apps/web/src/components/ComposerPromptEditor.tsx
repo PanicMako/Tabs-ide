@@ -1820,6 +1820,15 @@ function ComposerPromptEditorInner({
                 aria-keyshortcuts={markdownControl ? "Alt+F10" : undefined}
                 placeholder={<span />}
                 onPaste={onPaste}
+                onKeyDownCapture={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    (event.nativeEvent.isComposing || event.keyCode === 229)
+                  ) {
+                    // Leave the native IME confirmation intact and skip composer commands.
+                    event.stopPropagation();
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== "F10" || !event.altKey || event.ctrlKey || event.metaKey)
                     return;

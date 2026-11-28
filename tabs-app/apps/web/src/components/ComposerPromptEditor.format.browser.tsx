@@ -1,6 +1,6 @@
 import "../index.css";
-import { createRef, useState, type Ref } from "react";
-import { expect, it } from "vitest";
+import { createRef, useState, type ComponentProps, type Ref } from "react";
+import { expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./ComposerPromptEditor";
@@ -8,10 +8,12 @@ import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./Compose
 function Harness({
   initialValue = "",
   editorRef,
+  onCommandKeyDown,
   onValue,
 }: {
   initialValue?: string;
   editorRef?: Ref<ComposerPromptEditorHandle>;
+  onCommandKeyDown?: ComponentProps<typeof ComposerPromptEditor>["onCommandKeyDown"];
   onValue: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
@@ -26,6 +28,7 @@ function Harness({
       placeholder="Ask anything"
       onRemoveTerminalContext={() => {}}
       onPaste={() => {}}
+      {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
       onChange={(next, nextCursor) => {
         setValue(next);
         setCursor(nextCursor);
@@ -117,6 +120,37 @@ it("keeps chips and literal code in a restored draft when leaving italic", async
     await expect.poll(() => latest).toBe(`${initialValue} done`);
     expect(document.querySelector("[data-composer-mention-chip]")).toBe(chip);
   } finally {
+    await view.unmount();
+  }
+});
+
+it.each([
+  { input: "composition flag", init: { isComposing: true } },
+  { input: "legacy IME key code", init: { keyCode: 229 } },
+])("leaves Enter with a $input to the input method", async ({ init }) => {
+  const onCommandKeyDown = vi.fn(() => true);
+  const appKeyDown = vi.fn();
+  const view = await render(<Harness onCommandKeyDown={onCommandKeyDown} onValue={() => {}} />);
+  window.addEventListener("keydown", appKeyDown);
+  try {
+    const editor = document.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    editor.focus();
+    const composingEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    editor.dispatchEvent(composingEnter);
+
+    expect(onCommandKeyDown).not.toHaveBeenCalled();
+    expect(appKeyDown).not.toHaveBeenCalled();
+    expect(composingEnter.defaultPrevented).toBe(false);
+
+    await userEvent.keyboard("{Enter}");
+    expect(onCommandKeyDown).toHaveBeenCalledWith("Enter", expect.any(KeyboardEvent));
+  } finally {
+    window.removeEventListener("keydown", appKeyDown);
     await view.unmount();
   }
 });
