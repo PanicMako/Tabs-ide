@@ -31,6 +31,12 @@ function bridgeFixture() {
     git: { status: vi.fn(async () => ({ branch: "main", dirty: false })) },
     network: { getText: vi.fn(async () => "service response") },
     logic: { invoke: vi.fn(async () => 6) },
+    notebook: {
+      list: vi.fn(async () => ({ items: [], fired: [] })),
+      apply: vi.fn(async () => ({ applied: [] })),
+      models: vi.fn(async () => []),
+      delegate: vi.fn(async () => ({ threadId: "thread-1" })),
+    },
   } satisfies TabsExtensionHostBridge;
   return { bridge, storage };
 }

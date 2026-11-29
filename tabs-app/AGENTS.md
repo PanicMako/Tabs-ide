@@ -1,5 +1,9 @@
 # Agent Rules & Instructions
 
+## Parallel work
+
+Follow the repository's [parallel work instructions](../.agents/AGENTS.md#parallel-work) for every Tabs task.
+
 - **NO DESTRUCTIVE GIT COMMANDS:** NEVER run destructive Git commands under any circumstances unless explicitly, verbally commanded to do so by the user. This includes, but is not limited to: `git reset --hard`, `git clean -fd`, `git stash drop`, `git stash clear`, `git checkout -- .`. You are strictly forbidden from altering, dropping, or clearing the user's Git stash, or wiping out their uncommitted working directory history.
 - **NEVER Delete Code Without Permission:** Do not delete existing files, features, or large chunks of logic unless explicitly instructed by the user. If a change requires significant deletions or removals, you MUST ask for permission first. Avoid doing "whatever you want" and strictly adhere to the requested changes.
 - **Maintain Test Suite Correctness:** Whenever you implement a new feature, fix a bug, or modify any existing codebase, you MUST identify and run the relevant unit/integration tests to ensure no regressions are introduced. If existing tests are broken by your intentional changes, you MUST update the tests to reflect the new behavior. Always verify the full test suite passes using the workspace test commands (e.g. `bun run test` or package-specific test runner) before completing the task. Never leave failing or outdated tests.

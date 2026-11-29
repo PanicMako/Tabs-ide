@@ -1,212 +1,158 @@
-# Windows code signing, step by step
+# Windows code signing with SignPath Foundation
 
-**Why:** the Windows installer (`Tabs-<version>-x64.exe`) is only signed when all seven `AZURE_*`
-secrets exist in the GitHub repo. Without them the release workflow logs
-`Windows signing disabled…` and ships an unsigned installer, which Windows SmartScreen and Defender
-treat as suspicious ("virus detected", "Windows protected your PC"). Signing is the real fix. The
-build is already wired for it (`.github/workflows/release.yml`,
-`tabs-app/scripts/build-desktop-artifact.ts`); you only create the Azure side and add the secrets.
+This replaces the old Azure Artifact Signing guide. Azure Artifact Signing's individual and
+organization eligibility rules do not fit this maintainer's location. SignPath Foundation is the
+current option being evaluated; the application has not been submitted or accepted, and no release
+is signed through SignPath today.
 
-**Names:** Microsoft renamed *Trusted Signing* to **Artifact Signing**. The portal and docs now say
-Artifact Signing. Our secrets keep the old `AZURE_TRUSTED_SIGNING_*` names; that is fine.
+## Current antivirus investigation
 
-**Time:** the account takes minutes. Identity validation is the slow part: Microsoft says **1 to 30
-business days**. Nothing can be signed until it is `Completed`.
+The known affected files are Tabs 2.2.1 and 2.8.1, both reported as
+`Trojan:Win/GenericY!JA`. Tabs 2.2.0 is the known-good comparison. The Windows installer changes
+introduced for 2.2.1 make the repacking and payload trimming the leading area to investigate. The
+PowerShell process closer, `-ExecutionPolicy Bypass`, temporary mapped drive, and `TMP`/`TEMP`
+changes were already present in 2.2.0, so those changes alone do not explain the first reported
+detection. This is not yet a vendor-confirmed false positive.
 
-Official references: [Quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) ·
-[Assign roles](https://learn.microsoft.com/en-us/azure/artifact-signing/tutorial-assign-roles)
+The [Microsoft Security Intelligence submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission)
+accepts files up to 50 MB. The current Windows installer is about 859 MB, so it cannot be submitted
+there as-is. [McAfee's developer allowlisting form](https://www.mcafee.com/en-us/consumer-support/dispute-detection-allowlisting.html)
+accepts files under 500 MB, so it also cannot take the full installer. Do not substitute an
+extracted component for the installer without recording that it is only a partial investigation.
 
----
+## SignPath eligibility assessment
 
-## Step 0. Check you are eligible
+Tabs is actively maintained, already released, and the repository declares MIT licensing. The
+repository also contains modified upstream code from T3 Code and Code-OSS. SignPath's published
+terms say that a project must use an OSI-approved license, contain no proprietary code, and sign
+only its own binaries. They allow unsigned upstream open-source binaries inside a signed package.
 
-Public Trust certificates (the kind that avoid SmartScreen warnings) are available to:
+The [upstream-fork exception in SignPath's terms](https://signpath.org/terms) for signing modified
+upstream binaries has additional requirements:
+the upstream publishes signed builds, the project visibly uses GitHub's fork feature, release
+branches are based on normally signed upstream branches, and upstream changes receive code review.
+The Tabs README describes the project as derived from T3 Code, but the public
+[GitHub repository page](https://github.com/PanicMako/Tabs-ide) does not show a `Forked from`
+relationship. Treat signing the embedded T3 Code or Code-OSS executables as unapproved unless
+SignPath confirms the exception applies. Ask whether the Tabs-authored NSIS installer can be signed
+as the project's own package while its bundled upstream executables remain unsigned.
 
-- **Individuals** located in the **United States or Canada** only.
-- **Organizations** in the US, Canada, EU, UK, Australia, New Zealand, Japan, South Korea,
-  Singapore, Switzerland, Norway and Israel.
+Before applying, audit the exact Windows payload for proprietary components. `LICENSING.md`
+already notes that some reference trees, fonts, extensions, or assets may have separate or
+proprietary terms, so do not claim that every bundled component is OSI-licensed until that audit is
+complete. SignPath's published eligibility conditions do not list a country-of-residence
+restriction; that does not guarantee acceptance, and the application is reviewed by SignPath.
 
-If you are an individual anywhere else, you cannot use this service. Use the fallback at the end.
+Every project team member must use MFA for both GitHub and SignPath. The project must define
+authors, reviewers, and approvers. Every release signing request needs manual approval in SignPath.
 
-## Step 1. Azure subscription
+## Application details to prepare
 
-1. Go to <https://portal.azure.com/> and sign in. No account? Create one at
-   <https://azure.microsoft.com/free/>.
-2. Search **Subscriptions** in the top search box and make sure you have one that is *Active*.
+Use these details in the application form at <https://signpath.org/apply.html>:
 
-If you are validating as an **individual**, the subscription's billing account must have
-**Account Type = Individual**, and its legal name and address must exactly match your government
-ID. Fix this *before* Step 5 (the quickstart links "Manage billing accounts").
-
-## Step 2. Register the resource provider (once)
-
-1. In the portal search for **Subscriptions** and open your subscription.
-2. Left menu, under **Settings**, click **Resource providers**.
-3. Click **Microsoft.CodeSigning**, then the **…** menu, then **Register**.
-4. Wait until its status says **Registered**.
-
-## Step 3. Give yourself the roles you need
-
-Open your subscription, then **Access control (IAM)**, **Add**, **Add role assignment**
-([how](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-portal)),
-and assign **to yourself**:
-
-- **Contributor** (to create the account and profile; you may already have it as Owner).
-- **Artifact Signing Identity Verifier** (needed for identity validation; it also needs **Reader**
-  on the subscription). If the **New identity** button is greyed out later, this is why.
-
-## Step 4. Create the Artifact Signing account
-
-1. In the portal search for **Artifact Signing Accounts** and open it.
-2. Click **Create**.
-3. **Subscription:** pick yours. **Resource group:** **Create new**, name it (e.g. `tabs-signing`).
-4. **Account name:** 3 to 24 letters or numbers, globally unique, starts with a letter,
-   must not start with "one" (e.g. `tabssigning`). Write it down.
-5. **Region:** pick one from the table below. Write down its endpoint.
-6. **Pricing:** choose a tier, **Review + Create**, then **Create**, then **Go to resource**.
-
-| Region | Endpoint |
+| Field | Prepared answer |
 | --- | --- |
-| East US | `https://eus.codesigning.azure.net` |
-| West US | `https://wus.codesigning.azure.net` |
-| West US 2 | `https://wus2.codesigning.azure.net` |
-| West US 3 | `https://wus3.codesigning.azure.net` |
-| Central US | `https://cus.codesigning.azure.net` |
-| North Central US | `https://ncus.codesigning.azure.net` |
-| South Central US | `https://scus.codesigning.azure.net` |
-| West Central US | `https://wcus.codesigning.azure.net` |
-| West Europe | `https://weu.codesigning.azure.net` |
-| North Europe | `https://neu.codesigning.azure.net` |
-| Poland Central | `https://plc.codesigning.azure.net` |
-| Switzerland North | `https://swn.codesigning.azure.net` |
-| Japan East | `https://jpe.codesigning.azure.net` |
-| Korea Central | `https://krc.codesigning.azure.net` |
-| Brazil South | `https://brs.codesigning.azure.net` |
+| Project | Tabs IDE |
+| Source repository | <https://github.com/PanicMako/Tabs-ide> |
+| Project website | <https://buildwithtabs.com/> |
+| License | MIT; upstream notices and component licenses are retained |
+| Status | Actively maintained and already released; current release is v2.10.0 |
+| Description | Open-source Electron desktop workspace built on T3 Code and Code-OSS, with an integrated editor, terminals, browser, Git, and agent tools. |
+| Requested certificate use | Sign the Tabs Windows NSIS installer package only, pending SignPath's approval of the artifact scope. |
+| Upstream components | T3 Code and Code-OSS are MIT-licensed upstream projects. Their modified executable files will not be submitted for signing unless SignPath confirms the upstream exception applies. |
+| Antivirus report | McAfee quarantined multiple Windows installer versions with the generic label `Trojan:Win/GenericY!JA`; vendor analysis is still pending. |
 
-## Step 5. Identity validation (the slow one)
+Before submitting, confirm the packaged-code license audit, MFA for all maintainers, named people
+for each role, and the public code-signing policy below. The policy page must identify the team
+roles and members and link to Tabs' actual privacy policy. Do not claim that signing is active until
+SignPath accepts the project and signs a release.
 
-In your account, click **Identity validations** (Overview, or under **Objects**).
+### Website policy draft
 
-### If you are an organization
-1. Select **Organization**, **New Identity**, **Public**.
-2. Fill in: **Organization Name** (legal name), **Website url**, **Primary Email** (a monitored
-   personal mailbox on the company's domain; the verification link expires in 7 days),
-   **Secondary Email** (different, same domain), **Business Identifier**, address, and the
-   **First/Last Name** of the person who will do the ID check (must match their ID exactly).
-3. Optional: **Certificate subject preview**. Then **Create**.
-4. Status goes **In Progress**. When it becomes **Action Required**, do the ID check below.
-   Watch your email for requests for more documents (documents must be issued in the last 12
-   months and not expire within 2 months; you get three upload attempts).
+Publish a section titled **Code signing policy** on the Tabs homepage and Windows download/release
+pages when the application is ready. Keep the exact required sentence:
 
-### If you are an individual
-1. Select **Organization** then change the dropdown to **Individual**, click **New Identity**,
-   **Public**.
-2. The fields fill from your billing account. Check **First/Last Name** match your ID, and use the
-   same email as your Microsoft login. **Create**.
-3. When status becomes **Action Required**, do the ID check below.
+> Free code signing provided by SignPath.io, certificate by SignPath Foundation
 
-### The ID check (both)
-1. Click your name in the list to open the blade, then the link under
-   **"Please complete your verification here"**.
-2. Sign in with the request's email. Click **Get verified here through our trusted ID-verifiers**
-   (AU10TIX), then **Let's Begin**, enter your email, enter the PIN you receive, enter your phone
-   number, **Start**.
-3. Scan the QR code with your phone camera and follow the steps with a government photo ID
-   (passport, driver's license, national ID).
-4. When asked, open **Microsoft Authenticator**, scan the next QR code, tap **Add** for the
-   Verified ID, then scan the final QR code, choose **Verifiable Credential** and **Share**.
-5. The browser shows **Verification Successful**. The portal can take a few minutes to say
-   **Completed**.
+The section also needs to identify committers/reviewers and approvers, and link to the current
+privacy policy. The role names below are a draft; confirm the membership and MFA before publishing:
 
-Wait for the status to be **Completed** before continuing.
+- Committers and reviewers: `@PanicMako` (confirm this is complete)
+- Approver: `@PanicMako` (confirm the project permits this single-maintainer arrangement)
+- Privacy policy: link the current Tabs privacy page; do not use a no-transmission statement because
+  packaged builds can send opt-in or installation metadata.
 
-## Step 6. Create the certificate profile
+## GitHub Actions integration draft
 
-1. In your account, open **Certificate profiles** (Overview, or under **Objects**).
-2. **Create**, then **Public Trust**.
-3. **Certificate Profile Name:** 5 to 100 letters/numbers (e.g. `tabs-public`). Write it down.
-4. **Program Type:** leave **None**.
-5. **Verified CN and O:** choose your completed identity validation.
-6. Look at **Certificate Subject Preview**. The **CN** shown there is your **publisher name**.
-   Copy it exactly; you need it in Step 9.
-7. Click **Create**.
+SignPath's GitHub connector requires the unsigned installer to be uploaded as a GitHub Actions
+artifact before requesting signing. For an open-source subscription, every job leading up to the
+request must use GitHub-hosted agents. The current release workflow already uses GitHub-hosted
+Ubuntu and Windows runners. Create the SignPath organization, project, signing policy, artifact
+configuration, GitHub trusted build system, and API token first; then set the values below as
+repository variables and a secret.
 
-## Step 7. Create the app the CI will sign as (service principal)
+The following is the signing-request step to integrate in the `release` job after downloading and
+validating build artifacts, and before final Windows update-metadata verification/publication:
 
-1. Open <https://entra.microsoft.com/>, then **App registrations**, **New registration**
-   ([docs](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)).
-2. Name it `tabs-release-signing`, leave the defaults, **Register**.
-3. On its **Overview** page copy **Application (client) ID** and **Directory (tenant) ID**.
-4. Left menu **Certificates & secrets**, **Client secrets**, **New client secret**, give it a name
-   and an expiry, **Add**.
-5. **Copy the secret's *Value* now.** It is shown once. (Not the "Secret ID".)
+```yaml
+- name: Upload unsigned Windows installer for SignPath
+  id: upload-windows-installer
+  uses: actions/upload-artifact@v7
+  with:
+    name: tabs-windows-installer-${{ needs.preflight.outputs.version }}
+    path: release-assets/Tabs-${{ needs.preflight.outputs.version }}-x64.exe
+    archive: false
 
-## Step 8. Allow that app to sign
-
-1. In the portal open your **Artifact Signing account**, then **Access control (IAM)**.
-2. **Add**, **Add role assignment**.
-3. Role: **Artifact Signing Certificate Profile Signer**. Next.
-4. **Members**, **Select members**, search `tabs-release-signing`, select it, **Review + assign**.
-
-## Step 9. The seven values
-
-| GitHub secret | Where the value comes from |
-| --- | --- |
-| `AZURE_TENANT_ID` | Step 7: Directory (tenant) ID |
-| `AZURE_CLIENT_ID` | Step 7: Application (client) ID |
-| `AZURE_CLIENT_SECRET` | Step 7: the client secret **Value** |
-| `AZURE_TRUSTED_SIGNING_ENDPOINT` | Step 4: your region's endpoint URL |
-| `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME` | Step 4: the account name |
-| `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME` | Step 6: the profile name |
-| `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` | Step 6: the **CN** from Certificate Subject Preview, exactly |
-
-## Step 10. Add them to GitHub
-
-Open <https://github.com/PanicMako/Tabs-ide/settings/secrets/actions>, click **New repository
-secret**, and add all seven, one at a time (name, then value, **Add secret**).
-
-Or from a terminal (it prompts for each value):
-
-```bash
-gh secret set AZURE_TENANT_ID -R PanicMako/Tabs-ide
+- name: Request Windows installer signature
+  id: sign-windows-installer
+  uses: signpath/github-action-submit-signing-request@v3
+  with:
+    api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+    organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+    project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+    signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+    artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+    github-artifact-id: ${{ steps.upload-windows-installer.outputs.artifact-id }}
+    skip-decompress: true
+    wait-for-completion: true
+    output-artifact-directory: signed-windows
 ```
 
-## Step 11. Release and verify
+The action waits while the release approver reviews the request and downloads the signed artifact
+after approval. The workflow still needs an explicit, tested step to place that returned installer
+in `release-assets`. Signing changes the installer bytes, so regenerate and verify `latest.yml`,
+the Windows `.blockmap`, and any beta manifest before publishing. Keep the existing release
+verification after signing. Do not enable the production signing path until SignPath confirms the
+artifact configuration and the resulting updater metadata passes the release checks.
 
-1. Cut a release as usual. In the run's logs
-   (<https://github.com/PanicMako/Tabs-ide/actions>) the Windows job must **not** say
-   `Windows signing disabled`.
-2. On a Windows PC: right-click the downloaded `.exe`, **Properties**, **Digital Signatures**. Your
-   publisher should be listed with a valid timestamp. Or in PowerShell:
+### Values needed after acceptance
 
-```powershell
-Get-AuthenticodeSignature .\Tabs-<version>-x64.exe | Format-List Status, SignerCertificate
-```
+| GitHub setting | Value |
+| --- | --- |
+| Secret `SIGNPATH_API_TOKEN` | API token for a SignPath user allowed to submit signing requests |
+| Variable `SIGNPATH_ORGANIZATION_ID` | SignPath organization ID |
+| Variable `SIGNPATH_PROJECT_SLUG` | SignPath project slug |
+| Variable `SIGNPATH_SIGNING_POLICY_SLUG` | Signing policy slug with manual approval required |
+| Variable `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | Artifact configuration limited to the Tabs Windows installer package |
 
-`Status` should be `Valid`.
+SignPath's current GitHub action documentation is at
+<https://docs.signpath.io/trusted-build-systems/github>. Its GitHub connector checks that the
+artifact was built by GitHub Actions and uploaded to the workflow, and that OSS workflows leading
+to the request ran on GitHub-hosted agents. The SignPath GitHub App is required if audit-log based
+policy evaluation is enabled.
 
-## Step 12. Expect a short reputation period
+## Release verification after signing is active
 
-A signed installer from a brand-new publisher can still show a SmartScreen prompt until enough
-people have installed it. To speed this up and to clear any Defender false positive on builds
-already published, submit the file at <https://www.microsoft.com/en-us/wdsi/filesubmission> as
-**Software developer**, and report it to any other vendor VirusTotal shows flagging it.
+For a signed Windows installer, verify:
 
----
-
-## If something goes wrong
-
-- **"New identity" is greyed out:** you are missing **Artifact Signing Identity Verifier** (Step 3).
-- **Individual validation fails or the country is not offered:** Step 0 and the billing-account
-  note in Step 1. The name and address must match the ID exactly.
-- **Signing fails in CI with a permissions error:** the app lacks **Artifact Signing Certificate
-  Profile Signer** on the account (Step 8), or `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` does not match
-  the certificate CN exactly.
-- **Not eligible at all** (an individual outside the US and Canada): buy a standard Organization
-  Validated code-signing certificate from a commercial certificate authority instead. That needs
-  changes to the build (`CSC_LINK` and `CSC_KEY_PASSWORD` rather than Azure); ask and I will wire it.
-
-## Rotating the client secret
-
-Client secrets expire. Before then create a new one (Step 7, parts 4 and 5), update
-`AZURE_CLIENT_SECRET`, then delete the old one. Never commit any of these values.
+1. The SignPath signing request was manually approved and completed for the intended commit and
+   version.
+2. The downloaded installer is the signed artifact from that request, not the unsigned build
+   artifact.
+3. `Get-AuthenticodeSignature .\Tabs-<version>-x64.exe` reports `Status: Valid` and the expected
+   SignPath Foundation publisher.
+4. `latest.yml`, `.blockmap`, beta metadata, and the published release assets match the signed
+   installer.
+5. McAfee and Microsoft Defender results are tracked separately. A valid signature establishes
+   publisher/build provenance; it does not by itself prove that an antivirus detection is a false
+   positive or guarantee that every antivirus vendor will allow the file.

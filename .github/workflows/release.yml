@@ -659,6 +659,10 @@ jobs:
 
           bun run dist:desktop:artifact -- "${args[@]}"
 
+      - name: Stage optional Windows computer-use runtime
+        if: matrix.platform == 'win' && matrix.target == 'nsis'
+        run: bun tabs-app/scripts/stage-windows-computer-use-runtime.ts
+
       - name: Verify native update artifact and metadata
         if: matrix.platform == 'linux' || (matrix.platform == 'win' && matrix.target == 'nsis')
         run: node --experimental-strip-types tabs-app/scripts/verify-desktop-update-artifact.ts tabs-app/release "${{ matrix.platform }}" "${{ needs.preflight.outputs.version }}"
@@ -795,6 +799,7 @@ jobs:
             "tabs-app/release/*.deb" \
             "tabs-app/release/*.exe" \
             "tabs-app/release/*.exe.blockmap" \
+            "tabs-app/release/tabs-computer-use-windows.ps1" \
             "tabs-app/release/beta*.yml" \
             "tabs-app/release/latest.yml" \
             "tabs-app/release/latest-linux.yml"; do

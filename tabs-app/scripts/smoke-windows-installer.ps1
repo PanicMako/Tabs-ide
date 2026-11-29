@@ -290,11 +290,11 @@ try {
 
   Write-Host "Upgrading with an in-installation lock holder and unrelated rg.exe running..."
   if ($env:TABS_SMOKE_DIAGNOSE_UNINSTALL -eq 'true') {
-    $tempDriveOutputPath = $null
-    if ($env:TABS_SMOKE_DIAGNOSE_SUBST_TEMP -eq 'true') {
-      $tempDriveOutputPath = Join-Path $env:RUNNER_TEMP 'tabs-temp-drive.txt'
+    $tempDirectoryNameOutputPath = $null
+    if ($env:TABS_SMOKE_DIAGNOSE_SAME_VOLUME_TEMP -eq 'true') {
+      $tempDirectoryNameOutputPath = Join-Path $env:RUNNER_TEMP 'tabs-uninstall-temp-name.txt'
     }
-    & ./tabs-app/scripts/close-windows-install-processes.ps1 $installDir -TempDriveOutputPath $tempDriveOutputPath
+    & ./tabs-app/scripts/close-windows-install-processes.ps1 $installDir -TempDirectoryNameOutputPath $tempDirectoryNameOutputPath
     if ($LASTEXITCODE -ne 0) { throw "Process closer returned $LASTEXITCODE." }
     $holder.Refresh()
     if (-not $holder.HasExited) { throw "Process closer did not stop the lock holder." }
@@ -302,17 +302,20 @@ try {
     $oldUninstaller = Join-Path $env:RUNNER_TEMP 'old-uninstaller.exe'
     Copy-Item (Join-Path $installDir 'Uninstall Tabs.exe') $oldUninstaller
     $uninstallArgs = @('/S', '/KEEP_APP_DATA', '/currentuser', '--keep-shortcuts', '--updated', "_?=$installDir")
+    $originalTemp = $env:TEMP
+    $originalTmp = $env:TMP
     if ($env:TABS_SMOKE_DIAGNOSE_SHORT_TEMP -eq 'true') {
       $env:TEMP = $env:RUNNER_TEMP
       $env:TMP = $env:RUNNER_TEMP
       Write-Host "Using short old-uninstaller temp path: $env:TEMP"
     }
-    $tempDrive = $null
-    if ($tempDriveOutputPath) {
-      $tempDrive = Get-Content $tempDriveOutputPath -Raw
-      $env:TEMP = $tempDrive
-      $env:TMP = $tempDrive
-      Write-Host "Using mapped old-uninstaller temp path: $tempDrive"
+    $tempDirectoryName = $null
+    if ($tempDirectoryNameOutputPath -and (Test-Path $tempDirectoryNameOutputPath)) {
+      $tempDirectoryName = [IO.File]::ReadAllText($tempDirectoryNameOutputPath, [Text.Encoding]::ASCII)
+      $tempDirectory = Join-Path (Split-Path $installDir -Parent) $tempDirectoryName
+      $env:TEMP = $tempDirectory
+      $env:TMP = $tempDirectory
+      Write-Host "Using same-volume old-uninstaller temp directory: $tempDirectory"
     }
     Write-Host "Running the previous version's uninstaller directly: $oldUninstaller $($uninstallArgs -join ' ')"
     try {
@@ -323,9 +326,12 @@ try {
       }
       $old.Refresh()
     } finally {
-      if ($tempDrive) {
-        & ./tabs-app/scripts/close-windows-install-processes.ps1 $installDir -CleanupTempDrive $tempDrive.Substring(0, 2)
+      if ($tempDirectoryName) {
+        & ./tabs-app/scripts/close-windows-install-processes.ps1 $installDir -CleanupTempDirectoryName $tempDirectoryName -TempDirectoryNameOutputPath $tempDirectoryNameOutputPath
       }
+      $env:TEMP = $originalTemp
+      $env:TMP = $originalTmp
+      if ($tempDirectoryNameOutputPath) { Remove-Item $tempDirectoryNameOutputPath -Force -ErrorAction SilentlyContinue }
     }
     Write-Host "Old uninstaller exit code: $($old.ExitCode)"
     if ($old.ExitCode -ne 0) { throw "Old uninstaller failed with exit code $($old.ExitCode)." }

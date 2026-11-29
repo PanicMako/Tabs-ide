@@ -881,7 +881,12 @@ export const ChatHeader = memo(function ChatHeader({
   const savedOpen = useWorkspaceActionsState(
     (state) => state.entries[workspaceKey]?.open ?? state.entries[legacyWorkspaceKey]?.open,
   );
-  const workspaceOpen = savedOpen ?? (typeof window !== "undefined" && window.innerWidth >= 1440);
+  const workspaceOpen =
+    savedOpen ??
+    (!rightPanelOpen &&
+      !isSplitActive &&
+      typeof window !== "undefined" &&
+      window.innerWidth >= 1440);
   const showUsage = useDetailShown("usage");
   const showContext = useDetailShown("context");
   const showEnvironment = useDetailShown("environment");

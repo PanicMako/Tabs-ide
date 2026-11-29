@@ -410,7 +410,7 @@ export function validateTabsExtensionManifest(
   if (
     input.capabilities !== undefined &&
     (!Array.isArray(input.capabilities) ||
-      input.capabilities.length > 6 ||
+      input.capabilities.length > 7 ||
       new Set(input.capabilities).size !== input.capabilities.length ||
       input.capabilities.some(
         (capability) =>
@@ -419,11 +419,12 @@ export function validateTabsExtensionManifest(
           capability !== "git-status" &&
           capability !== "network" &&
           capability !== "credentials" &&
-          capability !== "ai-tools",
+          capability !== "ai-tools" &&
+          capability !== "agent-notebook",
       ))
   ) {
     errors.push(
-      "capabilities supports only profile-storage, workspace-read, git-status, network, credentials, and ai-tools without duplicates.",
+      "capabilities supports only profile-storage, workspace-read, git-status, network, credentials, ai-tools, and agent-notebook without duplicates.",
     );
   }
   if (
@@ -432,6 +433,13 @@ export function validateTabsExtensionManifest(
     (!record(engines) || typeof engines.api !== "string" || !apiRangeIsSafe(engines.api, "1.5.0"))
   ) {
     errors.push("git-status requires engines.api to start at 1.5.0 or later.");
+  }
+  if (
+    Array.isArray(input.capabilities) &&
+    input.capabilities.includes("agent-notebook") &&
+    (!record(engines) || typeof engines.api !== "string" || !apiRangeIsSafe(engines.api, "1.11.0"))
+  ) {
+    errors.push("agent-notebook requires engines.api to start at 1.11.0 or later.");
   }
   if (!record(contributes) || !Array.isArray(contributes.tools)) {
     errors.push("contributes.tools must be an array.");

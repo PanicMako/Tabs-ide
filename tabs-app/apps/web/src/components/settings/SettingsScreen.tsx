@@ -60,6 +60,7 @@ import {
 import { isElectron } from "~/env";
 import { useWindowControlsInset } from "~/hooks/useWindowControlsInset";
 import { useConfirm } from "~/hooks/useConfirm";
+import { quoteShellArg, resolveAgentCliBinary } from "~/agentCli";
 
 const isMacDesktop =
   isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
@@ -75,6 +76,7 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   PROVIDER_DISPLAY_NAMES,
   type KeybindingRule,
+  type ProviderInstanceId,
   type ResolvedKeybindingsConfig,
   type ServerProvider,
   ThreadId,
@@ -415,6 +417,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   type ProviderActionKind = "login" | "logout" | "install" | "update" | "plugins";
   const [providerActionSession, setProviderActionSession] = useState<{
     provider: ProviderSettingsKey;
+    providerInstanceId?: ProviderInstanceId;
     providerName: string;
     command: string;
     followUpCommand?: string;
@@ -427,6 +430,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   const startProviderAction = useCallback(
     (input: {
       provider: ProviderSettingsKey;
+      providerInstanceId?: ProviderInstanceId | undefined;
       providerName: string;
       command: string;
       followUpCommand?: string;
@@ -472,6 +476,31 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
       }
       let command = input.command.trim();
       if (command.length === 0) return;
+      if (
+        input.providerInstanceId &&
+        input.provider === "codex" &&
+        (command === "codex login" || command === "codex logout")
+      ) {
+        const binary = resolveAgentCliBinary({
+          driver: input.provider,
+          instanceId: input.providerInstanceId,
+          settings,
+        });
+        if (!binary || /\p{Cc}/u.test(binary)) {
+          toastManager.add({ type: "error", title: "Invalid Codex binary path" });
+          return;
+        }
+        const inHome = binary.startsWith("~/") || binary.startsWith("~\\");
+        const windows = serverConfig?.environment.platform.os === "windows";
+        const executable = windows
+          ? inHome
+            ? `& (Join-Path $HOME '${binary.slice(2).replace(/['‘’]/g, "$&$&")}')`
+            : `& '${binary.replace(/['‘’]/g, "$&$&")}'`
+          : inHome
+            ? `"$HOME"/${quoteShellArg(binary.slice(2))}`
+            : quoteShellArg(binary);
+        command = `${executable} ${command.slice("codex ".length)}`;
+      }
       if (input.provider === "copilot" && input.kind === "login") {
         const gheHost = settings.providers.copilot?.gheHost?.trim();
         if (gheHost && !command.includes("--host")) {
@@ -481,6 +510,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
       providerActionCommandSentRef.current = null;
       setProviderActionSession({
         provider: input.provider,
+        ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
         providerName: input.providerName,
         command,
         ...(input.followUpCommand ? { followUpCommand: input.followUpCommand } : {}),
@@ -488,7 +518,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         threadId: ThreadId.makeUnsafe(`settings-${input.kind}-${input.provider}-${Date.now()}`),
       });
     },
-    [settings.providers.copilot?.gheHost, serverConfig?.providers, refreshProviders],
+    [settings, serverConfig?.environment.platform.os, serverConfig?.providers, refreshProviders],
   );
 
   const closeProviderAction = useCallback(() => {
@@ -508,10 +538,12 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     const api = readNativeApi();
     if (!api) return;
     const { threadId, command, followUpCommand, kind } = providerActionSession;
+    let commandTimer: ReturnType<typeof setTimeout> | undefined;
+    let followUpTimer: ReturnType<typeof setTimeout> | undefined;
     const sendOnce = () => {
       if (providerActionCommandSentRef.current === threadId) return;
       providerActionCommandSentRef.current = threadId;
-      setTimeout(() => {
+      commandTimer = setTimeout(() => {
         const api = readNativeApi();
         if (!api) return;
         void api.terminal
@@ -529,7 +561,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
             });
           });
         if (followUpCommand) {
-          setTimeout(() => {
+          followUpTimer = setTimeout(() => {
             void api.terminal
               .write({
                 threadId,
@@ -554,6 +586,8 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     });
     return () => {
       unsubscribe();
+      clearTimeout(commandTimer);
+      clearTimeout(followUpTimer);
     };
   }, [providerActionSession, refreshProviders]);
 
@@ -872,7 +906,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                     : providerActionSession.kind === "update"
                       ? `Updating ${providerActionSession.providerName}`
                       : providerActionSession.kind === "logout"
-                        ? `Logging out of ${providerActionSession.providerName}`
+                        ? `Signing out of ${providerActionSession.providerName}`
                         : providerActionSession.kind === "plugins"
                           ? `Plugins · ${providerActionSession.providerName}`
                           : `Signing in to ${providerActionSession.providerName}`}
@@ -915,6 +949,15 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                   showControls={false}
                   threadId={providerActionSession.threadId}
                   cwd={loginCwd}
+                  launchProfiles={
+                    providerActionSession.providerInstanceId
+                      ? {
+                          [DEFAULT_THREAD_TERMINAL_ID]: {
+                            providerInstanceId: providerActionSession.providerInstanceId,
+                          },
+                        }
+                      : undefined
+                  }
                   height={580}
                   terminalIds={[DEFAULT_THREAD_TERMINAL_ID]}
                   activeTerminalId={DEFAULT_THREAD_TERMINAL_ID}

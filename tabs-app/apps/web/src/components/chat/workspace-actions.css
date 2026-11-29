@@ -251,6 +251,14 @@
     width: min(300px, calc(100% - 32px));
   }
 }
+.chat-workspace-body[data-workspace-open="true"] .chat-empty-greeting {
+  inset-inline-end: calc(var(--workspace-actions-width, 300px) + 16px);
+}
+@container chat-workspace (max-width: 600px) {
+  .chat-workspace-body[data-workspace-open="true"] .chat-empty-greeting {
+    visibility: hidden;
+  }
+}
 .chat-status-area {
   position: relative;
   z-index: 35;

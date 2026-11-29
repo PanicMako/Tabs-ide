@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
+  AppWindow,
+  Activity,
   ArrowUpRight,
   BookOpen,
   Braces,
@@ -10,7 +12,11 @@ import {
   GitBranch,
   HardDrive,
   Link,
+  Hand,
   MoreHorizontal,
+  Paperclip,
+  Smartphone,
+  Square,
   Play,
   Plus,
   Rocket,
@@ -25,13 +31,19 @@ import {
   Inbox,
   Coffee,
   ToggleRight,
+  ChevronDown,
 } from "lucide-react";
+import { describeRelayIntent, isRelayMessage, parseRelayCommand } from "@tabs/shared/relayCommand";
+import type { Project } from "~/types";
 import { AssistantBubbleIcon } from "../AssistantBubbleIcon";
 import { BrowserPlanetIcon } from "../BrowserPlanetIcon";
 import { TabsMascot } from "../TabsMascot";
 import {
   DEFAULT_SUB_ACTIONS,
+  DRILL_ACTION_IDS,
   QUICK_ACTIONS,
+  findBuiltInAction,
+  withBuiltInSubActions,
   RING_SLOTS,
   KEEP_LAUNCHER_OPEN,
   actionRunId,
@@ -77,9 +89,31 @@ export const QUICK_ACTION_ICONS: Record<QuickAction["icon"], RadialIconComponent
   cloud: Cloud,
   play: Play,
   flask: FlaskConical,
+  attach: Paperclip,
+  hand: Hand,
+  stop: Square,
+  activity: Activity,
+  device: Smartphone,
+  window: AppWindow,
 };
 /** One or two words: labels sit on a ring and must never wrap. */
 const SHORT_LABELS: Record<QuickActionId, string> = {
+  "source-control": "Source",
+  activity: "Activity",
+  "add-to-conversation": "Add",
+  "agent-control": "Agent",
+  "browser-my-turn": "My turn",
+  "browser-stop": "Stop agent",
+  "attach-surface": "Use this",
+  "attach-open-browser": "Attach tab",
+  "attach-running-device": "Attach device",
+  "review-browser-selection": "Review text",
+  "device-my-turn": "Device takeover",
+  "device-stop": "Stop device",
+  "native-window-my-turn": "Window takeover",
+  "native-window-stop": "Stop agent",
+  "agent-my-turn": "My turn",
+  "agent-stop-all": "Stop all",
   "new-tab": "New tab",
   "new-agent": "New chat",
   "isolated-agent": "Isolated",
@@ -88,6 +122,7 @@ const SHORT_LABELS: Record<QuickActionId, string> = {
   search: "Search",
   "session-search": "Sessions",
   "ask-teammate": "Ask",
+  relay: "Relay",
   popout: "Pop out",
   code: "Code",
   git: "Git",
@@ -98,11 +133,13 @@ const SHORT_LABELS: Record<QuickActionId, string> = {
   "extension-tool": "Extension",
   "open-thread": "Open",
   "terminal-quick-command": "Command",
+  "browser-quick-action": "Browser action",
   inbox: "Inbox",
   away: "Away",
   toggles: "Toggles",
 };
 const SEARCH_ACTION = QUICK_ACTIONS.find((action) => action.id === "search")!;
+const RELAY_ACTION = QUICK_ACTIONS.find((action) => action.id === "relay")!;
 function shortLabel(action: QuickAction): string {
   return "custom" in action ? action.label : SHORT_LABELS[action.id];
 }
@@ -141,6 +178,19 @@ export function radialSector(inner: number, outer: number, start: number, end: n
   return `M${p(outer, start + dO)}A${outer} ${outer} 0 0 1 ${p(outer, end - dO)}A${corner} ${corner} 0 0 1 ${p(eo, end)}L${p(ei, end)}A${corner} ${corner} 0 0 1 ${p(inner, end - dI)}A${inner} ${inner} 0 0 0 ${p(inner, start + dI)}A${corner} ${corner} 0 0 1 ${p(ei, start)}L${p(eo, start)}A${corner} ${corner} 0 0 1 ${p(outer, start + dO)}Z`;
 }
 export type FlyoutShape = "curved" | "card";
+
+type LauncherProject = Pick<Project, "id" | "environmentId" | "name" | "title" | "cwd">;
+
+export interface ProjectPicker {
+  projects: readonly LauncherProject[];
+  relayProjects: readonly LauncherProject[];
+  activeProject: LauncherProject | null;
+  relayDestinationProblem: (project: LauncherProject | null) => string | undefined;
+  open: (project: LauncherProject) => Promise<void>;
+  sendToRelay: (message: string, project: LauncherProject) => Promise<void>;
+}
+
+const projectLabel = (project: LauncherProject) => project.title?.trim() || project.name;
 
 /** The plate's radius, and the gap a flyout keeps from it. */
 const PLATE_RADIUS = 170;
@@ -184,8 +234,9 @@ export function RadialLauncher({
   disabled,
   onClose,
   preview = false,
-  subActions = DEFAULT_SUB_ACTIONS,
+  subActions: savedSubActions = DEFAULT_SUB_ACTIONS,
   flyoutShape = "curved",
+  projectPicker,
 }: {
   design: LauncherDesign;
   actions: readonly QuickAction[];
@@ -195,6 +246,7 @@ export function RadialLauncher({
   preview?: boolean;
   subActions?: readonly QuickSubAction[] | undefined;
   flyoutShape?: FlyoutShape | undefined;
+  projectPicker?: ProjectPicker | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null);
@@ -205,8 +257,14 @@ export function RadialLauncher({
     [query, setQuery] = useState(""),
     [searching, setSearching] = useState(false),
     [searchTemplate, setSearchTemplate] = useState<string | null>(null),
+    [moreParent, setMoreParent] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
+  const [relayProject, setRelayProject] = useState<LauncherProject | null>(null);
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
+  const [suggestionIndex, setSuggestionIndex] = useState(0);
+  const suggestionListId = useId();
+  const subActions = withBuiltInSubActions(savedSubActions);
   const main = actions.slice(0, RING_SLOTS);
   const more = actions.filter((action) => !main.some((entry) => entry.id === action.id));
   const nodes: readonly (QuickAction | undefined)[] = [
@@ -216,31 +274,85 @@ export function RadialLauncher({
   const currentIndex = Math.min(index, Math.max(0, nodes.length - 1));
   const active = nodes[currentIndex];
   const isMore = !active && more.length > 0;
-  const children = isMore
-    ? // Pills have room for the full name; only ring nodes use the short one.
-      more.map((action) => ({ action, label: action.label, query: "", id: action.id }))
-    : subActions
-        .filter((entry) => entry.parentId === active?.id)
-        .flatMap((entry) => {
-          const action = actions.find((candidate) => candidate.id === entry.actionId);
-          return action
-            ? [
-                {
-                  action,
-                  label: entry.label.trim() || shortLabel(action),
-                  query: entry.query,
-                  id: entry.id,
-                },
-              ]
-            : [];
-        })
-        .slice(0, 8);
+  const subOptionsOf = (parentId: string | undefined) =>
+    subActions
+      .filter((entry) => entry.parentId === parentId)
+      .flatMap((entry) => {
+        const action =
+          actions.find((candidate) => candidate.id === entry.actionId) ??
+          findBuiltInAction(entry.actionId);
+        return action
+          ? [
+              {
+                action: action as QuickAction,
+                label: entry.label.trim() || shortLabel(action as QuickAction),
+                query: entry.query,
+                id: entry.id,
+                drill: undefined as string | undefined,
+              },
+            ]
+          : [];
+      })
+      .slice(0, 8);
+  const drillParent = isMore && moreParent ? more.find((a) => a.id === moreParent) : undefined;
+  const children = drillParent
+    ? subOptionsOf(drillParent.id)
+    : isMore
+      ? // Pills have room for the full name; only ring nodes use the short one.
+        more.map((action) => ({
+          action,
+          label: action.label,
+          query: "",
+          id: action.id,
+          drill: DRILL_ACTION_IDS.includes(action.id) ? action.id : undefined,
+        }))
+      : subOptionsOf(active?.id);
   const selectedSub = expanded && subIndex >= 0 ? children[subIndex]?.action : undefined;
+  // Text that starts an `@relay` message goes to Relay, whatever else it matches.
+  const mentionFilter = !searchTemplate ? /^\s*@([^@\r\n]*)$/.exec(query)?.[1] : undefined;
+  const relayQuery =
+    !searchTemplate &&
+    (projectPicker && mentionFilter !== undefined
+      ? /^relay(?:$|[\s:,])/i.test(mentionFilter)
+      : isRelayMessage(query));
+  const relayIntent = relayQuery ? parseRelayCommand(query) : null;
+  const pickingRelayProject = relayQuery && projectFilter !== null;
+  const suggestionFilter = pickingRelayProject ? projectFilter : relayQuery ? null : mentionFilter;
+  const showSuggestions = Boolean(projectPicker && suggestionFilter != null);
+  const filterText = suggestionFilter?.trim().toLowerCase() ?? "";
+  const pickableProjects = pickingRelayProject
+    ? projectPicker?.relayProjects
+    : projectPicker?.projects;
+  const matchingProjects = showSuggestions
+    ? (pickableProjects ?? []).filter((project) =>
+        [projectLabel(project), project.name, project.cwd].some((part) =>
+          part.toLowerCase().includes(filterText),
+        ),
+      )
+    : [];
+  const suggestions: Array<LauncherProject | "relay"> =
+    showSuggestions && !pickingRelayProject && "relay".startsWith(filterText)
+      ? ["relay", ...matchingProjects]
+      : matchingProjects;
+  const highlightedSuggestionIndex = Math.min(suggestionIndex, suggestions.length - 1);
+  const relayDestination = relayProject ?? projectPicker?.activeProject ?? null;
+  const relayDestinationLabel = relayDestination ? projectLabel(relayDestination) : "Personal";
+  const relayProblem = relayQuery
+    ? projectPicker?.relayDestinationProblem(relayDestination)
+    : undefined;
+  const canSubmit =
+    !busy &&
+    !showSuggestions &&
+    !relayProblem &&
+    Boolean(query.trim()) &&
+    relayIntent?.type !== "empty";
   const matched =
     query.trim() && !searchTemplate
-      ? actions.find((action) =>
-          `${action.label} ${action.detail}`.toLowerCase().includes(query.toLowerCase()),
-        )
+      ? relayQuery
+        ? RELAY_ACTION
+        : actions.find((action) =>
+            `${action.label} ${action.detail}`.toLowerCase().includes(query.toLowerCase()),
+          )
       : undefined;
   const highlighted = query.trim() ? (matched ?? SEARCH_ACTION) : (selectedSub ?? active);
   const activeAngle = (currentIndex * 360) / Math.max(nodes.length, 1);
@@ -286,6 +398,50 @@ export function RadialLauncher({
     return () => observer.disconnect();
   }, [expanded, searching, children.length]);
   const eyes = point(16, activeAngle);
+  const resetSearch = () => {
+    setQuery("");
+    setSearchTemplate(null);
+    setRelayProject(null);
+    setProjectFilter(null);
+    setSuggestionIndex(0);
+  };
+  const closeSearch = () => {
+    setSearching(false);
+    resetSearch();
+    root.current?.focus();
+  };
+  const updateSearch = (next: string) => {
+    setSuggestionIndex(0);
+    if (pickingRelayProject) {
+      setProjectFilter(next);
+    } else if (projectPicker && !searchTemplate && /^\s*@relay\s+(?:@|\/project)$/i.test(next)) {
+      setQuery("@relay ");
+      setProjectFilter("");
+    } else {
+      setQuery(next);
+      if (!isRelayMessage(next)) setRelayProject(null);
+    }
+  };
+  const runAndClose = async (task: () => Promise<void | typeof KEEP_LAUNCHER_OPEN>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const outcome = await task();
+      if (outcome !== KEEP_LAUNCHER_OPEN) onClose?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      if (searching && root.current?.contains(document.activeElement)) input.current?.focus();
+    } finally {
+      setBusy(false);
+      if (
+        !searching &&
+        (document.activeElement === document.body || root.current?.contains(document.activeElement))
+      ) {
+        root.current?.focus();
+      }
+    }
+  };
   const run = async (action: QuickAction | undefined, given = query) => {
     // A custom action always runs with its own saved input.
     const target = action && "custom" in action ? action.custom.query : given;
@@ -296,27 +452,47 @@ export function RadialLauncher({
       requestAnimationFrame(() => input.current?.focus());
       return;
     }
-    if (!action || !runId || busy || disabled(runId)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const outcome = await execute(
-        runId,
-        target.includes("{query}")
-          ? target.replaceAll("{query}", encodeURIComponent(query))
-          : target,
-      );
-      // A glance opens inside the launcher, so it stays open.
-      if (outcome !== KEEP_LAUNCHER_OPEN) onClose?.();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-      root.current?.focus();
+    // Relay with nothing to say yet opens the input, ready for a message.
+    if (runId === "relay" && !target.trim()) {
+      resetSearch();
+      setQuery("@relay ");
+      setSearching(true);
+      requestAnimationFrame(() => input.current?.focus());
+      return;
     }
+    if (!action || !runId || busy || disabled(runId)) return;
+    await runAndClose(() =>
+      runId === "relay" && relayQuery && relayProject && projectPicker && !("custom" in action)
+        ? projectPicker.sendToRelay(target, relayProject)
+        : execute(
+            runId,
+            target.includes("{query}")
+              ? target.replaceAll("{query}", encodeURIComponent(query))
+              : target,
+          ),
+    );
+  };
+  const chooseSuggestion = (suggestion: LauncherProject | "relay" | undefined) => {
+    if (!suggestion || busy || !projectPicker) return;
+    if (suggestion === "relay") {
+      setQuery("@relay ");
+    } else if (pickingRelayProject) {
+      setRelayProject(suggestion);
+      setProjectFilter(null);
+    } else {
+      void runAndClose(() => projectPicker.open(suggestion));
+    }
+    input.current?.focus();
+  };
+  const drillInto = (parentId: string) => {
+    setMoreParent(parentId);
+    setSubIndex(0);
+    requestAnimationFrame(() =>
+      root.current?.querySelector<HTMLButtonElement>('[data-sub-index="0"]')?.focus(),
+    );
   };
   const submitSearch = (customTemplate = searchTemplate) => {
-    if (!query.trim()) return;
+    if (!canSubmit) return;
     if (customTemplate) {
       void run(SEARCH_ACTION, customTemplate);
     } else {
@@ -335,6 +511,7 @@ export function RadialLauncher({
     }
     setIndex(value);
     setSubIndex(-1);
+    setMoreParent(null);
     setExpanded(true);
     if (focus)
       root.current?.querySelector<HTMLButtonElement>(`[data-radial-index="${value}"]`)?.focus();
@@ -352,7 +529,9 @@ export function RadialLauncher({
   }, []);
   const label = query.trim()
     ? matched
-      ? `Run ${matched.label}`
+      ? relayQuery
+        ? "Send to Relay"
+        : `Run ${matched.label}`
       : "Search the web"
     : (selectedSub?.label ?? active?.label ?? "More actions");
   return (
@@ -387,10 +566,12 @@ export function RadialLauncher({
           event.preventDefault();
           event.stopPropagation();
           if (searching) {
-            setSearching(false);
-            setQuery("");
-            setSearchTemplate(null);
-            root.current?.focus();
+            closeSearch();
+            return;
+          }
+          if (moreParent) {
+            setMoreParent(null);
+            setSubIndex(-1);
             return;
           }
           onClose?.();
@@ -444,10 +625,7 @@ export function RadialLauncher({
             searching &&
             !(event.target as Element).closest(".qa-search-panel, .qa-radial-node")
           ) {
-            setSearching(false);
-            setQuery("");
-            setSearchTemplate(null);
-            root.current?.focus();
+            closeSearch();
           }
         }}
         onPointerMove={(event) => {
@@ -543,6 +721,7 @@ export function RadialLauncher({
                 onFocus={() => {
                   setIndex(i);
                   setSubIndex(-1);
+                  setMoreParent(null);
                   setExpanded(true);
                 }}
                 onPointerEnter={() => select(i)}
@@ -562,7 +741,7 @@ export function RadialLauncher({
           <div
             className="qa-search-panel"
             role="region"
-            aria-label="Search or enter URL"
+            aria-label={relayQuery ? "Relay" : "Search or enter URL"}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="qa-search-input-row">
@@ -571,32 +750,71 @@ export function RadialLauncher({
                 ref={input}
                 autoFocus
                 type="text"
-                aria-label="Find an action, search the web, or enter a URL"
-                placeholder="Search or enter URL…"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                role={showSuggestions ? "combobox" : undefined}
+                aria-expanded={showSuggestions || undefined}
+                aria-controls={showSuggestions ? suggestionListId : undefined}
+                aria-activedescendant={
+                  highlightedSuggestionIndex >= 0
+                    ? `${suggestionListId}-${highlightedSuggestionIndex}`
+                    : undefined
+                }
+                aria-autocomplete={showSuggestions ? "list" : undefined}
+                aria-label={
+                  pickingRelayProject
+                    ? "Filter Relay destination projects"
+                    : relayQuery
+                      ? "Message Relay"
+                      : "Find an action, open a project, search the web, or enter a URL"
+                }
+                placeholder={
+                  pickingRelayProject
+                    ? "Filter projects…"
+                    : relayQuery
+                      ? "Message Relay…"
+                      : projectPicker
+                        ? "Search, enter a URL, or type @…"
+                        : "Search or enter URL…"
+                }
+                value={pickingRelayProject ? projectFilter : query}
+                onChange={(event) => updateSearch(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     event.stopPropagation();
-                    submitSearch();
+                    if (showSuggestions) {
+                      chooseSuggestion(suggestions[highlightedSuggestionIndex]);
+                    } else {
+                      submitSearch();
+                    }
+                  } else if (
+                    showSuggestions &&
+                    (event.key === "ArrowDown" || event.key === "ArrowUp")
+                  ) {
+                    event.preventDefault();
+                    if (suggestions.length === 0) return;
+                    const step = event.key === "ArrowDown" ? 1 : -1;
+                    const next =
+                      (highlightedSuggestionIndex + step + suggestions.length) % suggestions.length;
+                    setSuggestionIndex(next);
+                    document
+                      .getElementById(`${suggestionListId}-${next}`)
+                      ?.scrollIntoView({ block: "nearest" });
                   } else if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
-                    setSearching(false);
-                    setQuery("");
-                    setSearchTemplate(null);
-                    root.current?.focus();
+                    if (pickingRelayProject) setProjectFilter(null);
+                    else closeSearch();
                   }
                 }}
               />
-              {query.trim() && (
+              {(pickingRelayProject ? projectFilter : query).trim() && (
                 <button
                   type="button"
                   className="qa-search-panel-clear"
                   aria-label="Clear query"
                   onClick={() => {
-                    setQuery("");
+                    updateSearch("");
                     input.current?.focus();
                   }}
                 >
@@ -606,16 +824,101 @@ export function RadialLauncher({
               <button
                 type="button"
                 className="qa-search-go-btn"
-                aria-label="Submit search - Search the web"
-                disabled={busy || !query.trim()}
+                aria-label={relayQuery ? "Send to Relay" : "Submit search - Search the web"}
+                disabled={!canSubmit}
                 onClick={() => submitSearch()}
               >
                 <span>Go</span>
                 <kbd className="qa-search-kbd">↵</kbd>
               </button>
             </div>
+            {showSuggestions && (
+              <>
+                <div
+                  id={suggestionListId}
+                  className="qa-search-suggestions"
+                  role="listbox"
+                  aria-label={
+                    pickingRelayProject ? "Relay destination projects" : "Projects and Relay"
+                  }
+                >
+                  {suggestions.map((suggestion, index) => {
+                    const Icon = suggestion === "relay" ? BookOpen : AppWindow;
+                    return (
+                      <div
+                        key={
+                          suggestion === "relay"
+                            ? "relay"
+                            : `${suggestion.environmentId ?? ""}:${suggestion.id}`
+                        }
+                        id={`${suggestionListId}-${index}`}
+                        className="qa-search-suggestion"
+                        role="option"
+                        aria-selected={index === highlightedSuggestionIndex}
+                        onPointerMove={() => setSuggestionIndex(index)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => chooseSuggestion(suggestion)}
+                      >
+                        <Icon size={14} aria-hidden="true" />
+                        <span>{suggestion === "relay" ? "Relay" : projectLabel(suggestion)}</span>
+                        <small>
+                          {suggestion === "relay" ? "Write a note or to-do" : suggestion.cwd}
+                        </small>
+                      </div>
+                    );
+                  })}
+                </div>
+                {suggestions.length === 0 && (
+                  <div className="qa-search-suggestions-empty" role="status">
+                    {pickableProjects?.length === 0 && pickingRelayProject
+                      ? "No projects have Relay available"
+                      : "No matching projects"}
+                  </div>
+                )}
+              </>
+            )}
+            {relayProblem && (!pickingRelayProject || pickableProjects?.length === 0) && (
+              <p className="qa-search-suggestions-empty" role="status">
+                {relayProblem}
+              </p>
+            )}
             <div className="qa-search-footer">
-              <div className="qa-search-engines" role="radiogroup" aria-label="Search engine">
+              {relayIntent ? (
+                <>
+                  {projectPicker && (
+                    <button
+                      type="button"
+                      className="qa-relay-destination"
+                      title={`Relay destination: ${relayDestinationLabel}`}
+                      aria-label={`Change Relay destination (currently ${relayDestinationLabel})`}
+                      aria-expanded={pickingRelayProject}
+                      aria-controls={pickingRelayProject ? suggestionListId : undefined}
+                      disabled={busy}
+                      onClick={() => {
+                        setProjectFilter(pickingRelayProject ? null : "");
+                        setSuggestionIndex(0);
+                        input.current?.focus();
+                      }}
+                    >
+                      <span>To {relayDestinationLabel}</span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  {(pickingRelayProject || !relayProblem) && (
+                    <span className="qa-search-hint" role="status">
+                      {pickingRelayProject
+                        ? "Choose where to save"
+                        : describeRelayIntent(relayIntent)}
+                    </span>
+                  )}
+                </>
+              ) : null}
+              <div
+                className="qa-search-engines"
+                role="radiogroup"
+                aria-label="Search engine"
+                hidden={relayQuery || showSuggestions}
+              >
                 <button
                   type="button"
                   className="qa-search-engine-chip"
@@ -644,12 +947,7 @@ export function RadialLauncher({
                 className="qa-search-panel-close"
                 aria-label="Close search"
                 title="Close search (Esc)"
-                onClick={() => {
-                  setSearching(false);
-                  setQuery("");
-                  setSearchTemplate(null);
-                  root.current?.focus();
-                }}
+                onClick={closeSearch}
               >
                 <kbd>esc</kbd>
                 <span>to close</span>
@@ -667,8 +965,8 @@ export function RadialLauncher({
           <CurvedMenu
             angle={activeAngle}
             center={280}
-            title={active ? shortLabel(active) : "More"}
-            label={`${active?.label ?? "More"} options`}
+            title={drillParent ? drillParent.label : active ? shortLabel(active) : "More"}
+            label={`${drillParent?.label ?? active?.label ?? "More"} options`}
             current={subIndex}
             busy={busy}
             bounds={menuBounds}
@@ -677,6 +975,10 @@ export function RadialLauncher({
             onHover={setSubIndex}
             onRun={(i) => {
               const entry = children[i];
+              if (entry?.drill) {
+                drillInto(entry.drill);
+                return;
+              }
               if (entry) void run(entry.action, entry.query);
             }}
             rows={children.map((entry) => {
@@ -684,7 +986,7 @@ export function RadialLauncher({
               return {
                 id: entry.id,
                 label: entry.label,
-                hint: destinationHint(entry.query),
+                hint: entry.drill ? "›" : destinationHint(entry.query),
                 icon: QUICK_ACTION_ICONS[entry.action.icon] as CurvedMenuRow["icon"],
                 disabledReason: reason,
                 title: `${entry.label} · ${reason ?? entry.action.detail}`,
@@ -726,7 +1028,10 @@ export function RadialLauncher({
                   title={`${entry.label} · ${reason ?? action.detail}`}
                   onPointerEnter={() => setSubIndex(i)}
                   onFocus={() => setSubIndex(i)}
-                  onClick={() => void run(action, entry.query)}
+                  onClick={() => {
+                    if (entry.drill) drillInto(entry.drill);
+                    else void run(action, entry.query);
+                  }}
                 >
                   <RowIcon aria-hidden="true" size={15} width={15} height={15} />
                   <span className="qa-sub-label">{entry.label}</span>
@@ -738,11 +1043,18 @@ export function RadialLauncher({
         )}
       </div>
       <span className="sr-only" aria-live="polite">
-        {label}.{" "}
-        {highlighted
-          ? (disabled(actionRunId(highlighted)) ?? highlighted.detail)
-          : "Choose a secondary action."}{" "}
-        Arrow keys select. Enter runs. Escape closes.
+        {showSuggestions ? (
+          "Arrow keys browse suggestions. Enter selects. Escape closes the list."
+        ) : (
+          <>
+            {label}.{" "}
+            {highlighted
+              ? (disabled(actionRunId(highlighted)) ?? highlighted.detail)
+              : "Choose a secondary action."}{" "}
+            Arrow keys select. Enter runs. Escape closes.{" "}
+            {!searching && projectPicker && "Type @ to list projects and Relay."}
+          </>
+        )}
       </span>
       {error && (
         <p className="qa-radial-error" role="alert">

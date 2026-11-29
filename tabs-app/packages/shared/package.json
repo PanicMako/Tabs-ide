@@ -20,6 +20,14 @@
       "types": "./src/extensions.ts",
       "import": "./src/extensions.ts"
     },
+    "./browserQuickAction": {
+      "types": "./src/browserQuickAction.ts",
+      "import": "./src/browserQuickAction.ts"
+    },
+    "./figmaUrl": {
+      "types": "./src/figmaUrl.ts",
+      "import": "./src/figmaUrl.ts"
+    },
     "./browserReproduction": {
       "types": "./src/browserReproduction.ts",
       "import": "./src/browserReproduction.ts"
@@ -27,6 +35,18 @@
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"
+    },
+    "./modelCuration": {
+      "types": "./src/modelCuration.ts",
+      "import": "./src/modelCuration.ts"
+    },
+    "./extensionNotebook": {
+      "types": "./src/extensionNotebook.ts",
+      "import": "./src/extensionNotebook.ts"
+    },
+    "./relayCommand": {
+      "types": "./src/relayCommand.ts",
+      "import": "./src/relayCommand.ts"
     },
     "./composerInlineTokens": {
       "types": "./src/composerInlineTokens.ts",

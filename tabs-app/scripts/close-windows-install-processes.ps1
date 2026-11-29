@@ -1,13 +1,12 @@
 param(
   [Parameter(Mandatory)] [string]$InstallDir,
-  [string]$TempDriveOutputPath,
-  [string]$CleanupTempDrive
+  [string]$TempDirectoryNameOutputPath,
+  [string]$CleanupTempDirectoryName
 )
 
 $ErrorActionPreference = "Stop"
 $root = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
 $logPath = $env:TABS_INSTALLER_PROCESS_LOG
-$mappedDrive = $null
 $tempScope = $null
 
 function Remove-OwnedTempScope([string]$Path) {
@@ -38,32 +37,28 @@ function Write-ProcessLog([string]$Message) {
 }
 
 try {
-  if ($CleanupTempDrive) {
-    if ($CleanupTempDrive -notmatch '^[P-Z]:$' -or -not $TempDriveOutputPath) {
-      throw 'Missing private temporary-drive ownership record.'
+  if ($CleanupTempDirectoryName) {
+    if ($CleanupTempDirectoryName -notmatch '^\.tabs-uninstall-[a-f0-9]{32}$' -or -not $TempDirectoryNameOutputPath) {
+      throw 'Missing private temporary-directory ownership record.'
     }
-    $record = @(Get-Content -LiteralPath $TempDriveOutputPath -Encoding UTF8)
-    if ($record.Count -ne 2 -or $record[0] -ne "$CleanupTempDrive\") {
-      throw 'Invalid private temporary-drive ownership record.'
+    $record = [IO.File]::ReadAllText($TempDirectoryNameOutputPath, [Text.Encoding]::ASCII)
+    if ($record -ne $CleanupTempDirectoryName) {
+      throw 'Invalid private temporary-directory ownership record.'
     }
-    $scope = [IO.Path]::GetFullPath($record[1])
     $parent = [IO.Path]::GetDirectoryName($root.TrimEnd('\'))
-    if ([IO.Path]::GetDirectoryName($scope) -ne $parent -or
-        [IO.Path]::GetFileName($scope) -notmatch '^\.tabs-uninstall-[a-f0-9]{32}$') {
+    $scope = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $CleanupTempDirectoryName))
+    if ([IO.Path]::GetDirectoryName($scope) -ne $parent) {
       throw 'Temporary cleanup path is outside the owned installation scope.'
     }
     $marker = Join-Path $scope '.tabs-uninstall-scope'
     if ((Get-Item -LiteralPath $scope -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
       throw 'Temporary cleanup scope was replaced with a reparse point.'
     }
-    if ([IO.File]::ReadAllText($marker) -ne $scope -or
-        [IO.File]::ReadAllText("$CleanupTempDrive\.tabs-uninstall-scope") -ne $scope) {
-      throw 'Temporary drive no longer belongs to this installation.'
+    if ([IO.File]::ReadAllText($marker) -ne $scope) {
+      throw 'Temporary directory no longer belongs to this installation.'
     }
-    & subst.exe $CleanupTempDrive /D | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Could not remove temporary drive $CleanupTempDrive." }
     Remove-OwnedTempScope $scope
-    Write-ProcessLog "Removed temporary drive $CleanupTempDrive"
+    Write-ProcessLog "Removed same-volume temporary directory $CleanupTempDirectoryName"
     exit 0
   }
 
@@ -74,7 +69,7 @@ try {
     })
     if ($running.Count -eq 0) {
       Write-ProcessLog "No processes remain under $root"
-      if ($TempDriveOutputPath -and (Test-Path (Join-Path $root 'Uninstall Tabs.exe'))) {
+      if ($TempDirectoryNameOutputPath -and (Test-Path (Join-Path $root 'Uninstall Tabs.exe'))) {
         # The legacy NSIS uninstaller atomically renames old files into its
         # plugin directory. TEMP must therefore be on the installation volume,
         # even when the user's normal TEMP lives on another disk.
@@ -90,20 +85,9 @@ try {
         }
         [IO.Directory]::SetAccessControl($tempScope, $security)
         [IO.File]::WriteAllText((Join-Path $tempScope '.tabs-uninstall-scope'), $tempScope)
-        foreach ($letter in @('Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P')) {
-          $drive = "${letter}:"
-          if (Test-Path "${drive}\") { continue }
-          & subst.exe $drive $tempScope | Out-Null
-          if ($LASTEXITCODE -eq 0 -and (Test-Path "${drive}\")) {
-            $mappedDrive = $drive
-            # The first line stays ASCII for NSIS FileRead; preserve Unicode
-            # paths on the second line without a leading UTF-8 BOM.
-            [IO.File]::WriteAllText($TempDriveOutputPath, "${drive}\`r`n$tempScope", [Text.UTF8Encoding]::new($false))
-            Write-ProcessLog "Mapped private same-volume temp $tempScope to $drive for old NSIS uninstaller"
-            break
-          }
-        }
-        if (-not $mappedDrive) { throw "Could not map a short temporary drive for the old NSIS uninstaller." }
+        $name = [IO.Path]::GetFileName($tempScope)
+        [IO.File]::WriteAllText($TempDirectoryNameOutputPath, $name, [Text.Encoding]::ASCII)
+        Write-ProcessLog "Prepared a private same-volume temp directory for the old NSIS uninstaller"
       }
       exit 0
     }
@@ -118,7 +102,6 @@ try {
   Write-Error "Processes remain inside $root after ten attempts."
   exit 1
 } catch {
-  if ($mappedDrive) { & subst.exe $mappedDrive /D | Out-Null }
   if ($tempScope -and (Test-Path -LiteralPath $tempScope)) {
     try { Remove-OwnedTempScope $tempScope } catch { Write-ProcessLog "Temporary cleanup failed: $_" }
   }

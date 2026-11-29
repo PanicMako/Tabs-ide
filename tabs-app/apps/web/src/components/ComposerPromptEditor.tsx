@@ -74,6 +74,7 @@ import {
 } from "~/lib/terminalContext";
 import { serializeComposerFileLink } from "@tabs/shared/composerTrigger";
 import { cn } from "~/lib/utils";
+import { BookOpenIcon } from "lucide-react";
 import { basenameOfPath } from "~/vscode-icons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
@@ -134,6 +135,21 @@ const ComposerTerminalContextActionsContext = createContext<{
 
 function ComposerMentionDecorator(props: { path: string }) {
   const theme = resolvedThemeFromDocument();
+  // `@relay` addresses the notebook, not a file; it still serializes as the text `@relay`.
+  if (props.path === "relay") {
+    return (
+      <span
+        className={FILE_TAG_CHIP_CLASS_NAME}
+        contentEditable={false}
+        spellCheck={false}
+        data-composer-mention-chip="true"
+        data-composer-relay-chip="true"
+      >
+        <BookOpenIcon className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} aria-hidden="true" />
+        <span className={COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME}>relay</span>
+      </span>
+    );
+  }
   const chip = (
     <span
       className={FILE_TAG_CHIP_CLASS_NAME}

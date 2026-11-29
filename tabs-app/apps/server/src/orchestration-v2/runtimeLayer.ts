@@ -52,6 +52,7 @@ import * as CancellationIntentStore from "./CancellationIntentStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TeammateHome from "../teammates/TeammateHome.ts";
 import * as TeammateService from "../teammates/TeammateService.ts";
+import * as RelayNotebookService from "../relayNotebook/RelayNotebookService.ts";
 import * as TeammateStore from "../teammates/TeammateStore.ts";
 import * as TeammateTurnHooks from "../teammates/TeammateTurnHooks.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -359,6 +360,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLifecycleProvided,
   layerScheduledTaskProvided,
   layerTeammateServiceProvided,
+  RelayNotebookService.layer,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerThreadManagementProvided)),

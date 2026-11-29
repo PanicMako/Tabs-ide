@@ -17,9 +17,9 @@
   InitPluginsDir
   File /oname=$PLUGINSDIR\close-tabs-processes.ps1 "${PROJECT_DIR}\build\close-windows-install-processes.ps1"
   !ifdef BUILD_UNINSTALLER
-    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR"`
+    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR"`
   !else
-    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -TempDriveOutputPath "$PLUGINSDIR\tabs-temp-drive.txt"`
+    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -TempDirectoryNameOutputPath "$PLUGINSDIR\tabs-uninstall-temp-name.txt"`
   !endif
   Pop $0
   StrCmp $0 0 checkDone
@@ -28,9 +28,9 @@
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY retryClose IDCANCEL cancelInstall
   retryClose:
     !ifdef BUILD_UNINSTALLER
-    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR"`
+    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR"`
     !else
-    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -TempDriveOutputPath "$PLUGINSDIR\tabs-temp-drive.txt"`
+    nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -TempDirectoryNameOutputPath "$PLUGINSDIR\tabs-uninstall-temp-name.txt"`
     !endif
     Pop $0
     StrCmp $0 0 checkDone
@@ -42,25 +42,26 @@
       !insertmacro tabsInstallPhase "process-close-complete"
     !endif
     !ifndef BUILD_UNINSTALLER
-      IfFileExists "$PLUGINSDIR\tabs-temp-drive.txt" 0 noTempDrive
-      FileOpen $1 "$PLUGINSDIR\tabs-temp-drive.txt" r
+      IfFileExists "$PLUGINSDIR\tabs-uninstall-temp-name.txt" 0 noTempDirectory
+      FileOpen $1 "$PLUGINSDIR\tabs-uninstall-temp-name.txt" r
       FileRead $1 $2
       FileClose $1
-      StrCpy $2 $2 3
+      StrCpy $tabsUninstallTempDirectory "$INSTDIR\..\$2\"
       ReadEnvStr $tabsOriginalTmp "TMP"
       ReadEnvStr $tabsOriginalTemp "TEMP"
-      System::Call 'kernel32::SetEnvironmentVariableW(w "TMP", w r2)i.r1'
+      System::Call 'kernel32::SetEnvironmentVariableW(w "TMP", w "$tabsUninstallTempDirectory")i.r1'
       StrCmp $1 0 cancelInstall
-      System::Call 'kernel32::SetEnvironmentVariableW(w "TEMP", w r2)i.r1'
+      System::Call 'kernel32::SetEnvironmentVariableW(w "TEMP", w "$tabsUninstallTempDirectory")i.r1'
       StrCmp $1 0 cancelInstall
-      DetailPrint "Using $2 as temporary directory for old uninstall."
-      noTempDrive:
+      DetailPrint "Using a same-volume temporary directory for the previous uninstaller."
+      noTempDirectory:
     !endif
 !macroend
 
 !ifndef BUILD_UNINSTALLER
 Var tabsOriginalTmp
 Var tabsOriginalTemp
+Var tabsUninstallTempDirectory
 # Upgrades can preserve a shortcut whose target no longer exists. Refresh both
 # shell links after extraction, including missing links on a repair install.
 # Use the builder macros to retain AppUserModelID and --no-desktop-shortcut.
@@ -70,17 +71,16 @@ Var tabsOriginalTemp
   !insertmacro addDesktopLink $keepShortcuts
 !macroend
 
-Function cleanupOldUninstallTempDrive
-  IfFileExists "$PLUGINSDIR\tabs-temp-drive.txt" 0 cleanupDone
-  FileOpen $1 "$PLUGINSDIR\tabs-temp-drive.txt" r
+Function cleanupOldUninstallTempDirectory
+  IfFileExists "$PLUGINSDIR\tabs-uninstall-temp-name.txt" 0 cleanupDone
+  FileOpen $1 "$PLUGINSDIR\tabs-uninstall-temp-name.txt" r
   FileRead $1 $2
   FileClose $1
-  StrCpy $2 $2 2
   System::Call 'kernel32::SetEnvironmentVariableW(w "TMP", w "$tabsOriginalTmp")i.r1'
   System::Call 'kernel32::SetEnvironmentVariableW(w "TEMP", w "$tabsOriginalTemp")i.r1'
-  nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -CleanupTempDrive "$2" -TempDriveOutputPath "$PLUGINSDIR\tabs-temp-drive.txt"`
+  nsExec::ExecToLog /TIMEOUT=60000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PLUGINSDIR\close-tabs-processes.ps1" "$INSTDIR" -CleanupTempDirectoryName "$2" -TempDirectoryNameOutputPath "$PLUGINSDIR\tabs-uninstall-temp-name.txt"`
   Pop $1
-  Delete "$PLUGINSDIR\tabs-temp-drive.txt"
+  Delete "$PLUGINSDIR\tabs-uninstall-temp-name.txt"
   cleanupDone:
 FunctionEnd
 
@@ -91,18 +91,18 @@ FunctionEnd
       !insertmacro tabsInstallPhase "old-uninstall-exit-$R0"
     !endif
     DetailPrint "Previous Tabs uninstaller failed with exit code $R0."
-    Call cleanupOldUninstallTempDrive
+    Call cleanupOldUninstallTempDirectory
     SetErrorLevel $R0
     Quit
   ${endif}
-  Call cleanupOldUninstallTempDrive
+  Call cleanupOldUninstallTempDirectory
   Goto uninstallCheckDone
   uninstallLaunchFailed:
     !ifmacrodef tabsInstallPhase
       !insertmacro tabsInstallPhase "old-uninstall-launch-failed"
     !endif
     DetailPrint "Previous Tabs uninstaller could not be launched."
-    Call cleanupOldUninstallTempDrive
+    Call cleanupOldUninstallTempDirectory
     SetErrorLevel 2
     Quit
   uninstallCheckDone:

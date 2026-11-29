@@ -1,3 +1,4 @@
+import { agentNotebookAllowed } from "@tabs/shared/extensionNotebook";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SearchIcon,
@@ -829,6 +830,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                 network: "Network access",
                                 credentials: "Use saved credentials",
                                 "ai-tools": "Offer tools to agents",
+                                "agent-notebook": "Agent notebook",
                               })[capability] ?? capability,
                           )
                           .join(", ")
@@ -1688,7 +1690,8 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                     extension.manifest.capabilities?.includes("profile-storage") ||
                                     extension.manifest.capabilities?.includes("workspace-read") ||
                                     extension.manifest.capabilities?.includes("git-status") ||
-                                    extension.manifest.capabilities?.includes("ai-tools");
+                                    extension.manifest.capabilities?.includes("ai-tools") ||
+                                    extension.manifest.capabilities?.includes("agent-notebook");
 
                                   return (
                                     <div key={project.id} className="p-3.5 space-y-3">
@@ -1848,6 +1851,61 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                                   }}
                                                 />
                                                 <span>Allow reading Git repository status</span>
+                                              </label>
+                                            ) : null}
+
+                                            {extension.manifest.capabilities?.includes(
+                                              "agent-notebook",
+                                            ) ? (
+                                              <label className="flex items-start gap-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer select-none">
+                                                <ExtensionCheckbox
+                                                  aria-label={`Allow ${extension.manifest.displayName} to use the agent notebook in ${project.name}`}
+                                                  checked={agentNotebookAllowed(
+                                                    extension.id,
+                                                    extension.assignment,
+                                                    project.id,
+                                                  )}
+                                                  disabled={busy}
+                                                  onCheckedChange={(checked) => {
+                                                    const without = (
+                                                      ids: ReadonlyArray<string> = [],
+                                                    ) => ids.filter((id) => id !== project.id);
+                                                    assign(extension, {
+                                                      ...extension.assignment,
+                                                      agentNotebookGrantedProjectIds: checked
+                                                        ? [
+                                                            ...without(
+                                                              extension.assignment
+                                                                .agentNotebookGrantedProjectIds,
+                                                            ),
+                                                            project.id,
+                                                          ]
+                                                        : without(
+                                                            extension.assignment
+                                                              .agentNotebookGrantedProjectIds,
+                                                          ),
+                                                      agentNotebookDeniedProjectIds: checked
+                                                        ? without(
+                                                            extension.assignment
+                                                              .agentNotebookDeniedProjectIds,
+                                                          )
+                                                        : [
+                                                            ...without(
+                                                              extension.assignment
+                                                                .agentNotebookDeniedProjectIds,
+                                                            ),
+                                                            project.id,
+                                                          ],
+                                                    });
+                                                  }}
+                                                />
+                                                <span className="flex flex-col">
+                                                  <span>Agent notebook</span>
+                                                  <span className="text-muted-foreground/80">
+                                                    Read and write this project's Relay items and
+                                                    start agent tasks in this project
+                                                  </span>
+                                                </span>
                                               </label>
                                             ) : null}
 

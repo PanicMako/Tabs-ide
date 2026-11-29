@@ -25,6 +25,10 @@ Use `^1.9.0` for `contributes.themes` (hex-only palettes; a themes-only package
 may have no tools) and `contributes.paletteCommands` (Command Palette entries).
 Use `^1.10.0` when a palette command sets `command` to run a logic command
 instead of opening a tool.
+Use `^1.11.0` for the `agent-notebook` capability: `notebook.list()`,
+`notebook.apply(ops)`, `notebook.models()` and `notebook.delegate({ text, model? })`
+reach the active project's Relay notebook and start agent tasks in it. It needs
+the user's per-project grant (Settings > Extensions > Profiles & Permissions).
 Older v1 manifests without this field remain compatible. The host validates both `engines.tabs` and
 `engines.api` during local load and package inspection; importing these types
 alone does not validate a manifest. Use the `tabsext` pack/inspect command for
@@ -35,7 +39,9 @@ requires its manifest capability and the user's per-project grant. Calls reject
 after the view, project, profile, or grant changes. `storage` is non-secret
 JSON storage; `workspace.readText` is a scoped, read-only text broker;
 `git.status()` returns only the active project's branch and dirty state after
-a separate project grant; and
+a separate project grant; `notebook.*` reads and writes only the active
+project's Relay items (and personal ones), at most 100 changes per `apply`, and
+`notebook.delegate` text is at most 8,000 characters; and
 `network.getText` performs a bounded HTTPS GET to an exact declared host.
 The optional `credentials` capability lets the host attach a saved Bearer token
 to an approved HTTPS request without exposing the token through the bridge.

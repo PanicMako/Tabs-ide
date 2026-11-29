@@ -6,6 +6,7 @@ import {
   type OrchestrationReadModel,
   type ProjectId,
   type ServerConfig,
+  type TerminalSessionSnapshot,
   type ThreadId,
   type WsWelcomePayload,
   WS_METHODS,
@@ -43,7 +44,7 @@ interface TestFixture {
 }
 
 let fixture: TestFixture;
-let fixtureRpc: ReturnType<typeof attachBrowserRpcFixture> | null = null;
+let providerTerminalRequests: Array<{ _tag: string; [key: string]: unknown }>;
 
 const wsLink = ws.link(/ws(s)?:\/\/.*/);
 
@@ -173,10 +174,59 @@ function resolveWsRpc(tag: string): unknown {
 
 const worker = setupWorker(
   wsLink.addEventListener("connection", ({ client }) => {
-    fixtureRpc = attachBrowserRpcFixture(
+    const terminalSubscriptions = new Set<string>();
+    client.addEventListener("message", ({ data }) => {
+      if (typeof data !== "string") return;
+      const request = JSON.parse(data);
+      if (request._tag === "Request" && request.tag === WS_METHODS.subscribeTerminalEvents) {
+        terminalSubscriptions.add(request.id);
+      }
+      if (request._tag === "Interrupt") terminalSubscriptions.delete(request.requestId);
+    });
+    attachBrowserRpcFixture(
       client,
       () => fixture,
-      (body) => resolveWsRpc(body._tag),
+      (body) => {
+        if (body._tag === WS_METHODS.terminalOpen) {
+          const snapshot: TerminalSessionSnapshot = {
+            threadId: String(body.threadId),
+            terminalId: String(body.terminalId),
+            cwd: String(body.cwd),
+            worktreePath: null,
+            status: "running",
+            pid: 42,
+            instanceId: "settings-test-shell",
+            history: "",
+            exitCode: null,
+            exitSignal: null,
+            label: "shell",
+            updatedAt: NOW_ISO,
+          };
+          for (const requestId of terminalSubscriptions) {
+            client.send(
+              JSON.stringify({
+                _tag: "Chunk",
+                requestId,
+                values: [
+                  {
+                    type: "started",
+                    threadId: snapshot.threadId,
+                    terminalId: snapshot.terminalId,
+                    snapshot,
+                  },
+                ],
+              }),
+            );
+          }
+          return snapshot;
+        }
+        return resolveWsRpc(body._tag);
+      },
+      (body) => {
+        if (body._tag === WS_METHODS.terminalOpen || body._tag === WS_METHODS.terminalWrite) {
+          providerTerminalRequests.push(body);
+        }
+      },
     );
   }),
   http.get("*/attachments/:attachmentId", () => new HttpResponse(null, { status: 204 })),
@@ -217,6 +267,8 @@ describe("Settings screen in context", () => {
     await worker.stop();
   });
   beforeEach(() => {
+    fixture = buildFixture();
+    providerTerminalRequests = [];
     localStorage.clear();
     useRightPanelStore.setState({ isOpen: false, maximized: false, choosingSurface: true });
     useWorkspaceShellStore.setState(useWorkspaceShellStore.getInitialState());
@@ -227,6 +279,98 @@ describe("Settings screen in context", () => {
     document.body.innerHTML = "";
     resetTestColorScheme();
   });
+
+  it("recovers a revoked Codex login from the Connection tab", async () => {
+    const providers = fixture.serverConfig.providers;
+    fixture.serverConfig = {
+      ...fixture.serverConfig,
+      providers: providers.map((provider) =>
+        provider.instanceId === "codex"
+          ? {
+              ...provider,
+              status: "error",
+              auth: { status: "unknown" },
+              message:
+                "Your access token could not be refreshed because your refresh token was revoked.",
+            }
+          : provider,
+      ),
+      settings: {
+        ...fixture.serverConfig.settings,
+        providers: {
+          ...fixture.serverConfig.settings.providers,
+          codex: {
+            ...fixture.serverConfig.settings.providers.codex,
+            binaryPath: "/opt/Custom Tools/codex",
+            homePath: "~/.codex-work",
+          },
+        },
+      },
+    };
+    const mounted = await mountSettings();
+    try {
+      await page.getByRole("button", { name: "Providers", exact: true }).click();
+      await page.getByRole("radio", { name: "Connection", exact: true }).click();
+      await expect
+        .element(page.getByText("If your session expired", { exact: false }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Sign in", exact: true }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await expect
+        .element(page.getByRole("dialog", { name: "Signing out of Codex" }))
+        .toBeVisible();
+      await vi.waitFor(() => {
+        expect(providerTerminalRequests).toContainEqual(
+          expect.objectContaining({
+            _tag: WS_METHODS.terminalOpen,
+            providerInstanceId: "codex",
+            threadId: expect.stringMatching(/^settings-logout-codex-/),
+          }),
+        );
+        expect(providerTerminalRequests).toContainEqual(
+          expect.objectContaining({
+            _tag: WS_METHODS.terminalWrite,
+            data: "'/opt/Custom Tools/codex' logout\r",
+          }),
+        );
+      });
+      fixture.serverConfig = {
+        ...fixture.serverConfig,
+        providers: providers.map((provider) =>
+          provider.instanceId === "codex"
+            ? { ...provider, status: "warning", auth: { status: "unauthenticated" } }
+            : provider,
+        ),
+      };
+      await page.getByRole("button", { name: "Close provider action terminal" }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Sign out", exact: true }))
+        .not.toBeInTheDocument();
+      await page
+        .getByRole("region", { name: "Codex connection settings" })
+        .getByRole("button", { name: "Sign in", exact: true })
+        .click();
+      await expect.element(page.getByRole("dialog", { name: "Signing in to Codex" })).toBeVisible();
+      await vi.waitFor(() => {
+        expect(providerTerminalRequests).toContainEqual(
+          expect.objectContaining({
+            _tag: WS_METHODS.terminalOpen,
+            providerInstanceId: "codex",
+            threadId: expect.stringMatching(/^settings-login-codex-/),
+          }),
+        );
+        expect(
+          providerTerminalRequests
+            .filter((request) => request._tag === WS_METHODS.terminalWrite)
+            .map((request) => request.data),
+        ).toEqual(["'/opt/Custom Tools/codex' logout\r", "'/opt/Custom Tools/codex' login\r"]);
+      });
+    } finally {
+      await mounted.cleanup();
+    }
+  }, 20_000);
 
   for (const [width, height] of [
     [1440, 900],

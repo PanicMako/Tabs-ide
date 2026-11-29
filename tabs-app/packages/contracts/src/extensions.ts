@@ -128,6 +128,7 @@ export const TabsExtensionManifest = Schema.Struct({
         "network",
         "credentials",
         "ai-tools",
+        "agent-notebook",
       ]),
     ),
   ),
@@ -154,6 +155,9 @@ export const TabsExtensionAssignment = Schema.Struct({
   networkGrantedProjectIds: Schema.optionalKey(Schema.Array(Schema.String)),
   credentialGrantedProjectIds: Schema.optionalKey(Schema.Array(Schema.String)),
   aiToolGrantedProjectIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  agentNotebookGrantedProjectIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Projects where the person turned the first-party notebook bridge off. */
+  agentNotebookDeniedProjectIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type TabsExtensionAssignment = typeof TabsExtensionAssignment.Type;
 

@@ -5,9 +5,9 @@ $otherDir = Join-Path $root "other"
 New-Item $installDir, $otherDir -ItemType Directory -Force | Out-Null
 $inside = $null
 $outside = $null
-$tempRecord = Join-Path $root 'temp-drive.txt'
+$tempRecord = Join-Path $root 'temp-directory-name.txt'
 $sameVolumeRoot = Join-Path $env:LOCALAPPDATA "Tabs UninstallTempCheck-$([char]0x00DF)-$([guid]::NewGuid().ToString('N'))"
-$tempDrive = $null
+$tempDirectoryName = $null
 $junctionPath = $null
 
 try {
@@ -23,7 +23,7 @@ try {
   if ($inside.HasExited -or $outside.HasExited) { throw "Test processes did not start." }
 
   & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" `
-    -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+    -NoProfile -NonInteractive `
     -File "$PSScriptRoot/close-windows-install-processes.ps1" $installDir
   if ($LASTEXITCODE -ne 0) { throw "Process closer exited with $LASTEXITCODE." }
   $inside.Refresh()
@@ -36,12 +36,11 @@ try {
   New-Item $sameVolumeInstall -ItemType Directory -Force | Out-Null
   New-Item (Join-Path $sameVolumeInstall 'Uninstall Tabs.exe') -ItemType File | Out-Null
   & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" `
-    -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-    -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -TempDriveOutputPath $tempRecord
+    -NoProfile -NonInteractive `
+    -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -TempDirectoryNameOutputPath $tempRecord
   if ($LASTEXITCODE -ne 0) { throw "Private uninstaller temp preparation failed." }
-  $record = @(Get-Content -LiteralPath $tempRecord -Encoding UTF8)
-  $tempDrive = $record[0].Substring(0, 2)
-  $scope = $record[1]
+  $tempDirectoryName = [IO.File]::ReadAllText($tempRecord, [Text.Encoding]::ASCII)
+  $scope = Join-Path $sameVolumeRoot $tempDirectoryName
   if ([IO.Path]::GetDirectoryName($scope) -ne $sameVolumeRoot) { throw 'Uninstaller temp is not beside the installation.' }
   $oldContent = Join-Path $sameVolumeInstall 'old-content'
   New-Item $oldContent -ItemType Directory | Out-Null
@@ -53,36 +52,35 @@ public static class TabsUninstallRenameTest {
   public static extern bool MoveFile(string source, string destination);
 }
 '@
-  # Use the same native rename as NSIS, without any cross-drive copy fallback.
-  if (-not [TabsUninstallRenameTest]::MoveFile($oldContent, "$tempDrive\old-content")) {
+  # Use the same native rename as NSIS, without any cross-volume copy fallback.
+  if (-not [TabsUninstallRenameTest]::MoveFile($oldContent, (Join-Path $scope 'old-content'))) {
     throw "Same-volume native rename failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
   }
-  if (-not (Test-Path "$tempDrive\old-content\marker.txt")) { throw 'Same-volume uninstaller rename failed.' }
+  if (-not (Test-Path (Join-Path $scope 'old-content/marker.txt'))) { throw 'Same-volume uninstaller rename failed.' }
 
   $outsideMarker = Join-Path $otherDir 'preserved.txt'
   Set-Content $outsideMarker 'preserve outside the private cleanup scope'
   $junctionPath = Join-Path $scope 'outside-junction'
   New-Item $junctionPath -ItemType Junction -Target $otherDir | Out-Null
   & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" `
-    -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-    -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -CleanupTempDrive $tempDrive -TempDriveOutputPath $tempRecord
+    -NoProfile -NonInteractive `
+    -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -CleanupTempDirectoryName $tempDirectoryName -TempDirectoryNameOutputPath $tempRecord
   if ($LASTEXITCODE -ne 0) { throw 'Private uninstaller temp cleanup failed.' }
-  $tempDrive = $null
+  $tempDirectoryName = $null
   if (Test-Path -LiteralPath $scope) { throw 'Private uninstaller temp was not removed.' }
   if (-not (Test-Path -LiteralPath $outsideMarker)) { throw 'Private temp cleanup followed a junction outside its scope.' }
-  Write-Host 'Same-volume uninstaller staging and junction-safe cleanup passed.'
+  Write-Host 'Same-volume uninstaller temp staging and junction-safe cleanup passed.'
 
   $wow64Powershell = "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
   if (Test-Path $wow64Powershell -PathType Leaf) {
     & $wow64Powershell `
-      -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-      -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -TempDriveOutputPath $tempRecord
+      -NoProfile -NonInteractive `
+      -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -TempDirectoryNameOutputPath $tempRecord
     if ($LASTEXITCODE -ne 0) { throw 'SysWOW64 private uninstaller temp preparation failed.' }
-    $record = @(Get-Content -LiteralPath $tempRecord -Encoding UTF8)
-    $wowDrive = $record[0].Substring(0, 2)
+    $wowDirectoryName = [IO.File]::ReadAllText($tempRecord, [Text.Encoding]::ASCII)
     & $wow64Powershell `
-      -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-      -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -CleanupTempDrive $wowDrive -TempDriveOutputPath $tempRecord
+      -NoProfile -NonInteractive `
+      -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -CleanupTempDirectoryName $wowDirectoryName -TempDirectoryNameOutputPath $tempRecord
     if ($LASTEXITCODE -ne 0) { throw 'SysWOW64 private uninstaller temp cleanup failed.' }
     Write-Host 'SysWOW64 uninstaller staging and cleanup passed.'
   }
@@ -120,7 +118,11 @@ public static class TabsUninstallRenameTest {
   if ($LASTEXITCODE -ne 2) { throw 'Staged verification accepted an incomplete app.' }
   Write-Host 'Bundled Node validation preserves the parent environment and rejects incomplete payloads.'
 } finally {
-  if ($tempDrive) { & subst.exe $tempDrive /D | Out-Null }
+  if ($tempDirectoryName) {
+    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" `
+      -NoProfile -NonInteractive `
+      -File "$PSScriptRoot/close-windows-install-processes.ps1" $sameVolumeInstall -CleanupTempDirectoryName $tempDirectoryName -TempDirectoryNameOutputPath $tempRecord
+  }
   foreach ($process in @($inside, $outside)) {
     if ($process -and -not $process.HasExited) {
       & taskkill.exe /F /T /PID $process.Id 2>$null | Out-Null

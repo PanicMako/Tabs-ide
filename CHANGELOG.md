@@ -2,6 +2,28 @@
 
 All notable changes to Tabs IDE will be documented in this file.
 
+## [v2.12.0] - 2026-11-29
+
+### Hand the agent the exact tab, device or window, and correct it with My turn
+
+Tabs 2.12.0 lets you give an agent exactly what you mean: a browser tab, a terminal session, a toolbar app, a simulator, or a desktop window. When the agent gets one step wrong, take over for that step and hand control back without restarting the task.
+
+### What changed
+
+- **Attach what you mean**: Drag a terminal session, a project toolbar button, part of a browser page or a running simulator into the composer. From the keyboard, focus it and choose **Use this in thread** in Quick Actions. Clicking the attachment later takes you back to it.
+- **My turn**: In a browser tab, a Device tab or an attached desktop window, choose **My turn** to stop agent input right away. Make the one change yourself, optionally describe it, and choose **Return to agent**. The agent continues in the same conversation. **Mod+Alt+Shift+Y** takes your turn, **Mod+Alt+Shift+X** stops the agent in this conversation, and **Ctrl/Cmd+Alt+Shift+X** stops all agent control, even when Tabs is not focused.
+- **Teach a Quick Action**: In a browser tab, choose **Record issue or Quick Action**, perform the steps, and keep the ones you want. Tabs suggests which values should vary and saves the result as a project Quick Action that you or an agent can run. If a page changes and the right control is unclear, Tabs pauses and lets you point to it once.
+- **Compare two devices**: Record a demonstration on one simulator or emulator and replay it on another, for example iPhone and Android. Tabs stops at the first screen where the two differ and shows both side by side, so you can take over that step and resume.
+- **Desktop windows (Labs)**: With **Settings → Labs → Computer use** on, attach a specific desktop window to a conversation, even when two windows share a title. Only one thread can control a window at a time.
+- **Agent notebook for extensions**: Extensions built on extension API 1.11 can ask for the **Agent notebook** permission to read and write a project's Relay notebook and hand work to an agent.
+
+### Upgrade notes
+
+- Desktop window control is a Labs feature and stays off until you turn it on.
+- Windows desktop-window control is a preview and has not yet been verified on a live Windows desktop. On Linux Wayland, Tabs can read and click windows but cannot type into them or capture them.
+- On macOS, capturing a window needs Screen Recording permission for Tabs.
+- Windows installers are still not code-signed, so SmartScreen or your antivirus may warn about the `.exe`. The Microsoft Store version avoids that warning.
+
 ## [v2.11.0] - 2026-11-27
 
 ### Tabs IDE is on the Microsoft Store, and Linux gets a .deb package

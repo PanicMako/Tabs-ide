@@ -581,6 +581,129 @@ describe("development extension installation", () => {
     await expect(inFlight).rejects.toThrow(/changed during Git status request/);
   });
 
+  it("binds the agent notebook to the active project's explicit grant", async () => {
+    const { directory, manager } = fixture();
+    const manifestPath = Path.join(directory, "tabs-extension.json");
+    const manifest = JSON.parse(FS.readFileSync(manifestPath, "utf8"));
+    manifest.engines.api = "^1.11.0";
+    manifest.capabilities = ["agent-notebook"];
+    FS.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const installed = manager.installDevelopment(directory);
+    // A new capability never arrives pre-granted.
+    expect(installed.assignment.agentNotebookGrantedProjectIds).toEqual([]);
+    manager.setAssignment(installed.id, {
+      ...installed.assignment,
+      enabledProjectIds: ["project-a"],
+      agentNotebookGrantedProjectIds: ["project-a"],
+    });
+    const sender = { isDestroyed: () => false, close: vi.fn() };
+    const internal = manager as unknown as { active: unknown; coordinator: unknown };
+    internal.coordinator = { detachToolView: vi.fn() };
+    const active = () => {
+      internal.active = {
+        key: "notebook",
+        view: { webContents: sender },
+        extensionId: installed.id,
+        projectId: "project-a",
+        profileId: "default",
+      };
+    };
+    active();
+    const call = vi.fn(async (projectId: string) => ({ projectId }));
+    await expect(manager.invokeAgentNotebook(sender as never, call)).resolves.toEqual({
+      projectId: "project-a",
+    });
+    expect(call).toHaveBeenCalledWith("project-a");
+    await expect(
+      manager.invokeAgentNotebook({ isDestroyed: () => false } as never, call),
+    ).rejects.toThrow(/no longer active/);
+    manager.setAssignment(installed.id, {
+      ...manager.list()[0]!.assignment,
+      agentNotebookGrantedProjectIds: [],
+    });
+    active();
+    call.mockClear();
+    await expect(manager.invokeAgentNotebook(sender as never, call)).rejects.toThrow(/not granted/);
+    expect(call).not.toHaveBeenCalled();
+    manager.setAssignment(installed.id, {
+      ...manager.list()[0]!.assignment,
+      agentNotebookGrantedProjectIds: ["project-a"],
+    });
+    active();
+    let resolveCall: (value: string) => void = () => {};
+    const pending = new Promise<string>((resolve) => {
+      resolveCall = resolve;
+    });
+    const inFlight = manager.invokeAgentNotebook(sender as never, () => pending);
+    manager.setAssignment(installed.id, {
+      ...manager.list()[0]!.assignment,
+      agentNotebookGrantedProjectIds: [],
+    });
+    resolveCall("done");
+    await expect(inFlight).rejects.toThrow(/not granted|changed during the notebook request/);
+  });
+
+  it("turns the first-party Relay notebook on by default, unless a project was switched off", async () => {
+    const { directory, manager } = fixture();
+    const manifestPath = Path.join(directory, "tabs-extension.json");
+    const manifest = JSON.parse(FS.readFileSync(manifestPath, "utf8"));
+    manifest.publisher = "panicmako";
+    manifest.name = "relay";
+    manifest.engines.api = "^1.11.0";
+    manifest.capabilities = ["agent-notebook"];
+    FS.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const installed = manager.installDevelopment(directory);
+    expect(installed.id).toBe("panicmako.relay");
+    // Never decided (empty grants) means on.
+    manager.setAssignment(installed.id, {
+      ...installed.assignment,
+      enabledProjectIds: ["project-a"],
+    });
+    const sender = { isDestroyed: () => false, close: vi.fn() };
+    const internal = manager as unknown as { active: unknown; coordinator: unknown };
+    internal.coordinator = { detachToolView: vi.fn() };
+    const active = () => {
+      internal.active = {
+        key: "notebook",
+        view: { webContents: sender },
+        extensionId: installed.id,
+        projectId: "project-a",
+        profileId: "default",
+      };
+    };
+    active();
+    const call = vi.fn(async (projectId: string) => projectId);
+    await expect(manager.invokeAgentNotebook(sender as never, call)).resolves.toBe("project-a");
+    manager.setAssignment(installed.id, {
+      ...manager.list()[0]!.assignment,
+      agentNotebookGrantedProjectIds: [],
+      agentNotebookDeniedProjectIds: ["project-a"],
+    });
+    active();
+    await expect(manager.invokeAgentNotebook(sender as never, call)).rejects.toThrow(/not granted/);
+  });
+
+  it("refuses the agent notebook when the manifest lacks the capability", async () => {
+    const { directory, manager } = fixture();
+    const installed = manager.installDevelopment(directory);
+    manager.setAssignment(installed.id, {
+      ...installed.assignment,
+      enabledProjectIds: ["project-a"],
+      agentNotebookGrantedProjectIds: ["project-a"],
+    });
+    const sender = { isDestroyed: () => false, close: vi.fn() };
+    (manager as unknown as { active: unknown }).active = {
+      key: "notebook",
+      view: { webContents: sender },
+      extensionId: installed.id,
+      projectId: "project-a",
+      profileId: "default",
+    };
+    const call = vi.fn(async () => null);
+    await expect(manager.invokeAgentNotebook(sender as never, call)).rejects.toThrow(/not granted/);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("clears the network grant when a development update adds a destination", () => {
     const { directory, manager } = fixture();
     const manifestPath = Path.join(directory, "tabs-extension.json");

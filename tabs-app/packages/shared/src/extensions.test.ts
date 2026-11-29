@@ -296,6 +296,25 @@ describe("Tabs extension manifest", () => {
     ).toEqual(["git-status"]);
   });
 
+  it("requires API 1.11 for the agent notebook and treats it as a new permission", () => {
+    const next = {
+      ...manifest,
+      engines: { ...manifest.engines, api: "^1.11.0" },
+      capabilities: ["agent-notebook"],
+    };
+    expect(validateTabsExtensionManifest(next, "1.11.0").ok).toBe(true);
+    expect(
+      validateTabsExtensionManifest(
+        { ...next, engines: { ...manifest.engines, api: "^1.10.0" } },
+        "1.10.0",
+      ).ok,
+    ).toBe(false);
+    expect(
+      extensionPermissionIncrease(next as TabsExtensionManifest, manifest as TabsExtensionManifest)
+        .addedCapabilities,
+    ).toEqual(["agent-notebook"]);
+  });
+
   it("requires a complete, bounded, non-overwriting storage migration chain", () => {
     const versioned = {
       ...manifest,

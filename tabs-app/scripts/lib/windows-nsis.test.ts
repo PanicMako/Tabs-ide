@@ -9,6 +9,19 @@ import {
 } from "./windows-packed-inventory";
 
 describe("full-fat Windows installer commit", () => {
+  it("uses a same-volume temp directory without a policy override or mapped drive", () => {
+    const installer = fs.readFileSync(new URL("../installer.nsh", import.meta.url), "utf8");
+    const closer = fs.readFileSync(
+      new URL("../close-windows-install-processes.ps1", import.meta.url),
+      "utf8",
+    );
+    expect(installer).toContain("-TempDirectoryNameOutputPath");
+    expect(installer).not.toContain("ExecutionPolicy Bypass");
+    expect(installer).not.toContain("subst.exe");
+    expect(closer).toContain("CleanupTempDirectoryName");
+    expect(closer).not.toContain("subst.exe");
+  });
+
   it("checks staged files with the same inventory reader and rejects missing full-fat markers", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tabs-staged-"));
     try {
@@ -76,6 +89,7 @@ describe("full-fat Windows installer commit", () => {
       ]);
       const extraction = fs.readFileSync(script, "utf8");
       expect(extraction).toContain("!macroundef extractUsing7za");
+      expect(extraction).not.toContain("ExecutionPolicy Bypass");
       expect(extraction).toContain('$installMode != "all"');
       expect(extraction.indexOf("verify-staged-runtime.ps1")).toBeLessThan(
         extraction.indexOf('Rename "$PLUGINSDIR\\7z-out" "$INSTDIR"'),

@@ -1,4 +1,4 @@
-export declare const TABS_EXTENSION_API_VERSION: "1.10.0";
+export declare const TABS_EXTENSION_API_VERSION: "1.11.0";
 
 export interface TabsExtensionStorageMigration {
   readonly from: number;
@@ -13,7 +13,8 @@ export type TabsExtensionCapability =
   | "git-status"
   | "network"
   | "credentials"
-  | "ai-tools";
+  | "ai-tools"
+  | "agent-notebook";
 
 export interface TabsExtensionTool {
   readonly id: string;
@@ -166,6 +167,106 @@ export type TabsExtensionJsonValue =
   | ReadonlyArray<TabsExtensionJsonValue>
   | { readonly [key: string]: TabsExtensionJsonValue };
 
+export type TabsExtensionRelayItemKind = "todo" | "reminder" | "context" | "note";
+
+export interface TabsExtensionRelayItem {
+  readonly id: string;
+  /** Null: a personal item that shows in every project. */
+  readonly projectId: string | null;
+  readonly kind: TabsExtensionRelayItemKind;
+  readonly title: string;
+  readonly body: string;
+  readonly status: "open" | "done";
+  readonly pinned: boolean;
+  readonly tags: ReadonlyArray<string>;
+  readonly dueAt: string | null;
+  readonly firedAt: string | null;
+  readonly externalKey: string | null;
+  readonly url: string | null;
+  readonly author: "user" | "agent";
+  readonly threadId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly completedAt: string | null;
+}
+
+/** One change to the Relay notebook. At most 100 per `apply` call. */
+export type TabsExtensionRelayOp =
+  | {
+      readonly op: "create";
+      /** Only the active project or null; defaults to the active project. */
+      readonly projectId?: string | null;
+      readonly kind: TabsExtensionRelayItemKind;
+      readonly title: string;
+      readonly body?: string;
+      readonly pinned?: boolean;
+      readonly tags?: ReadonlyArray<string>;
+      readonly dueAt?: string | null;
+      readonly externalKey?: string | null;
+      readonly url?: string | null;
+      readonly threadId?: string | null;
+    }
+  | {
+      readonly op: "update";
+      readonly id: string;
+      readonly kind?: TabsExtensionRelayItemKind;
+      readonly title?: string;
+      readonly body?: string;
+      readonly status?: "open" | "done";
+      readonly pinned?: boolean;
+      readonly tags?: ReadonlyArray<string>;
+      readonly dueAt?: string | null;
+      readonly url?: string | null;
+    }
+  | { readonly op: "delete"; readonly id: string }
+  | { readonly op: "restore"; readonly item: TabsExtensionRelayItem };
+
+export interface TabsExtensionNotebookSnapshot {
+  /** The active project's items and the personal ones, newest first. */
+  readonly items: ReadonlyArray<TabsExtensionRelayItem>;
+  /** Reminders delivered since Tabs started. */
+  readonly fired: ReadonlyArray<string>;
+}
+
+export interface TabsExtensionNotebookApplied {
+  readonly op: "created" | "updated" | "deleted" | "restored";
+  readonly item: TabsExtensionRelayItem;
+  readonly previous: TabsExtensionRelayItem | null;
+}
+
+/** A provider model to run a task on. Pass `selection` back to `delegate`. */
+export interface TabsExtensionNotebookModel {
+  /** `${instanceId}:${model}` */
+  readonly id: string;
+  readonly label: string;
+  /** The provider's display name. */
+  readonly group: string;
+  readonly selection: {
+    readonly instanceId: string;
+    readonly model: string;
+    readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+  };
+}
+
+export interface TabsExtensionNotebookBridge {
+  /** Items of the active project, plus personal (project-less) items. */
+  list(): Promise<TabsExtensionNotebookSnapshot>;
+  /** Author is the user. Rejects changes to items outside the active project. */
+  apply(
+    ops: ReadonlyArray<TabsExtensionRelayOp>,
+  ): Promise<{ readonly applied: ReadonlyArray<TabsExtensionNotebookApplied> }>;
+  /** A short, curated list of the user's available models. */
+  models(): Promise<ReadonlyArray<TabsExtensionNotebookModel>>;
+  /**
+   * Starts a new agent thread in the active project. `text` is at most 8,000 characters. Without
+   * a `model`, the user's default model is used.
+   */
+  delegate(input: {
+    readonly text: string;
+    readonly model?: TabsExtensionNotebookModel["selection"];
+  }): Promise<{ readonly threadId: string }>;
+}
+
 /** Calls are authorized against the active extension, project, and assigned profile. */
 export interface TabsExtensionHostBridge {
   readonly storage: {
@@ -179,6 +280,11 @@ export interface TabsExtensionHostBridge {
   readonly git: {
     status(): Promise<{ readonly branch: string; readonly dirty: boolean }>;
   };
+  /**
+   * Requires the `agent-notebook` capability (API 1.11) and the user's per-project grant. Always
+   * bound to the active Tabs project; an extension cannot choose another one.
+   */
+  readonly notebook: TabsExtensionNotebookBridge;
   readonly network: {
     getText(url: string, options?: { readonly useProfileCredential?: boolean }): Promise<string>;
   };

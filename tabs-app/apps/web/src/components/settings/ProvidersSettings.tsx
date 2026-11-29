@@ -87,6 +87,7 @@ import { MAX_CUSTOM_MODEL_LENGTH, resolveAppModelSelectionState } from "~/modelS
 import { normalizeModelSlug } from "@tabs/shared/model";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  ProviderInstanceId,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
   type ServerProviderModel,
@@ -387,6 +388,7 @@ export interface ProvidersSettingsProps {
   isRefreshingProviders: boolean;
   startProviderAction: (action: {
     provider: ProviderSettingsKey;
+    providerInstanceId?: ProviderInstanceId | undefined;
     providerName: string;
     command: string;
     followUpCommand?: string;
@@ -396,8 +398,9 @@ export interface ProvidersSettingsProps {
 }
 
 export default function ProvidersSettings(props: ProvidersSettingsProps) {
-  const { refreshProviders, isRefreshingProviders, startProviderAction, providerActionBusy } =
-    props;
+  const { refreshProviders, isRefreshingProviders, startProviderAction } = props;
+  const [clearingProviderCredentials, setClearingProviderCredentials] = useState(false);
+  const providerActionBusy = props.providerActionBusy || clearingProviderCredentials;
 
   const [antigravityInstalling, setAntigravityInstalling] = useState(false);
   const [providerViews, setProviderViews] = useState<
@@ -656,6 +659,14 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       );
       const binaryPathValue = "binaryPath" in providerConfig ? providerConfig.binaryPath : "";
       const isDirty = !Equal.equals(providerConfig, defaultProviderConfig);
+      const instanceConfig = liveProvider
+        ? settings.providerInstances?.[liveProvider.instanceId]?.config
+        : undefined;
+      const usesManagedCodex =
+        providerSettings.provider === "codex" &&
+        (instanceConfig ?? providerConfig)?.setupMode === "managed";
+      const canManageCliAccount = liveProvider?.installed === true && !usesManagedCodex;
+      const authStatus = liveProvider?.auth.status;
 
       return {
         provider: providerSettings.provider,
@@ -693,16 +704,25 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
           liveProvider.auth.status === "unauthenticated",
         ),
         isAuthenticated: liveProvider?.auth.status === "authenticated",
-        loginCommand:
-          liveProvider?.lifecycleActions?.find((action: any) => action.kind === "login")?.command ??
-          PROVIDER_LOGIN_COMMAND[providerSettings.provider] ??
-          null,
+        loginCommand: canManageCliAccount
+          ? (liveProvider.lifecycleActions?.find((action) => action.kind === "login")?.command ??
+            PROVIDER_LOGIN_COMMAND[providerSettings.provider] ??
+            null)
+          : null,
         logoutCommand:
-          liveProvider?.lifecycleActions?.find((action: any) => action.kind === "logout")
-            ?.command ?? null,
+          canManageCliAccount && authStatus !== "unauthenticated"
+            ? (liveProvider.lifecycleActions?.find((action) => action.kind === "logout")?.command ??
+              (providerSettings.provider === "codex" ? "codex logout" : null))
+            : null,
       };
     });
-  }, [draftModelOrders, serverProviders, settings.providerModelPreferences, settings.providers]);
+  }, [
+    draftModelOrders,
+    serverProviders,
+    settings.providerInstances,
+    settings.providerModelPreferences,
+    settings.providers,
+  ]);
 
   // The user's arrangement of the directory; providers it does not list keep
   // their built-in place after the arranged ones.
@@ -870,6 +890,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                       if (action.command) {
                         startProviderAction({
                           provider: card.provider,
+                          providerInstanceId:
+                            action.kind === "login" ? card.liveProvider?.instanceId : undefined,
                           providerName: card.title,
                           command: action.command,
                           kind: action.kind,
@@ -907,6 +929,50 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
               (providerCard.providerConfig.enabled && providerCard.models.length > 0
                 ? "models"
                 : "connection");
+            const signInCommand =
+              providerCard.provider !== "antigravity" &&
+              (providerCard.needsAuth || providerCard.liveProvider?.auth.status === "unknown")
+                ? providerCard.loginCommand
+                : null;
+            const logoutCommand =
+              providerCard.provider !== "antigravity" ? providerCard.logoutCommand : null;
+            const signOut = async (command: string) => {
+              const isCopilot = providerCard.provider === "copilot";
+              const action = {
+                provider: providerCard.provider,
+                providerInstanceId: providerCard.liveProvider?.instanceId,
+                providerName: providerDisplayName,
+                command: isCopilot ? "copilot" : command,
+                ...(isCopilot ? { followUpCommand: "/logout" } : {}),
+                kind: "logout" as const,
+              };
+              const secretPatch = isCopilot
+                ? { copilot: { token: "", byokApiKey: "" } }
+                : providerCard.provider === "opencode"
+                  ? { opencode: { serverPassword: "" } }
+                  : providerCard.provider === "kilo"
+                    ? { kilo: { serverPassword: "" } }
+                    : null;
+              if (!secretPatch) {
+                startProviderAction(action);
+                return;
+              }
+              const api = readNativeApi();
+              if (!api) return;
+              setClearingProviderCredentials(true);
+              try {
+                await api.server.updateSettings({ providers: secretPatch });
+                startProviderAction(action);
+              } catch {
+                toastManager.add({
+                  type: "error",
+                  title: `Could not sign out of ${providerDisplayName}`,
+                  description: "Tabs could not clear the provider credentials.",
+                });
+              } finally {
+                setClearingProviderCredentials(false);
+              }
+            };
 
             return (
               <div
@@ -1061,28 +1127,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         </Button>
                       ) : null}
 
-                      {providerCard.provider !== "antigravity" &&
-                      providerCard.needsAuth &&
-                      providerCard.loginCommand ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1.5 px-2.5 text-xs cursor-pointer"
-                          disabled={providerActionBusy}
-                          onClick={() =>
-                            startProviderAction({
-                              provider: providerCard.provider,
-                              providerName: providerDisplayName,
-                              command: providerCard.loginCommand ?? "",
-                              kind: "login",
-                            })
-                          }
-                        >
-                          <LogInIcon className="size-3.5" />
-                          Sign in
-                        </Button>
-                      ) : null}
-
                       {isLastEnabledProvider ? (
                         <Tooltip>
                           <TooltipTrigger
@@ -1155,8 +1199,59 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                     <div className="space-y-0">
                       <div
                         hidden={detailView !== "connection"}
+                        role="region"
                         aria-label={`${providerDisplayName} connection settings`}
                       >
+                        {signInCommand || logoutCommand ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5">
+                            <div>
+                              <div className="text-xs font-medium text-foreground">Account</div>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {providerCard.liveProvider?.auth.status === "unknown"
+                                  ? logoutCommand
+                                    ? "If your session expired, sign out and then sign in again."
+                                    : "Tabs could not check your account."
+                                  : providerCard.isAuthenticated ||
+                                      providerCard.liveProvider?.auth.status ===
+                                        "authenticated_unentitled"
+                                    ? "Signed in"
+                                    : "Signed out"}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {logoutCommand ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={providerActionBusy}
+                                  onClick={() => void signOut(logoutCommand)}
+                                >
+                                  <LogOutIcon className="size-3.5" />
+                                  Sign out
+                                </Button>
+                              ) : null}
+                              {signInCommand ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={providerActionBusy}
+                                  onClick={() =>
+                                    startProviderAction({
+                                      provider: providerCard.provider,
+                                      providerInstanceId: providerCard.liveProvider?.instanceId,
+                                      providerName: providerDisplayName,
+                                      command: signInCommand,
+                                      kind: "login",
+                                    })
+                                  }
+                                >
+                                  <LogInIcon className="size-3.5" />
+                                  Sign in
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : null}
                         {providerCard.provider === "openrouter" ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5 space-y-3">
                             <div className="text-xs font-medium">Agent harness</div>
@@ -1378,91 +1473,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             authenticated={providerCard.isAuthenticated}
                             onComplete={refreshProviders}
                           />
-                        ) : null}
-
-                        {/* Account & Session (Log out) */}
-                        {providerCard.isAuthenticated && providerCard.logoutCommand ? (
-                          <div className="border-t border-border/60 px-4 py-3 sm:px-5 flex items-center justify-between gap-4">
-                            <div>
-                              <span className="text-xs font-medium text-foreground">
-                                Account Session
-                              </span>
-                              <span className="mt-0.5 block text-xs text-muted-foreground">
-                                Currently authenticated. Disconnect and log out of{" "}
-                                {providerDisplayName}.
-                              </span>
-                            </div>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 gap-1.5 px-2.5 text-xs cursor-pointer shrink-0 text-muted-foreground hover:text-foreground"
-                              disabled={providerActionBusy}
-                              onClick={() => {
-                                const api = readNativeApi();
-                                if (!api) return;
-                                const secretPatch =
-                                  providerCard.provider === "copilot"
-                                    ? {
-                                        providers: {
-                                          copilot: {
-                                            token: "",
-                                            byokApiKey: "",
-                                          },
-                                        },
-                                      }
-                                    : providerCard.provider === "opencode"
-                                      ? {
-                                          providers: {
-                                            opencode: {
-                                              serverPassword: "",
-                                            },
-                                          },
-                                        }
-                                      : providerCard.provider === "kilo"
-                                        ? {
-                                            providers: {
-                                              kilo: {
-                                                serverPassword: "",
-                                              },
-                                            },
-                                          }
-                                        : {};
-                                void api.server
-                                  .updateSettings(secretPatch)
-                                  .then(() => {
-                                    const isCopilot = providerCard.provider === "copilot";
-                                    startProviderAction(
-                                      isCopilot
-                                        ? {
-                                            provider: "copilot",
-                                            providerName: providerDisplayName,
-                                            command: "copilot",
-                                            followUpCommand: "/logout",
-                                            kind: "logout",
-                                          }
-                                        : {
-                                            provider: providerCard.provider,
-                                            providerName: providerDisplayName,
-                                            command: providerCard.logoutCommand!,
-                                            kind: "logout",
-                                          },
-                                    );
-                                  })
-                                  .catch(() => {
-                                    toastManager.add({
-                                      type: "error",
-                                      title: `Could not log out of ${providerDisplayName}`,
-                                      description:
-                                        "Tabs could not clear the provider credentials. The logout command was not started.",
-                                    });
-                                  });
-                              }}
-                              aria-label={`Log out of ${providerDisplayName}`}
-                            >
-                              <LogOutIcon className="size-3.5" />
-                              Log out
-                            </Button>
-                          </div>
                         ) : null}
                       </div>
                       {providerCard.provider === "antigravity" && providerCard.liveProvider ? (

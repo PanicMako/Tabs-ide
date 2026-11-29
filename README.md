@@ -17,11 +17,13 @@ On a Mac? &nbsp;[Allow the app in two clicks](#if-macos-blocks-the-app) &nbsp;·
 </div>
 
 > [!NOTE]
-> **Built on open source, not from scratch.** Tabs started as a fork of [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, and its editor is Microsoft's [Code OSS](https://github.com/microsoft/vscode). The project tabs, the one-window workspace and the desktop app are built on top of that. [Shoutouts below](#acknowledgments--shoutouts).
+> **Built on open source, not from scratch.** Tabs is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools (MIT). T3 Code runs the agents. Tabs is the IDE around them: a [Code OSS](https://github.com/microsoft/vscode) editor, one tab per project, a browser, and any CLI in the same window. Not affiliated with or endorsed by T3 Tools. [Shoutouts below](#acknowledgments--shoutouts).
 
 ## Nine windows. One job.
 
 Editor, terminal, browser, agents, Git, design files. Tabs puts them in one window.
+
+T3 Code runs your agents. Tabs is the IDE around them.
 
 <div align="center">
 <a href="docs/readme/tabs-launch.mp4"><img src="docs/readme/launch.webp" alt="Nine separate app windows pile up, shrink into pills, and line up as one toolbar that grows into the Tabs window." width="800" /></a>
@@ -297,7 +299,7 @@ Tabs does not collect your code, chats, or provider keys. Requests go to the pro
 
 Tabs would not exist without these projects. Huge thanks to their authors and contributors:
 
-- **[T3 Code](https://github.com/pingdotgg/t3code)** by T3 Tools: the MIT-licensed agent workspace Tabs was forked from. Its agent harness, provider sessions and much of the web UI are the base Tabs is built on.
+- **[T3 Code](https://github.com/pingdotgg/t3code)** by T3 Tools: the MIT-licensed agent workspace Tabs was forked from. Its agent harness, provider sessions and much of the web UI are the base Tabs is built on. Not affiliated with or endorsed by T3 Tools.
 - **[Code OSS](https://github.com/microsoft/vscode)** by Microsoft: the open source core of Visual Studio Code, which powers the embedded editor.
 - **[Synara](https://trysynara.com)**: inspiration for multi-agent workflows and provider integration patterns.
 - **[Orca](https://github.com/stablyai/orca)** (MIT, © 2026 Lovecast Inc.): ideas and some adapted code for Notch teammates, cross-agent session search, evidence-based workspace cleanup, terminal quick commands and computer use.

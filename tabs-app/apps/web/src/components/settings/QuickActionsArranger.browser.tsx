@@ -45,11 +45,12 @@ it("moves actions between the ring, More and Hidden", async () => {
     expect(zone("Hidden").textContent).toContain("New workspace tab");
     // The ring refills from More instead of leaving a gap.
     expect(zone("On the ring").textContent).toContain("7/7");
-    expect(zone("On the ring").textContent).toContain("Return to code");
-    await page.getByRole("button", { name: "On the ring: Usage & limits", exact: true }).click();
-    expect(zone("On the ring").textContent).toContain("Usage & limits");
+    // Relay is now the first More action, so it refills the ring.
+    expect(zone("On the ring").textContent).toContain("Relay");
+    await page.getByRole("button", { name: "On the ring: Quick toggles", exact: true }).click();
+    expect(zone("On the ring").textContent).toContain("Quick toggles");
     await expect
-      .element(page.getByRole("button", { name: "Hidden: Customize quick actions", exact: true }))
+      .element(page.getByRole("button", { name: "Hidden: Customize actions", exact: true }))
       .toBeDisabled();
     await page.getByRole("button", { name: "Configure Temporary browser shortcuts" }).click();
     await page.getByRole("button", { name: "Edit Google", exact: true }).click();

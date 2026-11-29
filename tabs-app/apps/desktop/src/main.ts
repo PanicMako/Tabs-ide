@@ -20,6 +20,10 @@ import { publishDesktopResources } from "./desktopResourceTelemetry";
 import { createBackendStartupErrorDecoder } from "@tabs/shared/backendStartup";
 import desktopPackage from "../package.json" with { type: "json" };
 import { isTrustedIpcFrame, isTrustedTabsUrl } from "./ipcSecurity";
+import {
+  createDeviceScreenshotAuthorizationRequests,
+  DEVICE_SCREENSHOT_AUTHORIZATION_REPLY_CHANNEL,
+} from "./deviceScreenshotAuthorizationIpc";
 import { AgentsWindowManager } from "./agentsWindowManager";
 import { isLightDesktopTheme } from "./desktopTheme";
 import { desktopZoomFactor, desktopZoomMenu } from "./desktopZoom";
@@ -41,6 +45,7 @@ import {
   screen,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -124,6 +129,7 @@ import {
   resolveUserDataPathWithFs,
 } from "./userDataPath";
 import { resetTabsUserData } from "./userDataReset";
+import { parseExtensionNotebookRequest } from "./extensionNotebookRequest";
 import { ExtensionViewManager } from "./extensionViewManager";
 import { RegistryCredentials, registryFetch } from "./registryCredentials";
 import { ExtensionAiBrokerServer } from "./extensionAiBrokerServer";
@@ -272,6 +278,7 @@ const EXTENSION_HIDE_CHANNEL = "desktop:extension:hide";
 const EXTENSION_STORAGE_CHANNEL = "desktop:extension:storage";
 const EXTENSION_WORKSPACE_READ_CHANNEL = "desktop:extension:workspace-read";
 const EXTENSION_GIT_STATUS_CHANNEL = "desktop:extension:git-status";
+const EXTENSION_NOTEBOOK_CHANNEL = "desktop:extension:notebook";
 const EXTENSION_NETWORK_GET_CHANNEL = "desktop:extension:network-get";
 const EXTENSION_LOGIC_INVOKE_CHANNEL = "desktop:extension:logic-invoke";
 const WRITE_CLIPBOARD_TEXT_CHANNEL = "desktop:clipboard:write-text";
@@ -1463,6 +1470,29 @@ function registerDesktopProtocol(): void {
   });
 
   desktopProtocolRegistered = true;
+}
+
+/**
+ * Emergency "stop all agent control" chord. It is global so the user can stop an
+ * agent that is driving another app while Tabs is in the background. It only
+ * notifies the renderer (without focusing a window); the renderer revokes the
+ * grants. Always registered because the renderer cannot report activity yet.
+ */
+const AGENT_STOP_ALL_ACCELERATOR = "CommandOrControl+Alt+Shift+X";
+function registerAgentStopAllShortcut(): void {
+  try {
+    const registered = globalShortcut.register(AGENT_STOP_ALL_ACCELERATOR, () => {
+      for (const window of [mainWindow, ...popoutWindows]) {
+        if (window && !window.isDestroyed()) {
+          window.webContents.send(MENU_ACTION_CHANNEL, "agent-stop-all");
+        }
+      }
+    });
+    if (!registered) console.warn("Could not register the stop-all-agent-control shortcut");
+    app.once("will-quit", () => globalShortcut.unregister(AGENT_STOP_ALL_ACCELERATOR));
+  } catch (error) {
+    console.warn("Could not register the stop-all-agent-control shortcut", error);
+  }
 }
 
 function dispatchMenuAction(action: string): void {
@@ -3168,6 +3198,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.removeHandler(EXTENSION_WORKSPACE_READ_CHANNEL);
   ipcMain.removeHandler(EXTENSION_GIT_STATUS_CHANNEL);
+  ipcMain.removeHandler(EXTENSION_NOTEBOOK_CHANNEL);
   ipcMain.removeHandler(EXTENSION_NETWORK_GET_CHANNEL);
   ipcMain.removeHandler(EXTENSION_LOGIC_INVOKE_CHANNEL);
   ipcMain.handle(EXTENSION_LOGIC_INVOKE_CHANNEL, (event, commandId: unknown, input: unknown) => {
@@ -3253,6 +3284,37 @@ function registerIpcHandlers(): void {
         throw new Error("Invalid Git status response.");
       }
       return value as { branch: string; dirty: boolean };
+    });
+  });
+  ipcMain.handle(EXTENSION_NOTEBOOK_CHANNEL, async (event, request: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) {
+      throw new Error("Extension notebook access is available only to the main frame.");
+    }
+    const call = parseExtensionNotebookRequest(request);
+    return extensionViewManager.invokeAgentNotebook(event.sender, async (projectId) => {
+      if (!backendHttpUrl || !backendAuthToken) throw new Error("Project backend is unavailable.");
+      const response = await fetch(`${backendHttpUrl}${call.path}`, {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Tabs-Backend-Token": backendAuthToken,
+        },
+        // The project is the active view's; the extension never supplies it.
+        body: JSON.stringify({ ...call.body, projectId }),
+        signal: AbortSignal.timeout(call.timeoutMs),
+      });
+      const value: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const reason =
+          value &&
+          typeof value === "object" &&
+          typeof (value as { error?: unknown }).error === "string"
+            ? (value as { error: string }).error
+            : "The notebook request failed.";
+        throw new Error(reason.slice(0, 300));
+      }
+      return value;
     });
   });
   ipcMain.removeHandler(HOST_POWER_GET_CHANNEL);
@@ -4153,6 +4215,9 @@ function registerIpcHandlers(): void {
   });
 
   handleTabsIpc(BROWSER_HOST_GET_STATE_CHANNEL, async () => browserHostManager.getState());
+  handleTabsIpc("desktop:browser-host:list-workflow-tabs", () =>
+    browserHostManager.listBrowserWorkflowTabs(),
+  );
 
   ipcMain.removeHandler(BROWSER_HOST_GET_SESSION_STATE_CHANNEL);
   handleTabsIpc(BROWSER_HOST_GET_SESSION_STATE_CHANNEL, async (_event, input: unknown) => {
@@ -4229,6 +4294,7 @@ function registerIpcHandlers(): void {
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
       initialUrl: safeUrl,
+      requireExisting: (input as { requireExisting?: unknown }).requireExisting === true,
       partition,
       profileId:
         typeof (input as { profileId?: unknown }).profileId === "string"
@@ -4486,24 +4552,43 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(BROWSER_HOST_SET_BOUNDS_CHANNEL);
+  const screenshotAuthorizations = createDeviceScreenshotAuthorizationRequests();
+  ipcMain.removeHandler(DEVICE_SCREENSHOT_AUTHORIZATION_REPLY_CHANNEL);
+  handleTabsIpc(
+    DEVICE_SCREENSHOT_AUTHORIZATION_REPLY_CHANNEL,
+    (event, id: unknown, result: unknown) => {
+      screenshotAuthorizations.reply(event.senderFrame, id, result);
+    },
+  );
   ipcMain.removeHandler(BROWSER_HOST_AUTOMATION_CHANNEL);
-  handleTabsIpc(BROWSER_HOST_AUTOMATION_CHANNEL, async (_event, input: unknown) => {
-    if (
-      typeof input !== "object" ||
-      input === null ||
-      typeof (input as { projectId?: unknown }).projectId !== "string" ||
-      typeof (input as { operation?: unknown }).operation !== "string"
-    ) {
-      throw new Error("Invalid browser automation request.");
-    }
-    const request = input as {
-      projectId: string;
-      sessionId?: string;
-      operation: string;
-      input?: unknown;
-    };
-    return browserHostManager.runAutomation(request);
-  });
+  handleTabsIpc(
+    BROWSER_HOST_AUTOMATION_CHANNEL,
+    async (event, input: unknown, authorizationId?: unknown) => {
+      if (
+        typeof input !== "object" ||
+        input === null ||
+        typeof (input as { projectId?: unknown }).projectId !== "string" ||
+        typeof (input as { operation?: unknown }).operation !== "string"
+      ) {
+        throw new Error("Invalid browser automation request.");
+      }
+      const request = input as {
+        projectId: string;
+        sessionId?: string;
+        operation: string;
+        input?: unknown;
+      };
+      const frame = event.senderFrame;
+      const authorizeDeviceScreenshot =
+        request.operation === "deviceScreenshotUpload" &&
+        frame &&
+        typeof authorizationId === "string" &&
+        /^[a-f0-9-]{36}$/u.test(authorizationId)
+          ? () => screenshotAuthorizations.request(frame, authorizationId)
+          : undefined;
+      return browserHostManager.runAutomation(request, undefined, authorizeDeviceScreenshot);
+    },
+  );
 
   ipcMain.removeHandler(BROWSER_HOST_CAPTURE_SESSION_CHANNEL);
   handleTabsIpc(BROWSER_HOST_CAPTURE_SESSION_CHANNEL, async (_event, input: unknown) => {
@@ -4800,6 +4885,7 @@ function registerIpcHandlers(): void {
     browserHostManager.takeControl({
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
+      demonstrate: (input as { demonstrate?: unknown }).demonstrate === true,
     });
   });
 
@@ -4811,14 +4897,39 @@ function registerIpcHandlers(): void {
       typeof (input as { projectId?: unknown }).projectId !== "string"
     )
       return;
+    const generation = (input as { expectedGeneration?: unknown }).expectedGeneration;
+    let expectedGeneration: Parameters<BrowserHostManager["resumeAgent"]>[0]["expectedGeneration"];
+    if (generation !== undefined) {
+      if (
+        typeof generation !== "object" ||
+        generation === null ||
+        !("instanceId" in generation) ||
+        !("controlEpoch" in generation)
+      )
+        throw new Error("Invalid browser control generation.");
+      const { instanceId, controlEpoch } = generation;
+      if (
+        typeof instanceId !== "string" ||
+        !instanceId ||
+        typeof controlEpoch !== "number" ||
+        !Number.isSafeInteger(controlEpoch) ||
+        controlEpoch < 0
+      )
+        throw new Error("Invalid browser control generation.");
+      expectedGeneration = { instanceId, controlEpoch };
+    }
     const taskId =
       typeof (input as { taskId?: unknown }).taskId === "string"
         ? (input as { taskId: string }).taskId
         : undefined;
-    browserHostManager.resumeAgent({
+    return browserHostManager.resumeAgent({
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
       taskId,
+      ...(typeof (input as { meaning?: unknown }).meaning === "string"
+        ? { meaning: (input as { meaning: string }).meaning }
+        : {}),
+      ...(expectedGeneration ? { expectedGeneration } : {}),
     });
   });
 
@@ -5828,6 +5939,7 @@ if (clerkBridge.isPrimaryInstance) {
         },
       });
       app.once("will-quit", disposeNativeQuickActions);
+      registerAgentStopAllShortcut();
       configureApplicationMenu();
       registerDesktopProtocol();
       if (dataRecoveryStartupError) {

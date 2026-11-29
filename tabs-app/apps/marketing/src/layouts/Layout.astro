@@ -52,7 +52,7 @@ const {
         <slot />
       </main>
 
-      <footer class="footer">
+      <footer class="footer" style="flex-wrap: wrap; row-gap: 12px;">
         <span class="footer-copy">&copy; {new Date().getFullYear()} Tabs</span>
         <div class="footer-links">
           <a href="/community">Community</a>
@@ -60,6 +60,7 @@ const {
           <a href="https://github.com/PanicMako/Tabs-ide" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="https://discord.gg/jn4EGJjrvv" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
+        <span style="flex-basis: 100%;">Built on <a href="https://github.com/pingdotgg/t3code" style="text-decoration: underline;">T3 Code</a> (MIT) by T3 Tools. Tabs adds a Code-OSS editor, project tabs, and desktop tools. Not affiliated with or endorsed by T3 Tools.</span>
       </footer>
     </div>
   </body>

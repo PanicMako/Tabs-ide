@@ -38,6 +38,8 @@ export * from "./sarif.ts";
 export * from "./repoIntelligence.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";
+export * from "./browserWorkflow.ts";
+export * from "./figmaCanvas.ts";
 export * from "./testing.ts";
 export * from "./rpc.ts";
 export * from "./usage.ts";
@@ -53,6 +55,7 @@ export * from "./ws.ts";
 export { WS_METHODS } from "./ws.ts";
 
 export * from "./browserReproduction.ts";
+export * from "./browserQuickAction.ts";
 
 export * from "./browserComparison.ts";
 
@@ -77,6 +80,7 @@ export * from "./threadSearch.ts";
 export * from "./threadTitle.ts";
 export * from "./scheduledTask.ts";
 export * from "./teammates.ts";
+export * from "./relayNotebook.ts";
 export * from "./sessionSearch.ts";
 export * from "./worktreeMcp.ts";
 export * from "./worktreeSetup.ts";
@@ -89,6 +93,7 @@ export * from "./desktopAppActivation.ts";
 export * from "./projectClone.ts";
 export * from "./browserProfile.ts";
 export * from "./device.ts";
+export * from "./deviceComparison.ts";
 
 export * from "./testingRpc.ts";
 

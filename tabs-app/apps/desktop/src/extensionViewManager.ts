@@ -1,3 +1,4 @@
+import { agentNotebookAllowed } from "@tabs/shared/extensionNotebook";
 import * as FS from "node:fs";
 import * as Path from "node:path";
 import * as Crypto from "node:crypto";
@@ -295,6 +296,41 @@ export class ExtensionViewManager {
     }
     authorize();
     return status;
+  }
+
+  /**
+   * Notebook bridge calls. The project is always the active view's project and
+   * is never taken from the extension; `call` receives it after authorization.
+   */
+  async invokeAgentNotebook<T>(
+    sender: Electron.WebContents,
+    call: (projectId: string) => Promise<T>,
+  ): Promise<T> {
+    const active = this.active;
+    if (!active || active.view.webContents !== sender || sender.isDestroyed()) {
+      throw new Error("Extension view is no longer active.");
+    }
+    const authorize = () => {
+      const installed = this.requireInstalled(active.extensionId);
+      this.assertNotDeleting(installed.id);
+      if (
+        installed.revoked ||
+        this.isDisabled(installed) ||
+        !installed.manifest.capabilities?.includes("agent-notebook") ||
+        !isExtensionEnabledForProject(installed.assignment, active.projectId) ||
+        !agentNotebookAllowed(installed.id, installed.assignment, active.projectId) ||
+        extensionProfileForProject(installed.assignment, active.projectId) !== active.profileId
+      ) {
+        throw new Error("Agent notebook access is not granted for this project.");
+      }
+    };
+    authorize();
+    const result = await call(active.projectId);
+    if (this.active !== active || sender.isDestroyed()) {
+      throw new Error("Extension view changed during the notebook request.");
+    }
+    authorize();
+    return result;
   }
 
   async invokeNetworkGetText(
@@ -664,6 +700,10 @@ export class ExtensionViewManager {
       !previous?.manifest.capabilities?.includes("git-status")
         ? { gitStatusGrantedProjectIds: [] }
         : {}),
+      ...(parsed.manifest.capabilities?.includes("agent-notebook") &&
+      !previous?.manifest.capabilities?.includes("agent-notebook")
+        ? { agentNotebookGrantedProjectIds: [] }
+        : {}),
       ...(parsed.manifest.capabilities?.includes("network") &&
       (!previous?.manifest.capabilities?.includes("network") || addedNetworkHosts)
         ? { networkGrantedProjectIds: [] }
@@ -760,6 +800,10 @@ export class ExtensionViewManager {
         ...(inspected.manifest.capabilities?.includes("git-status") &&
         !previous?.manifest.capabilities?.includes("git-status")
           ? { gitStatusGrantedProjectIds: [] }
+          : {}),
+        ...(inspected.manifest.capabilities?.includes("agent-notebook") &&
+        !previous?.manifest.capabilities?.includes("agent-notebook")
+          ? { agentNotebookGrantedProjectIds: [] }
           : {}),
         ...(inspected.manifest.capabilities?.includes("network") &&
         (!previous?.manifest.capabilities?.includes("network") || addedNetworkHosts)
@@ -917,6 +961,7 @@ export class ExtensionViewManager {
             networkGrantedProjectIds: [],
             credentialGrantedProjectIds: [],
             aiToolGrantedProjectIds: [],
+            agentNotebookGrantedProjectIds: [],
           }
         : assignment,
       profiles: previous?.profiles ?? retained?.profiles ?? [{ id: "default", label: "Default" }],

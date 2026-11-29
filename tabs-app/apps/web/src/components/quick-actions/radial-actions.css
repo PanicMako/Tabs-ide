@@ -1,6 +1,6 @@
 /*
  * Quick actions — Orbit and Pie.
- * One theme accent (--primary) on frosted glass that follows light and dark.
+ * Neutral frosted glass that follows light and dark; the accent is kept for primary buttons.
  * The 560px canvas is laid out in "canvas pixels" and scaled as a whole.
  */
 .qa-radial-surface {
@@ -88,18 +88,18 @@
   transition: fill 160ms ease;
 }
 .qa-sector[data-current="true"] {
-  fill: color-mix(in srgb, var(--qa-accent) 16%, transparent);
-  stroke: color-mix(in srgb, var(--qa-accent) 45%, transparent);
+  fill: color-mix(in srgb, var(--foreground) 9%, transparent);
+  stroke: color-mix(in srgb, var(--foreground) 22%, transparent);
 }
 .qa-indicator {
   transform: rotate(var(--qa-angle));
   transition: transform 340ms var(--qa-spring);
 }
 .qa-indicator-wedge {
-  fill: color-mix(in srgb, var(--qa-accent) 9%, transparent);
+  fill: color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 .qa-indicator-band {
-  fill: var(--qa-accent);
+  fill: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 .qa-sub-arc {
   fill: color-mix(in srgb, var(--foreground) 12%, transparent);
@@ -107,7 +107,7 @@
   animation: qa-fade-in 180ms ease-out both;
 }
 .qa-sub-arc[data-current="true"] {
-  fill: var(--qa-accent);
+  fill: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 
 /* Action nodes. */
@@ -161,12 +161,15 @@
     transform: translate(-50%, -50%) scale(0.6);
   }
 }
-.qa-radial-node:is(:hover, [data-current="true"]):not(:disabled) {
-  background: var(--qa-accent);
-  border-color: var(--qa-accent);
-  color: var(--qa-accent-ink);
-  transform: translate(-50%, -50%) scale(1.08);
-  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--qa-accent) 60%, transparent);
+.qa-radial-node:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, var(--qa-plate));
+}
+/* The current node is a quiet raised neutral: no accent fill, no coloured shadow. */
+.qa-radial-node[data-current="true"]:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 14%, var(--qa-plate));
+  border-color: color-mix(in srgb, var(--foreground) 24%, transparent);
+  color: var(--foreground);
+  transform: translate(-50%, -50%) scale(1.06);
 }
 .qa-radial-node svg {
   width: 21px;
@@ -182,7 +185,7 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  color: var(--qa-accent);
+  color: var(--foreground);
   transform: translate(-50%, -50%) scale(1.14);
 }
 
@@ -282,6 +285,11 @@
   margin-top: 1.5px;
   pointer-events: auto;
 }
+/* A quiet fade says there is more below; it only changes opacity, never colour. */
+.qa-curved-scroll[data-more-below="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+}
 .qa-sub-title {
   margin: 2px 8px 3px;
   color: var(--muted-foreground);
@@ -331,12 +339,16 @@
   font-weight: 400;
 }
 .qa-more-action:is(:hover, [data-current="true"]):not(:disabled) {
-  background: var(--qa-accent);
-  color: var(--qa-accent-ink);
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  color: var(--foreground);
 }
-.qa-more-action:is(:hover, [data-current="true"]):not(:disabled) .qa-sub-hint {
-  color: inherit;
-  opacity: 0.75;
+.qa-curved-scroll {
+  position: absolute;
+  left: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
 }
 @keyframes qa-fade-in {
   from {
@@ -491,6 +503,68 @@
   border-top: 1px solid var(--qa-line);
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
 }
+.qa-search-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.qa-search-suggestions {
+  display: grid;
+  max-height: min(216px, 42vh);
+  overflow-y: auto;
+  padding: 0 6px;
+  overscroll-behavior: contain;
+}
+.qa-search-suggestion {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) minmax(0, 42%);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--foreground);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-size: 13px;
+}
+.qa-search-suggestion[aria-selected="true"],
+.qa-relay-destination:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+.qa-search-suggestion span,
+.qa-search-suggestion small,
+.qa-relay-destination span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qa-search-suggestion small,
+.qa-search-suggestions-empty {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.qa-search-suggestions-empty {
+  padding: 0 16px 10px;
+}
+.qa-relay-destination {
+  display: inline-flex;
+  flex: 0 1 auto;
+  max-width: 44%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--qa-line);
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  font-size: 12px;
+}
+.qa-search-engines[hidden] {
+  display: none;
+}
 .qa-search-engines {
   display: flex;
   align-items: center;
@@ -514,8 +588,8 @@
   color: var(--foreground);
 }
 .qa-search-engine-chip[data-active="true"] {
-  border-color: color-mix(in srgb, var(--qa-accent) 45%, transparent);
-  background: color-mix(in srgb, var(--qa-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
   color: var(--foreground);
   font-weight: 600;
 }

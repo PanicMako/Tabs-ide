@@ -51,7 +51,7 @@ a URL-safe semantic version of at most 128 characters, a Tabs version range,
 and 1-12 full-workspace tools. Each
 tool names a packaged HTML entry. Paths must be relative to the extension
 root. Supported optional capabilities are `profile-storage`, `workspace-read`,
-`git-status`, `network`, `credentials`, and `ai-tools`. A `network` manifest must list 1-8 exact DNS names
+`git-status`, `network`, `credentials`, `ai-tools`, and `agent-notebook`. A `network` manifest must list 1-8 exact DNS names
 in `networkHosts`; wildcards are not allowed. `credentials` requires `network`
 and uses only those declared hosts. Optional `logic.entry` points to packaged
 JavaScript and requires 1-8 `contributes.commands`, each with a unique ID,
@@ -147,6 +147,40 @@ project. The extension cannot choose a repository path or Git command. A
 workspace without a Git repository reports an error. Workspace write and
 Git mutation brokers are not yet available.
 All bridges remain bound to the active extension main frame.
+
+### Agent notebook (API 1.11)
+
+The `agent-notebook` capability (`engines.api` `^1.11.0`) lets an extension reach
+the Relay notebook that people and agents share, and hand work to an agent. Like
+`git-status` it needs the user's per-project grant: Settings → Extensions →
+Profiles & Permissions → "Agent notebook" (Read and write this project's Relay
+items and start agent tasks in this project).
+
+```ts
+const { items } = await window.tabsExtension.notebook.list();
+await window.tabsExtension.notebook.apply([
+  { op: "create", kind: "todo", title: "Review the release notes" },
+]);
+const models = await window.tabsExtension.notebook.models();
+const { threadId } = await window.tabsExtension.notebook.delegate({
+  text: "Summarize the open to-dos and propose an order.",
+  model: models[0]?.selection,
+});
+```
+
+- `list()` returns only items of the active project and personal (project-less) items.
+- `apply(ops)` writes as the user, creates into the active project by default, and
+  rejects any op that touches an item of another project or creates into one. At
+  most 100 ops per call.
+- `models()` is a short, curated list (`{ id, label, group, selection }`) of the
+  user's available provider models, the same shortlist the model picker opens with.
+- `delegate({ text, model? })` starts a new agent thread in the active project
+  (text at most 8,000 characters, without `model` the user's default is used) and
+  resolves with its `threadId`. The message ends with the standard Relay note so
+  the agent records its result in the notebook.
+
+The extension never chooses a project. Grants are rechecked after each call, so
+switching projects or revoking permission invalidates an in-flight response.
 
 ### Color themes (API 1.9)
 

@@ -45,35 +45,51 @@ const json = (status: number, body: unknown) =>
     headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
   });
 
+export const brokerJson = json;
+
+/**
+ * Checks the caller is the local desktop and parses the JSON body. Returns the parsed input and
+ * request path, or the response to send. Shared by every `/internal/extension*` broker.
+ */
+export const readBrokerRequest = (maxBodyBytes: number) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const config = yield* ServerConfig.ServerConfig;
+    const expected = config.desktopBootstrapToken ?? config.authToken;
+    const address = remoteAddress(request);
+    // Look like a missing route to anything that is not the local desktop.
+    if (!expected || !address || !LOOPBACK.has(address)) {
+      return { response: json(404, { error: "Not found." }) } as const;
+    }
+    if (!backendTokenMatches(request.headers["x-tabs-backend-token"], expected)) {
+      return { response: json(401, { error: "Unauthorized." }) } as const;
+    }
+    const url = HttpServerRequest.toURL(request);
+    const path = Option.isSome(url) ? url.value.pathname : "";
+    const length = Number(request.headers["content-length"] ?? "0");
+    if (!Number.isFinite(length) || length > maxBodyBytes) {
+      return { response: json(413, { error: "Request is too large." }) } as const;
+    }
+    const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+    let input: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+      input = parsed as Record<string, unknown>;
+    } catch {
+      return { response: json(400, { error: "Invalid request." }) } as const;
+    }
+    if (typeof input.projectId !== "string" || !input.projectId) {
+      return { response: json(400, { error: "Invalid request." }) } as const;
+    }
+    return { input, path, projectId: input.projectId } as const;
+  });
+
 /** Exported for tests; served by `layer` below. */
 export const handleExtensionBrokerRequest = Effect.gen(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const config = yield* ServerConfig.ServerConfig;
-  const expected = config.desktopBootstrapToken ?? config.authToken;
-  const address = remoteAddress(request);
-  // Look like a missing route to anything that is not the local desktop.
-  if (!expected || !address || !LOOPBACK.has(address)) return json(404, { error: "Not found." });
-  if (!backendTokenMatches(request.headers["x-tabs-backend-token"], expected)) {
-    return json(401, { error: "Unauthorized." });
-  }
-  const url = HttpServerRequest.toURL(request);
-  const path = Option.isSome(url) ? url.value.pathname : "";
-  const length = Number(request.headers["content-length"] ?? "0");
-  if (!Number.isFinite(length) || length > MAX_BODY_BYTES) {
-    return json(413, { error: "Request is too large." });
-  }
-  const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
-  let input: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-    input = parsed as Record<string, unknown>;
-  } catch {
-    return json(400, { error: "Invalid request." });
-  }
-  if (typeof input.projectId !== "string" || !input.projectId) {
-    return json(400, { error: "Invalid request." });
-  }
+  const parsed = yield* readBrokerRequest(MAX_BODY_BYTES);
+  if ("response" in parsed) return parsed.response;
+  const { input, path } = parsed;
   const snapshot = yield* (yield* ProjectionSnapshotQuery).getSnapshot();
   const project = snapshot.projects.find(
     (candidate) => candidate.id === input.projectId && candidate.deletedAt === null,

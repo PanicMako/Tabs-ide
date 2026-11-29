@@ -47,6 +47,7 @@ import { BackgroundActivityReporter } from "../components/BackgroundActivityRepo
 import { ProviderUpdateNotification } from "../components/ProviderUpdateNotification";
 import { UpdateEverythingDialog } from "../components/UpdateEverythingDialog";
 import { LinkPullRequestDialog } from "../components/LinkPullRequestDialog";
+import { RelayReminderToasts } from "../relay/RelayReminderToasts";
 import { SlowRpcRequestToastCoordinator } from "../components/SlowRpcRequestToastCoordinator";
 import { startRendererPerformanceCapture } from "../lib/rendererPerformance";
 import { createKeybindingsUpdateToastController } from "../components/KeybindingsUpdateToast.logic";
@@ -251,6 +252,7 @@ function FullAppRootView() {
           <UpdateEverythingDialog />
           <LinkPullRequestDialog />
           <SlowRpcRequestToastCoordinator />
+          <RelayReminderToasts />
           <DesktopProjectBootstrap />
           <FirstRunGate enabled={!isPopoutMode()}>
             <CommandPalette>

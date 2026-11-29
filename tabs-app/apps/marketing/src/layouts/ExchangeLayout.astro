@@ -32,6 +32,9 @@ const registry = configuredExchangeOrigin(import.meta.env.PUBLIC_TABS_EXCHANGE_U
       </nav>
     </header>
     <main id="exchange-main" class="exchange-main">{preview ? <p class="exchange-preview-notice" role="status">Local design preview · Sample extensions only. These are not approved listings; publishing and downloads are unavailable.</p> : null}<slot /></main>
-    <footer class="exchange-footer"><a href="/">Built for Tabs.</a><a href="/extensions">Extensions</a><a href="/developers/extensions">Developer guide</a><a href="/publish-extension">Publish</a><a href="https://github.com/mxyxyz9/Tabs-ide" target="_blank" rel="noopener noreferrer">GitHub <Icon name="ArrowUpRight" size={14} /></a></footer>
+    <footer class="exchange-footer" style="flex-wrap: wrap;">
+      <a href="/">Built for Tabs.</a><a href="/extensions">Extensions</a><a href="/developers/extensions">Developer guide</a><a href="/publish-extension">Publish</a><a href="https://github.com/mxyxyz9/Tabs-ide" target="_blank" rel="noopener noreferrer">GitHub <Icon name="ArrowUpRight" size={14} /></a>
+      <p style="flex-basis: 100%; margin: 0;">Built on <a href="https://github.com/pingdotgg/t3code" style="display: inline; text-decoration: underline;">T3 Code</a> (MIT) by T3 Tools. Tabs adds a Code-OSS editor, project tabs, and desktop tools. Not affiliated with or endorsed by T3 Tools.</p>
+    </footer>
   </body>
 </html>

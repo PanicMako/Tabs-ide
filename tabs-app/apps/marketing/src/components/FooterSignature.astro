@@ -14,6 +14,9 @@ const { concept = 1 } = Astro.props;
     <a href={`/#concept-${concept}`} onclick="window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})" aria-label="Back to top"><Icon name="ArrowUp" /></a>
   </nav>
   <div class="signature-stage"><span class="signature-orbit" aria-hidden="true"></span><div class="signature-type" aria-label="Tabs IDE"><span>Tabs</span><span>IDE</span></div></div>
-  <div class="signature-baseline"><span>MAKE ROOM FOR YOUR NEXT IDEA.</span><span>BUILT IN THE OPEN.</span></div>
+  <div class="signature-baseline" style="flex-wrap: wrap; row-gap: 12px;">
+    <span>MAKE ROOM FOR YOUR NEXT IDEA.</span><span>BUILT IN THE OPEN.</span>
+    <span style="flex-basis: 100%;">Built on <a href="https://github.com/pingdotgg/t3code" style="text-decoration: underline;">T3 Code</a> (MIT) by T3 Tools. Tabs adds a Code-OSS editor, project tabs, and desktop tools. Not affiliated with or endorsed by T3 Tools.</span>
+  </div>
 </div>
 

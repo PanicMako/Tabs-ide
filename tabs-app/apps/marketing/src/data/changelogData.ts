@@ -21,15 +21,32 @@ export interface ChangelogRelease {
   }[];
 }
 
-export const TOTAL_TAGS_COUNT = 197;
+export const TOTAL_TAGS_COUNT = 198;
 
 export const changelogData: ChangelogRelease[] = [
+  {
+    tag: "v2.12.0",
+    title: "Hand the agent the exact tab, device or window, and correct it with My turn",
+    date: "November 29, 2026",
+    shortDate: "Nov 29",
+    isLatest: true,
+    type: "feature",
+    summary:
+      "Tabs 2.12.0 lets you give an agent exactly what you mean: a browser tab, a terminal session, a toolbar app, a simulator, or a desktop window. When the agent gets one step wrong, take over for that step and hand control back without restarting the task.",
+    highlights: [
+      "Drag a terminal, toolbar button, page selection or simulator into the composer, or use Use this in thread in Quick Actions.",
+      "My turn stops agent input so you can make one change and return control to the same conversation.",
+      "Record a browser flow and save it as a project Quick Action that you or an agent can run.",
+      "Replay a demonstration on a second device and stop at the first screen that differs.",
+      "Attach a specific desktop window with Settings → Labs → Computer use.",
+    ],
+    categories: [],
+  },
   {
     tag: "v2.11.0",
     title: "Tabs IDE is on the Microsoft Store, and Linux gets a .deb package",
     date: "November 27, 2026",
     shortDate: "Nov 27",
-    isLatest: true,
     type: "feature",
     summary:
       "Tabs 2.11.0 adds two new ways to install: Tabs IDE from the Microsoft Store on Windows, and a Debian/Ubuntu .deb package on Linux. The installer and AppImage are unchanged, and the Code tab moves up to VS Code 1.148.",

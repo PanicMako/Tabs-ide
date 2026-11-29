@@ -4123,20 +4123,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         worktreePath: process.cwd(),
       });
       for (const [index, text] of ["Active", "Queued"].entries()) {
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
+        const command = {
+          type: "message.dispatch" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
           commandId: CommandId.make(`${threadId}:message:${index}`),
           threadId,
           messageId: MessageId.make(`${threadId}:message:${index}`),
           text,
           attachments: [],
           modelSelection,
-          dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
-        });
+          dispatchMode: {
+            type: index === 0 ? ("start_immediately" as const) : ("queue_after_active" as const),
+          },
+        };
+        yield* orchestrator.dispatch(command);
+        if (index === 1) yield* orchestrator.dispatch(command);
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(before.runs, 2);
+      assert.lengthOf(
+        before.messages.filter((message) => message.text === "Queued"),
+        1,
+      );
       const activeRun = before.runs[0]!;
       const queuedRun = before.runs[1]!;
       yield* orchestrator.dispatch({

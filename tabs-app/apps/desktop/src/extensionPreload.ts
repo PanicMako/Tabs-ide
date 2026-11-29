@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 const CHANNEL = "desktop:extension:storage";
 const WORKSPACE_READ_CHANNEL = "desktop:extension:workspace-read";
 const GIT_STATUS_CHANNEL = "desktop:extension:git-status";
+const NOTEBOOK_CHANNEL = "desktop:extension:notebook";
 const NETWORK_GET_CHANNEL = "desktop:extension:network-get";
 const LOGIC_INVOKE_CHANNEL = "desktop:extension:logic-invoke";
 
@@ -21,6 +22,14 @@ contextBridge.exposeInMainWorld("tabsExtension", {
   git: {
     status: (): Promise<{ branch: string; dirty: boolean }> =>
       ipcRenderer.invoke(GIT_STATUS_CHANNEL),
+  },
+  notebook: {
+    list: (): Promise<unknown> => ipcRenderer.invoke(NOTEBOOK_CHANNEL, { kind: "list" }),
+    apply: (ops: unknown): Promise<unknown> =>
+      ipcRenderer.invoke(NOTEBOOK_CHANNEL, { kind: "apply", ops }),
+    models: (): Promise<unknown> => ipcRenderer.invoke(NOTEBOOK_CHANNEL, { kind: "models" }),
+    delegate: (input: unknown): Promise<unknown> =>
+      ipcRenderer.invoke(NOTEBOOK_CHANNEL, { kind: "delegate", input }),
   },
   network: {
     getText: (url: string, options?: { useProfileCredential?: boolean }): Promise<string> =>

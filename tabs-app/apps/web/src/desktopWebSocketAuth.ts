@@ -1,4 +1,4 @@
-// Bootstrap credentials are exchanged over HTTP; only single-use tickets go on the socket URL.
+// Bootstrap credentials are exchanged over HTTP. Socket URLs carry short-lived tickets.
 const sessions = new Map<string, Promise<string>>();
 
 async function requireJson(response: Response): Promise<Record<string, unknown>> {

@@ -1,9 +1,160 @@
 import { expect, it, vi } from "vitest";
+import { EnvironmentId, ProjectId } from "@tabs/contracts";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import "../../index.css";
+import { applyTestColorScheme, resetTestColorScheme } from "~/test/colorScheme";
 import { LauncherSurface } from "./QuickActions";
 import { LAUNCHER_DESIGNS, QUICK_ACTIONS, orderedActions } from "./actions";
+
+const RELAY_PROJECTS = [
+  { id: ProjectId.makeUnsafe("first"), name: "Frontend", cwd: "/work/frontend" },
+  {
+    id: ProjectId.makeUnsafe("second"),
+    environmentId: EnvironmentId.makeUnsafe("remote"),
+    name: "Infrastructure",
+    cwd: "/work/infrastructure",
+  },
+];
+
+it("lists Relay and workspace projects after @ and opens the selected project", async () => {
+  const open = vi.fn(async () => {});
+  const execute = vi.fn(async () => {});
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS}
+      execute={execute}
+      disabled={() => undefined}
+      projectPicker={{
+        projects: RELAY_PROJECTS,
+        relayProjects: RELAY_PROJECTS.slice(1),
+        activeProject: null,
+        relayDestinationProblem: () => undefined,
+        open,
+        sendToRelay: async () => {},
+      }}
+    />,
+  );
+
+  await userEvent.keyboard("@");
+  await expect.element(page.getByRole("option", { name: /Relay/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Frontend/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Infrastructure/ })).toBeVisible();
+
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  expect(open).toHaveBeenCalledExactlyOnceWith(RELAY_PROJECTS[1]);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("hides projects with Relay off and keeps the draft until an enabled project is chosen", async () => {
+  const sendToRelay = vi.fn(async () => {});
+  const execute = vi.fn(async () => {});
+  const open = vi.fn(async () => {});
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS}
+      execute={execute}
+      disabled={() => undefined}
+      projectPicker={{
+        projects: RELAY_PROJECTS,
+        relayProjects: RELAY_PROJECTS.slice(1),
+        activeProject: RELAY_PROJECTS[0]!,
+        relayDestinationProblem: (project) =>
+          project?.id === RELAY_PROJECTS[0]?.id ? "Relay is off for this project." : undefined,
+        open,
+        sendToRelay,
+      }}
+    />,
+  );
+
+  await userEvent.keyboard("@{Enter}");
+  const message = page.getByRole("textbox", { name: "Message Relay" });
+  await expect.element(message).toHaveValue("@relay ");
+  await expect.element(page.getByRole("button", { name: "Send to Relay" })).toBeDisabled();
+  await message.fill("@relay add deployment today");
+  await expect.element(page.getByRole("button", { name: "Send to Relay" })).toBeDisabled();
+  await expect.element(page.getByText("Relay is off for this project.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(execute).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: /Change Relay destination/ }).click();
+  await expect.element(page.getByRole("option", { name: /Frontend/ })).not.toBeInTheDocument();
+  await userEvent.keyboard("infra{Enter}");
+  await expect.element(message).toHaveValue("@relay add deployment today");
+  await expect
+    .element(page.getByRole("button", { name: /currently Infrastructure/ }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Send to Relay" }).click();
+  expect(sendToRelay).toHaveBeenCalledExactlyOnceWith(
+    "@relay add deployment today",
+    RELAY_PROJECTS[1],
+  );
+  expect(open).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("routes plain Relay messages through the current workspace and supports the /project shortcut", async () => {
+  const execute = vi.fn(async () => {});
+  const sendToRelay = vi.fn(async () => {});
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS}
+      execute={execute}
+      disabled={() => undefined}
+      projectPicker={{
+        projects: RELAY_PROJECTS,
+        relayProjects: RELAY_PROJECTS,
+        activeProject: RELAY_PROJECTS[0]!,
+        relayDestinationProblem: () => undefined,
+        open: async () => {},
+        sendToRelay,
+      }}
+    />,
+  );
+
+  await userEvent.keyboard("@relay /project");
+  const picker = page.getByRole("combobox", { name: "Filter Relay destination projects" });
+  await expect.element(picker).toBeVisible();
+  await userEvent.keyboard("missing{Enter}");
+  await expect
+    .element(page.getByRole("status", { name: "" }).first())
+    .toHaveTextContent("No matching projects");
+  expect(execute).not.toHaveBeenCalled();
+  expect(sendToRelay).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}add deployment today{Enter}");
+  expect(execute).toHaveBeenCalledExactlyOnceWith("relay", "@relay add deployment today");
+  expect(sendToRelay).not.toHaveBeenCalled();
+});
+
+it("explains that Relay must be updated before accepting saves", async () => {
+  const execute = vi.fn(async () => {});
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS}
+      execute={execute}
+      disabled={() => undefined}
+      projectPicker={{
+        projects: RELAY_PROJECTS,
+        relayProjects: [],
+        activeProject: RELAY_PROJECTS[0]!,
+        relayDestinationProblem: () => "Update Relay to 0.2.1 or later to see saves in All notes.",
+        open: async () => {},
+        sendToRelay: async () => {},
+      }}
+    />,
+  );
+
+  await userEvent.keyboard("@relay do a release today{Enter}");
+  await expect
+    .element(page.getByText("Update Relay to 0.2.1 or later", { exact: false }))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send to Relay" })).toBeDisabled();
+  expect(execute).not.toHaveBeenCalled();
+});
 
 for (const design of LAUNCHER_DESIGNS) {
   it(`${design.name} runs the shared action and exposes an accessible search`, async () => {
@@ -53,11 +204,13 @@ it("keeps secondary actions in one More group without page navigation or duplica
     />,
   );
   await page.getByRole("button", { name: "More actions" }).click();
-  await expect.element(page.getByRole("button", { name: /Usage & limits/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Activity", exact: true })).toBeVisible();
   expect(document.querySelectorAll('[aria-label="Source control"]')).toHaveLength(1);
   expect(document.querySelectorAll(".qa-radial-surface button")).toHaveLength(
     QUICK_ACTIONS.length + 1,
   );
+  expect(document.querySelector('[data-testid="qa-curved-scroll"]')).toBeNull();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
   await page.getByRole("button", { name: /Usage & limits/ }).click();
   expect(execute).toHaveBeenCalledWith("usage", "");
 });
@@ -79,10 +232,128 @@ it("rotates keyboard focus and opens More sub-options", async () => {
   expect(execute).toHaveBeenCalledWith("new-agent", "");
   await page.getByRole("button", { name: "More actions" }).click();
   await userEvent.keyboard("{ArrowDown}");
-  await expect
-    .element(page.getByRole("button", { name: "Return to code", exact: true }))
-    .toHaveFocus();
+  await expect.element(page.getByRole("button", { name: "Relay", exact: true })).toHaveFocus();
 });
+it("groups attach and agent-control entries into two More parents with sub-options", async () => {
+  const execute = vi.fn(async () => {});
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS}
+      execute={execute}
+      disabled={() => undefined}
+      preview
+    />,
+  );
+  await page.getByRole("button", { name: "More actions" }).click();
+  // The per-target entries are gone from More; two parents replace them.
+  for (const name of [
+    "My turn — selected device",
+    "Stop agent — selected device",
+    "My turn — attached desktop window",
+    "Review selected browser text",
+  ]) {
+    expect(document.querySelector(`[aria-label="${name}"]`)).toBeNull();
+  }
+  await expect.element(page.getByRole("button", { name: "Add to conversation" })).toBeVisible();
+  const agent = page.getByRole("button", { name: "Agent control", exact: true });
+  await expect.element(agent).toBeVisible();
+  // No More label is cut off at the flyout's width.
+  for (const label of document.querySelectorAll<HTMLElement>(".qa-curved-row .qa-sub-label"))
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+
+  await page.getByRole("button", { name: "Add to conversation" }).click();
+  await page.getByRole("button", { name: "Selected browser text", exact: true }).click();
+  expect(execute).toHaveBeenCalledWith("review-browser-selection", "");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Agent control", exact: true }).click();
+  await page.getByRole("button", { name: "Stop agent", exact: true }).click();
+  expect(execute).toHaveBeenLastCalledWith("agent-stop-all", "");
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Source control", exact: true }).click();
+  await page.getByRole("button", { name: "Worktrees & storage", exact: true }).click();
+  expect(execute).toHaveBeenLastCalledWith("worktrees", "");
+  // The Stop agent option has its own stop icon, not the hand.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Agent control", exact: true }).click();
+  expect(
+    document.querySelector('[aria-label="Stop agent"] svg')?.classList.contains("lucide-square"),
+  ).toBe(true);
+});
+it("scrolls a long More list inside a bounded height", async () => {
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={QUICK_ACTIONS.slice(0, 7).concat(
+        ...Array.from({ length: 14 }, (_, i) => ({ ...QUICK_ACTIONS[0]!, id: `x${i}` }) as never),
+      )}
+      execute={async () => {}}
+      disabled={() => undefined}
+      preview
+    />,
+  );
+  await page.getByRole("button", { name: "More actions" }).click();
+  const scroller = document.querySelector<HTMLElement>('[data-testid="qa-curved-scroll"]')!;
+  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+  expect(scroller.clientHeight).toBeLessThanOrEqual(9 * 34);
+});
+for (const scheme of ["dark", "light"] as const) {
+  it(`shows a quiet neutral More menu in ${scheme}`, async () => {
+    applyTestColorScheme(scheme);
+    await page.viewport(1000, 720);
+    const view = await render(
+      <div
+        style={{
+          width: 1000,
+          height: 720,
+          display: "grid",
+          placeItems: "center",
+          background:
+            scheme === "dark"
+              ? "linear-gradient(120deg, #1f2937, #0b0f19)"
+              : "linear-gradient(120deg, #e5e7eb, #f9fafb)",
+        }}
+      >
+        <div style={{ padding: "0 78px" }}>
+          <LauncherSurface
+            design="compass"
+            actions={QUICK_ACTIONS}
+            execute={async () => {}}
+            disabled={() => undefined}
+            preview
+          />
+        </div>
+      </div>,
+    );
+    await page.getByRole("button", { name: "More actions" }).click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const node = document.querySelector<HTMLElement>('.qa-radial-node[data-current="true"]')!;
+    const style = getComputedStyle(node);
+    expect(style.boxShadow).toBe("none");
+    await page.screenshot({
+      element: view.container,
+      path: `__screenshots__/quick-actions/more-menu-${scheme}.png`,
+    });
+    if (scheme === "dark") {
+      await page.getByRole("button", { name: "Agent control", exact: true }).click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await page.screenshot({
+        element: view.container,
+        path: "__screenshots__/quick-actions/more-agent-control.png",
+      });
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("button", { name: "Activity", exact: true }).click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await page.screenshot({
+        element: view.container,
+        path: "__screenshots__/quick-actions/more-activity.png",
+      });
+    }
+    await view.unmount();
+    resetTestColorScheme();
+  });
+}
 it("uses one theme accent on a themed plate instead of per-action colours", async () => {
   await render(
     <LauncherSurface
@@ -147,14 +418,17 @@ it("uses custom sub-actions in saved order", async () => {
 });
 
 it("bends More's menu around the ring, on its parent's side", async () => {
+  await page.viewport(1000, 720);
   await render(
-    <LauncherSurface
-      design="compass"
-      actions={QUICK_ACTIONS}
-      execute={async () => {}}
-      disabled={() => undefined}
-      preview
-    />,
+    <div style={{ width: 1000, height: 720, display: "grid", placeItems: "center" }}>
+      <LauncherSurface
+        design="compass"
+        actions={QUICK_ACTIONS}
+        execute={async () => {}}
+        disabled={() => undefined}
+        preview
+      />
+    </div>,
   );
   await page.getByRole("button", { name: "More actions" }).click();
   const parent = document.querySelector<HTMLElement>('[aria-label="More actions"]')!;

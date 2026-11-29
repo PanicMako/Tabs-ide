@@ -9,6 +9,11 @@
 - **MANDATORY PRODUCTION STANDARDS:** All code must be performant, tested, and CI-ready. Before completing any task, you must consult `instructions/production-standards.instructions.md`. You are forbidden from pushing untested code or code that fails local pre-flight checks (types, lint, tests).
 - **MANDATORY NO-WORKTREES RULE:** Never create a git worktree unless the user explicitly asks for one in that message. Work on a branch in the main checkout and follow `instructions/no-worktrees.instructions.md`; worktrees duplicate the whole repo and fill the disk.
 - **MANDATORY SAFETY NET:** To prevent workspace corruption, you must strictly follow `instructions/safety-net.instructions.md`. You are forbidden from running `npm`/`yarn`, auto-committing to Git without permission, or modifying files outside this workspace.
+
+## Parallel work
+
+At the start of every task, split independent work among as many subagents as can help finish sooner, up to the available concurrency limit. Prioritize elapsed time over agent usage. Run independent implementation, research, and verification in parallel. Give each agent a concrete deliverable, with separate file ownership for edits. The lead handles the critical path, reuses freed slots for independent work, and verifies the combined result.
+
 ## This is an Electron app — it must be launched as a desktop app, never as a plain web page in a browser
 
 1. The ONLY correct way to run and test this application is:

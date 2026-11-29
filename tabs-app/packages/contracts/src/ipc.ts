@@ -18,6 +18,7 @@ import type {
   DeviceShutdownInput,
   SshDeviceHostConfig,
 } from "./device.ts";
+import type { DeviceComparisonInput, DeviceComparisonStatus } from "./deviceComparison.ts";
 import type { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import type {
   StorageInventory,
@@ -59,7 +60,11 @@ import type {
 } from "./pullRequest.ts";
 import type { SecretReference } from "./secretReference.ts";
 import type { SecretSourceCheckResult } from "./settingsSecretValue.ts";
-import type { ComputerUsePermissionStatus } from "./computerUse.ts";
+import type {
+  ComputerUsePermissionStatus,
+  NativeComputerCommand,
+  NativeComputerState,
+} from "./computerUse.ts";
 import type {
   ScheduledTaskListResult,
   ScheduledTaskUpsertInput,
@@ -103,6 +108,13 @@ import type {
   TeammatesSuggestionsStartResult,
   TeammatesUpdateInput,
 } from "./teammates.ts";
+import type {
+  RelayNotebookApplyInput,
+  RelayNotebookApplyResult,
+  RelayNotebookDelegateInput,
+  RelayNotebookDelegateResult,
+  RelayNotebookSnapshot,
+} from "./relayNotebook.ts";
 import type {
   SessionSearchPreviewInput,
   SessionSearchPreviewResult,
@@ -290,6 +302,8 @@ import type {
   ServerRunProviderMaintenanceInput,
 } from "./server.ts";
 import type {
+  TerminalAgentInputReview,
+  TerminalAgentInputReviewCommand,
   TerminalAttachInput,
   TerminalAttachStreamEvent,
   TerminalClearInput,
@@ -338,6 +352,7 @@ import type {
 import {
   PreviewAutomationClickInput,
   PreviewAutomationEvaluateInput,
+  PreviewAutomationDeviceScreenshotAuthorization,
   PreviewAutomationHost,
   PreviewAutomationHostFocus,
   PreviewAutomationPressInput,
@@ -395,6 +410,18 @@ import { AuthAccessTokenResult, AuthSessionState, AuthWebSocketTicketResult } fr
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { EditorId } from "./editor.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import type {
+  BrowserWorkflowResultInput,
+  BrowserWorkflowSavedResult,
+  PartnerCenterConnectionInput,
+  PartnerCenterConnectionStatus,
+  PartnerCenterStatusApproval,
+} from "./browserWorkflow.ts";
+import type {
+  FigmaCanvasApproval,
+  FigmaCanvasReceipt,
+  FigmaCanvasResultInput,
+} from "./figmaCanvas.ts";
 import type {
   ClientSettings,
   ServerSettings,
@@ -1582,6 +1609,13 @@ export interface DesktopBridge {
     comparisonId: string;
   }) => Promise<DesktopPreviewScreenshotArtifact[]>;
   getBrowserHostState: () => Promise<DesktopBrowserHostState>;
+  listBrowserWorkflowTabs?: () => Promise<
+    {
+      threadId: ThreadId;
+      tabId: import("./preview.ts").PreviewTabId;
+      workflowHostKey: string;
+    }[]
+  >;
   getBrowserSessionState: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<DesktopBrowserSessionState>;
@@ -1618,6 +1652,10 @@ export interface DesktopBridge {
   goForwardBrowserSession: (input: DesktopBrowserHostControlInput) => Promise<void>;
   toggleBrowserDevTools: (input: DesktopBrowserHostControlInput) => Promise<void>;
   runBrowserAutomation: (input: DesktopBrowserAutomationInput) => Promise<unknown>;
+  runDeviceScreenshotTransfer?: (
+    input: DesktopBrowserAutomationInput & { operation: "deviceScreenshotUpload" },
+    authorize: () => Promise<boolean>,
+  ) => Promise<unknown>;
   captureBrowserScreenshot: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<DesktopPreviewScreenshotArtifact>;
@@ -1655,10 +1693,16 @@ export interface DesktopBridge {
     origin: string;
     permission: string;
   }) => Promise<void>;
-  takeBrowserControl?: (input: DesktopBrowserHostControlInput) => Promise<void>;
-  resumeBrowserAgent?: (
-    input: DesktopBrowserHostControlInput & { taskId?: string | undefined },
+  takeBrowserControl?: (
+    input: DesktopBrowserHostControlInput & { demonstrate?: boolean },
   ) => Promise<void>;
+  resumeBrowserAgent?: (
+    input: DesktopBrowserHostControlInput & {
+      taskId?: string | undefined;
+      meaning?: string;
+      expectedGeneration?: { instanceId: string; controlEpoch: number };
+    },
+  ) => Promise<DesktopBrowserDemonstrationReceipt | void>;
   assignBrowserTabTask?: (
     input: DesktopBrowserHostControlInput & { taskId: string | null },
   ) => Promise<void>;
@@ -1864,6 +1908,7 @@ export interface LocalApi {
     checkSecretSource: (source: SecretReference) => Promise<SecretSourceCheckResult>;
     /** macOS Accessibility and Screen Recording status for the computer_* agent tools. */
     computerUsePermissions: () => Promise<ComputerUsePermissionStatus>;
+    nativeComputer: (command: NativeComputerCommand) => Promise<NativeComputerState>;
     getTraceDiagnostics: () => Promise<ServerTraceDiagnosticsResult>;
     getProcessDiagnostics: () => Promise<ServerProcessDiagnosticsResult>;
     getProcessResourceHistory: (
@@ -1931,6 +1976,17 @@ export interface EnvironmentApi {
       input: ScheduledTaskGetWebhookDeliveryInput,
     ) => Promise<ScheduledTaskGetWebhookDeliveryResult>;
   };
+  relayNotebook: {
+    list: () => Promise<RelayNotebookSnapshot>;
+    /** One snapshot on subscribe, then a fresh one after every change. */
+    subscribe: (
+      callback: (value: RelayNotebookSnapshot) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    apply: (input: RelayNotebookApplyInput) => Promise<RelayNotebookApplyResult>;
+    /** Starts an agent thread in the project for a task handed to Relay. */
+    delegate: (input: RelayNotebookDelegateInput) => Promise<RelayNotebookDelegateResult>;
+  };
   teammates: {
     list: () => Promise<TeammatesSnapshot>;
     /** One snapshot on subscribe, then a fresh one after every change. */
@@ -1968,6 +2024,11 @@ export interface EnvironmentApi {
       },
     ) => () => void;
     write: (input: typeof TerminalWriteInput.Encoded) => Promise<void>;
+    reviewAgentInput?: (
+      input: TerminalAgentInputReviewCommand,
+    ) => Promise<TerminalAgentInputReview>;
+    /** Declines every pending agent input request of a thread (Stop agent). */
+    declinePendingAgentInput?: (input: { threadId: string }) => Promise<{ declined: string[] }>;
     resize: (input: typeof TerminalResizeInput.Encoded) => Promise<void>;
     clear: (input: typeof TerminalClearInput.Encoded) => Promise<void>;
     restart: (input: typeof TerminalRestartInput.Encoded) => Promise<TerminalSessionSnapshot>;
@@ -2146,6 +2207,9 @@ export interface EnvironmentApi {
     ) => () => void;
   };
   device: {
+    /** Origin of this environment’s media proxy. Contains no access tokens. */
+    mediaOrigin?: () => string;
+    authorizeMediaUrl?: (url: string) => Promise<string>;
     list: (input: typeof DeviceListInput.Encoded) => Promise<DeviceServiceState>;
     configure: (input: typeof DeviceConfigureInput.Encoded) => Promise<DeviceServiceState>;
     testHost: (input: typeof SshDeviceHostConfig.Encoded) => Promise<DeviceHostSummary>;
@@ -2154,6 +2218,7 @@ export interface EnvironmentApi {
     shutdown: (input: typeof DeviceShutdownInput.Encoded) => Promise<void>;
     detail: (input: typeof DeviceDetailInput.Encoded) => Promise<DeviceDetail>;
     action: (input: typeof DeviceActionInput.Encoded) => Promise<DeviceDetail>;
+    comparison: (input: typeof DeviceComparisonInput.Encoded) => Promise<DeviceComparisonStatus>;
     /** Streams device state; the first value is the current snapshot. */
     subscribe: (
       callback: (state: DeviceServiceState) => void,
@@ -2168,13 +2233,25 @@ export interface EnvironmentApi {
     close: (input: typeof PreviewCloseInput.Encoded) => Promise<void>;
     list: (input: typeof PreviewListInput.Encoded) => Promise<PreviewListResult>;
     reportStatus: (input: typeof PreviewReportStatusInput.Encoded) => Promise<void>;
+    getWorkflowResult: (
+      input: typeof BrowserWorkflowResultInput.Encoded,
+    ) => Promise<BrowserWorkflowSavedResult>;
+    getFigmaCanvasResult: (
+      input: typeof FigmaCanvasResultInput.Encoded,
+    ) => Promise<FigmaCanvasReceipt>;
+    partnerCenterConnection: (
+      input: typeof PartnerCenterConnectionInput.Encoded,
+    ) => Promise<PartnerCenterConnectionStatus>;
     automation: {
       connect: (
         input: PreviewAutomationHost,
         callback: (event: PreviewAutomationStreamEvent) => void,
-        options?: { onResubscribe?: () => void },
+        options?: { onResubscribe?: () => void; onDisconnect?: () => void },
       ) => () => void;
       respond: (response: PreviewAutomationResponse) => Promise<void>;
+      authorizeDeviceScreenshot: (
+        input: PreviewAutomationDeviceScreenshotAuthorization,
+      ) => Promise<boolean>;
       focusHost: (input: PreviewAutomationHostFocus) => Promise<void>;
     };
     onEvent: (
@@ -2390,6 +2467,8 @@ export interface DesktopBrowserHostState {
 }
 
 export interface DesktopBrowserHostEnsureSessionInput {
+  /** An explicitly targeted open must reuse the existing guest and its account. */
+  requireExisting?: boolean | undefined;
   projectId: string;
   sessionId?: string | undefined;
   initialUrl: string;
@@ -2421,6 +2500,11 @@ export interface DesktopBrowserHostControlInput {
   sessionId?: string | undefined;
 }
 
+export interface DesktopBrowserDemonstrationReceipt {
+  demonstrationId: string;
+  controlEpoch: number;
+}
+
 export interface DesktopBrowserAutomationInput extends DesktopBrowserHostControlInput {
   source?: "human" | "agent" | undefined;
   taskId?: string | undefined;
@@ -2435,7 +2519,40 @@ export interface DesktopBrowserAutomationInput extends DesktopBrowserHostControl
     | "waitFor"
     | "verify"
     | "assertControl"
+    | "enterAttachedPage"
+    | "captureAttachedPage"
+    | "enterSavedAttachedPage"
+    | "enterSavedScreenshotDraft"
+    | "findDeviceComparisonDraft"
+    | "enterDeviceComparisonDraft"
+    | "readBrowserSelection"
+    | "enterBrowserWorkflowResult"
+    | "readWorkflowReceipt"
+    | "enterFigmaCanvasResult"
+    | "authorizeBrowserPage"
+    | "revokeBrowserPage"
+    | "authorizeBrowserSubmission"
+    | "authorizePartnerCenterStatus"
+    | "authorizeFigmaCanvas"
+    | "releaseSubmissionGuard"
+    | "authorizeDeviceScreenshot"
+    | "authorizeDeviceScreenshotPair"
+    | "authorizeDeviceComparisonEvidence"
+    | "revokeDeviceScreenshot"
+    | "deviceScreenshotUpload"
+    | "browserWorkflow"
+    | "partnerCenterStatus"
+    | "figmaCanvas"
     | "cancelVerification"
+    | "listQuickActionTargets"
+    | "authorizeQuickAction"
+    | "revokeQuickAction"
+    | "runQuickAction"
+    | "enterQuickActionFileResult"
+    | "enterQuickActionPause"
+    | "repairQuickAction"
+    | "resolveQuickActionStep"
+    | "pickQuickActionOutcome"
     | "navigate"
     | "recordStart"
     | "recordStop"
@@ -2467,6 +2584,7 @@ export interface DesktopBrowserSecurityContext {
 export interface DesktopBrowserSessionState {
   projectId: string;
   sessionId: string;
+  instanceId?: string | undefined;
   profileId?: string | undefined;
   currentUrl: string | null;
   pageTitle: string | null;
@@ -2483,6 +2601,30 @@ export interface DesktopBrowserSessionState {
   controller?: "human" | "agent" | "none";
   controlEpoch?: number | undefined;
   assignedTaskId?: string | null | undefined;
+  /** Label of the operation currently executing, without arguments or page content. */
+  activeAgentAction?: string;
+  pageRef?: string;
+  /** Identifies the page state shown when asking the user to approve access. */
+  pageApprovalToken?: string;
+  browserPageAuthorized?: boolean;
+  /** Human description of what the page grant covers, e.g. "all pages on https://example.com in the Work profile". */
+  browserPageScopeLabel?: string;
+  submissionGuardActive?: boolean;
+  pendingSubmissionApproval?: {
+    action?: "upload";
+    uploadFile?: { name: string; size: number };
+    chooseUploadFile?: true;
+    siteSubmissionKey?: true;
+    id: string;
+    workflowId?: string;
+    resourceId: string;
+    url: string;
+    controlLabel?: string;
+  };
+  pendingPartnerCenterStatus?: PartnerCenterStatusApproval;
+  pendingFigmaCanvas?: FigmaCanvasApproval;
+  demonstratedControl?: string;
+  deviceScreenshotAuthorized?: boolean;
   temporaryAgentTab?: boolean | undefined;
   userRetained?: boolean | undefined;
   lastError: string | null;

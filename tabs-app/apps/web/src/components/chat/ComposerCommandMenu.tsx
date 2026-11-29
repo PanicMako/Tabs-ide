@@ -14,6 +14,7 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { type ProviderPickerKind } from "../../session-logic";
 import {
   BlocksIcon,
+  BookOpenIcon,
   BotIcon,
   FolderIcon,
   PackageIcon,
@@ -27,6 +28,12 @@ import { Command, CommandItem, CommandList } from "../ui/command";
 import { VscodeEntryIcon } from "./VscodeEntryIcon";
 
 export type ComposerCommandItem =
+  | {
+      id: string;
+      type: "relay";
+      label: string;
+      description: string;
+    }
   | {
       id: string;
       type: "path";
@@ -191,6 +198,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
+      ) : null}
+      {props.item.type === "relay" ? (
+        <BookOpenIcon className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "slash-command" ? (
         <BotIcon className="size-4 text-muted-foreground/80" />
