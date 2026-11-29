@@ -1,5 +1,6 @@
 .toolbar-style-panel {
-  border-radius: var(--radius-shell);
+  --radius-surface: 34px;
+  border-radius: var(--radius-surface);
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--foreground) 7%, var(--background)),
@@ -8,7 +9,7 @@
 }
 
 .toolbar-style-panel::before {
-  border-radius: var(--radius-shell);
+  border-radius: 33px;
 }
 
 .toolbar-style-reel {
@@ -64,6 +65,7 @@
 }
 
 .toolbar-style-tile {
+  --radius-surface: 32px;
   position: relative;
   display: grid;
   flex: 0 0 var(--toolbar-tile-width);
@@ -72,7 +74,7 @@
   place-items: center;
   scroll-snap-align: center;
   border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
-  border-radius: var(--radius-shell);
+  border-radius: var(--radius-surface);
   background: color-mix(in srgb, var(--foreground) 4%, transparent);
   filter: blur(0.5px);
   opacity: 0.4;
@@ -102,7 +104,7 @@
   top: 9px;
   right: 14px;
   padding: 2px 8px;
-  border-radius: var(--radius-small);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--primary) 14%, transparent);
   color: var(--primary);
   font-size: 11px;
@@ -174,7 +176,7 @@
   width: min(240px, 60%);
   height: 3px;
   margin-top: 20px;
-  border-radius: var(--radius-small);
+  border-radius: 3px;
   background: color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 

@@ -2,6 +2,7 @@
    geometry local, including the menu portals that sit above the native editor. */
 .code-workspace {
   position: relative;
+  --code-control-radius: 9px;
   --code-header-control-height: 34px;
   --code-rail-width: 60px;
   --code-picker-center-offset: calc(
@@ -40,7 +41,7 @@ html .code-workspace .code-quick-open {
   height: var(--code-header-control-height);
   padding: 0 14px;
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-radius: var(--radius-control) !important;
+  border-radius: 999px !important;
   background: color-mix(in srgb, var(--card) 65%, var(--background));
   color: var(--muted-foreground);
   font-size: 12px;
@@ -63,7 +64,7 @@ html .code-workspace .code-quick-open {
   justify-self: end;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--card) 65%, var(--background));
 }
 
@@ -77,7 +78,7 @@ html .code-workspace .code-quick-open {
   height: var(--code-header-control-height);
   padding-inline: 14px;
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-radius: var(--radius-control) !important;
+  border-radius: 999px !important;
   background: color-mix(in srgb, var(--card) 65%, var(--background));
   font-size: 12px;
 }
@@ -117,7 +118,7 @@ html .code-workspace .code-rail-action {
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-control) !important;
+  border-radius: var(--code-control-radius) !important;
   color: var(--muted-foreground);
   outline: none;
   transition:
@@ -138,7 +139,7 @@ html .code-workspace .code-rail-action {
   margin: 4px 0 calc(var(--code-statusbar-height) + 4px) 4px;
   padding: 4px 0;
   border: 1px solid var(--vscode-widget-border, var(--border));
-  border-radius: var(--radius-shell) 0 0 var(--radius-shell);
+  border-radius: 20px 0 0 20px;
   background: color-mix(
     in srgb,
     var(--vscode-foreground, var(--foreground)) 3%,
@@ -151,7 +152,7 @@ html .code-workspace .code-rail-action {
 }
 
 .code-activity-rail[data-sidebar-open="false"] {
-  border-radius: var(--radius-shell);
+  border-radius: 20px;
 }
 
 html .code-workspace .code-rail-action {
@@ -178,7 +179,7 @@ html .code-workspace .code-rail-action {
 }
 
 html .code-actions-menu {
-  border-radius: var(--radius-surface) !important;
+  border-radius: 12px !important;
 }
 
 html .code-actions-menu::before {
@@ -186,7 +187,7 @@ html .code-actions-menu::before {
 }
 
 html .code-actions-menu [role^="menuitem"] {
-  border-radius: var(--radius-small) !important;
+  border-radius: 7px !important;
   font-size: 12px;
 }
 
@@ -220,7 +221,7 @@ html .code-actions-menu [role^="menuitem"] {
   position: absolute;
   inset: auto 8px 1px;
   height: 2px;
-  border-radius: var(--radius-small);
+  border-radius: 2px;
   background: var(--primary);
 }
 .code-command-actions svg,
@@ -354,7 +355,7 @@ html .code-workspace .code-command-actions .code-chrome-action.is-active::after 
 html .code-workspace .code-rail-views .code-rail-action {
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-surface) !important;
+  border-radius: 14px !important;
   background: transparent;
   z-index: 1;
 }
@@ -369,7 +370,7 @@ html .code-workspace .code-rail-views .code-rail-action:not(.is-active):hover {
   left: calc(50% - 20px);
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-surface);
+  border-radius: 15px;
   pointer-events: none;
   opacity: 0;
   transform: translateY(var(--code-selection-y));
@@ -472,7 +473,7 @@ html.dark .code-activity-rail[data-spotlight] {
   --code-rail-shoulder: 23%;
 }
 .code-rail-label {
-  border-radius: var(--radius-control) !important;
+  border-radius: 10px !important;
   border-color: var(--border);
 }
 @media (prefers-reduced-motion: reduce) {

@@ -384,7 +384,7 @@ it("pulls focus to the selected workspace tool and sharpens hovered or keyboard-
   }
 });
 
-it("keeps the light rail gutter on the workspace surface and rounds both search ends with the control radius", async () => {
+it("keeps the light rail gutter on the workspace surface and rounds both search ends into a pill", async () => {
   const snapshot = snapshotThemeState();
   vi.stubGlobal("desktopBridge", { setTheme: vi.fn(async () => {}) });
   try {
@@ -422,7 +422,7 @@ it("keeps the light rail gutter on the workspace surface and rounds both search 
     expect(gutter.backgroundColor).not.toBe(rail.backgroundColor);
     const search = getComputedStyle(document.querySelector(".code-quick-open")!);
     expect(search.borderTopLeftRadius).toBe(search.borderTopRightRadius);
-    expect(search.borderTopLeftRadius).toBe("10px");
+    expect(search.borderTopLeftRadius).toBe("999px");
     await view.unmount();
   } finally {
     restoreThemeSnapshot(snapshot);

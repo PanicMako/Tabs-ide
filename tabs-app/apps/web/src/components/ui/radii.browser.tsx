@@ -31,8 +31,17 @@ it("keeps controls, highlights and content surfaces consistent across theme skin
       </div>
       <textarea aria-label="Message" data-testid="multiline" />
       <button className="rounded-full size-8" data-testid="circle" aria-label="Round" />
+      <div className="rounded-small" data-testid="surface">
+        Small alias
+      </div>
+      <div className="rounded-control" data-testid="surface">
+        Control alias
+      </div>
       <div className="rounded-surface" data-testid="surface">
-        Explicit surface utility
+        Surface alias
+      </div>
+      <div className="rounded-shell" data-testid="surface">
+        Shell alias
       </div>
     </div>,
   );
@@ -41,22 +50,22 @@ it("keeps controls, highlights and content surfaces consistent across theme skin
       if (skin) document.documentElement.setAttribute("data-interface-study", skin);
       else document.documentElement.removeAttribute("data-interface-study");
       for (const control of document.querySelectorAll('[data-testid="control"]')) {
-        expect(getComputedStyle(control).borderRadius).toBe("10px");
+        expect(getComputedStyle(control).borderRadius).toBe("36px");
       }
-      expect(getComputedStyle(view.container.querySelector("mark")!).borderRadius).toBe("6px");
+      expect(getComputedStyle(view.container.querySelector("mark")!).borderRadius).toBe("36px");
       for (const surface of document.querySelectorAll('[data-testid="surface"]')) {
-        expect(getComputedStyle(surface).borderRadius).toBe("14px");
+        expect(getComputedStyle(surface).borderRadius).toBe("36px");
       }
       for (const shell of document.querySelectorAll('[data-testid="shell"]')) {
-        expect(getComputedStyle(shell).borderRadius).toBe("20px");
+        expect(getComputedStyle(shell).borderRadius).toBe("36px");
       }
-      // Multi-line fields share the control radius.
+      // Multi-line fields use the joined radius.
       for (const field of document.querySelectorAll('[data-testid="multiline"]')) {
-        expect(getComputedStyle(field).borderRadius).toBe("10px");
+        expect(getComputedStyle(field).borderRadius).toBe("16px");
       }
-      // `rounded-full` is a real circle again, not forced to the control radius.
+      // The released control radius clamps to a circle on a square button.
       const circle = getComputedStyle(view.container.querySelector('[data-testid="circle"]')!);
-      expect(Number.parseFloat(circle.borderRadius)).toBeGreaterThan(1000);
+      expect(circle.borderRadius).toBe("36px");
     }
     const button = view.container.querySelector("button")!;
     button.focus();
@@ -443,10 +452,10 @@ it("centers text vertically and keeps the control radius in inputs across sizes 
       expect(inputStyle.paddingBottom).toBe("0px");
 
       // The field wrapper keeps the control radius; the bare inner input inherits it.
-      expect(controlStyle.borderTopLeftRadius).toBe("10px");
-      expect(controlStyle.borderBottomRightRadius).toBe("10px");
-      expect(inputStyle.borderTopLeftRadius).toBe("10px");
-      expect(inputStyle.borderBottomRightRadius).toBe("10px");
+      expect(controlStyle.borderTopLeftRadius).toBe("36px");
+      expect(controlStyle.borderBottomRightRadius).toBe("36px");
+      expect(inputStyle.borderTopLeftRadius).toBe("36px");
+      expect(inputStyle.borderBottomRightRadius).toBe("36px");
     }
   } finally {
     await view.unmount();

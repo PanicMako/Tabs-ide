@@ -84,7 +84,7 @@ test("keeps control-radius themed tracks and skips disabled choices with keyboar
     system.element().parentElement!.setAttribute("data-theme", "dracula");
     const orb = system.element().parentElement!.querySelector<HTMLElement>("[data-orbit-orb]")!;
     const draculaBackground = getComputedStyle(orb).backgroundColor;
-    expect(getComputedStyle(system.element().parentElement!).borderRadius).toBe("10px");
+    expect(getComputedStyle(system.element().parentElement!).borderRadius).toBe("36px");
     system.element().parentElement!.setAttribute("data-theme", "tabs-dark");
     await expect.poll(() => getComputedStyle(orb).backgroundColor).not.toBe(draculaBackground);
     system.element().focus();

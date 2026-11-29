@@ -172,7 +172,7 @@ it("uses moving symbols for icon choices and a control-radius Spotlight track fo
     await expect.poll(() => aligned(button.element())).toBe(true);
     const orb = grid.element().querySelector("[data-orbit-orb]")!;
     expect(orb.getBoundingClientRect().width).toBe(button.element().getBoundingClientRect().width);
-    expect(getComputedStyle(orb).borderRadius).toBe("10px");
+    expect(getComputedStyle(orb).borderRadius).toBe("36px");
   } finally {
     await view.unmount();
   }

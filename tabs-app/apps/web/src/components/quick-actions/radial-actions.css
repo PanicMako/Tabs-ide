@@ -213,7 +213,7 @@
   width: 178px;
   padding: 6px;
   border: 1px solid var(--qa-glass-edge);
-  border-radius: var(--radius-surface);
+  border-radius: 16px;
   background: var(--qa-plate);
   box-shadow: var(--qa-glass-shadow);
   -webkit-backdrop-filter: var(--qa-glass-blur);
@@ -296,7 +296,7 @@
   height: 34px;
   padding: 0 9px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 10px;
   color: var(--foreground);
   background: transparent;
   font-size: 12.5px;
@@ -362,7 +362,7 @@
   margin: 0;
   padding: 10px;
   border: 1px solid var(--destructive);
-  border-radius: var(--radius-control);
+  border-radius: 10px;
   background: var(--popover);
   color: var(--destructive);
   font-size: 12px;
@@ -387,7 +387,7 @@
   flex-direction: column;
   background: var(--qa-plate);
   border: 1px solid var(--qa-glass-edge);
-  border-radius: var(--radius-shell);
+  border-radius: 18px;
   box-shadow: var(--qa-glass-shadow);
   -webkit-backdrop-filter: var(--qa-glass-blur);
   backdrop-filter: var(--qa-glass-blur);
@@ -459,7 +459,7 @@
   height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 10px;
   background: var(--qa-accent);
   color: var(--qa-accent-ink);
   font-size: 12.5px;
@@ -564,7 +564,7 @@
   height: 26px;
   padding: 0 11px;
   border: 1px solid transparent;
-  border-radius: var(--radius-control);
+  border-radius: 8px;
   background: transparent;
   color: var(--muted-foreground);
   font-size: 12px;
@@ -591,7 +591,7 @@
   height: 26px;
   padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-small);
+  border-radius: 7px;
   background: transparent;
   color: var(--muted-foreground);
   font-size: 11px;
@@ -599,7 +599,7 @@
 }
 .qa-search-panel-close kbd {
   padding: 1px 5px;
-  border-radius: var(--radius-small);
+  border-radius: 4px;
   background: color-mix(in srgb, var(--foreground) 10%, transparent);
   font-family: inherit;
   font-size: 10px;

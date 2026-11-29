@@ -1,5 +1,14 @@
+.extensions-settings :is(.extension-search, .market-detail-action, .extension-dev-actions) {
+  --radius-surface: 999px;
+  --radius-control: 999px;
+}
+
+.extensions-settings .extension-dev-panel {
+  --radius-surface: 24px;
+}
+
 .extensions-settings .market-browser {
-  border-radius: var(--radius-shell);
+  border-radius: 20px;
 }
 
 /* Straight tab underlines and list selection rails must override global control radii. */

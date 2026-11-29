@@ -27,9 +27,9 @@ it("keeps theme, font and animation specimens rectangular with gentle corners", 
       const cards = view.container.querySelectorAll('[data-shape="preview"]');
       // Themes keeps preview cards; the Animations list is a plain type list with no cards.
       if (component.type === ThemesSettings) expect(cards.length).toBeGreaterThan(0);
-      for (const card of cards) expect(getComputedStyle(card).borderRadius).toBe("14px");
+      for (const card of cards) expect(getComputedStyle(card).borderRadius).toBe("28px");
       for (const thumbnail of view.container.querySelectorAll('[data-shape="thumbnail"]')) {
-        expect(getComputedStyle(thumbnail).borderRadius).toBe("14px");
+        expect(getComputedStyle(thumbnail).borderRadius).toBe("24px");
       }
       await document.fonts.ready;
       previewTheme("true-black");
@@ -118,17 +118,17 @@ it("keeps split buttons joined and caps the rounding on unclassified large cards
   );
   try {
     const buttons = view.container.querySelectorAll("button");
-    expect(getComputedStyle(buttons[0]!).borderTopLeftRadius).toBe("10px");
+    expect(getComputedStyle(buttons[0]!).borderTopLeftRadius).toBe("16px");
     expect(getComputedStyle(buttons[0]!).borderTopRightRadius).toBe("0px");
     expect(getComputedStyle(buttons[1]!).borderTopLeftRadius).toBe("0px");
-    expect(getComputedStyle(buttons[1]!).borderTopRightRadius).toBe("10px");
+    expect(getComputedStyle(buttons[1]!).borderTopRightRadius).toBe("16px");
     expect(getComputedStyle(buttons[2]!).borderTopRightRadius).toBe("0px");
     expect(getComputedStyle(buttons[3]!).borderTopLeftRadius).toBe("0px");
     expect(getComputedStyle(buttons[4]!).borderBottomLeftRadius).toBe("0px");
     expect(getComputedStyle(buttons[5]!).borderTopLeftRadius).toBe("0px");
     expect(getComputedStyle(buttons[6]!).borderTopRightRadius).toBe("0px");
     expect(getComputedStyle(buttons[7]!).borderTopLeftRadius).toBe("0px");
-    expect(getComputedStyle(buttons[8]!).borderRadius).toBe("10px");
+    expect(getComputedStyle(buttons[8]!).borderRadius).toBe("36px");
   } finally {
     await view.unmount();
   }

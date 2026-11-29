@@ -298,8 +298,8 @@ it("keeps layout choices after remount and fits themes and smaller windows", asy
         const header = root.querySelector<HTMLElement>(".dock-topbar")!;
         const canvas = root.querySelector<HTMLElement>(".dock-canvas")!;
         expect(parseFloat(getComputedStyle(header).borderWidth)).toBe(1);
-        expect(parseFloat(getComputedStyle(header).borderRadius)).toBe(14);
-        expect(parseFloat(getComputedStyle(canvas).borderRadius)).toBe(14);
+        expect(parseFloat(getComputedStyle(header).borderRadius)).toBe(36);
+        expect(parseFloat(getComputedStyle(canvas).borderRadius)).toBe(36);
         expect(
           canvas.getBoundingClientRect().top - header.getBoundingClientRect().bottom,
         ).toBeGreaterThanOrEqual(9);
@@ -504,10 +504,10 @@ it("keeps connected folder tabs independent of the theme's rounded control radiu
         await tab.click();
         const wrapper = tab.element().parentElement!;
         const style = getComputedStyle(tab.element());
-        expect(style.borderTopLeftRadius).toBe("14px");
+        expect(style.borderTopLeftRadius).toBe("12px");
         expect(style.borderBottomLeftRadius).toBe("0px");
         expect(getComputedStyle(wrapper, "::before").content).not.toBe("none");
-        expect(getComputedStyle(wrapper, "::after").borderBottomLeftRadius).toBe("14px");
+        expect(getComputedStyle(wrapper, "::after").borderBottomLeftRadius).toBe("12px");
         const bar = view.container.querySelector(".dock-document-bar")!;
         expect(
           Math.abs(wrapper.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom),
@@ -543,13 +543,13 @@ it("keeps the status strip integrated and fits the idle preset inspector without
     const inspector = view.container.querySelector<HTMLElement>(".dock-inspector")!;
     const footer = view.container.querySelector(".dock-session-bar")!;
     expect(getComputedStyle(footer).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    expect(getComputedStyle(footer).borderTopLeftRadius).toBe("20px");
+    expect(getComputedStyle(footer).borderTopLeftRadius).toBe("18px");
     expect(getComputedStyle(footer).marginBottom).toBe("0px");
     expect(inspector.querySelector(".dock-usage-chart")).toBeNull();
     expect(inspector.textContent).toContain("Not running");
     const commands = page.getByRole("textbox", { name: "Commands, in order" });
     await expect.element(commands).toHaveValue("npm run studio");
-    expect(getComputedStyle(commands.element()).borderTopLeftRadius).toBe("10px");
+    expect(getComputedStyle(commands.element()).borderTopLeftRadius).toBe("8px");
     expect(inspector.scrollHeight).toBeLessThanOrEqual(inspector.clientHeight);
     await expect
       .element(page.getByRole("button", { name: "Save changes", exact: true }))

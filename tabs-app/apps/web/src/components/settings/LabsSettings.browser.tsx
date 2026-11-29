@@ -58,8 +58,8 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
     const frame = heading.closest("[data-settings-design]")!;
     expect(getComputedStyle(frame).backgroundColor).toBe("rgb(32, 32, 32)");
     const workspaceCard = page.getByTestId("workspace-study-card").element();
-    expect(getComputedStyle(workspaceCard).borderTopLeftRadius).toBe("14px");
-    expect(getComputedStyle(workspaceCard).borderBottomLeftRadius).toBe("14px");
+    expect(getComputedStyle(workspaceCard).borderTopLeftRadius).toBe("36px");
+    expect(getComputedStyle(workspaceCard).borderBottomLeftRadius).toBe("36px");
     expect(getComputedStyle(workspaceCard).marginLeft).toBe("0px");
     await expect.element(page.getByText("Make Tabs work your way.")).toBeVisible();
     await page.getByRole("button", { name: "Light", exact: true }).click();
@@ -80,7 +80,7 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
       .element()
       .closest("section")!
       .querySelector('[data-slot="settings-section-panel"]')!;
-    expect(getComputedStyle(panel).borderRadius).toBe("14px");
+    expect(getComputedStyle(panel).borderRadius).toBe("36px");
     const section = panel.closest("section")!;
     expect(getComputedStyle(section).display).toBe("grid");
     expect(getComputedStyle(section).gridTemplateColumns.split(" ")).toHaveLength(2);
@@ -150,9 +150,9 @@ it("limits the study to Settings while preserving the workspace appearance", asy
     expect(getComputedStyle(frame).backgroundColor).toBe("rgb(32, 32, 32)");
     expect(frame.getAttribute("data-settings-scope")).toBe("settings");
     expect(frame.getAttribute("data-settings-appearance")).toBe("dark");
-    expect(getComputedStyle(frame).borderRadius).toBe("14px");
+    expect(getComputedStyle(frame).borderRadius).toBe("36px");
     const option = frame.querySelector('[data-slot="settings-study-scope"]')!;
-    expect(getComputedStyle(option).borderRadius).toBe("14px");
+    expect(getComputedStyle(option).borderRadius).toBe("36px");
     expect(option.classList.contains("border-l")).toBe(false);
     await page.getByRole("button", { name: "Open settings overlay", exact: true }).click();
     await expect.element(page.getByTestId("settings-overlay")).toBeVisible();
