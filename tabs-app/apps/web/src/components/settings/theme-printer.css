@@ -28,7 +28,7 @@
   height: 210px;
   margin-top: 20px;
   background: linear-gradient(145deg, #29292e, #17171b 58%, #111114);
-  border-radius: var(--radius-shell);
+  border-radius: 34px;
   box-shadow:
     inset 0 1px #ffffff15,
     inset 0 -10px 22px #0007,
@@ -41,7 +41,7 @@
   position: absolute;
   inset: 14px 14px auto;
   height: 56px;
-  border-radius: var(--radius-shell);
+  border-radius: 22px;
   background: linear-gradient(180deg, #37373d, #242429);
   box-shadow: inset 0 1px #ffffff18;
 }
@@ -72,7 +72,7 @@
   right: 30px;
   bottom: 30px;
   height: 64px;
-  border-radius: var(--radius-shell);
+  border-radius: 18px;
   background: #0b0b0d;
   box-shadow:
     inset 0 8px 12px #000,
@@ -85,7 +85,7 @@
 .tp-slot {
   width: 246px;
   height: 10px;
-  border-radius: var(--radius-small);
+  border-radius: 99px;
   background: #020203;
   box-shadow:
     0 1px #44424a,
@@ -144,7 +144,7 @@
   width: 224px;
   height: 316px;
   padding: 12px;
-  border-radius: var(--radius-shell);
+  border-radius: 28px;
   background: color-mix(in srgb, var(--tp-accent) 24%, #fff);
   color: #2b2722;
   box-shadow:
@@ -157,14 +157,14 @@
   position: absolute;
   inset: 0 0 auto;
   height: 20px;
-  border-radius: var(--radius-shell) var(--radius-shell) 0 0;
+  border-radius: 28px 28px 0 0;
   background: linear-gradient(#0008, transparent);
   pointer-events: none;
 }
 .tp-photo-face {
   position: relative;
   height: 238px;
-  border-radius: var(--radius-shell);
+  border-radius: 20px;
   background: var(--tp-bg);
   color: var(--tp-text);
   overflow: hidden;
@@ -200,7 +200,7 @@
   right: 8%;
   bottom: 9%;
   height: 34%;
-  border-radius: var(--radius-shell);
+  border-radius: 22px;
   background: var(--tp-surface);
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tp-text) 28%, transparent);
 }
@@ -241,7 +241,7 @@
   transform: translateX(-50%);
   width: 246px;
   height: 6px;
-  border-radius: var(--radius-small);
+  border-radius: 5px;
   background: #020203;
   box-shadow: 0 -3px 0 3px #0d0d10;
   z-index: 5;
@@ -269,7 +269,7 @@
   color: var(--tp-text);
   background: var(--tp-bg);
   border: 1px solid color-mix(in srgb, var(--tp-text) 16%, var(--tp-bg));
-  border-radius: var(--radius-surface);
+  border-radius: 14px;
   overflow: hidden;
   transition:
     background 0.25s,
@@ -307,7 +307,7 @@
   color: var(--quiet);
   padding: 1.5cqw 2cqw;
   min-width: 20cqw;
-  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  border-radius: 1cqw 1cqw 0 0;
   align-self: flex-end;
 }
 .tp-mini-tab.tp-active {
@@ -354,7 +354,7 @@
   height: 2.5cqw;
   display: inline-block;
   border: 1px solid currentColor;
-  border-radius: var(--radius-small);
+  border-radius: 0.4cqw;
   box-shadow:
     0.45cqw -0.4cqw 0 -1px var(--tp-panel),
     0.45cqw -0.4cqw 0 0 currentColor;
@@ -365,7 +365,7 @@
   gap: 1.1cqw;
   padding: 1.2cqw 1cqw;
   color: var(--quiet);
-  border-radius: var(--radius-small);
+  border-radius: 0.8cqw;
 }
 .tp-mini-nav.tp-selected {
   background: color-mix(in srgb, var(--tp-text) 8%, var(--tp-panel));
@@ -414,7 +414,7 @@
   justify-content: space-between;
   isolation: isolate;
   min-height: 19cqw;
-  border-radius: var(--radius-control);
+  border-radius: 1.5cqw;
   background: var(--tp-surface);
   padding: 2.6cqw 3cqw;
   overflow: hidden;
@@ -467,7 +467,7 @@
   display: block;
   width: 3cqw;
   height: 0.8cqw;
-  border-radius: var(--radius-small);
+  border-radius: 1cqw;
   box-shadow: 0 0 0 1px var(--edge);
 }
 .tp-mini-option {
@@ -487,7 +487,7 @@
 .tp-mini-toggle {
   width: 4.2cqw;
   height: 2.3cqw;
-  border-radius: var(--radius-surface);
+  border-radius: 3cqw;
   background: var(--tp-accent);
   position: relative;
   flex: none;

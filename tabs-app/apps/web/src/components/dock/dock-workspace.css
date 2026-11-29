@@ -82,7 +82,7 @@
   height: 16px;
   padding: 2px;
   border: 1px solid currentColor;
-  border-radius: var(--radius-small);
+  border-radius: 3px;
   gap: 2px;
 }
 .dock-layout-glyph i {
@@ -958,7 +958,7 @@ html .dock-inspector textarea {
   margin-right: 2px;
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-small);
+  border-radius: 5px;
   background: var(--muted);
   font: 10px var(--font-mono);
   color: var(--foreground);

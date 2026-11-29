@@ -113,15 +113,14 @@ export function ActivityChart({
   return (
     <section className="usage-strip" aria-label={`${unit} activity`}>
       <div className="usage-strip-head">
-        <span className="usage-caption">{unit} activity</span>
+        <span className="usage-caption">
+          {active
+            ? `${active.label} · ${amount(metric, active)}`
+            : peakPeriod
+              ? `Peak ${peakPeriod.label} · ${amount(metric, peakPeriod)}`
+              : "No activity"}
+        </span>
         <div className="usage-strip-head-end">
-          <span className="usage-caption">
-            {active
-              ? `${active.label} · ${amount(metric, active)}`
-              : peakPeriod
-                ? `Peak ${peakPeriod.label} · ${amount(metric, peakPeriod)}`
-                : "No activity"}
-          </span>
           <SegmentedControl<UsageChartStyle>
             value={style}
             onValueChange={setUsageChartStyle}

@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { UsageProviderKind } from "@tabs/contracts";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@tabs/shared/usageFormat";
 import { isModelCostUnknown, mergeUsage, type ModelTotals } from "@tabs/shared/usageMerge";
-import { DatabaseIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { AlertCircleIcon, DatabaseIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import {
   usageMetricAtom,
   usageTimeWindowAtom,
@@ -17,9 +17,10 @@ import {
 import { appAtomRegistry } from "../../../state/atomRegistry";
 import { ModelDetailModal } from "./ModelDetailModal";
 import { Button } from "../../ui/button";
+import { SettingsSection } from "../SettingsLayout";
 import { SegmentedControl } from "../../ui/segmented-control";
 import { UsagePriceOverrides } from "../../usage/UsagePriceOverrides";
-import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "../../usage/usageProviders";
+import { PROVIDER_PRESENTATION } from "../../usage/usageProviders";
 import { morphTarget, useInlineMorph, useReorderGlide } from "./useUsageMorph";
 import { useSurfaceMotionSettings } from "../../../panelAnimations";
 import { cn } from "../../../lib/utils";
@@ -118,22 +119,16 @@ export function UsageTab() {
   };
 
   return (
-    <div className="usage-ledger" aria-busy={summaryState.loading}>
-      <div className="usage-ledger-toolbar">
-        <div className="usage-underline" role="radiogroup" aria-label="Usage date range">
-          {WINDOW_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={timeWindow === preset.id}
-              onClick={() => selectWindow(preset.id)}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-        <div className="usage-ledger-toolbar-end flex-wrap">
+    <div className="usage-stack" aria-busy={summaryState.loading}>
+      <div className="usage-toolbar">
+        <SegmentedControl
+          value={timeWindow}
+          onValueChange={selectWindow}
+          options={WINDOW_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
+          aria-label="Usage date range"
+          size="sm"
+        />
+        <div className="usage-toolbar-end">
           <SegmentedControl
             value={metric}
             onValueChange={setMetric}
@@ -144,15 +139,17 @@ export function UsageTab() {
             aria-label="Usage metric"
             size="sm"
           />
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => openPrices()}
-            aria-label="Configure custom model prices"
-          >
-            <SlidersHorizontalIcon className="size-3.5" aria-hidden />
-            Prices
-          </Button>
+          {committed.models.length === 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => openPrices()}
+              aria-label="Configure custom model prices"
+            >
+              <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+              Prices
+            </Button>
+          ) : null}
           <UsageHistorySettings
             onSaved={() => void fetchUsageSummary(undefined, { force: true })}
           />
@@ -180,85 +177,148 @@ export function UsageTab() {
         />
       ) : null}
 
-      {summaryState.error ? (
-        <p role="alert" className="usage-note">
-          Could not refresh usage. {summaryState.error}
-        </p>
+      {summaryState.error && summary ? (
+        <div role="alert" className="usage-banner">
+          <span>Could not refresh usage. {summaryState.error}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void fetchUsageSummary(undefined, { force: true })}
+          >
+            Try again
+          </Button>
+        </div>
       ) : null}
 
       {!summary ? (
-        <LedgerSkeleton />
+        summaryState.error && !summaryState.loading ? (
+          <SettingsSection title="Usage">
+            <div role="alert" className="usage-empty">
+              <span className="usage-empty-mark">
+                <AlertCircleIcon className="size-5" aria-hidden />
+              </span>
+              <h3>Could not read usage</h3>
+              <p>Could not refresh usage. {summaryState.error}</p>
+              <div className="usage-empty-actions">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void fetchUsageSummary(undefined, { force: true })}
+                >
+                  Try again
+                </Button>
+              </div>
+            </div>
+          </SettingsSection>
+        ) : (
+          <LedgerSkeleton />
+        )
       ) : !hasActivity ? (
-        <div className={cn("usage-empty", stale && "is-stale")}>
-          <DatabaseIcon className="size-5" aria-hidden />
-          <h3>Nothing recorded for the {windowPhrase}</h3>
-          <p>Usage appears here as your agents work. Try a longer range.</p>
-        </div>
+        <SettingsSection title="Usage">
+          <div className={cn("usage-empty", stale && "is-stale")}>
+            <span className="usage-empty-mark">
+              <DatabaseIcon className="size-5" aria-hidden />
+            </span>
+            <h3>Nothing recorded for the {windowPhrase}</h3>
+            <p>Usage appears here as your agents work. Try a longer range.</p>
+            {(shownWindow ?? timeWindow) !== "all" ? (
+              <div className="usage-empty-actions">
+                <Button size="sm" variant="outline" onClick={() => selectWindow("all")}>
+                  Show all time
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </SettingsSection>
       ) : (
-        <div className={cn("usage-ledger-body", stale && "is-stale")}>
-          <section className="usage-hero" aria-label="Usage overview">
-            <div className="usage-hero-lead">
-              <span className="usage-caption">
+        <div className={cn("usage-stack", stale && "is-stale")}>
+          <SettingsSection
+            title="Summary"
+            description={
+              <>
                 {activePeriod ? activePeriod.label : windowPhrase}
                 {focusProvider ? ` · ${providerOf(focusProvider).label}` : ""}
                 {updating ? <em> · updating</em> : null}
-              </span>
-              <TweenedFigure
-                className="usage-hero-figure"
-                value={metric === "cost" ? slice.costUsd : slice.totalTokens}
-                format={metric === "cost" ? formatUsd : formatTokens}
-              />
-              <p className="usage-hero-sub">
-                {metric === "cost"
-                  ? "API-equivalent value, not your subscription bill"
-                  : `${formatCount(slice.sessions)} sessions · ${formatCount(slice.records)} requests`}
-              </p>
-            </div>
-            <dl className="usage-hero-facts">
-              <div>
-                <dt>{metric === "cost" ? "Tokens" : "API value"}</dt>
-                <dd>
-                  {metric === "cost" ? formatTokens(slice.totalTokens) : formatUsd(slice.costUsd)}
-                </dd>
+              </>
+            }
+          >
+            <section className="usage-summary" aria-label="Usage overview">
+              <div className="usage-summary-lead">
+                <TweenedFigure
+                  className="usage-hero-figure"
+                  value={metric === "cost" ? slice.costUsd : slice.totalTokens}
+                  format={metric === "cost" ? formatUsd : formatTokens}
+                />
+                <p className="usage-hero-sub">
+                  {metric === "cost"
+                    ? "API-equivalent value, not your subscription bill"
+                    : "Input, output and cache tokens combined"}
+                </p>
               </div>
-              <div>
-                <dt>Served from cache</dt>
-                <dd>{formatPercent(cacheShare(slice))}</dd>
-              </div>
-              <div>
-                <dt>Cache saved</dt>
-                <dd>{formatUsd(slice.costQuality.cacheSavingsUsd)}</dd>
-              </div>
-            </dl>
-          </section>
+              <dl className="usage-facts">
+                <div>
+                  <dt>{metric === "cost" ? "Tokens" : "API value"}</dt>
+                  <dd>
+                    {metric === "cost" ? formatTokens(slice.totalTokens) : formatUsd(slice.costUsd)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Sessions</dt>
+                  <dd>{formatCount(slice.sessions)}</dd>
+                  <small>{formatCount(slice.records)} requests</small>
+                </div>
+                <div>
+                  <dt>Served from cache</dt>
+                  <dd>{formatPercent(cacheShare(slice))}</dd>
+                </div>
+                <div>
+                  <dt>Cache saved</dt>
+                  <dd>{formatUsd(slice.costQuality.cacheSavingsUsd)}</dd>
+                </div>
+              </dl>
+            </section>
+          </SettingsSection>
 
-          <ActivityChart
-            periods={periods}
-            metric={metric}
-            hourly={hourly}
-            activeKey={activePeriodKey}
-            pinnedKey={pinnedPeriod}
-            highlight={hoverProvider ?? focusProvider}
-            onHover={setHoverPeriod}
-            onPin={setPinnedPeriod}
-          />
-
-          {pinnedPeriod || focusProvider ? (
-            <div className="usage-filters" aria-label="Active filters">
-              {pinnedPeriod ? (
-                <button type="button" onClick={() => setPinnedPeriod(null)}>
-                  {periods.find((period) => period.key === pinnedPeriod)?.label ?? "Period"}
-                  <XIcon className="size-3" aria-label="Clear period" />
-                </button>
-              ) : null}
-              {focusProvider ? (
-                <button type="button" onClick={() => setFocusProvider(null)}>
-                  {providerOf(focusProvider).label}
-                  <XIcon className="size-3" aria-label="Clear provider" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <SettingsSection
+            title="Activity"
+            description={`${hourly ? "Hourly" : "Daily"} ${metric === "cost" ? "API cost" : "tokens"}. Scrub to preview a period, click to pin it.`}
+          >
+            <ActivityChart
+              periods={periods}
+              metric={metric}
+              hourly={hourly}
+              activeKey={activePeriodKey}
+              pinnedKey={pinnedPeriod}
+              highlight={hoverProvider ?? focusProvider}
+              onHover={setHoverPeriod}
+              onPin={setPinnedPeriod}
+            />
+            {pinnedPeriod || focusProvider ? (
+              <div className="usage-filters" aria-label="Active filters">
+                <span>Filtered to</span>
+                {pinnedPeriod ? (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedPeriod(null)}
+                    aria-label="Clear period filter"
+                  >
+                    {periods.find((period) => period.key === pinnedPeriod)?.label ?? "Period"}
+                    <XIcon className="size-3" aria-hidden />
+                  </button>
+                ) : null}
+                {focusProvider ? (
+                  <button
+                    type="button"
+                    onClick={() => setFocusProvider(null)}
+                    aria-label={`Clear ${providerOf(focusProvider).label} provider filter`}
+                  >
+                    {providerOf(focusProvider).label}
+                    <XIcon className="size-3" aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </SettingsSection>
 
           <ProviderSpectrum
             usage={periodSlice}
@@ -270,16 +330,6 @@ export function UsageTab() {
             }
           />
 
-          {merged.costQuality.unpricedShare > 0 && metric === "cost" ? (
-            <p role="status" className="usage-note">
-              {formatPercent(merged.costQuality.unpricedShare)} of tokens have no known price, so
-              they count toward usage but not cost.{" "}
-              <button type="button" className="usage-link" onClick={() => openPrices()}>
-                Set prices
-              </button>
-            </p>
-          ) : null}
-
           <ModelIndex
             models={committed.models}
             metric={metric}
@@ -288,6 +338,8 @@ export function UsageTab() {
             onInspect={setInspectModel}
             onSetPrice={openPrices}
             highlight={hoverProvider}
+            unpricedShare={merged.costQuality.unpricedShare}
+            onOpenPrices={() => openPrices()}
           />
 
           <TokenAnatomy usage={committed} />
@@ -378,47 +430,52 @@ function ProviderSpectrum({
   if (providers.length === 0) return null;
   const share = (p: (typeof providers)[number]) => (metric === "cost" ? p.costShare : p.tokenShare);
   return (
-    <section className="usage-spectrum" aria-label="Usage by provider">
-      <div ref={barRef} className="usage-spectrum-bar" aria-hidden>
-        {providers.map((p) => (
-          <i
-            key={p.provider}
-            data-key={p.provider}
-            {...morphTarget("flexGrow", Math.max(share(p), 0.004))}
-            style={{
-              flexGrow: Math.max(share(p), 0.004),
-              background: providerOf(p.provider).color,
-            }}
-            data-dim={focus && focus !== p.provider ? "" : undefined}
-          />
-        ))}
-      </div>
-      <ul className="usage-spectrum-legend" onPointerLeave={() => onHover(null)}>
-        {providers.map((p) => {
-          const presentation = providerOf(p.provider);
-          const Mark = presentation.mark;
-          return (
-            <li key={p.provider}>
-              <button
-                type="button"
-                aria-pressed={focus === p.provider}
-                onPointerEnter={() => onHover(p.provider)}
-                onFocus={() => onHover(p.provider)}
-                onBlur={() => onHover(null)}
-                onClick={() => onFocus(p.provider)}
-                data-dim={focus && focus !== p.provider ? "" : undefined}
-              >
-                <i style={{ background: presentation.color }} aria-hidden />
-                <Mark className="size-3.5" aria-hidden />
-                <span className="usage-spectrum-name">{presentation.label}</span>
-                <span className="usage-spectrum-share">{formatPercent(share(p))}</span>
-                <b>{figure(metric, p)}</b>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <SettingsSection
+      title="By provider"
+      description="Select a provider to filter the whole page to it."
+    >
+      <section className="usage-spectrum" aria-label="Usage by provider">
+        <div ref={barRef} className="usage-spectrum-bar" aria-hidden>
+          {providers.map((p) => (
+            <i
+              key={p.provider}
+              data-key={p.provider}
+              {...morphTarget("flexGrow", Math.max(share(p), 0.004))}
+              style={{
+                flexGrow: Math.max(share(p), 0.004),
+                background: providerOf(p.provider).color,
+              }}
+              data-dim={focus && focus !== p.provider ? "" : undefined}
+            />
+          ))}
+        </div>
+        <ul className="usage-spectrum-legend" onPointerLeave={() => onHover(null)}>
+          {providers.map((p) => {
+            const presentation = providerOf(p.provider);
+            const Mark = presentation.mark;
+            return (
+              <li key={p.provider}>
+                <button
+                  type="button"
+                  aria-pressed={focus === p.provider}
+                  onPointerEnter={() => onHover(p.provider)}
+                  onFocus={() => onHover(p.provider)}
+                  onBlur={() => onHover(null)}
+                  onClick={() => onFocus(p.provider)}
+                  data-dim={focus && focus !== p.provider ? "" : undefined}
+                >
+                  <i style={{ background: presentation.color }} aria-hidden />
+                  <Mark className="size-3.5" aria-hidden />
+                  <span className="usage-spectrum-name">{presentation.label}</span>
+                  <span className="usage-spectrum-share">{formatPercent(share(p))}</span>
+                  <b>{figure(metric, p)}</b>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </SettingsSection>
   );
 }
 
@@ -431,7 +488,11 @@ function ModelIndex({
   onInspect,
   onSetPrice,
   highlight,
+  unpricedShare,
+  onOpenPrices,
 }: {
+  readonly unpricedShare: number;
+  readonly onOpenPrices: () => void;
   readonly models: readonly ModelTotals[];
   readonly metric: Metric;
   readonly showAll: boolean;
@@ -458,81 +519,111 @@ function ModelIndex({
 
   if (ranked.length === 0) return null;
   return (
-    <section className="usage-models" aria-label="Usage by model">
-      <div className="usage-section-head">
-        <h3>Models</h3>
-        <span className="usage-caption">{ranked.length} in use</span>
-      </div>
-      <ol ref={listRef}>
-        {shown.map((model, index) => {
-          const presentation = providerOf(model.provider);
-          const Mark = presentation.mark;
-          const unknownCost = isModelCostUnknown(model);
-          const value = metric === "cost" ? model.costUsd : model.totalTokens;
-          const barWidth = `${lead > 0 && !(metric === "cost" && unknownCost) ? (value / lead) * 100 : 0}%`;
-          return (
-            <li
-              key={`${model.provider}:${model.model}`}
-              data-key={`${model.provider}:${model.model}`}
-              data-dim={highlight && highlight !== model.provider ? "" : undefined}
-            >
-              <button
-                type="button"
-                className="usage-model-row"
-                onClick={() => onInspect(model)}
-                aria-label={`Inspect ${model.model}`}
+    <SettingsSection
+      title="By model"
+      description={`${ranked.length} in use, ranked by ${metric === "cost" ? "API cost" : "tokens"}. Select a row for details.`}
+      headerAction={
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onOpenPrices}
+          aria-label="Configure custom model prices"
+        >
+          <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+          Prices
+        </Button>
+      }
+    >
+      <section className="usage-models usage-models-body" aria-label="Usage by model">
+        {unpricedShare > 0 && metric === "cost" ? (
+          <p role="status" className="usage-note usage-models-note">
+            {formatPercent(unpricedShare)} of tokens have no known price, so they count toward usage
+            but not cost.{" "}
+            <button type="button" className="usage-link" onClick={onOpenPrices}>
+              Set prices
+            </button>
+          </p>
+        ) : null}
+        <div className="usage-model-heads" aria-hidden>
+          <div>
+            <span />
+            <span>Model</span>
+            <span />
+            <span>Share</span>
+          </div>
+          <span>{metric === "cost" ? "API cost" : "Tokens"}</span>
+        </div>
+        <ol ref={listRef}>
+          {shown.map((model, index) => {
+            const presentation = providerOf(model.provider);
+            const Mark = presentation.mark;
+            const unknownCost = isModelCostUnknown(model);
+            const value = metric === "cost" ? model.costUsd : model.totalTokens;
+            const barWidth = `${lead > 0 && !(metric === "cost" && unknownCost) ? (value / lead) * 100 : 0}%`;
+            return (
+              <li
+                key={`${model.provider}:${model.model}`}
+                data-key={`${model.provider}:${model.model}`}
+                data-dim={highlight && highlight !== model.provider ? "" : undefined}
               >
-                <span className="usage-model-rank">{String(index + 1).padStart(2, "0")}</span>
-                <span className="usage-model-name">
-                  <code>{model.model}</code>
-                  <small>
-                    <Mark className="size-3" aria-hidden />
-                    {presentation.label}
-                    {` · ${formatCount(model.records)} requests`}
-                  </small>
+                <button
+                  type="button"
+                  className="usage-model-row"
+                  onClick={() => onInspect(model)}
+                  aria-label={`Inspect ${model.model}`}
+                >
+                  <span className="usage-model-rank">{String(index + 1).padStart(2, "0")}</span>
+                  <span className="usage-model-name">
+                    <code>{model.model}</code>
+                    <small>
+                      <Mark className="size-3" aria-hidden />
+                      {presentation.label}
+                      {` · ${formatCount(model.records)} requests`}
+                    </small>
+                  </span>
+                  <span className="usage-model-bar" aria-hidden>
+                    <i
+                      data-key={`${model.provider}:${model.model}`}
+                      {...morphTarget("width", barWidth)}
+                      style={{
+                        width: barWidth,
+                        background: presentation.color,
+                      }}
+                    />
+                  </span>
+                  <span className="usage-model-share">
+                    {metric === "cost" && unknownCost
+                      ? "—"
+                      : formatPercent(metric === "cost" ? model.costShare : model.tokenShare)}
+                  </span>
+                </button>
+                <span className="usage-model-figure">
+                  {metric === "tokens" ? (
+                    formatTokens(model.totalTokens)
+                  ) : unknownCost ? (
+                    <button
+                      type="button"
+                      className="usage-link"
+                      onClick={() => onSetPrice(model.model)}
+                      aria-label={`Set prices for ${model.model}`}
+                    >
+                      Set price
+                    </button>
+                  ) : (
+                    formatUsd(model.costUsd)
+                  )}
                 </span>
-                <span className="usage-model-bar" aria-hidden>
-                  <i
-                    data-key={`${model.provider}:${model.model}`}
-                    {...morphTarget("width", barWidth)}
-                    style={{
-                      width: barWidth,
-                      background: presentation.color,
-                    }}
-                  />
-                </span>
-                <span className="usage-model-share">
-                  {metric === "cost" && unknownCost
-                    ? "—"
-                    : formatPercent(metric === "cost" ? model.costShare : model.tokenShare)}
-                </span>
-              </button>
-              <span className="usage-model-figure">
-                {metric === "tokens" ? (
-                  formatTokens(model.totalTokens)
-                ) : unknownCost ? (
-                  <button
-                    type="button"
-                    className="usage-link"
-                    onClick={() => onSetPrice(model.model)}
-                    aria-label={`Set prices for ${model.model}`}
-                  >
-                    Set price
-                  </button>
-                ) : (
-                  formatUsd(model.costUsd)
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      {ranked.length > MODEL_PREVIEW ? (
-        <button type="button" className="usage-link usage-models-more" onClick={onToggleShowAll}>
-          {showAll ? "Show top models" : `Show all ${ranked.length} models`}
-        </button>
-      ) : null}
-    </section>
+              </li>
+            );
+          })}
+        </ol>
+        {ranked.length > MODEL_PREVIEW ? (
+          <button type="button" className="usage-link usage-models-more" onClick={onToggleShowAll}>
+            {showAll ? "Show top models" : `Show all ${ranked.length} models`}
+          </button>
+        ) : null}
+      </section>
+    </SettingsSection>
   );
 }
 
@@ -549,63 +640,78 @@ function TokenAnatomy({ usage }: { readonly usage: ReturnType<typeof mergeUsage>
   useInlineMorph(barRef, "i[data-key]", "flexGrow", [usage]);
   if (total === 0) return null;
   return (
-    <section className="usage-anatomy" aria-label="Token details">
-      <div className="usage-section-head">
-        <h3>Token anatomy</h3>
-        <span className="usage-caption">
-          {formatTokens(usage.reasoningTokens)} of output was reasoning
-        </span>
-      </div>
-      <div ref={barRef} className="usage-anatomy-bar" aria-hidden>
-        {parts.map((part) => (
-          <i
-            key={part.label}
-            data-key={part.label}
-            {...morphTarget("flexGrow", part.value / total)}
-            style={{
-              flexGrow: part.value / total,
-              background: `color-mix(in oklab, var(--foreground) ${part.tone}%, var(--background))`,
-            }}
-          />
-        ))}
-      </div>
-      <dl className="usage-anatomy-legend">
-        {parts.map((part) => (
-          <div key={part.label}>
-            <dt>
-              <i
-                style={{
-                  background: `color-mix(in oklab, var(--foreground) ${part.tone}%, var(--background))`,
-                }}
-                aria-hidden
-              />
-              {part.label}
-            </dt>
-            <dd>
-              {formatTokens(part.value)} <span>{formatPercent(part.value / total)}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <SettingsSection
+      title="Token anatomy"
+      description={`${formatTokens(usage.reasoningTokens)} of output was reasoning.`}
+    >
+      <section className="usage-anatomy" aria-label="Token details">
+        <div ref={barRef} className="usage-anatomy-bar" aria-hidden>
+          {parts.map((part) => (
+            <i
+              key={part.label}
+              data-key={part.label}
+              {...morphTarget("flexGrow", part.value / total)}
+              style={{
+                flexGrow: part.value / total,
+                background: `color-mix(in oklab, var(--foreground) ${part.tone}%, var(--background))`,
+              }}
+            />
+          ))}
+        </div>
+        <dl className="usage-anatomy-legend">
+          {parts.map((part) => (
+            <div key={part.label}>
+              <dt>
+                <i
+                  style={{
+                    background: `color-mix(in oklab, var(--foreground) ${part.tone}%, var(--background))`,
+                  }}
+                  aria-hidden
+                />
+                {part.label}
+              </dt>
+              <dd>
+                {formatTokens(part.value)} <span>{formatPercent(part.value / total)}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    </SettingsSection>
   );
 }
 
 /** The ledger's shape while the first scan of a window runs; static, so it costs no frames. */
 function LedgerSkeleton() {
   return (
-    <div className="usage-skeleton" role="status" aria-label="Loading usage history">
-      <div className="usage-skeleton-hero">
-        <span />
-        <strong />
-        <span />
-      </div>
-      <div className="usage-skeleton-strip">
-        {Array.from({ length: 30 }, (_, index) => (
-          <i key={index} style={{ height: `${18 + ((index * 37) % 70)}%` }} />
-        ))}
-      </div>
-      <p className="usage-caption">Reading transcripts from your providers…</p>
+    <div className="usage-stack" role="status" aria-label="Loading usage history">
+      <SettingsSection title="Summary" description="Reading transcripts from your providers…">
+        <div className="usage-skeleton">
+          <div className="usage-skeleton-hero">
+            <strong />
+            <span />
+          </div>
+        </div>
+      </SettingsSection>
+      <SettingsSection title="Activity">
+        <div className="usage-skeleton">
+          <div className="usage-skeleton-strip">
+            {Array.from({ length: 30 }, (_, index) => (
+              <i key={index} style={{ height: `${18 + ((index * 37) % 70)}%` }} />
+            ))}
+          </div>
+        </div>
+      </SettingsSection>
+      <SettingsSection title="By model">
+        <div className="usage-skeleton">
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="usage-skeleton-row">
+              <i style={{ width: `${70 - index * 15}%` }} />
+              <i />
+            </div>
+          ))}
+        </div>
+      </SettingsSection>
     </div>
   );
 }

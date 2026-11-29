@@ -44,7 +44,7 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { SegmentedControl, type SegmentOption } from "../ui/segmented-control";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SettingsRow, SettingsSection, SettingsPageTitle } from "./SettingsLayout";
+import { SettingsDivider, SettingsRow, SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { RendererResponsivenessDiagnostics } from "./RendererResponsivenessDiagnostics";
 import { ObservabilityExportSettings } from "./ObservabilityExportSettings";
 import { ExpandableText } from "./ExpandableText";
@@ -1194,21 +1194,7 @@ export function DiagnosticsSettings() {
               </div>
             </div>
 
-            {/* Canonical Tabs 5px Dual Gradient Divider Line */}
-            <div
-              data-slot="settings-divider"
-              className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-              style={{
-                background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)",
-              }}
-            />
-            <div
-              data-slot="settings-divider"
-              className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-              style={{
-                background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)",
-              }}
-            />
+            <SettingsDivider />
 
             {/* Reorganized Segmented Navigation */}
             <div className="mt-4 pb-2">

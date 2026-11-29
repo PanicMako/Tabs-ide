@@ -103,6 +103,26 @@ it("reorders by dragging the handle and shows the list", async () => {
   await view.unmount();
 });
 
+it("keeps the search clearable after deleting the only matching command", async () => {
+  setCommands([
+    cmd("a", "npm run dev"),
+    cmd("b", "npm test"),
+    cmd("c", "git status"),
+    cmd("d", "git diff"),
+    cmd("e", "git log"),
+  ]);
+  const view = await mountSettings();
+  await expect.element(page.getByRole("heading", { name: "Add a command" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Search commands" });
+  await search.fill("git log");
+  await page.getByRole("button", { name: "Delete git log" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.element(page.getByText("Nothing matches that search.")).toBeVisible();
+  await search.fill("");
+  await expect.element(page.getByRole("button", { name: "Edit git status" })).toBeVisible();
+  await view.unmount();
+});
+
 it("runs a command from the toolbar menu and teaches when empty", async () => {
   const target = { threadId: "t", terminalId: "x" } as never;
   setCommands([]);

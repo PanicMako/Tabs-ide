@@ -4,11 +4,11 @@ import "../interface-study.css";
 import { expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useNativeSurfaceOverlaySuspension } from "../nativeSurfaceOverlay";
-import { page } from "vitest/browser";
+import { cdp, page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
-import type { Project } from "../types";
+import type { Project, Thread } from "../types";
 import type { EnvironmentId, ProjectId } from "@tabs/contracts";
 
 const mockProjects: Project[] = [
@@ -275,6 +275,60 @@ it("animates details inside the active mark and respects reduced motion", async 
     client.clear();
     if (previousMotion === null) document.documentElement.removeAttribute("data-reduced-motion");
     else document.documentElement.setAttribute("data-reduced-motion", previousMotion);
+  }
+});
+
+it("pulses both working-agent indicators according to the effective motion preference", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = document.documentElement;
+  const previousMotion = root.dataset.reducedMotion;
+  const devtools = cdp() as unknown as {
+    send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  };
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <InterfaceStudyTopBar
+        projects={mockProjects}
+        openProjects={mockProjects}
+        activeProject={mockProjects[0]!}
+        pendingTabIds={[]}
+        activePendingTabId={null}
+        activeToolId="tool-code"
+        availableTools={mockTools}
+        threads={[{ projectId: mockProjects[0]!.id, latestTurn: { state: "running" } } as Thread]}
+        onActivateProject={() => {}}
+        onCloseProject={() => {}}
+        onNewTab={() => {}}
+        onActivatePendingTab={() => {}}
+        onClosePendingTab={() => {}}
+        onSelectTool={() => {}}
+        onOpenSettings={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("button", { name: /current project: tabs/i }).click();
+    const indicators = [...view.container.querySelectorAll(".study-agent-activity")];
+    expect(indicators).toHaveLength(2);
+    const names = () => indicators.map((indicator) => getComputedStyle(indicator).animationName);
+
+    root.dataset.reducedMotion = "reduce";
+    expect(names()).toEqual(["none", "none"]);
+
+    await devtools.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    delete root.dataset.reducedMotion;
+    expect(names()).toEqual(["none", "none"]);
+
+    root.dataset.reducedMotion = "no-preference";
+    expect(names()).toEqual(["pulse", "pulse"]);
+  } finally {
+    await view.unmount();
+    client.clear();
+    await devtools.send("Emulation.setEmulatedMedia", { features: [] });
+    if (previousMotion === undefined) delete root.dataset.reducedMotion;
+    else root.dataset.reducedMotion = previousMotion;
   }
 });
 

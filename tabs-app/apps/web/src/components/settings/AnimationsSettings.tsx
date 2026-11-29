@@ -1,5 +1,6 @@
 import { normalizeSplashLoaderStyle } from "@tabs/contracts/settings";
 import { AnimationTypeList } from "./AnimationTypeList";
+import { InterfaceMotionSettings } from "./InterfaceMotionSettings";
 import { SegmentedControl } from "../ui/segmented-control";
 import { OrbitGroup } from "../ui/orbit-group";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -321,6 +322,10 @@ export function AnimationsSettings() {
 
   const activeStyle = animationTab === "startup" ? previewStyle : closePreviewStyle;
   const setActiveStyle = animationTab === "startup" ? setPreviewStyle : setClosePreviewStyle;
+  const replayPreview = () => {
+    const setReplayKey = animationTab === "startup" ? setStartupReplayKey : setCloseReplayKey;
+    setReplayKey((key) => key + 1);
+  };
 
   const activePalette = animationTab === "startup" ? previewPalette : closePreviewPalette;
   const setActivePalette = animationTab === "startup" ? setPreviewPalette : setClosePreviewPalette;
@@ -414,6 +419,10 @@ export function AnimationsSettings() {
         }
       />
 
+      <SettingsSection title="Interface motion">
+        <InterfaceMotionSettings />
+      </SettingsSection>
+
       <SettingsSection title="Animation Controls">
         <div className="flex flex-col gap-10">
           <div className="flex flex-col gap-5">
@@ -498,8 +507,8 @@ export function AnimationsSettings() {
                     )}
                   </div>
                 </div>
-                <div className="bg-muted px-4 py-3 flex items-center justify-between border-t border-border">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs text-muted-foreground mr-2">Preview Theme:</span>
                     <SegmentedControl
                       size="sm"
@@ -512,22 +521,23 @@ export function AnimationsSettings() {
                       }))}
                     />
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs cursor-pointer"
-                    onClick={() => {
-                      if (animationTab === "startup") {
-                        setStartupReplayKey((k) => k + 1);
-                        setFullscreenStartupPreview(true);
-                      } else {
-                        setCloseReplayKey((k) => k + 1);
-                        setFullscreenClosePreview(true);
-                      }
-                    }}
-                  >
-                    <MonitorPlayIcon className="mr-1.5 size-3" /> Preview Fullscreen
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="ghost" size="sm" onClick={replayPreview}>
+                      <RotateCcwIcon className="size-3.5" aria-hidden="true" /> Replay preview
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs cursor-pointer"
+                      onClick={() => {
+                        replayPreview();
+                        if (animationTab === "startup") setFullscreenStartupPreview(true);
+                        else setFullscreenClosePreview(true);
+                      }}
+                    >
+                      <MonitorPlayIcon className="mr-1.5 size-3" /> Preview Fullscreen
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>

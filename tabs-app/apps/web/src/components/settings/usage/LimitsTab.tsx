@@ -12,7 +12,7 @@ import {
   type LimitAccount,
   type WindowRunway,
 } from "@tabs/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { ChevronDownIcon, GaugeIcon } from "lucide-react";
 import { useServerConfig } from "../../../state/settings";
 import { useSettings } from "../../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../../timestampFormat";
@@ -23,9 +23,25 @@ import { PROVIDER_PRESENTATION } from "../../usage/usageProviders";
 import { UsageProviderSettings } from "../UsageProviderSettings";
 import { morphTarget, useInlineMorph } from "./useUsageMorph";
 import { Details, Summary } from "../../ui/disclosure";
+import { SettingsSection } from "../SettingsLayout";
 
 const TIMELINE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+type QuotaTone = "ok" | "warn" | "danger";
+
+/** Amber from 80% used, red from 95% used or when the window is empty. */
+function quotaTone(runway: WindowRunway): QuotaTone {
+  const used = 100 - runway.remainingPercent;
+  if (runway.verdict === "exhausted" || used >= 95) return "danger";
+  return used >= 80 ? "warn" : "ok";
+}
+
+const TONE_FILL: Record<QuotaTone, string | null> = {
+  ok: null,
+  warn: "var(--warning)",
+  danger: "var(--destructive)",
+};
 
 interface RunwayRow {
   readonly account: LimitAccount;
@@ -132,12 +148,13 @@ export function LimitsTab() {
     );
     if (!node) return;
     node.scrollIntoView({ block: "nearest", behavior: motion.active ? "smooth" : "auto" });
+    const panel = node.querySelector<HTMLElement>('[data-slot="settings-section-panel"]') ?? node;
     if (!motion.active) return;
     gsap.fromTo(
-      node,
-      { backgroundColor: "color-mix(in srgb, var(--foreground) 6%, transparent)" },
+      panel,
+      { backgroundColor: "color-mix(in srgb, var(--foreground) 8%, var(--card))" },
       {
-        backgroundColor: "transparent",
+        backgroundColor: "var(--card)",
         duration: motion.seconds(0.9),
         ease: motion.profile.ease,
         clearProps: "backgroundColor",
@@ -146,50 +163,67 @@ export function LimitsTab() {
   };
 
   return (
-    <div className="usage-runway">
+    <div className="usage-stack">
       {tightest ? (
-        <section className="usage-hero" aria-label="Limits overview">
-          <div className="usage-hero-lead">
-            <span className="usage-caption">
-              {attention > 0
-                ? `${attention} ${attention === 1 ? "window needs" : "windows need"} attention`
-                : "Most urgent window"}
+        <SettingsSection
+          title="Overview"
+          description={
+            attention > 0
+              ? `${attention} ${attention === 1 ? "window needs" : "windows need"} attention`
+              : "The window closest to running out, across every connected account."
+          }
+        >
+          <section className="usage-summary" aria-label="Limits overview">
+            <div className="usage-summary-lead">
+              <strong
+                className="usage-hero-figure"
+                data-tone={
+                  quotaTone(tightest.runway) === "ok" ? undefined : quotaTone(tightest.runway)
+                }
+              >
+                {tightest.runway.remainingPercent}
+                <span>% left</span>
+              </strong>
+              <p className="usage-hero-sub">
+                {accountLabel(tightest.account)} · {tightest.window.label} —{" "}
+                {runwaySentence(tightest.runway)}
+              </p>
+            </div>
+            <dl className="usage-facts">
+              <div>
+                <dt>Accounts</dt>
+                <dd>{accounts.length}</dd>
+              </div>
+              <div>
+                <dt>Windows tracked</dt>
+                <dd>{rows.length}</dd>
+              </div>
+              <div>
+                <dt>On track</dt>
+                <dd>
+                  {rows.filter((row) => row.runway.verdict === "spare").length} / {rows.length}
+                </dd>
+              </div>
+              <div>
+                <dt>Needs attention</dt>
+                <dd>{attention}</dd>
+              </div>
+            </dl>
+          </section>
+        </SettingsSection>
+      ) : (
+        <SettingsSection title="Plan limits">
+          <div className="usage-empty">
+            <span className="usage-empty-mark">
+              <GaugeIcon className="size-5" aria-hidden />
             </span>
-            <strong className="usage-hero-figure">
-              {tightest.runway.remainingPercent}
-              <span>% left</span>
-            </strong>
-            <p className="usage-hero-sub">
-              {accountLabel(tightest.account)} · {tightest.window.label} —{" "}
-              {runwaySentence(tightest.runway)}
+            <h3>No plan limits reported yet</h3>
+            <p>
+              Signed-in Codex, Claude, Cursor and Antigravity accounts report here. Missing data
+              does not mean unlimited usage.
             </p>
           </div>
-          <dl className="usage-hero-facts">
-            <div>
-              <dt>Accounts</dt>
-              <dd>{accounts.length}</dd>
-            </div>
-            <div>
-              <dt>Windows tracked</dt>
-              <dd>{rows.length}</dd>
-            </div>
-            <div>
-              <dt>On track</dt>
-              <dd>
-                {rows.filter((row) => row.runway.verdict === "spare").length} / {rows.length}
-              </dd>
-            </div>
-          </dl>
-        </section>
-      ) : (
-        <div className="usage-empty">
-          <GaugeIcon className="size-5" aria-hidden />
-          <h3>No plan limits reported yet</h3>
-          <p>
-            Signed-in Codex, Claude, Cursor and Antigravity accounts report here. Missing data does
-            not mean unlimited usage.
-          </p>
-        </div>
+        </SettingsSection>
       )}
 
       {rows.length > 0 ? (
@@ -202,7 +236,7 @@ export function LimitsTab() {
         />
       ) : null}
 
-      <div ref={sectionsRef} className="usage-accounts">
+      <div ref={sectionsRef} className="usage-stack">
         {ordered.map(({ account, rows: accountRows }) => (
           <AccountRunway
             key={account.key}
@@ -222,22 +256,22 @@ export function LimitsTab() {
         </ul>
       ) : null}
 
-      <Details className="usage-fold">
-        <Summary>
-          Pooled view <span>Every account per provider, side by side</span>
-        </Summary>
-        <div className="usage-fold-body">
-          <UsageLimitsSection />
-        </div>
-      </Details>
-      <Details className="usage-fold">
-        <Summary>
-          Usage connections <span>Add a quota hub or another account</span>
-        </Summary>
-        <div className="usage-fold-body">
+      <SettingsSection title="Pooled view" description="Every account per provider, side by side.">
+        <Details>
+          <Summary className="usage-fold-summary">
+            <span>Show pooled view</span>
+            <ChevronDownIcon className="size-4" aria-hidden />
+          </Summary>
+          <div className="usage-embed">
+            <UsageLimitsSection />
+          </div>
+        </Details>
+      </SettingsSection>
+      <SettingsSection title="Usage connections" description="Add a quota hub or another account.">
+        <div className="usage-embed">
           <UsageProviderSettings />
         </div>
-      </Details>
+      </SettingsSection>
     </div>
   );
 }
@@ -277,65 +311,66 @@ function ResetTimeline({
   }).filter((tick) => tick.at >= -0.001 || tick.label === "Today");
 
   return (
-    <section className="usage-timeline" aria-label="Upcoming resets">
-      <div className="usage-section-head">
-        <h3>Quota coming back</h3>
-        <span className="usage-caption">Next {TIMELINE_DAYS} days</span>
-      </div>
-      <div className="usage-timeline-track" onPointerLeave={() => onHover(null)}>
-        <div className="usage-timeline-rule" aria-hidden />
-        {ticks.map((tick) => (
-          <span
-            key={tick.label + tick.at}
-            className="usage-timeline-tick"
-            style={{ left: `${Math.max(0, tick.at) * 100}%` }}
-            aria-hidden
-          >
-            {tick.label}
-          </span>
-        ))}
-        {marks.map((mark, index) => {
-          const presentation = driverPresentation(mark.account.driver);
-          const Mark = presentation?.mark;
-          const resetsAt = mark.window.resetsAt
-            ? formatUpcomingTimestamp(mark.window.resetsAt, timestampFormat, now)
-            : "";
-          return (
-            <Tooltip key={`${mark.account.key}:${mark.window.id}`}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    className="usage-timeline-mark"
-                    style={{ left: `${mark.at * 100}%`, top: `${(index % 3) * 22}px` }}
-                    data-dim={hoverKey && hoverKey !== mark.account.key ? "" : undefined}
-                    data-later={mark.at >= 1 ? "" : undefined}
-                    onPointerEnter={() => onHover(mark.account.key)}
-                    onFocus={() => onHover(mark.account.key)}
-                    onBlur={() => onHover(null)}
-                    onClick={() => onJump(mark.account.key)}
-                    aria-label={`${accountLabel(mark.account)} ${mark.window.label} resets ${resetsAt}`}
-                  />
-                }
-              >
-                {Mark ? <Mark className="size-3" aria-hidden /> : null}
-                <span>{mark.window.label}</span>
-              </TooltipTrigger>
-              <TooltipPopup side="top" className="text-xs">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-foreground">
-                    {accountLabel(mark.account)} · {mark.window.label}
-                  </span>
-                  <span className="text-muted-foreground">
-                    Resets {resetsAt} · gives back {100 - mark.runway.remainingPercent}%
-                  </span>
-                </div>
-              </TooltipPopup>
-            </Tooltip>
-          );
-        })}
-      </div>
-    </section>
+    <SettingsSection
+      title="Quota coming back"
+      description={`The next ${TIMELINE_DAYS} days of resets. Select one to jump to its account.`}
+    >
+      <section className="usage-timeline" aria-label="Upcoming resets">
+        <div className="usage-timeline-track" onPointerLeave={() => onHover(null)}>
+          <div className="usage-timeline-rule" aria-hidden />
+          {ticks.map((tick) => (
+            <span
+              key={tick.label + tick.at}
+              className="usage-timeline-tick"
+              style={{ left: `${Math.max(0, tick.at) * 100}%` }}
+              aria-hidden
+            >
+              {tick.label}
+            </span>
+          ))}
+          {marks.map((mark, index) => {
+            const presentation = driverPresentation(mark.account.driver);
+            const Mark = presentation?.mark;
+            const resetsAt = mark.window.resetsAt
+              ? formatUpcomingTimestamp(mark.window.resetsAt, timestampFormat, now)
+              : "";
+            return (
+              <Tooltip key={`${mark.account.key}:${mark.window.id}`}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="usage-timeline-mark"
+                      style={{ left: `${mark.at * 100}%`, top: `${(index % 3) * 22}px` }}
+                      data-dim={hoverKey && hoverKey !== mark.account.key ? "" : undefined}
+                      data-later={mark.at >= 1 ? "" : undefined}
+                      onPointerEnter={() => onHover(mark.account.key)}
+                      onFocus={() => onHover(mark.account.key)}
+                      onBlur={() => onHover(null)}
+                      onClick={() => onJump(mark.account.key)}
+                      aria-label={`${accountLabel(mark.account)} ${mark.window.label} resets ${resetsAt}`}
+                    />
+                  }
+                >
+                  {Mark ? <Mark className="size-3" aria-hidden /> : null}
+                  <span>{mark.window.label}</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top" className="text-xs">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-foreground">
+                      {accountLabel(mark.account)} · {mark.window.label}
+                    </span>
+                    <span className="text-muted-foreground">
+                      Resets {resetsAt} · gives back {100 - mark.runway.remainingPercent}%
+                    </span>
+                  </div>
+                </TooltipPopup>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </section>
+    </SettingsSection>
   );
 }
 
@@ -359,46 +394,98 @@ function AccountRunway({
   useInlineMorph(listRef, ".usage-runway-fill, .usage-runway-burn", "width", [rows]);
   useInlineMorph(listRef, ".usage-runway-burn", "left", [rows], { fromZero: false });
   return (
-    <section
+    <div
       className="usage-account"
       data-account={account.key}
       data-highlighted={highlighted ? "" : undefined}
+      role="group"
       aria-label={accountLabel(account)}
     >
-      <header className="usage-account-head">
-        {Mark ? <Mark className="size-4" aria-hidden /> : null}
-        <h3>{accountLabel(account)}</h3>
-        {account.plan ? <span className="usage-tag">{account.plan}</span> : null}
-        <span className="usage-caption usage-account-meta">
-          {[account.email, where && where !== "Local" ? where : null, `checked ${checkedAgo} ago`]
-            .filter(Boolean)
-            .join(" · ")}
+      <SettingsSection
+        title={accountLabel(account)}
+        description={[
+          account.email,
+          where && where !== "Local" ? where : null,
+          `checked ${checkedAgo} ago`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        headerAction={
+          Mark || account.plan ? (
+            <span className="usage-account-badges">
+              {Mark ? <Mark className="size-4" aria-hidden /> : null}
+              {account.plan ? <span className="usage-tag">{account.plan}</span> : null}
+            </span>
+          ) : undefined
+        }
+      >
+        <ul ref={listRef} className="usage-quotas">
+          {rows.map((row) => (
+            <QuotaRow key={row.window.id} row={row} color={color} now={now} />
+          ))}
+        </ul>
+        {account.redeem && account.limits.resetCredits ? (
+          <div className="usage-credits">
+            <ResetCredits
+              environmentId={account.redeem.environmentId}
+              input={account.redeem.input}
+              credits={account.limits.resetCredits}
+              now={now}
+            />
+          </div>
+        ) : null}
+      </SettingsSection>
+    </div>
+  );
+}
+
+/** One quota: its name, how much is used and when it resets, the bar, then the outlook. */
+function QuotaRow({
+  row,
+  color,
+  now,
+}: {
+  readonly row: RunwayRow;
+  readonly color: string;
+  readonly now: number;
+}) {
+  const timestampFormat = useSettings((settings) => settings.timestampFormat);
+  const { runway, window } = row;
+  const tone = quotaTone(runway);
+  const used = 100 - runway.remainingPercent;
+  const resetsIn =
+    runway.resetsInMs === null
+      ? null
+      : runway.resetsInMs <= 0
+        ? "resets now"
+        : `resets in ${formatDuration(runway.resetsInMs)}`;
+  const resetsAt = window.resetsAt
+    ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
+    : null;
+  return (
+    <li
+      className="usage-quota"
+      data-verdict={runway.verdict}
+      data-tone={tone === "ok" ? undefined : tone}
+    >
+      <div className="usage-quota-head">
+        <span className="usage-quota-label">{window.label}</span>
+        <span className="usage-quota-figure">
+          <b>{used}% used</b>
+          {resetsIn ? ` · ${resetsIn}` : ""}
         </span>
-      </header>
-      <ul ref={listRef} className="usage-windows">
-        {rows.map((row) => (
-          <li key={row.window.id} data-verdict={row.runway.verdict}>
-            <span className="usage-window-label">{row.window.label}</span>
-            <RunwayBar row={row} color={color} now={now} />
-            <span className="usage-window-left">{row.runway.remainingPercent}%</span>
-            <span className="usage-window-verdict">{runwaySentence(row.runway)}</span>
-          </li>
-        ))}
-      </ul>
-      {account.redeem && account.limits.resetCredits ? (
-        <ResetCredits
-          environmentId={account.redeem.environmentId}
-          input={account.redeem.input}
-          credits={account.limits.resetCredits}
-          now={now}
-        />
-      ) : null}
-    </section>
+      </div>
+      <RunwayBar row={row} color={TONE_FILL[tone] ?? color} now={now} />
+      <div className="usage-quota-foot">
+        <span className="usage-quota-verdict">{runwaySentence(runway)}</span>
+        {resetsAt ? <span>Resets {resetsAt}</span> : null}
+      </div>
+    </li>
   );
 }
 
 /**
- * Quota left as a fill. The hairline is where even spending would be; the
+ * Quota used as a fill. The hairline is where even spending would be; the
  * hatched run is what the current pace will spend before reset.
  */
 function RunwayBar({
@@ -413,6 +500,7 @@ function RunwayBar({
   const timestampFormat = useSettings((settings) => settings.timestampFormat);
   const { runway, window } = row;
   const left = runway.remainingPercent;
+  const used = 100 - left;
   const projected = runway.projectedLeftPercent;
   const timeLeft =
     runway.resetsInMs !== null && window.windowDurationMins
@@ -436,20 +524,20 @@ function RunwayBar({
         <i
           className="usage-runway-fill"
           data-key={`fill:${window.id}`}
-          {...morphTarget("width", `${left}%`)}
-          style={{ width: `${left}%`, background: color }}
+          {...morphTarget("width", `${used}%`)}
+          style={{ width: `${used}%`, background: color }}
         />
         {projected !== null && projected < left ? (
           <i
             className="usage-runway-burn"
             data-key={`burn:${window.id}`}
-            {...morphTarget("left", `${projected}%`)}
+            {...morphTarget("left", `${used}%`)}
             {...morphTarget("width", `${left - projected}%`)}
-            style={{ left: `${projected}%`, width: `${left - projected}%` }}
+            style={{ left: `${used}%`, width: `${left - projected}%` }}
           />
         ) : null}
         {timeLeft !== null ? (
-          <i className="usage-runway-pace" style={{ left: `${timeLeft}%` }} />
+          <i className="usage-runway-pace" style={{ left: `${100 - timeLeft}%` }} />
         ) : null}
       </TooltipTrigger>
       <TooltipPopup side="top" className="max-w-72 text-xs">

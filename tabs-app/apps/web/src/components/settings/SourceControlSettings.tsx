@@ -23,7 +23,7 @@ import {
 } from "~/components/Icons";
 import { cn } from "~/lib/utils";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
+import { SettingsDivider, SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
 import { GitHubHostSettings } from "./GitHubHostSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
@@ -236,16 +236,7 @@ export function SourceControlSettingsPanel({
             )}
           </p>
         </div>
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-          style={{ background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)" }}
-        />
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-          style={{ background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)" }}
-        />
+        <SettingsDivider />
       </div>
 
       <CommitDraftSettings />

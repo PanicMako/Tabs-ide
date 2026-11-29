@@ -12,6 +12,8 @@
 	--vscode-cornerRadius-medium: 12px !important;
 	--vscode-cornerRadius-large: 36px !important;
 	--vscode-cornerRadius-xLarge: 36px !important;
+	/* Keep the editor content and webviews aligned with the embedded frame. */
+	--vscode-editorArea-cornerRadius: var(--vscode-cornerRadius-large) !important;
 }
 
 /* Surfaces and parts throughout Code-OSS use generous rounded corners */

@@ -70,6 +70,7 @@ import {
   resolveCodeOssApplicationSettingsPaths,
   removeLegacyForcedEditorSettings,
   resolveWorkspaceRootForSession,
+  resolveCodeOssBuiltInExtensionsOverride,
   resolveCodeOssExtensionPath,
   resolveCodeOssNodeModulesResource,
   resolveCodeOssWorkbenchTheme,
@@ -351,6 +352,27 @@ describe("resolveCodeOssExtensionPath", () => {
         (candidate) => candidate === unpackedPath,
       ),
     ).toBe(unpackedPath);
+  });
+});
+
+describe("resolveCodeOssBuiltInExtensionsOverride", () => {
+  it("only overrides the default extension root when the staged built-ins are present", () => {
+    const runtimeDir = makeTempDir("tabs-code-built-in-extensions-");
+    const stagedExtensions = Path.join(runtimeDir, ".build", "extensions");
+    const writeManifest = (extension: string) => {
+      const directory = Path.join(stagedExtensions, extension);
+      FS.mkdirSync(directory, { recursive: true });
+      FS.writeFileSync(Path.join(directory, "package.json"), "{}");
+    };
+
+    expect(resolveCodeOssBuiltInExtensionsOverride(runtimeDir)).toBeUndefined();
+    writeManifest("copilot");
+    expect(resolveCodeOssBuiltInExtensionsOverride(runtimeDir)).toBeUndefined();
+
+    for (const extension of ["markdown-basics", "theme-defaults", "theme-seti", "git"]) {
+      writeManifest(extension);
+    }
+    expect(resolveCodeOssBuiltInExtensionsOverride(runtimeDir)).toBe(stagedExtensions);
   });
 });
 

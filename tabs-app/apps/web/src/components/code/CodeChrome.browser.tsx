@@ -501,8 +501,8 @@ it("moves the rail selection without moving targets and clears the native spotli
   rail.style.setProperty("--primary", "#0000ff");
   rail.style.setProperty("--vscode-focusBorder", "#ff0000");
   const glow = getComputedStyle(rail, "::before");
-  // The rail no longer paints a coloured glow; the layer only keeps its geometry.
-  expect(glow.backgroundImage).toBe("none");
+  // Native focus-token overrides must color both halves of the shared glow.
+  expect(glow.backgroundImage).toContain("color(srgb 1 0 0");
   expect(rail.clientTop + parseFloat(glow.top)).toBe(0);
   expect(parseFloat(getComputedStyle(rail).borderBottomWidth) + parseFloat(glow.bottom)).toBe(0);
   expect(glow.borderTopLeftRadius).toBe(getComputedStyle(rail).borderTopLeftRadius);

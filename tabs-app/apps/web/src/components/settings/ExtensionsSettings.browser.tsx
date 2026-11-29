@@ -177,6 +177,12 @@ test("ExtensionsSettings: navigates views, manages focus on dialogs, and support
     )
     .toBeLessThan(220);
   await screen.getByRole("button", { name: "Manage Dashboard" }).click();
+  expect(
+    getComputedStyle(screen.container.querySelector(".installed-manage-hero")!).borderRadius,
+  ).toBe("20px");
+  expect(
+    getComputedStyle(screen.container.querySelector(".installed-projects-section")!).borderRadius,
+  ).toBe("18px");
   await expect
     .element(screen.getByRole("button", { name: "Selected projects", exact: false }))
     .toHaveAttribute("aria-pressed", "true");
@@ -290,7 +296,12 @@ test("ExtensionsSettings: navigates views, manages focus on dialogs, and support
   // Filters update loaded results, remain visible as removable chips, and support Escape.
   const filters = screen.getByRole("button", { name: "Filters", exact: true });
   await filters.click();
-  await screen.getByRole("button", { name: "No permissions", exact: true }).click();
+  const noPermissions = screen.getByRole("button", { name: "No permissions", exact: true });
+  await expect.element(noPermissions).toBeVisible();
+  const filterPopup = noPermissions.element().closest(".market-filter-popover")!;
+  expect(getComputedStyle(filterPopup).borderRadius).toBe("12px");
+  expect(getComputedStyle(noPermissions.element()).borderRadius).toBe("12px");
+  await noPermissions.click();
   await expect
     .element(screen.getByRole("button", { name: "View Analytics Tool" }))
     .not.toBeInTheDocument();
@@ -314,9 +325,10 @@ test("ExtensionsSettings: navigates views, manages focus on dialogs, and support
   // Confirmation opens in a focus-trapped dialog instead of below the marketplace.
   const reviewHeading = screen.getByRole("heading", { name: "Install Analytics Tool?" });
   await expect.element(reviewHeading).toBeVisible();
-  await expect
-    .element(screen.getByRole("dialog", { name: "Install Analytics Tool?" }))
-    .toBeVisible();
+  const reviewDialog = screen.getByRole("dialog", { name: "Install Analytics Tool?" });
+  await expect.element(reviewDialog).toBeVisible();
+  expect(getComputedStyle(reviewDialog.element()).borderRadius).toBe("12px");
+  expect(getComputedStyle(reviewDialog.element(), "::before").borderRadius).toBe("12px");
   expect(document.activeElement).toBe(reviewHeading.element());
 
   const technicalDetails = screen.getByRole("button", { name: "Technical details" });

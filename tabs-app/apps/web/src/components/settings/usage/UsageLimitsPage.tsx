@@ -1,5 +1,5 @@
 import "./usage.css";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { RefreshCwIcon } from "lucide-react";
 import {
@@ -15,6 +15,7 @@ import { appAtomRegistry } from "../../../state/atomRegistry";
 import { UsageTab } from "./UsageTab";
 import { LimitsTab } from "./LimitsTab";
 import { Button } from "../../ui/button";
+import { SegmentedControl } from "../../ui/segmented-control";
 import { cn } from "../../../lib/utils";
 import { SettingsSectionHeader } from "../SettingsLayout";
 import { MotionEnter } from "../../ui/motion-enter";
@@ -79,47 +80,58 @@ export function UsageLimitsPage() {
     }
   };
 
+  const tabId = useId();
+
   return (
     <div className="usage-page">
       <SettingsSectionHeader
         title="Usage & Limits"
         description="Where your tokens went, and how much of each plan is left."
         actions={
-          <Button
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            variant="outline"
-            size="sm"
-            aria-label={
-              activeSubTab === "usage"
-                ? refreshing
-                  ? "Refreshing usage"
-                  : "Refresh usage"
-                : refreshing
-                  ? "Refreshing limits"
-                  : "Refresh limits"
-            }
-          >
-            <RefreshCwIcon className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
-            Refresh
-          </Button>
+          <>
+            <SegmentedControl
+              value={activeSubTab}
+              onValueChange={(value) => appAtomRegistry.set(usageActiveSubTabAtom, value)}
+              options={PAGES.map(({ value, label, caption }) => ({
+                value,
+                label,
+                title: caption,
+                id: `${tabId}-${value}`,
+                controls: `${tabId}-panel`,
+              }))}
+              aria-label="Usage settings section"
+              itemRole="tab"
+              size="sm"
+            />
+            <Button
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              variant="outline"
+              size="sm"
+              aria-label={
+                activeSubTab === "usage"
+                  ? refreshing
+                    ? "Refreshing usage"
+                    : "Refresh usage"
+                  : refreshing
+                    ? "Refreshing limits"
+                    : "Refresh limits"
+              }
+            >
+              <RefreshCwIcon className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
+              Refresh
+            </Button>
+          </>
         }
       />
-      <nav className="usage-pages" role="tablist" aria-label="Usage settings section">
-        {PAGES.map((page) => (
-          <button
-            key={page.value}
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === page.value}
-            onClick={() => appAtomRegistry.set(usageActiveSubTabAtom, page.value)}
-          >
-            <span>{page.label}</span>
-            <small>{page.caption}</small>
-          </button>
-        ))}
-      </nav>
-      <MotionEnter key={activeSubTab} preset="panel" role="tabpanel" className="min-w-0">
+      <MotionEnter
+        key={activeSubTab}
+        preset="panel"
+        role="tabpanel"
+        id={`${tabId}-panel`}
+        aria-labelledby={`${tabId}-${activeSubTab}`}
+        className="min-w-0"
+      >
         {activeSubTab === "usage" ? <UsageTab /> : <LimitsTab />}
       </MotionEnter>
     </div>

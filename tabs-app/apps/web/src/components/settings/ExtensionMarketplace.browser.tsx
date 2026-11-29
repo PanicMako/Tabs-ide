@@ -56,6 +56,9 @@ test("marketplace renders publisher descriptions safely, switches with keyboard,
   await first.click();
   expect(getComputedStyle(first.element()).borderRadius).toBe("0px");
   expect(getComputedStyle(first.element()).borderLeftWidth).toBe("2px");
+  expect(getComputedStyle(first.element().querySelector(".market-logo")!).borderRadius).toBe(
+    "12px",
+  );
   const action = screen.container.querySelector<HTMLElement>(".market-detail-action button")!;
   expect(getComputedStyle(action).borderRadius).toBe("999px");
   for (const tab of screen.container.querySelectorAll<HTMLElement>(

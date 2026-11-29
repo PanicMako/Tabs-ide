@@ -5689,7 +5689,8 @@ export default function ChatView({
       composerImages.length === 0 &&
       composerFiles.length === 0 &&
       sendableComposerTerminalContexts.length === 0 &&
-      composerPreviewAnnotations.length === 0
+      composerPreviewAnnotations.length === 0 &&
+      composerReviewComments.length === 0
     ) {
       const relayIntent = parseRelayCommand(promptForSend);
       if (relayIntent.type === "empty") return;

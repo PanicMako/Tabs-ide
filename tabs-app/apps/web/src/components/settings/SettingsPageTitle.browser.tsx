@@ -15,9 +15,10 @@ import { appAtomRegistry, AppAtomRegistryProvider } from "~/state/atomRegistry";
 import { serverConfigAtom } from "~/state/settings";
 import { DocumentationSettings } from "./DocumentationSettings";
 import { SourceControlSettingsPanel } from "./SourceControlSettings";
-import { SettingsPageTitle, SettingsSectionHeader } from "./SettingsLayout";
+import { SettingsPageTitle, SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 import { DEFAULT_FONT_PREFERENCES } from "../../lib/themes";
 import { useTheme, snapshotThemeState, restoreThemeSnapshot } from "../../hooks/useTheme";
+import { applyTestColorScheme, resetTestColorScheme } from "../../test/colorScheme";
 
 const environmentApi = vi.hoisted(() => vi.fn<(id: string) => Promise<NativeApi>>());
 vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
@@ -59,6 +60,33 @@ function FontSwitch({ font }: { font: string }) {
     </button>
   );
 }
+
+it.each(["light", "dark"] as const)(
+  "renders the released Settings divider and panel shape in %s mode",
+  async (scheme) => {
+    applyTestColorScheme(scheme);
+    const view = await render(
+      <>
+        <SettingsSectionHeader title="General" description="General settings" />
+        <SettingsSection title="Appearance">Appearance settings</SettingsSection>
+      </>,
+    );
+    try {
+      const divider = view.container.querySelector('[data-slot="settings-divider"]')!;
+      const panel = view.container.querySelector('[data-slot="settings-section-panel"]')!;
+      const dividerStyle = getComputedStyle(divider);
+      expect(dividerStyle.height).toBe("5px");
+      expect(dividerStyle.backgroundImage).toContain(
+        scheme === "dark" ? "rgba(255, 255, 255, 0.25)" : "rgba(0, 0, 0, 0.12)",
+      );
+      expect(getComputedStyle(panel).borderRadius).toBe("36px");
+      expect(getComputedStyle(panel, "::before").borderRadius).toBe("35px");
+    } finally {
+      await view.unmount();
+      resetTestColorScheme();
+    }
+  },
+);
 
 it("keeps standalone page titles aligned with shared headers across loading/error states and font changes", async () => {
   const theme = snapshotThemeState();

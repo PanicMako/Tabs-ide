@@ -11,6 +11,7 @@ import { useWorkspaceActionsState } from "./chat/workspaceActionsState";
 import "../index.css";
 import { scopedThreadKey, scopeThreadRef } from "@tabs/client-runtime/environment";
 import { rememberThreadScrollTop } from "./ChatView.logic";
+import { buildFileReviewComment } from "../reviewCommentContext";
 
 import {
   type DesktopBrowserAutomationInput,
@@ -1578,6 +1579,34 @@ describe("ChatView browser behavior (full app)", () => {
       else delete window.desktopBridge;
       useCompanionSurfaceStore.setState({ workspaces: previousWorkspaces });
     }
+  });
+
+  it("sends review comments with a prompt that starts with a Relay quick action", async () => {
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const editor = await waitForComposerEditor();
+    useComposerDraftStore.getState().addReviewComment(
+      SCOPED_THREAD_ID,
+      buildFileReviewComment({
+        id: "review-1",
+        filePath: "src/sidebar.ts",
+        startLine: 1,
+        endLine: 1,
+        text: "Keep the sidebar keyboard shortcut",
+        contents: "export const sidebar = true;",
+      }),
+    );
+    await userEvent.click(editor);
+    await userEvent.keyboard("@relay todo fix the sidebar");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        text: expect.stringContaining("Keep the sidebar keyboard shortcut"),
+      });
   });
 
   it("finishes dictation before sending the transcript and sends only once", async () => {

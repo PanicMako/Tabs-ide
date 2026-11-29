@@ -429,7 +429,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
                           {item.isWorking && (
-                            <span className="size-1.5 rounded-full bg-foreground/50" />
+                            <span className="study-agent-activity size-1.5 animate-pulse rounded-full bg-foreground/50" />
                           )}
                           <span className="truncate">{item.subtext}</span>
                         </div>
@@ -539,7 +539,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                   {/* Agent live ping pulse */}
                   {isAgents && hasActiveAgents && (
                     <span
-                      className="size-1.5 rounded-full bg-foreground/50 ml-0.5"
+                      className="study-agent-activity ml-0.5 size-1.5 animate-pulse rounded-full bg-foreground/50"
                       title={t("Agents working")}
                       aria-label={t("Agents working")}
                     />

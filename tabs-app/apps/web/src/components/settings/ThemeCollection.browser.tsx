@@ -34,7 +34,12 @@ it("selects a palette and filters appearances without losing the selected theme"
   const snapshot = snapshotThemeState();
   const view = await render(<Collection initial="abyss" />);
   try {
-    await page.getByRole("button", { name: "Theme: Dusk", exact: true }).click();
+    const dusk = page.getByRole("button", { name: "Theme: Dusk", exact: true });
+    await dusk.click();
+    expect(getComputedStyle(dusk.element()).borderRadius).toBe("12px");
+    expect(
+      getComputedStyle(dusk.element().querySelector(".theme-collection-choice-rail")!).borderRadius,
+    ).toBe("10px");
     await expect
       .element(
         page
@@ -132,9 +137,17 @@ it("reprints the selected theme and opens a readable full-size preview", async (
     await expect.element(page.getByRole("dialog")).toBeVisible();
     const windows = document.querySelectorAll(".tp-app-preview");
     expect(windows.length).toBe(1);
-    const bounds = windows[0]!.getBoundingClientRect();
+    const preview = windows[0]!;
+    const bounds = preview.getBoundingClientRect();
     expect(bounds.width).toBeGreaterThan(800);
     expect(bounds.width / bounds.height).toBeCloseTo(16 / 9, 1);
+    const tabStyle = getComputedStyle(preview.querySelector(".tp-mini-tab")!);
+    expect(getComputedStyle(preview).borderRadius).toBe("14px");
+    expect(Number.parseFloat(tabStyle.borderTopLeftRadius)).toBeCloseTo(
+      preview.clientWidth / 100,
+      1,
+    );
+    expect(tabStyle.borderBottomLeftRadius).toBe("0px");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   } finally {

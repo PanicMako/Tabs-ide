@@ -1254,8 +1254,8 @@ export function ProjectWorkspaceSettingsSection({
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <ProjectFavicon
                       project={{
                         workspaceRoot: activeProject.cwd,
@@ -1264,13 +1264,21 @@ export function ProjectWorkspaceSettingsSection({
                         projectIcon: activeProject.projectIcon,
                         environmentId: activeProject.environmentId,
                       }}
-                      className="size-6"
+                      className="size-7 shrink-0"
                     />
-                    <div className="text-lg font-semibold text-foreground tracking-tight truncate">
-                      {activeProject.name}
+                    <div className="min-w-0">
+                      <div className="truncate text-lg font-semibold tracking-tight text-foreground">
+                        {activeProject.name}
+                      </div>
+                      <div
+                        className="truncate font-mono text-xs text-muted-foreground"
+                        title={activeProject.cwd}
+                      >
+                        {activeProject.cwd}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     {activeProject.projectIcon || activeProject.faviconPath ? (
                       <Button
                         size="xs"
@@ -1284,12 +1292,9 @@ export function ProjectWorkspaceSettingsSection({
                     <Button size="xs" variant="outline" onClick={() => setIconPickerOpen(true)}>
                       Change icon
                     </Button>
+                    <AddProjectToEnvironmentButton project={activeProject} compact />
                   </div>
                 </div>
-                <div className="text-xs text-muted-foreground font-mono bg-muted/40 px-2.5 py-1.5 rounded-control w-fit break-all border border-border/50">
-                  {activeProject.cwd}
-                </div>
-                <AddProjectToEnvironmentButton project={activeProject} />
                 <ProjectRepositoryStar
                   key={activeProject.id}
                   identity={activeProject.repositoryIdentity}
@@ -1300,14 +1305,14 @@ export function ProjectWorkspaceSettingsSection({
           </Card>
 
           <ProjectRepositoriesSettings
-            key={activeProject.id}
+            key={`repositories:${activeProject.id}`}
             projectId={activeProject.id}
             environmentId={activeProject.environmentId}
             workspaceRoot={activeProject.cwd}
           />
 
           <ProjectWorktreeLayoutSettings
-            key={activeProject.id}
+            key={`worktree-layout:${activeProject.id}`}
             projectId={activeProject.id}
             environmentId={activeProject.environmentId}
           />

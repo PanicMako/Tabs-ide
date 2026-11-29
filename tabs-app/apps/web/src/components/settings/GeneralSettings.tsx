@@ -1,12 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@tabs/client-runtime/locales";
-import { MotionDurationPreview } from "./MotionDurationPreview";
 import { LoaderCircleIcon, RotateCcwIcon } from "lucide-react";
 import {
   DEFAULT_DESKTOP_ICON_THEME,
-  DEFAULT_PANEL_ANIMATION_DURATION_MS,
-  DEFAULT_REDUCED_MOTION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type HtmlPreviewWidth,
 } from "@tabs/contracts/settings";
@@ -30,7 +27,7 @@ import { Button } from "../ui/button";
 import DataRecoverySettings from "./DataRecoverySettings";
 import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
 import { ZoomRuler } from "./ZoomRuler";
-import { PanelAnimationPill } from "./PanelAnimationPill";
+import { InterfaceMotionSettings } from "./InterfaceMotionSettings";
 import { Switch } from "../ui/switch";
 import { SegmentedControl } from "../ui/segmented-control";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -212,12 +209,6 @@ export function GeneralSettings() {
   const setAgentsSidebarMode = useWorkspaceAppearanceStore((s) => s.setAgentsSidebarMode);
   const setShowProjectTabIcons = useWorkspaceAppearanceStore((s) => s.setShowProjectTabIcons);
 
-  const panelDurationField = useDebouncedSettingField<number>({
-    value: settings.panelAnimationDurationMs ?? DEFAULT_PANEL_ANIMATION_DURATION_MS,
-    onPersist: (val) => updateSettings({ panelAnimationDurationMs: val }),
-    delay: 300,
-  });
-
   const [confirmBeforeQuit, setConfirmBeforeQuit] = useState(true);
   const [quitKeyMode, setQuitKeyMode] = useState<"dialog" | "hold" | "double-click">("dialog");
   useEffect(() => {
@@ -333,92 +324,6 @@ export function GeneralSettings() {
 
       {/* Group 1: Appearance & Interface */}
       <SettingsSection title={t("Appearance & Interface")}>
-        <SettingsRow
-          title={t("Language")}
-          description={t("System default follows your browser or OS language.")}
-          resetAction={
-            settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
-              <SettingResetButton
-                label={t("language")}
-                onClick={() =>
-                  updateSettings({
-                    language: DEFAULT_UNIFIED_SETTINGS.language,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={languageValue}
-              onValueChange={(value) => {
-                if (value) {
-                  updateSettings({ language: value });
-                }
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-44" aria-label={t("Language")}>
-                <SelectValue>
-                  {languageValue === SYSTEM_LANGUAGE
-                    ? t(TIMESTAMP_FORMAT_LABELS.locale)
-                    : nativeLanguageName(languageValue)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
-                  {t(TIMESTAMP_FORMAT_LABELS.locale)}
-                </SelectItem>
-                {SUPPORTED_LOCALES.map((locale) => (
-                  <SelectItem hideIndicator key={locale} value={locale}>
-                    {nativeLanguageName(locale)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          title={t("HTML preview width")}
-          description={t("Choose how much of the conversation pane inline HTML previews can use.")}
-          resetAction={
-            settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
-              <SettingResetButton
-                label={t("HTML preview width")}
-                onClick={() =>
-                  updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select<HtmlPreviewWidth>
-              value={settings.htmlPreviewWidth}
-              onValueChange={(value) => value && updateSettings({ htmlPreviewWidth: value })}
-            >
-              <SelectTrigger className="w-full sm:w-44" aria-label={t("HTML preview width")}>
-                <SelectValue>{t(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {Object.entries(HTML_PREVIEW_WIDTH_LABELS).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {t(label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          title="Render math"
-          description="Typeset inline formulas, display equations, and fenced math blocks in chat messages."
-          control={
-            <Switch
-              aria-label="Render math"
-              checked={settings.mathRenderingEnabled}
-              onCheckedChange={(checked) => updateSettings({ mathRenderingEnabled: checked })}
-            />
-          }
-        />
         <SettingsRow
           title="Zoom & Scale"
           description="Drag the ruler or choose a percentage. Click the value to reset."
@@ -556,75 +461,7 @@ export function GeneralSettings() {
           }
         />
 
-        <SettingsRow
-          title="Panel animations"
-          description="How long panels take to slide open and closed. Off makes them snap."
-          titleAccessory={<MotionDurationPreview durationMs={panelDurationField.value} />}
-          resetAction={
-            panelDurationField.value !== DEFAULT_PANEL_ANIMATION_DURATION_MS ? (
-              <SettingResetButton
-                label="panel animations"
-                onClick={async () => {
-                  panelDurationField.setValue(DEFAULT_PANEL_ANIMATION_DURATION_MS);
-                  await panelDurationField.flush();
-                }}
-              />
-            ) : null
-          }
-          control={
-            <PanelAnimationPill
-              value={panelDurationField.value}
-              onValueChange={panelDurationField.onChange}
-              onBlur={panelDurationField.onBlur}
-            />
-          }
-        />
-
-        <SettingsRow
-          title="Reduced motion"
-          description="Control whether decorative animations and interface transitions are reduced or suppressed."
-          resetAction={
-            (settings.reducedMotion ?? DEFAULT_REDUCED_MOTION_MODE) !==
-            DEFAULT_REDUCED_MOTION_MODE ? (
-              <SettingResetButton
-                label="reduced motion"
-                onClick={() =>
-                  updateSettings({
-                    reducedMotion: DEFAULT_REDUCED_MOTION_MODE,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <SegmentedControl
-              value={settings.reducedMotion ?? DEFAULT_REDUCED_MOTION_MODE}
-              onValueChange={(val) => {
-                if (val === "system" || val === "always" || val === "never") {
-                  updateSettings({ reducedMotion: val });
-                }
-              }}
-              options={[
-                {
-                  value: "system",
-                  label: "System",
-                  ariaLabel: "System (follow OS reduced motion preference)",
-                },
-                {
-                  value: "always",
-                  label: "Always reduce",
-                  ariaLabel: "Always reduce motion",
-                },
-                {
-                  value: "never",
-                  label: "Never reduce",
-                  ariaLabel: "Never reduce motion",
-                },
-              ]}
-              aria-label="Reduced motion"
-            />
-          }
-        />
+        <InterfaceMotionSettings />
         <SettingsRow
           title="Reasoning effort display"
           description="Show the selected reasoning level next to the model as a name or as bars."
@@ -747,6 +584,92 @@ export function GeneralSettings() {
               checked={settings.sidebarWorkingShelfEnabled}
               onCheckedChange={(checked) => updateSettings({ sidebarWorkingShelfEnabled: checked })}
               aria-label={t("Working shelf")}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("Language")}
+          description={t("System default follows your browser or OS language.")}
+          resetAction={
+            settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
+              <SettingResetButton
+                label={t("language")}
+                onClick={() =>
+                  updateSettings({
+                    language: DEFAULT_UNIFIED_SETTINGS.language,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={languageValue}
+              onValueChange={(value) => {
+                if (value) {
+                  updateSettings({ language: value });
+                }
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("Language")}>
+                <SelectValue>
+                  {languageValue === SYSTEM_LANGUAGE
+                    ? t(TIMESTAMP_FORMAT_LABELS.locale)
+                    : nativeLanguageName(languageValue)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
+                  {t(TIMESTAMP_FORMAT_LABELS.locale)}
+                </SelectItem>
+                {SUPPORTED_LOCALES.map((locale) => (
+                  <SelectItem hideIndicator key={locale} value={locale}>
+                    {nativeLanguageName(locale)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={t("HTML preview width")}
+          description={t("Choose how much of the conversation pane inline HTML previews can use.")}
+          resetAction={
+            settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
+              <SettingResetButton
+                label={t("HTML preview width")}
+                onClick={() =>
+                  updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select<HtmlPreviewWidth>
+              value={settings.htmlPreviewWidth}
+              onValueChange={(value) => value && updateSettings({ htmlPreviewWidth: value })}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("HTML preview width")}>
+                <SelectValue>{t(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {Object.entries(HTML_PREVIEW_WIDTH_LABELS).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {t(label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title="Render math"
+          description="Typeset inline formulas, display equations, and fenced math blocks in chat messages."
+          control={
+            <Switch
+              aria-label="Render math"
+              checked={settings.mathRenderingEnabled}
+              onCheckedChange={(checked) => updateSettings({ mathRenderingEnabled: checked })}
             />
           }
         />

@@ -9,6 +9,9 @@ export interface SegmentOption<T extends string> {
   ariaLabel?: string;
   disabled?: boolean;
   icon?: ReactNode;
+  id?: string;
+  controls?: string;
+  title?: string;
 }
 
 function labelIcon(label: ReactNode): ReactNode | undefined {
@@ -41,7 +44,7 @@ export function SegmentedControl<T extends string>({
   itemClassName?: string;
   size?: "sm" | "default";
   orbitKind?: "spotlight" | "theme" | "time" | "icons";
-  itemRole?: "button" | "radio";
+  itemRole?: "button" | "radio" | "tab";
   "aria-label"?: string;
 }) {
   const icons = options.map((option) => option.icon ?? labelIcon(option.label));
@@ -79,7 +82,7 @@ export function SegmentedControl<T extends string>({
           selectedSymbol
         ) : undefined
       }
-      role={itemRole === "button" ? "group" : "radiogroup"}
+      role={itemRole === "tab" ? "tablist" : itemRole === "radio" ? "radiogroup" : "group"}
       data-current={value}
       aria-label={ariaLabel}
       className={cn(
@@ -92,12 +95,16 @@ export function SegmentedControl<T extends string>({
         return (
           <button
             key={opt.value}
+            id={opt.id}
             type="button"
             role={itemRole}
             aria-pressed={itemRole === "button" ? isSelected : undefined}
             aria-checked={itemRole === "radio" ? isSelected : undefined}
+            aria-selected={itemRole === "tab" ? isSelected : undefined}
+            aria-controls={opt.controls}
             data-value={opt.value}
             aria-label={opt.ariaLabel}
+            title={opt.title}
             tabIndex={index === tabStop ? 0 : -1}
             disabled={opt.disabled}
             onClick={() => onValueChange(opt.value)}
@@ -118,7 +125,7 @@ export function SegmentedControl<T extends string>({
                 if (!target || target.disabled) continue;
                 onValueChange(target.value);
                 event.currentTarget.parentElement
-                  ?.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+                  ?.querySelectorAll<HTMLButtonElement>(`button[role="${itemRole}"]`)
                   [next]?.focus();
                 break;
               }

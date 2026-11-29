@@ -1,4 +1,4 @@
-import { SettingsPageTitle } from "./SettingsLayout";
+import { SettingsDivider, SettingsPageTitle } from "./SettingsLayout";
 import { isSecretReference, ProviderInstanceId, settingsSecretLiteral } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -797,7 +797,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             </Button>
           </div>
         </div>
-        <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/55" />
+        <SettingsDivider />
       </div>
 
       <PinnedModelsPanel

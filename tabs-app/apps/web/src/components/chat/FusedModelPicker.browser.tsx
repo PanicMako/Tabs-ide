@@ -1,6 +1,7 @@
 import "../../index.css";
 import { type ModelSlug } from "@tabs/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
+import gsap from "gsap";
 import { expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -57,6 +58,61 @@ vi.mock("../../hooks/useSettings", () => ({
   useSettings: () => mockedSettings.value ?? DEFAULT_UNIFIED_SETTINGS,
   useUpdateSettings: () => ({ updateSettings: vi.fn() }),
 }));
+
+test("returns the Fast Mode pull cord with a spring after activation and a canceled drag", async () => {
+  const changeOptions = vi.fn();
+  const tween = vi.spyOn(gsap, "to");
+  const screen = await render(
+    <FusedModelPicker
+      provider="claudeAgent"
+      lockedProvider={null}
+      model="fast-model"
+      providers={[
+        makeTestServerProvider({
+          instanceId: "claudeAgent",
+          models: [
+            {
+              slug: "fast-model",
+              name: "Fast model",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  { id: "fastMode", label: "Fast mode", type: "boolean", currentValue: false },
+                ],
+              },
+            },
+          ],
+        }),
+      ]}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={vi.fn()}
+      onModelOptionsChange={changeOptions}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: "Fast model", exact: true }).click();
+    const pullCord = page.getByRole("switch", { name: "Fast mode pull cord toggle" }).element();
+    pullCord.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(changeOptions).toHaveBeenCalledExactlyOnceWith([{ id: "fastMode", value: true }]);
+    expect(tween).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ y: 0, ease: "elastic.out(1.3, 0.3)" }),
+    );
+
+    pullCord.dispatchEvent(new MouseEvent("mousedown", { clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent("mousemove", { clientY: 7 }));
+    document.dispatchEvent(new MouseEvent("mouseup", { clientY: 7 }));
+    expect(changeOptions).toHaveBeenCalledTimes(1);
+    expect(tween).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ y: 0, ease: "elastic.out(1.2, 0.3)" }),
+    );
+  } finally {
+    tween.mockRestore();
+    await screen.unmount();
+  }
+});
 
 test("groups native thinking models and dispatches exact IDs without a fabricated option", async () => {
   const select = vi.fn();

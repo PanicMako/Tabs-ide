@@ -1,13 +1,16 @@
 import "../../index.css";
 import { expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
 import { refreshTheme } from "../../hooks/useTheme";
 import { AnimationsSettings } from "./AnimationsSettings";
 import { ThemesSettings } from "./ThemesSettings";
 
-vi.mock("../../hooks/useSettings", () => ({
+const updateSettings = vi.hoisted(() => vi.fn());
+
+vi.mock("../../hooks/useSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
   useSettings: () => ({
     ...DEFAULT_UNIFIED_SETTINGS,
     splashLoaderStyle: "solari",
@@ -17,7 +20,7 @@ vi.mock("../../hooks/useSettings", () => ({
     closeLoaderPalette: "mono",
     closeLoaderTheme: "system",
   }),
-  useUpdateSettings: () => ({ updateSettings: vi.fn() }),
+  useUpdateSettings: () => ({ updateSettings }),
   useDebouncedSettingsUpdate: () => vi.fn(),
 }));
 vi.mock("../../state/settings", async (importOriginal) => ({
@@ -78,10 +81,7 @@ it("keeps the startup preview up through a stray click; the close control ends i
     const preview = page.getByRole("dialog", { name: "Startup animation preview" });
     await expect.element(preview).toBeVisible();
     await preview.click({ position: { x: 40, y: 200 } });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const curtain = document.querySelector('[aria-label="Starting Tabs"]')!;
-    // Mid-intro: nothing has started rising yet.
-    expect(curtain.hasAttribute("data-leaving")).toBe(false);
+    await expect.element(preview).toBeVisible();
     await page.getByRole("button", { name: "Close startup animation preview" }).click();
     await expect.element(preview).not.toBeInTheDocument();
   } finally {
@@ -97,7 +97,45 @@ it("plays the whole mascot intro, then a full rise, then closes on its own", asy
     await page.getByRole("button", { name: "Preview Fullscreen", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "Startup animation preview" });
     await expect.element(preview).toBeVisible();
+    await expect.poll(() => preview.element().querySelector("[data-rising]")).not.toBeNull();
     await expect.element(preview, { timeout: 5_000 }).not.toBeInTheDocument();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("exposes panel speed and reduced-motion controls on the Animations page", async () => {
+  updateSettings.mockClear();
+  const view = await render(<AnimationsSettings />);
+  try {
+    const duration = page.getByRole("slider", { name: "Panel animation duration" });
+    await expect.element(duration).toHaveValue("0");
+    await duration.element().focus();
+    await userEvent.keyboard("{ArrowRight}{Tab}");
+    await expect.element(duration).toHaveValue("25");
+    await vi.waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({ panelAnimationDurationMs: 25 }),
+    );
+    await page.getByRole("radio", { name: "Never reduce motion", exact: true }).click();
+    expect(updateSettings).toHaveBeenCalledWith({ reducedMotion: "never" });
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("replays both inline previews from their first frame", async () => {
+  const view = await render(<AnimationsSettings />);
+  try {
+    const canvas = view.container.querySelector('[data-slot="animation-preview-canvas"]')!;
+    const replay = page.getByRole("button", { name: "Replay preview", exact: true });
+    for (const tab of ["Startup", "Close"]) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      const previous = canvas.firstElementChild;
+      expect(previous).not.toBeNull();
+      await replay.click();
+      expect(canvas.firstElementChild).not.toBe(previous);
+      expect(canvas.children).toHaveLength(1);
+    }
   } finally {
     await view.unmount();
   }

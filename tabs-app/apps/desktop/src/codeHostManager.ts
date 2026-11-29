@@ -727,6 +727,16 @@ function isFile(pathname: string, fs: FsLike): boolean {
   return fs.existsSync(pathname) && fs.statSync(pathname).isFile();
 }
 
+export function resolveCodeOssBuiltInExtensionsOverride(vscodeRoot: string): string | undefined {
+  const stagedExtensions = Path.join(vscodeRoot, ".build", "extensions");
+  // A single extension build can create this folder. Code OSS scans the override
+  // exclusively, so a partial staging folder would hide the regular built-ins.
+  const coreExtensions = ["markdown-basics", "theme-defaults", "theme-seti", "git"];
+  return coreExtensions.every((id) => isFile(Path.join(stagedExtensions, id, "package.json"), FS))
+    ? stagedExtensions
+    : undefined;
+}
+
 function hasCodeOssMarker(candidate: string, fs: FsLike): boolean {
   return [CODE_OSS_DESKTOP_PRELOAD_RELATIVE_PATH, CODE_OSS_DESKTOP_WORKBENCH_RELATIVE_PATH].some(
     (relativePath) => isFile(getRequiredCodeOssPath(candidate, relativePath), fs),
@@ -2408,7 +2418,7 @@ export class CodeHostManager {
       : null;
     const embedExtensionPath = getCodeOssEmbedExtensionPath(__dirname);
     const integrationExtensionPath = getCodeOssIntegrationExtensionPath(__dirname);
-    const builtInExtensionsDir = Path.join(runtime.vscodeRoot, ".build", "extensions");
+    const builtInExtensionsDir = resolveCodeOssBuiltInExtensionsOverride(runtime.vscodeRoot);
 
     FS.mkdirSync(Path.join(sessionStateRoot, "logs"), { recursive: true });
     FS.mkdirSync(Path.join(sessionStateRoot, "cache"), { recursive: true });
@@ -2491,7 +2501,7 @@ export class CodeHostManager {
       configuration["file-uri"] = [pathToFileURL(focusedFilePath).toString()];
     }
 
-    if (isDirectory(builtInExtensionsDir, FS)) {
+    if (builtInExtensionsDir !== undefined) {
       configuration["builtin-extensions-dir"] = builtInExtensionsDir;
     }
 

@@ -76,6 +76,7 @@ it("copies only files selected from the source and reports failed copies", async
   transfer.open.mockResolvedValueOnce({ keptSourceDraft: false });
   const view = await render(
     <AddProjectToEnvironmentButton
+      compact
       project={{
         id: projectId,
         name: "Example",
@@ -88,7 +89,7 @@ it("copies only files selected from the source and reports failed copies", async
     />,
   );
   try {
-    const trigger = page.getByRole("button", { name: "Add Project to Another Environment" });
+    const trigger = page.getByRole("button", { name: "Add to environment" });
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Add Project to Another Environment" });
     await expect

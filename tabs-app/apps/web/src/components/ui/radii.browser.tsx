@@ -3,6 +3,7 @@ import "../../interface-study.css";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import floatingPanelsStyles from "../../../../../../tabs-code-oss/src/vs/workbench/browser/media/floatingPanels.css?raw";
 import workbenchStyles from "../../../../../../tabs-code-oss/src/vs/workbench/contrib/tabs/browser/media/tabs.css?raw";
 import embeddedWorkbenchStyles from "../../../../../../tabs-code-oss/src/vs/workbench/contrib/tabs/browser/media/embeddedWorkbench.css?raw";
 import { previewTheme, restoreThemeSnapshot, snapshotThemeState } from "../../hooks/useTheme";
@@ -151,6 +152,45 @@ it("uses proportionate Code OSS rows, text highlights and continuous notificatio
   } finally {
     style.remove();
     document.documentElement.classList.toggle("tabs-embedded-workbench", originalEmbedded);
+    await view.unmount();
+  }
+});
+
+it("keeps the released editor content and webview corners inside the embedded workbench", async () => {
+  const root = document.documentElement;
+  const originalEmbedded = root.classList.contains("tabs-embedded-workbench");
+  const style = document.createElement("style");
+  style.textContent = [floatingPanelsStyles, workbenchStyles].join("\n");
+  document.head.append(style);
+  const view = await render(
+    <div className="monaco-workbench floating-panels modern-ui-tabs modern-ui-connected-editor-tabs">
+      <div className="part editor">
+        <div className="content" />
+      </div>
+      <div className="webview-overlay-content" />
+    </div>,
+  );
+  const workbench = view.container.querySelector<HTMLElement>(".monaco-workbench")!;
+  workbench.style.setProperty("--vscode-editorArea-cornerRadius", "8px");
+  const content = workbench.querySelector(".editor > .content")!;
+  const webview = workbench.querySelector(".webview-overlay-content")!;
+
+  try {
+    root.classList.remove("tabs-embedded-workbench");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("8px");
+    expect(getComputedStyle(webview).borderRadius).toBe("8px");
+
+    root.classList.add("tabs-embedded-workbench");
+    expect(getComputedStyle(content).borderTopLeftRadius).toBe("9px");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("36px");
+    expect(getComputedStyle(webview).borderRadius).toBe("36px");
+
+    workbench.classList.add("modern-ui-compact");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("0px");
+    expect(getComputedStyle(webview).borderRadius).toBe("0px");
+  } finally {
+    style.remove();
+    root.classList.toggle("tabs-embedded-workbench", originalEmbedded);
     await view.unmount();
   }
 });

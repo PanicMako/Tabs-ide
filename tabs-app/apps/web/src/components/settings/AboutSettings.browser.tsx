@@ -110,6 +110,9 @@ test("offers Tabs releases when the bridge cannot read update state", async () =
   try {
     const screen = await render(<AboutSettings />);
     await expect.element(screen.getByText("Release status is unavailable.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Star on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/PanicMako/Tabs-ide");
     await screen.getByRole("button", { name: "View releases" }).click();
     expect(openExternal).toHaveBeenCalledWith("https://github.com/PanicMako/Tabs-ide/releases");
   } finally {

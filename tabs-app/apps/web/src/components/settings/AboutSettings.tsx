@@ -1,3 +1,4 @@
+import { StarIcon } from "lucide-react";
 import { useServerConfig } from "~/state/settings";
 import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useCallback, useEffect, useState } from "react";
@@ -31,6 +32,7 @@ import { DesktopUpdateReleaseNotes } from "../DesktopUpdateReleaseNotes";
 import { SettingsRow, SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 
 const TABS_RELEASES_URL = "https://github.com/PanicMako/Tabs-ide/releases";
+const TABS_REPOSITORY_URL = "https://github.com/PanicMako/Tabs-ide";
 const RESET_CONFIRMATION_PHRASE = "DELETE TABS DATA";
 
 type DesktopOsKind = "mac" | "windows" | "linux" | "unknown";
@@ -469,6 +471,19 @@ export function AboutSettings() {
               }
             >
               Report a Bug
+            </Button>
+          }
+        />
+        <SettingsRow
+          title="Star Tabs on GitHub"
+          description="If you like what we're building, a star on GitHub helps other people find Tabs."
+          control={
+            <Button
+              variant="outline"
+              render={<a href={TABS_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" />}
+            >
+              <StarIcon aria-hidden="true" />
+              Star on GitHub
             </Button>
           }
         />

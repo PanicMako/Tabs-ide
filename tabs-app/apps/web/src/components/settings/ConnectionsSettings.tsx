@@ -9,7 +9,7 @@ import { ConnectionGuideDialog } from "./ConnectionGuideDialog";
 import { RemoteAccessSection } from "./RemoteAccessSettings";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
+import { SettingsDivider, SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { ServerVersionStatus } from "./ServerVersionStatus";
 import { StandaloneReleaseTracks } from "./StandaloneReleaseTracks";
@@ -343,7 +343,7 @@ export function ConnectionsSettings() {
             Let other devices in, and connect to machines running Tabs elsewhere.
           </p>
         </div>
-        <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/60" />
+        <SettingsDivider />
       </div>
 
       <SettingsSection title="This Environment">

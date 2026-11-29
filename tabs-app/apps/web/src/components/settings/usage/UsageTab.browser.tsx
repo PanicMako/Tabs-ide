@@ -1,6 +1,11 @@
 import "../../../index.css";
-import type { UsageSummary, UsageDay } from "@tabs/contracts";
-import { USAGE_CONTRACT_VERSION } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type UsageDay,
+  type UsageSummary,
+} from "@tabs/contracts";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -15,7 +20,16 @@ import {
   usageSummaryStateAtom,
   usageTimeWindowAtom,
 } from "../../../state/usage";
+import { serverConfigAtom } from "../../../state/settings";
+import { makeTestServerProvider } from "../../../test/serverProviderFixture";
+import { UsageLimitsPage } from "./UsageLimitsPage";
 import { UsageTab } from "./UsageTab";
+
+const readUsageSummary = vi.hoisted(() => vi.fn<() => Promise<UsageSummary>>());
+vi.mock("~/nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/nativeApi")>()),
+  ensureNativeApi: () => ({ server: { getConfig: async () => null, readUsageSummary } }),
+}));
 
 function seed() {
   resetAppAtomRegistryForTests();
@@ -66,6 +80,7 @@ function seed() {
     pricing: { status: "fresh", source: "litellm", fetchedAt: null, knownModels: 0 },
     scanDurationMs: 1,
   };
+  readUsageSummary.mockResolvedValue(data);
   appAtomRegistry.set(usageSummaryStateAtom, {
     data,
     loading: false,
@@ -85,6 +100,13 @@ it("distinguishes unknown prices from zero cost and retains token details", asyn
   try {
     await expect.element(page.getByText("unknown-model", { exact: true })).toBeVisible();
     await page.getByRole("radio", { name: "API cost", exact: true }).click();
+    const summary = page.getByRole("region", { name: "Usage overview" });
+    const summaryElement = summary.element() as HTMLElement;
+    summaryElement.style.setProperty("--font-sans", "Arial");
+    summaryElement.style.setProperty("--font-display", "Georgia");
+    const figure = summaryElement.querySelector(".usage-hero-figure")!;
+    await expect.poll(() => figure.textContent).toBe("$0.00");
+    expect(getComputedStyle(figure).fontFamily).toBe("Arial");
     await expect
       .element(page.getByRole("button", { name: "Set prices for unknown-model", exact: true }))
       .toBeVisible();
@@ -94,7 +116,96 @@ it("distinguishes unknown prices from zero cost and retains token details", asyn
     await expect
       .element(page.getByRole("button", { name: /^Codex \d/, pressed: true }))
       .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Codex Clear provider" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Clear Codex provider filter" }))
+      .toBeVisible();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("links the header tabs to their panels and displays used quota in the account card", async () => {
+  seed();
+  const now = Date.now();
+  const checkedAt = new Date(now).toISOString();
+  appAtomRegistry.set(serverConfigAtom, {
+    environment: {
+      environmentId: EnvironmentId.make("local"),
+      label: "Local",
+      platform: { os: "darwin", arch: "arm64" },
+      serverVersion: "2.12.0",
+      capabilities: { repositoryIdentity: false },
+    },
+    auth: {
+      policy: "loopback-browser",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test-session",
+    },
+    cwd: "/repo",
+    keybindingsConfigPath: "/repo/keybindings.json",
+    keybindings: [],
+    issues: [],
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/repo/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    },
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      makeTestServerProvider({
+        displayName: "Work Codex",
+        checkedAt,
+        usageLimits: {
+          checkedAt,
+          windows: [
+            {
+              id: "session",
+              kind: "session",
+              label: "Session",
+              usedPercent: 80,
+              windowDurationMins: 300,
+              resetsAt: new Date(now + 60 * 60 * 1000).toISOString(),
+            },
+          ],
+        },
+      }),
+    ],
+  });
+
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <UsageLimitsPage />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const tablist = page.getByRole("tablist", { name: "Usage settings section" });
+    const usage = tablist.getByRole("tab", { name: "Usage", exact: true });
+    const limits = tablist.getByRole("tab", { name: "Limits", exact: true });
+    const metric = page.getByRole("radiogroup", { name: "Usage metric" });
+    await expect.element(tablist).toHaveAttribute("data-orbit-kind", "spotlight");
+    await expect.element(metric).toHaveAttribute("data-orbit-kind", "spotlight");
+    const usageStyle = getComputedStyle(usage.element());
+    const metricStyle = getComputedStyle(metric.getByRole("radio", { checked: true }).element());
+    expect(usageStyle.height).toBe(metricStyle.height);
+    expect(usageStyle.fontFamily).toBe(metricStyle.fontFamily);
+    expect(usageStyle.color).toBe(metricStyle.color);
+    await usage.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(limits).toHaveFocus();
+    await expect.element(limits).toHaveAttribute("aria-selected", "true");
+    const panel = page.getByRole("tabpanel", { name: "Limits", exact: true });
+    expect(limits.element().getAttribute("aria-controls")).toBe(panel.element().id);
+    const account = panel.getByRole("group", { name: "Work Codex", exact: true });
+    await expect.element(account.getByText("80% used", { exact: true })).toBeVisible();
+    const fill = account.element().querySelector<HTMLElement>(".usage-runway-fill");
+    expect(fill?.dataset.morphWidth).toBe("80%");
+    await expect.element(panel.getByRole("button", { name: "Add hub" })).toBeVisible();
+    await userEvent.keyboard("{Home}");
+    await expect.element(usage).toHaveFocus();
+    await expect.element(page.getByRole("tabpanel", { name: "Usage", exact: true })).toBeVisible();
   } finally {
     await view.unmount();
   }

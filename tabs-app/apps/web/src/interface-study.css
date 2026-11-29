@@ -284,6 +284,15 @@ html[data-interface-study="dark"] {
   border-bottom: none !important;
 }
 
+:root[data-reduced-motion="reduce"] .study-agent-activity {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="no-preference"]) .study-agent-activity {
+    animation: none;
+  }
+}
+
 html[data-interface-study="dark"] .study-topbar-header {
   background: #0f1015;
   border-bottom: none !important;

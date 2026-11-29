@@ -43,7 +43,7 @@
   position: absolute;
   z-index: -1;
   inset: -10px;
-  border-radius: var(--radius-shell);
+  border-radius: 28px;
   background: color-mix(in srgb, var(--popover) 95%, transparent);
   filter: blur(19px);
   content: "";
@@ -80,7 +80,7 @@
   right: 12px;
   bottom: 12px;
   padding: 8px 12px;
-  border-radius: var(--radius-control);
+  border-radius: 8px;
   background: var(--card);
   outline: 2px solid var(--ring);
 }

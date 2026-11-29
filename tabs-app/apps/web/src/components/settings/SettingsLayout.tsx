@@ -116,7 +116,7 @@ export function SettingsSection({
       <div
         data-slot="settings-section-panel"
         className={cn(
-          "relative overflow-hidden rounded-surface border border-border/60 bg-card text-card-foreground",
+          "relative overflow-hidden rounded-surface border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-surface)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
           contentClassName,
         )}
       >
@@ -151,7 +151,7 @@ export function SettingsRow({
   const policyId = useId();
   return (
     <div
-      className="border-t border-border/50 px-4 py-4 first:border-t-0 sm:px-5"
+      className="border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
       role={managedPolicy ? "group" : undefined}
       aria-labelledby={managedPolicy ? titleId : undefined}
@@ -290,6 +290,16 @@ export function SettingsPageTitle({
   );
 }
 
+export function SettingsDivider() {
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="settings-divider"
+      className="my-5 h-[5px] w-full rounded-full bg-[linear-gradient(to_right,rgba(0,0,0,0.12),transparent)] dark:bg-[linear-gradient(to_right,rgba(255,255,255,0.25),transparent)]"
+    />
+  );
+}
+
 export function SettingsSectionHeader({
   title,
   description,
@@ -327,7 +337,7 @@ export function SettingsSectionHeader({
       >
         {editorial && editorialSummary ? t(editorialSummary) : description}
       </p>
-      <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/60" />
+      <SettingsDivider />
     </div>
   );
 }

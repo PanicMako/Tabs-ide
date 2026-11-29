@@ -1956,12 +1956,12 @@ const PullCordToggle = memo(function PullCordToggle(props: {
         gsap.to(cordRef.current, {
           scaleY: 1,
           duration: 0.8,
-          ease: "power2.out",
+          ease: "elastic.out(1.3, 0.3)",
         });
         gsap.to(knobRef.current, {
           y: 0,
           duration: 0.8,
-          ease: "power2.out",
+          ease: "elastic.out(1.3, 0.3)",
         });
       }
     },
@@ -2005,11 +2005,11 @@ const PullCordToggle = memo(function PullCordToggle(props: {
           gsap
             .timeline()
             .to(cordRef.current, { scaleY: 1.45, duration: 0.1, ease: "power2.out" })
-            .to(cordRef.current, { scaleY: 1, duration: 0.75, ease: "power2.out" }, 0.1);
+            .to(cordRef.current, { scaleY: 1, duration: 0.75, ease: "elastic.out(1.3, 0.3)" }, 0.1);
           gsap
             .timeline()
             .to(knobRef.current, { y: 22, duration: 0.1, ease: "power2.out" })
-            .to(knobRef.current, { y: 0, duration: 0.75, ease: "power2.out" }, 0.1);
+            .to(knobRef.current, { y: 0, duration: 0.75, ease: "elastic.out(1.3, 0.3)" }, 0.1);
         }
         triggerSnap(!props.engaged);
       } else if (deltaY > 10) {
@@ -2018,8 +2018,8 @@ const PullCordToggle = memo(function PullCordToggle(props: {
       } else {
         // Cancel drag without toggling
         if (cordRef.current && knobRef.current) {
-          gsap.to(cordRef.current, { scaleY: 1, duration: 0.5, ease: "power2.out" });
-          gsap.to(knobRef.current, { y: 0, duration: 0.5, ease: "power2.out" });
+          gsap.to(cordRef.current, { scaleY: 1, duration: 0.5, ease: "elastic.out(1.2, 0.3)" });
+          gsap.to(knobRef.current, { y: 0, duration: 0.5, ease: "elastic.out(1.2, 0.3)" });
         }
       }
     };
@@ -2061,13 +2061,13 @@ const PullCordToggle = memo(function PullCordToggle(props: {
                 .to(cordRef.current, { scaleY: 1.45, duration: 0.1, ease: "power2.out" })
                 .to(
                   cordRef.current,
-                  { scaleY: 1, duration: 0.75, ease: "power2.out" },
+                  { scaleY: 1, duration: 0.75, ease: "elastic.out(1.3, 0.3)" },
                   0.1,
                 );
               gsap
                 .timeline()
                 .to(knobRef.current, { y: 22, duration: 0.1, ease: "power2.out" })
-                .to(knobRef.current, { y: 0, duration: 0.75, ease: "power2.out" }, 0.1);
+                .to(knobRef.current, { y: 0, duration: 0.75, ease: "elastic.out(1.3, 0.3)" }, 0.1);
             }
             triggerSnap(!props.engaged);
           }

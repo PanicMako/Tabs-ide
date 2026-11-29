@@ -41,7 +41,13 @@ import { SimpleSelect } from "./ui/simple-select";
 import { toastManager } from "./ui/toast";
 import "./dialog-parts.css";
 
-export function AddProjectToEnvironmentButton({ project }: { project: Project }) {
+export function AddProjectToEnvironmentButton({
+  project,
+  compact = false,
+}: {
+  project: Project;
+  compact?: boolean;
+}) {
   const t = useT();
   const trigger = useRef<HTMLButtonElement>(null);
   const [source, setSource] = useState<(Project & { environmentId: EnvironmentId }) | null>(null);
@@ -51,11 +57,11 @@ export function AddProjectToEnvironmentButton({ project }: { project: Project })
     <div>
       <Button
         ref={trigger}
-        size="sm"
+        size={compact ? "xs" : "sm"}
         variant="outline"
         onClick={() => setSource({ ...project, environmentId })}
       >
-        {t("Add Project to Another Environment")}
+        {compact ? t("Add to environment") : t("Add Project to Another Environment")}
       </Button>
       {source ? (
         <AddProjectToEnvironmentDialog
