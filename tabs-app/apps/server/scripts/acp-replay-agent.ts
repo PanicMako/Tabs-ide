@@ -57,8 +57,9 @@ const pendingClientRequestIds = new Map<string, string | number>();
 const pendingAgentRequestMethods = new Map<string, string>();
 
 function writeStatus(failure?: unknown): void {
+  const tempPath = `${replayStatusPath}.tmp-${process.pid}`;
   NodeFS.writeFileSync(
-    replayStatusPath,
+    tempPath,
     JSON.stringify({
       scenario: transcript.scenario,
       cursor,
@@ -67,6 +68,7 @@ function writeStatus(failure?: unknown): void {
     }),
     "utf8",
   );
+  NodeFS.renameSync(tempPath, replayStatusPath);
 }
 
 function stableStringify(value: unknown): string {
@@ -184,20 +186,24 @@ function materializeInbound(value: unknown): unknown {
   );
 }
 
-function emitInbound(recorded: LogicalFrame): void {
+function emitInbound(recorded: LogicalFrame): boolean {
   const frame = materializeInbound(recorded) as LogicalFrame;
   switch (frame.kind) {
     case "notification":
+      // Commit the cursor before writing stdout so the parent cannot observe
+      // the frame and tear down the child before status.json reflects it.
+      advance();
       send({
         jsonrpc: "2.0",
         method: frame.method,
         ...(frame.params === undefined ? {} : { params: frame.params }),
       });
-      return;
+      return true;
     case "request": {
       const id = nextAgentRequestId;
       nextAgentRequestId += 1;
       pendingAgentRequestMethods.set(String(id), frame.method);
+      advance();
       send({
         jsonrpc: "2.0",
         id,
@@ -205,21 +211,23 @@ function emitInbound(recorded: LogicalFrame): void {
         ...(frame.params === undefined ? {} : { params: frame.params }),
         headers: [],
       });
-      return;
+      return true;
     }
     case "response": {
       const id = pendingClientRequestId(frame.method);
       if (id === undefined) {
         stopWithFailure(`No pending client request for ${frame.method}`, frame);
-        return;
+        return false;
       }
       pendingClientRequestIds.delete(frame.method);
+      advance();
       send({
         jsonrpc: "2.0",
         id,
         ...(frame.result === undefined ? {} : { result: frame.result }),
         ...(frame.error === undefined ? {} : { error: frame.error }),
       });
+      return true;
     }
   }
 }
@@ -246,9 +254,7 @@ function flushInbound(): void {
       stopWithFailure("Invalid emit_inbound logical ACP frame", entry.frame);
       return;
     }
-    emitInbound(frame);
-    if (stopped) return;
-    advance();
+    if (!emitInbound(frame) || stopped) return;
   }
 }
 
