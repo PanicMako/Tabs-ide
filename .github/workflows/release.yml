@@ -283,6 +283,18 @@ jobs:
         working-directory: tabs-app
         run: bun install --frozen-lockfile
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('tabs-app/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
+      - name: Install Playwright Chromium
+        working-directory: tabs-app
+        run: bunx playwright install --with-deps chromium
+
       - name: Typecheck
         working-directory: tabs-app
         run: bun run typecheck
@@ -944,7 +956,8 @@ jobs:
             "Tabs-$RELEASE_VERSION-x64.zip" \
             "Tabs-$RELEASE_VERSION-x64.exe" \
             "Tabs-$RELEASE_VERSION-x86_64.AppImage" \
-            "Tabs-$RELEASE_VERSION-amd64.deb"; do
+            "Tabs-$RELEASE_VERSION-amd64.deb" \
+            "tabs-computer-use-windows.ps1"; do
             if [ ! -s "release-assets/$asset" ]; then
               echo "::error::Missing or empty release asset: $asset"
               exit 1
@@ -1014,6 +1027,7 @@ jobs:
             release-assets/*.deb
             release-assets/*.exe
             release-assets/*.exe.blockmap
+            release-assets/tabs-computer-use-windows.ps1
             release-assets/latest.yml
             release-assets/latest-linux.yml
             release-assets/beta*.yml
@@ -1046,6 +1060,7 @@ jobs:
             release-assets/*.deb
             release-assets/*.exe
             release-assets/*.exe.blockmap
+            release-assets/tabs-computer-use-windows.ps1
             release-assets/latest.yml
             release-assets/latest-linux.yml
             release-assets/beta*.yml
