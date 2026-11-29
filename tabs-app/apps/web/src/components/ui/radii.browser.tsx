@@ -443,12 +443,14 @@ it.each(["true-black", "solarized-light"] as const)(
       );
       const background = pixel(4, 4);
       const bottom = image.height - 1;
-      const divider = pixel(4, bottom);
       const difference = (a: number[], b: number[]) =>
         Math.max(...a.map((channel, index) => Math.abs(channel - b[index]!)));
+      // Chromium can round the screenshot clip out by one pixel when the strip is fractional.
+      const dividerY = difference(pixel(4, bottom), background) > 4 ? bottom : bottom - 1;
+      const divider = pixel(4, dividerY);
       expect(difference(divider, background)).toBeGreaterThan(4);
-      expect(difference(pixel(image.width - 5, bottom), divider)).toBeLessThanOrEqual(2);
-      expect(difference(pixel(tabCenter, bottom), background)).toBeLessThanOrEqual(2);
+      expect(difference(pixel(image.width - 5, dividerY), divider)).toBeLessThanOrEqual(2);
+      expect(difference(pixel(tabCenter, dividerY), background)).toBeLessThanOrEqual(2);
     } finally {
       await view.unmount();
       restoreThemeSnapshot(snapshot);
