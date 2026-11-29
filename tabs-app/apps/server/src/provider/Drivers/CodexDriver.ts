@@ -63,6 +63,8 @@ import {
   type ProviderInstance,
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
+import { ManagedPolicy } from "../../policy/ManagedPolicy.ts";
+import { codexHostEnvironment } from "../../policy/managedProviders.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -154,8 +156,11 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
       const resetCreditCoordinator = yield* CodexResetCreditCoordinator;
       const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
-      const processEnv = mergeProviderInstanceEnvironment(environment);
-      const homeLayout = yield* resolveCodexHomeLayout(config);
+      const processEnv = mergeProviderInstanceEnvironment(
+        environment,
+        codexHostEnvironment((yield* ManagedPolicy).summary),
+      );
+      const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
       const continuationIdentity = codexContinuationIdentity(homeLayout);
       const stampIdentity = withInstanceIdentity({
         instanceId,
@@ -243,7 +248,7 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
               probeCodexSkillsForCwd({
                 binaryPath: effectiveConfig.binaryPath,
                 homePath: effectiveConfig.homePath,
-                launchArgs: resolveCodexLaunchArgs(undefined, processEnv),
+                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
                 cwd,
                 environment: processEnv,
               }).pipe(
@@ -272,7 +277,7 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
               const { client } = yield* withCodexAppServerClient({
                 binaryPath: effectiveConfig.binaryPath,
                 homePath: effectiveConfig.homePath,
-                launchArgs: resolveCodexLaunchArgs(undefined, processEnv),
+                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
                 // Account-level request; any directory serves, same as the status probe.
                 cwd: process.cwd(),
                 environment: processEnv,

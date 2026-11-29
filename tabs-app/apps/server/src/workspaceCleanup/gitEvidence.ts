@@ -95,6 +95,8 @@ export interface GatherContext {
     branch: string,
   ) => Promise<WorkspaceCleanupPullRequestState | null>;
   readonly includeDisk: boolean;
+  readonly taskNestedPaths?: readonly string[];
+  readonly protectAllIgnoredFiles?: boolean;
 }
 
 const countLines = (text: string) => (text === "" ? 0 : text.split("\n").filter(Boolean).length);
@@ -146,14 +148,39 @@ export async function gatherEvidence(
     return { ...base, error: String(cause) };
   }
   try {
+    const exclusions = (context.taskNestedPaths ?? []).map(
+      (target) => `:(exclude,literal)${toPosix(path.relative(entry.path, target))}`,
+    );
+    const statusRead =
+      exclusions.length > 0
+        ? Promise.all([
+            runGit(entry.path, [
+              "status",
+              "--porcelain",
+              "--untracked-files=no",
+              "--ignore-submodules=none",
+            ]),
+            runGit(entry.path, [
+              "ls-files",
+              "--others",
+              "--exclude-standard",
+              "--",
+              ".",
+              ...exclusions,
+            ]),
+          ]).then(([tracked, untracked]) => ({
+            code: tracked.code || untracked.code,
+            stdout: tracked.stdout + untracked.stdout,
+          }))
+        : runGit(entry.path, [
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+          ]);
     const [status, ignored, lastCommit, unpushed, merged, pullRequest, diskBytes] =
       await Promise.all([
-        runGit(entry.path, [
-          "status",
-          "--porcelain",
-          "--untracked-files=all",
-          "--ignore-submodules=none",
-        ]),
+        statusRead,
         runGit(entry.path, [
           "ls-files",
           "--others",
@@ -161,6 +188,7 @@ export async function gatherEvidence(
           "--exclude-standard",
           "--directory",
           "-z",
+          ...(exclusions.length > 0 ? ["--", ".", ...exclusions] : []),
         ]),
         runGit(entry.path, ["log", "-1", "--format=%ct", "HEAD"]),
         // Commits on a remote, or already on the default branch, are not at risk.
@@ -181,13 +209,18 @@ export async function gatherEvidence(
         context.includeDisk ? diskUsageBytes(entry.path) : Promise.resolve(null),
       ]);
     if (status.code !== 0) throw new Error("git status failed");
+    if (ignored.code !== 0) throw new Error("could not inspect ignored files");
     if (unpushed.code !== 0) throw new Error("could not count unpushed commits");
     const seconds = Number.parseInt(lastCommit.stdout.trim(), 10);
     return {
       ...base,
       dirty: status.stdout !== "",
       dirtyFileCount: countLines(status.stdout),
-      ignoredFiles: ignored.code === 0 && hasIrreproducibleIgnored(ignored.stdout),
+      ignoredFiles:
+        ignored.code === 0 &&
+        (context.protectAllIgnoredFiles
+          ? ignored.stdout !== ""
+          : hasIrreproducibleIgnored(ignored.stdout)),
       lastCommitAt: Number.isFinite(seconds) ? seconds * 1000 : null,
       unpushedCommits: unpushed.code === 0 ? Number.parseInt(unpushed.stdout.trim(), 10) || 0 : 0,
       branchMerged:

@@ -32,17 +32,10 @@ describe("V2 preview upgrade", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* seedPreview;
       const imports = yield* sql`SELECT * FROM orchestration_v2_legacy_imports`;
-      assert.deepStrictEqual(yield* runMigrations(), [
-        [53, "ProjectionThreadsAutoSettleDisabledAt"],
-        [55, "RemoveRedundantProjectionIndexes"],
-        [56, "ScheduledTaskWebhooks"],
-        [57, "WebhookRelayDeliveries"],
-        [58, "ProjectionCompatibilityRepairs"],
-        [59, "OrchestrationV2CancellationIntents"],
-        [60, "PullRequestReviewGuides"],
-        [61, "Teammates"],
-        [62, "RelayNotebook"],
-      ]);
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id >= 53 && id !== 54),
+      );
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
       const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -114,17 +107,10 @@ describe("V2 preview upgrade", () => {
       assert.isFalse(columns.some((column) => column.name === "auto_settle_disabled_at"));
       assert.strictEqual((yield* sql`SELECT * FROM orchestration_v2_legacy_imports`).length, 1);
       yield* sql`DROP TRIGGER fail_preview_upgrade`;
-      assert.deepStrictEqual(yield* runMigrations(), [
-        [53, "ProjectionThreadsAutoSettleDisabledAt"],
-        [55, "RemoveRedundantProjectionIndexes"],
-        [56, "ScheduledTaskWebhooks"],
-        [57, "WebhookRelayDeliveries"],
-        [58, "ProjectionCompatibilityRepairs"],
-        [59, "OrchestrationV2CancellationIntents"],
-        [60, "PullRequestReviewGuides"],
-        [61, "Teammates"],
-        [62, "RelayNotebook"],
-      ]);
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id >= 53 && id !== 54),
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

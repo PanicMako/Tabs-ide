@@ -3,6 +3,7 @@ import {
   type KeybindingCommand,
   type FilesystemBrowseEntry,
   type SidebarThreadSortOrder,
+  type ServerSettings,
 } from "@tabs/contracts";
 import {
   threadPullRequestSearchTerms,
@@ -10,6 +11,32 @@ import {
 } from "@tabs/shared/threadPullRequests";
 import { type ReactNode } from "react";
 import { type Project, type Thread } from "../types";
+
+// Keep legacy host choices enabled by default when an environment has no visibility overrides.
+export const LEGACY_PROJECT_CLONE_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "bitbucket",
+  "gitlab",
+] as const;
+
+const DEFAULT_OFFERED_PROJECT_CLONE_PROVIDERS = new Set<string>(LEGACY_PROJECT_CLONE_PROVIDERS);
+
+export const PROJECT_CLONE_PROVIDERS = [
+  ...LEGACY_PROJECT_CLONE_PROVIDERS,
+  "forgejo",
+  "gitcafe",
+  "cursor-origin",
+  "tanstack-source",
+] as const;
+export type ProjectCloneProvider = (typeof PROJECT_CLONE_PROVIDERS)[number];
+
+export function isProjectCloneProviderOffered(
+  provider: ProjectCloneProvider,
+  offered: ServerSettings["offeredSourceControlProviders"] | undefined,
+): boolean {
+  return offered?.[provider] ?? DEFAULT_OFFERED_PROJECT_CLONE_PROVIDERS.has(provider);
+}
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-muted-foreground/80";
@@ -51,6 +78,7 @@ export interface CommandPaletteGroup {
 }
 
 export interface CommandPaletteView {
+  readonly addProjectSources?: true;
   readonly addonIcon: ReactNode;
   readonly groups: ReadonlyArray<CommandPaletteGroup>;
   readonly initialQuery?: string;

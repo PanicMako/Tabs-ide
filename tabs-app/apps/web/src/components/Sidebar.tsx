@@ -95,6 +95,7 @@ import { gitRemoveWorktreeMutationOptions, gitStatusQueryOptions } from "../lib/
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { readNativeApi } from "../nativeApi";
 import { environmentApi } from "../connection/environmentApiRegistry";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { composerDraftActions } from "../state/composerDrafts";
 import { projectUiStateKey } from "../state/scopedStateStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -157,10 +158,21 @@ import {
   sortThreadsForSidebar,
 } from "./Sidebar.logic";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { composerThreadReference } from "@tabs/shared/threadReference";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
+import { Input } from "./ui/input";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useConfirm } from "~/hooks/useConfirm";
+import { useT } from "../i18n/I18nProvider";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
-import { resolveSnoozePresets } from "../state/snoozePresets";
+import { resolveSnoozePresets, selectedSnoozeTime } from "../state/snoozePresets";
 import { sortPinnedThreads } from "../state/pinnedThreadOrder";
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_PREVIEW_LIMIT = 6;
@@ -335,22 +347,23 @@ function ProjectSortMenu({
   onProjectSortOrderChange: (sortOrder: SidebarProjectSortOrder) => void;
   onThreadSortOrderChange: (sortOrder: SidebarThreadSortOrder) => void;
 }) {
+  const t = useT();
   return (
     <Menu>
       <Tooltip>
         <TooltipTrigger
           render={
-            <MenuTrigger className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground" />
+            <MenuTrigger className="inline-flex size-5 cursor-pointer items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground" />
           }
         >
           <ArrowUpDownIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup side="right">Sort projects</TooltipPopup>
+        <TooltipPopup side="right">{t("Sort projects")}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end" side="bottom" className="min-w-44">
         <MenuGroup>
           <div className="px-2 py-1 sm:text-xs font-medium text-muted-foreground">
-            Sort projects
+            {t("Sort projects")}
           </div>
           <MenuRadioGroup
             value={projectSortOrder}
@@ -361,7 +374,7 @@ function ProjectSortMenu({
             {(Object.entries(SIDEBAR_SORT_LABELS) as Array<[SidebarProjectSortOrder, string]>).map(
               ([value, label]) => (
                 <MenuRadioItem key={value} value={value} className="min-h-7 py-1 sm:text-xs">
-                  {label}
+                  {t(label)}
                 </MenuRadioItem>
               ),
             )}
@@ -369,7 +382,7 @@ function ProjectSortMenu({
         </MenuGroup>
         <MenuGroup>
           <div className="px-2 pt-2 pb-1 sm:text-xs font-medium text-muted-foreground">
-            Sort threads
+            {t("Sort threads")}
           </div>
           <MenuRadioGroup
             value={threadSortOrder}
@@ -381,7 +394,7 @@ function ProjectSortMenu({
               Object.entries(SIDEBAR_THREAD_SORT_LABELS) as Array<[SidebarThreadSortOrder, string]>
             ).map(([value, label]) => (
               <MenuRadioItem key={value} value={value} className="min-h-7 py-1 sm:text-xs">
-                {label}
+                {t(label)}
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
@@ -417,7 +430,7 @@ function SortableProjectItem({
         transform: CSS.Translate.toString(transform),
         transition,
       }}
-      className={`group/menu-item relative rounded-md ${
+      className={`group/menu-item relative rounded-control ${
         isDragging ? "z-20 opacity-80" : ""
       } ${isOver && !isDragging ? "ring-1 ring-primary/40" : ""}`}
       data-sidebar="menu-item"
@@ -429,8 +442,9 @@ function SortableProjectItem({
 }
 
 export default function Sidebar() {
+  const t = useT();
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
-  const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const allThreads = useAtomValue(tagVisibleThreadsAtom);
   // Side chats live in their parent's right panel, never in the sidebar.
   // Teammate home and look-around threads are reached through the Teammates panel instead.
   // The server marks them (`lineage.teammate`), so they stay hidden even with the Labs switch off.
@@ -475,6 +489,10 @@ export default function Sidebar() {
   const addProjectInputRef = useRef<HTMLInputElement | null>(null);
   const [renamingThreadId, setRenamingThreadId] = useState<ThreadId | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
+  const [tagEditorThread, setTagEditorThread] = useState<Thread | null>(null);
+  const [tagEditorValue, setTagEditorValue] = useState("");
+  const [tagEditorError, setTagEditorError] = useState<string | null>(null);
+  const [isSavingTag, setIsSavingTag] = useState(false);
   // Explicit open/closed choice per parent thread; absent means the default rule.
   const [nestedThreadOverrides, setNestedThreadOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
@@ -619,27 +637,40 @@ export default function Sidebar() {
     }
   }, [prByThreadId, threads]);
 
-  const openPrLink = useCallback((event: React.MouseEvent<HTMLElement>, prUrl: string) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openPrLink = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      prUrl: string,
+      origin: { environmentId?: EnvironmentId | undefined; projectId: ProjectId },
+    ) => {
+      if (event.button > 1) return;
+      event.preventDefault();
+      event.stopPropagation();
 
-    const api = readNativeApi();
-    if (!api) {
-      toastManager.add({
-        type: "error",
-        title: "Link opening is unavailable.",
-      });
-      return;
-    }
+      const api = readNativeApi();
+      if (!api) {
+        toastManager.add({
+          type: "error",
+          title: "Link opening is unavailable.",
+        });
+        return;
+      }
 
-    void openLink(prUrl).catch((error) => {
-      toastManager.add({
-        type: "error",
-        title: "Unable to open PR link",
-        description: error instanceof Error ? error.message : "An error occurred.",
+      void openLink(prUrl, {
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        button: event.button,
+        origin,
+      }).catch((error) => {
+        toastManager.add({
+          type: "error",
+          title: "Unable to open PR link",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        });
       });
-    });
-  }, []);
+    },
+    [],
+  );
 
   const focusMostRecentThreadForProject = useCallback(
     (projectId: ProjectId, environmentId: EnvironmentId | undefined) => {
@@ -997,6 +1028,15 @@ export default function Sidebar() {
       });
     },
   });
+  const { copyToClipboard: copyConversationLink } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: "Conversation link copied" }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Failed to copy conversation link",
+        description: error.message,
+      }),
+  });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onCopy: (ctx) => {
       toastManager.add({
@@ -1021,7 +1061,21 @@ export default function Sidebar() {
         thread.worktreePath ??
         projectCwdById.get(`${thread.environmentId}:${thread.projectId}`) ??
         null;
-      const snoozePresets = resolveSnoozePresets();
+      const environmentConfig = queryClient.getQueryData(
+        serverConfigQueryOptions(thread.environmentId).queryKey,
+      );
+      const snoozePresets = resolveSnoozePresets(
+        new Date(),
+        environmentConfig?.settings.snoozePresets ?? appSettings.snoozePresets,
+      );
+      const knownTags = [
+        ...new Set([
+          ...(thread.tags ?? []),
+          ...threads
+            .filter((candidate) => candidate.environmentId === thread.environmentId)
+            .flatMap((candidate) => candidate.tags ?? []),
+        ]),
+      ].sort((left, right) => left.localeCompare(right));
       const clicked = await api.contextMenu.show(
         [
           ...(thread.branch
@@ -1033,6 +1087,17 @@ export default function Sidebar() {
             label: thread.titleRegeneration ? "Regenerating title…" : "Regenerate title",
             disabled: thread.titleRegeneration !== null && thread.titleRegeneration !== undefined,
           },
+          {
+            id: "thread-tags",
+            label: "Tags",
+            children: [
+              ...knownTags.map((tag) => ({
+                id: `tag:${encodeURIComponent(tag)}`,
+                label: `${thread.tags?.includes(tag) ? "Remove" : "Add"} “${tag}”`,
+              })),
+              { id: "create-thread-tag", label: "Add tag…" },
+            ],
+          },
           { id: "mark-unread", label: "Mark unread" },
           { id: "link-pr", label: "Link pull request…" },
           {
@@ -1043,21 +1108,26 @@ export default function Sidebar() {
             id: "settle",
             label: thread.settledAt ? "Reopen" : "Mark as done",
           },
-          {
-            id: "snooze",
-            label: isSnoozed(thread) ? "Wake now" : "Snooze",
-            ...(isSnoozed(thread)
-              ? {}
-              : {
-                  children: snoozePresets.map((preset) => ({
-                    id: `snooze:${preset.id}`,
-                    label: `${preset.label} (${preset.whenLabel})`,
-                  })),
-                }),
-          },
+          ...(isSnoozed(thread)
+            ? [{ id: "snooze", label: "Wake now" }]
+            : snoozePresets.length > 0
+              ? [
+                  {
+                    id: "snooze",
+                    label: "Snooze",
+                    children: snoozePresets.map((preset) => ({
+                      id: `snooze:${preset.id}`,
+                      label: `${preset.label} (${preset.whenLabel})`,
+                    })),
+                  },
+                ]
+              : []),
           { id: "copy-path", label: "Copy Path" },
           ...(thread.branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
           { id: "copy-thread-id", label: "Copy Thread ID" },
+          ...(isElectron && thread.environmentId
+            ? [{ id: "copy-conversation-link", label: "Copy conversation link" }]
+            : []),
           { id: "archive", label: "Archive" },
           { id: "delete", label: "Delete", destructive: true },
         ],
@@ -1091,6 +1161,31 @@ export default function Sidebar() {
         return;
       }
 
+      if (clicked === "create-thread-tag") {
+        setTagEditorThread(thread);
+        setTagEditorValue("");
+        setTagEditorError(null);
+        return;
+      }
+      if (clicked?.startsWith("tag:")) {
+        const tag = decodeURIComponent(clicked.slice("tag:".length));
+        try {
+          await api.orchestration.dispatchCommand({
+            type: "thread.tag.set",
+            commandId: newCommandId(),
+            threadId,
+            tag,
+            tagged: !thread.tags?.includes(tag),
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: "Could not update thread tag",
+            description: error instanceof Error ? error.message : "Try again.",
+          });
+        }
+        return;
+      }
       if (clicked === "mark-unread") {
         markThreadUnread(threadId);
         return;
@@ -1147,23 +1242,24 @@ export default function Sidebar() {
         return;
       }
       if (clicked === "snooze" || clicked?.startsWith("snooze:")) {
-        const preset = snoozePresets.find((entry) => `snooze:${entry.id}` === clicked);
-        await api.orchestration.dispatchCommand(
-          isSnoozed(thread)
-            ? {
-                type: "thread.unsnooze",
-                commandId: newCommandId(),
-                threadId,
-                reason: "user",
-              }
-            : {
-                type: "thread.snooze",
-                commandId: newCommandId(),
-                threadId,
-                snoozedUntil:
-                  preset?.snoozedUntil ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-              },
-        );
+        if (isSnoozed(thread)) {
+          await api.orchestration.dispatchCommand({
+            type: "thread.unsnooze",
+            commandId: newCommandId(),
+            threadId,
+            reason: "user",
+          });
+        } else {
+          const preset = snoozePresets.find((entry) => `snooze:${entry.id}` === clicked);
+          const snoozedUntil = preset && selectedSnoozeTime(preset);
+          if (!snoozedUntil) return;
+          await api.orchestration.dispatchCommand({
+            type: "thread.snooze",
+            commandId: newCommandId(),
+            threadId,
+            snoozedUntil,
+          });
+        }
         return;
       }
       if (clicked === "copy-path") {
@@ -1176,6 +1272,13 @@ export default function Sidebar() {
           return;
         }
         copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
+        return;
+      }
+      if (clicked === "copy-conversation-link" && thread.environmentId) {
+        copyConversationLink(
+          composerThreadReference(thread.environmentId, threadId, thread.title),
+          undefined,
+        );
         return;
       }
       if (clicked === "copy-thread-id") {
@@ -1226,8 +1329,11 @@ export default function Sidebar() {
     },
     [
       appSettings.confirmThreadUnpin,
+      appSettings.snoozePresets,
+      queryClient,
       appSettings.confirmThreadArchive,
       appSettings.confirmThreadDelete,
+      copyConversationLink,
       copyPathToClipboard,
       copyThreadIdToClipboard,
       deleteThread,
@@ -1608,7 +1714,7 @@ export default function Sidebar() {
           className={cn(
             "w-full",
             depth > 0 &&
-              "relative pl-3 before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-3.5 before:w-2.5 before:rounded-bl-sm before:border-b before:border-l before:border-border",
+              "relative pl-3 before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-3.5 before:w-2.5 before:rounded-bl-small before:border-b before:border-l before:border-border",
             depth > 0 &&
               !isLastChild &&
               "after:pointer-events-none after:absolute after:top-3.5 after:bottom-0 after:left-0 after:border-l after:border-border",
@@ -1666,10 +1772,9 @@ export default function Sidebar() {
                       <button
                         type="button"
                         aria-label={prStatus.tooltip}
-                        className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-full outline-hidden focus-visible:ring-1 focus-visible:ring-ring`}
-                        onClick={(event) => {
-                          openPrLink(event, prStatus.url);
-                        }}
+                        className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-control outline-hidden focus-visible:ring-1 focus-visible:ring-ring`}
+                        onClick={(event) => openPrLink(event, prStatus.url, thread)}
+                        onAuxClick={(event) => openPrLink(event, prStatus.url, thread)}
                       >
                         <GitPullRequestIcon className="size-3" />
                       </button>
@@ -1679,11 +1784,9 @@ export default function Sidebar() {
                 </Tooltip>
               )}
               {threadStatus && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] ${threadStatus.colorClass}`}
-                >
+                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${threadStatus.dotClass} ${
+                    className={`size-1.5 rounded-full ${threadStatus.dotClass} ${
                       threadStatus.pulse ? "animate-pulse" : ""
                     }`}
                   />
@@ -1694,14 +1797,14 @@ export default function Sidebar() {
                 <PinIcon aria-label="Pinned" className="size-3 text-foreground" />
               )}
               {!threadStatus && isSnoozed(lifecycleEntry) && (
-                <Clock3Icon aria-label="Snoozed" className="size-3 text-blue-500" />
+                <Clock3Icon aria-label="Snoozed" className="size-3 text-muted-foreground" />
               )}
               {!threadStatus && isSettled(lifecycleEntry, thread.updatedAt ?? thread.createdAt) && (
                 <CircleCheckIcon aria-label="Done" className="size-3 text-muted-foreground/50" />
               )}
               {renamingThreadId === thread.id ? (
                 <div
-                  className="flex items-center w-full min-w-0 rounded-md border border-primary/40 bg-background pl-1.5 pr-1 py-0.5 gap-1 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40"
+                  className="flex w-full min-w-0 items-center gap-1 rounded-control border border-border bg-background py-0.5 pr-1 pl-1.5 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
                   onClick={(event) => event.stopPropagation()}
                   onBlur={(event) => {
                     if (
@@ -1722,7 +1825,7 @@ export default function Sidebar() {
                 >
                   <input
                     ref={renamingInputRef}
-                    className="min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-medium text-foreground focus:outline-none focus:ring-0"
+                    className="min-w-0 flex-1 border-none bg-transparent p-0 text-xs font-medium text-foreground [font-family:var(--font-row,var(--font-sans))] focus:ring-0 focus:outline-none"
                     value={renamingTitle}
                     onChange={(e) => setRenamingTitle(e.target.value)}
                     onKeyDown={(event) => {
@@ -1743,7 +1846,7 @@ export default function Sidebar() {
                       }}
                       aria-label="Cancel rename"
                       title="Cancel (Esc)"
-                      className="flex size-4.5 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                      className="flex size-4.5 items-center justify-center rounded-small text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                     >
                       <XIcon className="size-2.5 stroke-[2.5]" />
                     </button>
@@ -1759,7 +1862,7 @@ export default function Sidebar() {
                       aria-label="Confirm rename"
                       title="Save (Enter)"
                       className={cn(
-                        "flex size-4.5 items-center justify-center rounded transition active:scale-95 cursor-pointer",
+                        "flex size-4.5 items-center justify-center rounded-small transition active:scale-95 cursor-pointer",
                         renamingTitle.trim().length === 0
                           ? "opacity-30 cursor-not-allowed text-muted-foreground"
                           : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
@@ -1784,8 +1887,17 @@ export default function Sidebar() {
                       title={overmindDisplayTitle(thread.title)}
                       statusLabel={threadStatus?.label}
                       branch={thread.branch}
+                      checkoutCwd={
+                        thread.worktreePath ??
+                        (thread.branch
+                          ? projectCwdById.get(`${thread.environmentId}:${thread.projectId}`)
+                          : null)
+                      }
+                      environmentId={thread.environmentId}
+                      inWorktree={thread.worktreePath !== null && thread.worktreePath !== undefined}
                       updatedAt={thread.updatedAt ?? thread.createdAt}
                       pinned={Boolean(lifecycleEntry.pinnedAt)}
+                      tags={thread.tags}
                       snoozed={isSnoozed(lifecycleEntry)}
                     />
                   </TooltipPopup>
@@ -1806,10 +1918,8 @@ export default function Sidebar() {
                 </span>
               )}
               <span
-                className={`text-[10px] ${
-                  isHighlighted
-                    ? "text-foreground/72 dark:text-foreground/82"
-                    : "text-muted-foreground/40"
+                className={`text-[10px] tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))] ${
+                  isHighlighted ? "text-foreground/70" : "text-muted-foreground/60"
                 }`}
               >
                 {formatRelativeTime(thread.updatedAt ?? thread.createdAt)}
@@ -1825,7 +1935,7 @@ export default function Sidebar() {
             >
               <span
                 aria-hidden="true"
-                className="mb-1.5 h-3 w-2.5 shrink-0 rounded-bl-sm border-b border-l border-border"
+                className="mb-1.5 h-3 w-2.5 shrink-0 rounded-bl-small border-b border-l border-border"
               />
               <span>{nestedCount} nested</span>
             </button>
@@ -1906,7 +2016,7 @@ export default function Sidebar() {
                 environmentId: project.environmentId,
               }}
             />
-            <span className="flex-1 truncate text-xs font-medium text-foreground/90">
+            <span className="flex-1 truncate text-xs font-medium text-foreground/90 [font-family:var(--font-section,var(--font-display))]">
               {project.name}
             </span>
             {appSettings.pinnedProjectIds.includes(project.id) &&
@@ -1929,7 +2039,7 @@ export default function Sidebar() {
                     />
                   }
                   showOnHover
-                  className="top-1 right-1 size-5 rounded-md p-0 text-muted-foreground/70 hover:bg-secondary hover:text-foreground"
+                  className="top-1 right-1 size-5 rounded-small p-0 text-muted-foreground/70 hover:bg-secondary hover:text-foreground"
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -1965,7 +2075,7 @@ export default function Sidebar() {
                   render={<button type="button" />}
                   data-thread-selection-safe
                   size="sm"
-                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[10px] text-muted-foreground/60 hover:bg-accent hover:text-muted-foreground/80"
+                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))] hover:bg-foreground/6 hover:text-foreground"
                   onClick={() => {
                     expandThreadListForProject(project.id);
                   }}
@@ -1980,7 +2090,7 @@ export default function Sidebar() {
                   render={<button type="button" />}
                   data-thread-selection-safe
                   size="sm"
-                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[10px] text-muted-foreground/60 hover:bg-accent hover:text-muted-foreground/80"
+                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))] hover:bg-foreground/6 hover:text-foreground"
                   onClick={() => {
                     collapseThreadListForProject(project.id);
                   }}
@@ -2205,21 +2315,101 @@ export default function Sidebar() {
               <span className="truncate text-sm font-medium tracking-tight text-muted-foreground">
                 Code
               </span>
-              <span className="rounded-full bg-muted/50 px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-[0.18em] text-muted-foreground/60">
+              <span className="text-[10px] text-muted-foreground/70 [font-family:var(--font-ui-meta,var(--font-sans))]">
                 {APP_STAGE_LABEL}
               </span>
             </div>
           }
         />
         <TooltipPopup side="bottom" sideOffset={2}>
-          Version {APP_VERSION}
+          {t("Version {version}", { version: APP_VERSION })}
         </TooltipPopup>
       </Tooltip>
     </div>
   );
 
+  const saveThreadTag = useCallback(async () => {
+    if (!tagEditorThread) return;
+    const tag = tagEditorValue.trim();
+    if (!tag || tag.length > 64 || /[\p{Cc}]/u.test(tag)) {
+      setTagEditorError("Enter a tag of 1–64 characters on a single line.");
+      return;
+    }
+    setIsSavingTag(true);
+    setTagEditorError(null);
+    try {
+      const api = await environmentApi(tagEditorThread.environmentId);
+      await api.orchestration.dispatchCommand({
+        type: "thread.tag.set",
+        commandId: newCommandId(),
+        threadId: tagEditorThread.id,
+        tag,
+        tagged: true,
+      });
+      setTagEditorThread(null);
+    } catch (error) {
+      setTagEditorError(
+        error instanceof Error ? error.message : "Could not update this thread’s tags.",
+      );
+    } finally {
+      setIsSavingTag(false);
+    }
+  }, [tagEditorThread, tagEditorValue]);
+
   return (
     <>
+      <Dialog
+        open={tagEditorThread !== null}
+        onOpenChange={(open) => {
+          if (!open && !isSavingTag) {
+            setTagEditorThread(null);
+            setTagEditorError(null);
+          }
+        }}
+      >
+        <DialogPopup aria-labelledby="thread-tag-title" aria-describedby="thread-tag-description">
+          <DialogHeader>
+            <DialogTitle id="thread-tag-title">Add thread tag</DialogTitle>
+            <DialogDescription id="thread-tag-description">
+              Tags match by spelling and capitalization. Maximum 64 characters.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 px-5">
+            <Input
+              aria-label="Thread tag"
+              aria-invalid={tagEditorError ? true : undefined}
+              aria-describedby={tagEditorError ? "thread-tag-error" : "thread-tag-description"}
+              value={tagEditorValue}
+              onChange={(event) => setTagEditorValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void saveThreadTag();
+                }
+              }}
+              placeholder="e.g. review"
+              autoFocus
+              disabled={isSavingTag}
+            />
+            {tagEditorError ? (
+              <p id="thread-tag-error" className="text-sm text-destructive" role="alert">
+                {tagEditorError}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setTagEditorThread(null)} disabled={isSavingTag}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void saveThreadTag()}
+              disabled={isSavingTag || !tagEditorValue.trim()}
+            >
+              Add tag
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       {isElectron ? (
         <>
           <SidebarHeader
@@ -2237,7 +2427,7 @@ export default function Sidebar() {
                       aria-label={desktopUpdateTooltip}
                       aria-disabled={desktopUpdateButtonDisabled || undefined}
                       disabled={desktopUpdateButtonDisabled}
-                      className={`inline-flex size-7 ml-auto mt-1.5 items-center justify-center rounded-md text-muted-foreground transition-colors ${desktopUpdateButtonInteractivityClasses} ${desktopUpdateButtonClasses}`}
+                      className={`inline-flex size-7 ml-auto mt-1.5 items-center justify-center rounded-control text-muted-foreground transition-colors ${desktopUpdateButtonInteractivityClasses} ${desktopUpdateButtonClasses}`}
                       onClick={handleDesktopUpdateButtonClick}
                     >
                       <RocketIcon className="size-3.5" />
@@ -2269,9 +2459,9 @@ export default function Sidebar() {
       <SidebarContent className="gap-0">
         {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
           <SidebarGroup className="px-2 pt-2 pb-0">
-            <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
+            <Alert variant="warning" className="rounded-surface border-warning/40 bg-warning/8">
               <TriangleAlertIcon />
-              <AlertTitle>Intel build on Apple Silicon</AlertTitle>
+              <AlertTitle>{t("Intel build on Apple Silicon")}</AlertTitle>
               <AlertDescription>{arm64IntelBuildWarningDescription}</AlertDescription>
               {desktopUpdateButtonAction !== "none" ? (
                 <AlertAction>
@@ -2282,8 +2472,8 @@ export default function Sidebar() {
                     onClick={handleDesktopUpdateButtonClick}
                   >
                     {desktopUpdateButtonAction === "download"
-                      ? "Download ARM build"
-                      : "Install ARM build"}
+                      ? t("Download ARM build")
+                      : t("Install ARM build")}
                   </Button>
                 </AlertAction>
               ) : null}
@@ -2292,8 +2482,8 @@ export default function Sidebar() {
         ) : null}
         <SidebarGroup className="px-2 py-2">
           <div className="mb-1 flex items-center justify-between px-2">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60">
-              Projects
+            <span className="text-[11px] text-muted-foreground [font-family:var(--font-section,var(--font-display))] [font-style:var(--font-section-style)] [font-weight:var(--font-section-weight)] [letter-spacing:var(--font-section-tracking)] [text-transform:var(--font-section-transform)]">
+              {t("Projects")}
             </span>
             <div className="flex items-center gap-1">
               <ProjectSortMenu
@@ -2311,9 +2501,11 @@ export default function Sidebar() {
                   render={
                     <button
                       type="button"
-                      aria-label={shouldShowProjectPathEntry ? "Cancel add project" : "Add project"}
+                      aria-label={
+                        shouldShowProjectPathEntry ? t("Cancel add project") : t("Add project")
+                      }
                       aria-pressed={shouldShowProjectPathEntry}
-                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                       onClick={handleStartAddProject}
                     />
                   }
@@ -2325,7 +2517,7 @@ export default function Sidebar() {
                   />
                 </TooltipTrigger>
                 <TooltipPopup side="right">
-                  {shouldShowProjectPathEntry ? "Cancel add project" : "Add project"}
+                  {shouldShowProjectPathEntry ? t("Cancel add project") : t("Add project")}
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2336,18 +2528,18 @@ export default function Sidebar() {
               {isElectron && (
                 <button
                   type="button"
-                  className="mb-1.5 flex w-full items-center justify-center gap-2 rounded-md border border-border bg-secondary py-1.5 text-xs text-foreground/80 transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mb-1.5 flex w-full items-center justify-center gap-2 rounded-control border border-border bg-secondary py-1.5 text-xs text-foreground/80 transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                   onClick={() => void handlePickFolder()}
                   disabled={isPickingFolder || isAddingProject}
                 >
                   <FolderIcon className="size-3.5" />
-                  {isPickingFolder ? "Picking folder..." : "Browse for folder"}
+                  {isPickingFolder ? t("Picking folder...") : t("Browse for folder")}
                 </button>
               )}
               <div className="flex gap-1.5">
                 <input
                   ref={addProjectInputRef}
-                  className={`min-w-0 flex-1 rounded-md border bg-secondary px-2 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none ${
+                  className={`min-w-0 flex-1 rounded-control border bg-secondary px-2 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none ${
                     addProjectError
                       ? "border-red-500/70 focus:border-red-500"
                       : "border-border focus:border-ring"
@@ -2369,11 +2561,11 @@ export default function Sidebar() {
                 />
                 <button
                   type="button"
-                  className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:opacity-60"
+                  className="shrink-0 rounded-control bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:opacity-60"
                   onClick={handleAddProject}
                   disabled={!canAddProject}
                 >
-                  {isAddingProject ? "Adding..." : "Add"}
+                  {isAddingProject ? t("Adding...") : t("Add")}
                 </button>
               </div>
               {addProjectError && (
@@ -2390,7 +2582,7 @@ export default function Sidebar() {
                     setAddProjectError(null);
                   }}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
               </div>
             </div>
@@ -2428,7 +2620,7 @@ export default function Sidebar() {
               {sortedProjects.map((project) => (
                 <SidebarMenuItem
                   key={`${project.environmentId}:${project.id}`}
-                  className="rounded-md"
+                  className="rounded-control"
                 >
                   {renderProjectItem(project, null)}
                 </SidebarMenuItem>
@@ -2438,7 +2630,7 @@ export default function Sidebar() {
 
           {projects.length === 0 && !shouldShowProjectPathEntry && (
             <div className="px-2 pt-4 text-center text-xs text-muted-foreground/60">
-              No projects yet
+              {t("No projects yet")}
             </div>
           )}
         </SidebarGroup>
@@ -2455,7 +2647,7 @@ export default function Sidebar() {
                 onClick={() => window.history.back()}
               >
                 <ArrowLeftIcon className="size-3.5" />
-                <span className="text-xs">Back</span>
+                <span className="text-xs">{t("Back")}</span>
               </SidebarMenuButton>
             ) : (
               <SidebarMenuButton
@@ -2464,7 +2656,7 @@ export default function Sidebar() {
                 onClick={() => goToSettings(navigate)}
               >
                 <SettingsIcon className="size-3.5" />
-                <span className="text-xs">Settings</span>
+                <span className="text-xs">{t("Settings")}</span>
               </SidebarMenuButton>
             )}
           </SidebarMenuItem>
@@ -2476,6 +2668,7 @@ export default function Sidebar() {
 }
 
 function OlderSettledSidebarLoader({ project }: { project: Project }) {
+  const t = useT();
   const history = useOlderSettledThreads(project.environmentId, project.id);
   if (!history.hasMore && !history.error && !history.loading) return null;
   return (
@@ -2485,10 +2678,12 @@ function OlderSettledSidebarLoader({ project }: { project: Project }) {
         onClick={history.error ? history.retry : history.loadMore}
       >
         {history.loading
-          ? "Loading older tasks…"
+          ? t("Loading older tasks…")
           : history.error
-            ? "Retry older tasks"
-            : `Older tasks (${history.countsPending ? "…" : history.unloaded})`}
+            ? t("Retry older tasks")
+            : t("Older tasks ({count})", {
+                count: history.countsPending ? "…" : history.unloaded,
+              })}
       </SidebarMenuSubButton>
       {history.error && (
         <p role="alert" className="px-2 text-xs text-destructive">

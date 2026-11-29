@@ -212,8 +212,17 @@ export interface ProviderListCursor {
    * count too when the provider reports a `cursorAdvance`.
    */
   readonly delivered: number;
+  /** Numbers already delivered at the inclusive timestamp boundary. */
+  readonly seenAt?: ReadonlyArray<number> | undefined;
   /** The `resumeAfter` the previous page handed back, for a host that continues by position. */
   readonly resumeAfter?: string | undefined;
+}
+
+export interface ProviderBatchedListCursor extends ProviderListCursor {
+  /** Repository-qualified numbers already delivered at the common boundary. */
+  readonly seenAcross?:
+    | ReadonlyArray<{ readonly repository: string; readonly number: number }>
+    | undefined;
 }
 
 /** One repository's row inside an answer that spans several of them. */
@@ -288,6 +297,15 @@ export interface ProviderChangeRequestActivity {
 export interface ProviderDiffFilePaths {
   readonly files: ReadonlyArray<{ readonly oldPath: string; readonly newPath: string }>;
   readonly nextCursor: string | null;
+}
+
+export interface ProviderFileStats {
+  readonly files: ReadonlyArray<{
+    readonly path: string;
+    readonly additions: number;
+    readonly deletions: number;
+  }>;
+  readonly truncated: boolean;
 }
 
 export interface ProviderDiffSlice {
@@ -423,7 +441,7 @@ export interface PullRequestProviderApi {
     readonly viewer: string;
     readonly limit: number;
     readonly query?: string | undefined;
-    readonly cursor?: ProviderListCursor | undefined;
+    readonly cursor?: ProviderBatchedListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
@@ -440,6 +458,12 @@ export interface PullRequestProviderApi {
       readonly number: number;
     }>;
   }) => Effect.Effect<ReadonlyArray<ProviderChangeRequestStat>, PullRequestProviderError>;
+
+  /** Pins the current token before checks cache lookup; null preserves the legacy CLI path. */
+  readonly withChecksCredential?: <A, E, R>(
+    input: { readonly cwd: string; readonly host: string },
+    use: (fingerprint: string | null) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | PullRequestProviderError, R>;
 
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
@@ -512,6 +536,11 @@ export interface PullRequestProviderApi {
       readonly includeUpdateBranch?: boolean;
     },
   ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+
+  /** Per-file counts for the full change request, independent of patch availability. */
+  readonly getFileStats?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderFileStats, PullRequestProviderError>;
 
   /**
    * One slice of the patch. Only called when `capabilities.diff` is true. A provider that can
@@ -685,6 +714,14 @@ export interface PullRequestProviderApi {
   readonly listLabelCandidates?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<PullRequestLabelCandidateList, PullRequestProviderError>;
+
+  /** Repository labels available for listing filters. */
+  readonly listRepositoryLabels?: (
+    input: ProviderRepositoryRef & { readonly query?: string | undefined },
+  ) => Effect.Effect<
+    { readonly items: ReadonlyArray<PullRequestLabel>; readonly truncated: boolean },
+    PullRequestProviderError
+  >;
 
   /**
    * People who could have opened a change request in the repository, for narrowing a listing by

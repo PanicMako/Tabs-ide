@@ -83,7 +83,7 @@ export function SegmentedControl<T extends string>({
       data-current={value}
       aria-label={ariaLabel}
       className={cn(
-        "tabs-segmented inline-flex items-center rounded-full select-none w-fit max-w-full",
+        "tabs-segmented inline-flex items-center rounded-control select-none w-fit max-w-full",
         className,
       )}
     >
@@ -124,7 +124,7 @@ export function SegmentedControl<T extends string>({
               }
             }}
             className={cn(
-              "font-medium rounded-full transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
+              "min-w-0 font-medium rounded-small transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
               size === "sm" ? "h-7 px-3 py-0.5 text-xs" : "h-8 px-3.5 py-1 text-xs",
               isSelected
                 ? "text-foreground"
@@ -133,7 +133,7 @@ export function SegmentedControl<T extends string>({
               itemClassName,
             )}
           >
-            <span className="orbit-label">{opt.label}</span>
+            <span className="orbit-label min-w-0 truncate">{opt.label}</span>
           </button>
         );
       })}

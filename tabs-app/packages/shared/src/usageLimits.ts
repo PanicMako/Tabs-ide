@@ -7,6 +7,7 @@
  */
 import {
   type EnvironmentId,
+  type ModelSelection,
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
@@ -24,6 +25,76 @@ import * as DateTime from "effect/DateTime";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+/** Usage snapshots can outlive their reset. Only current, model-matching windows count. */
+export function exhaustedUsageWindow(
+  provider: ServerProvider | undefined,
+  now: number,
+  model: string,
+) {
+  const windows = provider?.usageLimits?.windows ?? [];
+  const exhausted = windows.filter(
+    (window) =>
+      (window.usedPercent ?? 0) >= 100 &&
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > now),
+  );
+  switch (provider?.driver) {
+    case "cursor": {
+      const api = exhausted.find((window) => window.id === "apiPercentUsed");
+      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+    }
+    case "antigravity": {
+      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+      return exhausted.find((window) => {
+        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
+        return (
+          pool === undefined ||
+          family === undefined ||
+          pool === family ||
+          (pool === "3p" && (family === "claude" || family === "gpt"))
+        );
+      });
+    }
+    case "codex": {
+      const hasPlanWindows = windows.some(
+        (window) => window.id === "primary" || window.id === "secondary",
+      );
+      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+    }
+    case "opencode":
+      return exhausted.find(
+        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
+      );
+    default:
+      return exhausted[0];
+  }
+}
+
+export function resolveUsageFallback(input: {
+  defaultSelection: ModelSelection | null;
+  fallbackSelection: ModelSelection | null;
+  providers: readonly ServerProvider[];
+  now: number;
+}): ModelSelection | null {
+  const { defaultSelection, fallbackSelection, providers, now } = input;
+  if (!defaultSelection || !fallbackSelection) return null;
+  const provider = providers.find((item) => item.instanceId === defaultSelection.instanceId);
+  if (!exhaustedUsageWindow(provider, now, defaultSelection.model)) return null;
+  const fallback = providers.find((item) => item.instanceId === fallbackSelection.instanceId);
+  if (
+    !fallback?.enabled ||
+    !fallback.installed ||
+    fallback.auth.status === "unauthenticated" ||
+    !isProviderAvailable(fallback) ||
+    exhaustedUsageWindow(fallback, now, fallbackSelection.model)
+  ) return null;
+  return fallbackSelection;
+}
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 

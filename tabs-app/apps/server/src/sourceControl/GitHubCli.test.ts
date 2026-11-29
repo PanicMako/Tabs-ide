@@ -10,10 +10,23 @@ import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { VcsProcessExitError, VcsProcessSpawnError } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  SecretProviderId,
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  type ServerSettings,
+} from "@tabs/contracts";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { githubIssues } from "../issue/GitHubIssues.ts";
 
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitHubCli from "./GitHubCli.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlBudget from "./githubGraphQlBudget.ts";
 import * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 
@@ -1001,3 +1014,392 @@ it.effect("accepts conditional 304 responses and preserves HTTP errors and retry
     });
   }).pipe(Effect.provide(layer)),
 );
+
+describe("GitHubCli per-host settings and credential policy", () => {
+  const settingsLayer = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+    Layer.succeed(ServerSettingsService.ServerSettingsService, {
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        sourceControlHosts: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+          github,
+        },
+      } as ServerSettings),
+    } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+  it.effect("looks up an explicit repository and reads its issues with its saved host token", () =>
+    Effect.gen(function* () {
+      const host = "ghe.acme.test";
+      const repository = "Owner/Repo";
+      const url = `https://${host}/${repository}`;
+      const sshUrl = `git@${host}:${repository}.git`;
+      const vcs = vi.fn<VcsProcess.VcsProcess["Service"]["run"]>(() =>
+        Effect.die("The supported reads must work on a machine without gh."),
+      );
+      const gh = yield* GitHubCli.GitHubCli.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provideService(VcsProcess.VcsProcess, { run: vcs }),
+        Effect.provide(settingsLayer({ tokens: { [host]: "saved", "github.com": "other" } })),
+        Effect.provideService(HostProcessEnvironment, {
+          GH_HOST: host,
+          GH_ENTERPRISE_TOKEN: "environment",
+        }),
+      );
+      const issue = {
+        number: 12,
+        title: "An issue",
+        body: null,
+        html_url: `${url}/issues/12`,
+        state: "open",
+        created_at: "2026-10-01T00:00:00Z",
+        updated_at: "2026-10-02T00:00:00Z",
+        labels: [],
+        assignees: [],
+      };
+      const fetch = vi.fn(async (request: string) =>
+        request.includes("/issues")
+          ? Response.json([issue, { ...issue, number: 13, pull_request: {} }])
+          : Response.json({ full_name: repository, html_url: url, ssh_url: sshUrl }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      try {
+        expect(
+          yield* gh.getRepositoryCloneUrls({ cwd: "/repo", repository: `${url}.git` }),
+        ).toEqual({
+          nameWithOwner: repository,
+          url,
+          sshUrl,
+        });
+        const scope = {
+          tracker: "github" as const,
+          projectId: ProjectId.make("p"),
+          host,
+          scope: repository,
+        };
+        const result = yield* githubIssues(gh, "/repo", scope).list({
+          ...scope,
+          state: "open",
+          limit: 2,
+        });
+        expect(result.entries.map((entry) => entry.key)).toEqual(["12"]);
+        expect(result.nextCursor).toBe("2");
+        expect(fetch.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+          `https://${host}/api/v3/repos/${repository}`,
+          `https://${host}/api/v3/repos/${repository}/issues?per_page=2&page=1&direction=desc&sort=updated&state=open`,
+        ]);
+        expect(fetch).toHaveBeenNthCalledWith(
+          1,
+          expect.any(String),
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer saved" }),
+            redirect: "manual",
+            signal: expect.any(AbortSignal),
+          }),
+        );
+        expect(fetch).toHaveBeenNthCalledWith(
+          2,
+          expect.any(String),
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer saved" }),
+          }),
+        );
+        expect(vcs).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+  );
+
+  it.effect(
+    "keeps shorthand repository lookup on the CLI without borrowing a saved host token",
+    () =>
+      Effect.gen(function* () {
+        const vcs = vi.fn<VcsProcess.VcsProcess["Service"]["run"]>((input) =>
+          Effect.succeed(
+            input.command === "git"
+              ? processOutput("")
+              : processOutput(
+                  '{"nameWithOwner":"org/repo","url":"https://github.com/org/repo","sshUrl":"git@github.com:org/repo.git"}',
+                ),
+          ),
+        );
+        const gh = yield* GitHubCli.GitHubCli.pipe(
+          Effect.provide(GitHubCli.layer),
+          Effect.provideService(VcsProcess.VcsProcess, { run: vcs }),
+          Effect.provide(settingsLayer({ tokens: { "github.com": "saved" } })),
+          Effect.provideService(HostProcessEnvironment, {}),
+        );
+        const fetch = vi.fn(() => Promise.reject(new Error("Unexpected network request")));
+        vi.stubGlobal("fetch", fetch);
+        try {
+          expect(
+            (yield* gh.getRepositoryCloneUrls({ cwd: "/repo", repository: "org/repo" }))
+              .nameWithOwner,
+          ).toBe("org/repo");
+          expect(
+            vcs.mock.calls.filter(([input]) => input.command === "gh").map(([input]) => input),
+          ).toEqual([
+            expect.objectContaining({
+              args: ["repo", "view", "org/repo", "--json", "nameWithOwner,url,sshUrl"],
+            }),
+          ]);
+          expect(vcs.mock.calls.every(([input]) => input.env?.GH_TOKEN === undefined)).toBe(true);
+          expect(fetch).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      }),
+  );
+
+  it.effect("bounds direct REST reads and reports HTTP failures without retrying with gh", () =>
+    Effect.gen(function* () {
+      const host = "acme.ghe.com";
+      const request = {
+        cwd: "/repo",
+        args: ["api", "--hostname", host, "repos/org/repo/issues/1"],
+        restRead: { host, path: "repos/org/repo/issues/1" },
+        maxOutputBytes: 4,
+        timeoutMs: 1_000,
+      };
+      const vcs = vi.fn<VcsProcess.VcsProcess["Service"]["run"]>(() =>
+        Effect.die("Authoritative direct REST answers must not be retried with gh."),
+      );
+      const gh = yield* GitHubCli.GitHubCli.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provideService(VcsProcess.VcsProcess, { run: vcs }),
+        Effect.provide(settingsLayer({ tokens: { [host]: "saved" } })),
+      );
+      const fetch = vi
+        .fn(async () => new Response())
+        .mockResolvedValueOnce(new Response("12345"))
+        .mockResolvedValueOnce(
+          new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(
+          new Response(null, { status: 429, headers: { "retry-after": "60" } }),
+        );
+      vi.stubGlobal("fetch", fetch);
+      try {
+        expect(yield* gh.execute(request)).toMatchObject({ stdout: "1234", stdoutTruncated: true });
+        expect(yield* gh.execute(request).pipe(Effect.flip)).toMatchObject({
+          _tag: "GitHubCliCommandError",
+          httpStatus: 302,
+        });
+        expect(yield* gh.execute(request).pipe(Effect.flip)).toMatchObject({
+          _tag: "GitHubPullRequestNotFoundError",
+        });
+        expect(yield* gh.execute(request).pipe(Effect.flip)).toMatchObject({
+          _tag: "GitHubCliAuthenticationError",
+        });
+        const retryAt = (yield* Clock.currentTimeMillis) + 60_000;
+        expect(yield* gh.execute(request).pipe(Effect.flip)).toMatchObject({
+          _tag: "GitHubCliRateLimitError",
+          retryAt,
+        });
+        expect(yield* gh.execute(request).pipe(Effect.flip)).toMatchObject({
+          _tag: "GitHubCliRateLimitError",
+          retryAt,
+        });
+        expect(
+          yield* gh
+            .execute({
+              ...request,
+              restRead: { ...request.restRead, host: "elsewhere.test" },
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "GitHubCliCommandError" });
+        expect(fetch).toHaveBeenCalledTimes(5);
+        expect(fetch).toHaveBeenCalledWith(
+          `https://api.${host}/repos/org/repo/issues/1`,
+          expect.objectContaining({ redirect: "manual" }),
+        );
+        expect(vcs).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+  );
+
+  it.effect("requires a verified host and valid workflow target before a direct approval", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const request = {
+        cwd: "/repo",
+        args: [
+          "api",
+          "--method",
+          "POST",
+          "--hostname",
+          host,
+          "repos/org/repo/actions/runs/5/approve",
+        ],
+        workflowApproval: { host, repository: "org/repo", runId: 5 },
+      };
+      const pin = { host, token: Redacted.make("test-pinned"), credentialFingerprint: "test" };
+      const fetch = vi.fn(() => Promise.reject(new Error("Unexpected network request")));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const errors = yield* Effect.all([
+          gh.execute(request).pipe(Effect.flip),
+          gh.execute(request).pipe(
+            Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+              ...pin,
+              host: "elsewhere.test",
+            }),
+            Effect.flip,
+          ),
+          gh
+            .execute({ ...request, workflowApproval: { ...request.workflowApproval, runId: -1 } })
+            .pipe(Effect.provideService(GitHubCli.PinnedGitHubCredential, pin), Effect.flip),
+        ]);
+        expect(errors).toMatchObject(
+          Array.from({ length: 3 }, () => ({ _tag: "GitHubCliCommandError" })),
+        );
+        expect(fetch).not.toHaveBeenCalled();
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refuses disabled hosts before touching gh or budgets even with a saved token", () =>
+    Effect.gen(function* () {
+      const runSpy = vi.fn(() => Effect.succeed(processOutput("[]")));
+      const disabledLayer = GitHubCli.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(VcsProcess.VcsProcess)({ run: runSpy }),
+            settingsLayer({
+              hosts: { "ghe.internal": { enabled: false } },
+              tokens: { "ghe.internal": "ghp_secret_saved" },
+            }),
+          ),
+        ),
+      );
+      const err = yield* Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        return yield* gh.execute({
+          cwd: "/repo",
+          args: ["pr", "list", "--hostname", "ghe.internal"],
+          rateLimitHost: "ghe.internal",
+        });
+      }).pipe(Effect.provide(disabledLayer), Effect.flip);
+      expect(err._tag).toBe("GitHubCliHostDisabledError");
+      expect(err.detail).toContain("ghe.internal");
+      expect(err.detail).not.toContain("ghp_secret_saved");
+      expect(runSpy).not.toHaveBeenCalled();
+
+      // Even PinnedGitHubCredential is refused when host is disabled
+      const pinnedErr = yield* Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        return yield* gh.execute({
+          cwd: "/repo",
+          args: ["api", "user", "--hostname", "ghe.internal"],
+        });
+      }).pipe(
+        Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+          host: "ghe.internal",
+          token: Redacted.make("ghp_pinned"),
+          credentialFingerprint: "fp",
+        }),
+        Effect.provide(disabledLayer),
+        Effect.flip,
+      );
+      expect(pinnedErr._tag).toBe("GitHubCliHostDisabledError");
+      expect(runSpy).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect(
+    "injects saved literal/secret tokens and non-mutating --user account pins without leaking to argv or errors",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<VcsProcess.VcsProcessInput> = [];
+        let secretValue: string | undefined = "ghp_resolved_secret_123";
+        const ref = encodeStoredReference({
+          provider: SecretProviderId.make("op"),
+          reference: "op://vault/item/tok",
+        });
+
+        const makeTestLayer = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+          GitHubCli.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(VcsProcess.VcsProcess)({
+                  run: (input) =>
+                    Effect.sync(() => {
+                      calls.push(input);
+                      if (isBudgetReading(input)) return quotaOutput();
+                      if (input.args[0] === "auth" && input.args[1] === "token") {
+                        return processOutput("gho_pinned_cli_tok\n");
+                      }
+                      return processOutput('{"login":"alice"}');
+                    }),
+                }),
+                settingsLayer(github),
+                Layer.succeed(SecretResolver, {
+                  read: (refs) => Effect.succeed(refs.map(() => secretValue)),
+                  invalidate: () => Effect.void,
+                  label: () => Effect.succeed("1Password"),
+                }),
+              ),
+            ),
+          );
+
+        // Saved secret reference resolves into env (never args)
+        yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          yield* gh.execute({
+            cwd: "/repo",
+            args: ["api", "user", "--hostname", "ghe.internal"],
+          });
+        }).pipe(Effect.provide(makeTestLayer({ tokens: { "ghe.internal": ref } })));
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.args).toEqual(["api", "user", "--hostname", "ghe.internal"]);
+        expect(calls[0]?.args.join(" ")).not.toContain("ghp_resolved_secret_123");
+        expect(calls[0]?.env?.GH_TOKEN).toBe("ghp_resolved_secret_123");
+        expect(calls[0]?.env?.GH_ENTERPRISE_TOKEN).toBe("ghp_resolved_secret_123");
+
+        // Unresolved secret reference fails instead of falling back to gh
+        calls.length = 0;
+        secretValue = undefined;
+        const unresolved = yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          return yield* gh
+            .execute({
+              cwd: "/repo",
+              args: ["api", "user", "--hostname", "ghe.internal"],
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(makeTestLayer({ tokens: { "ghe.internal": ref } })));
+        expect(unresolved._tag).toBe("GitHubCliSecretUnresolvedError");
+        expect(unresolved.detail).toContain("1Password");
+        expect(calls).toHaveLength(0);
+
+        // Pinned account uses non-mutating `gh auth token --hostname <host> --user <account>`
+        calls.length = 0;
+        yield* Effect.gen(function* () {
+          const gh = yield* GitHubCli.GitHubCli;
+          yield* gh.execute({
+            cwd: "/repo",
+            args: ["api", "user", "--hostname", "github.com"],
+          });
+        }).pipe(
+          Effect.provide(makeTestLayer({ hosts: { "github.com": { account: "work-user" } } })),
+        );
+        expect(calls[0]?.args).toEqual([
+          "auth",
+          "token",
+          "--hostname",
+          "github.com",
+          "--user",
+          "work-user",
+        ]);
+        expect(calls[1]?.env?.GH_TOKEN).toBe("gho_pinned_cli_tok");
+      }),
+  );
+});

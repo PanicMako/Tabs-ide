@@ -36,6 +36,158 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   };
 }
 
+describe("desktop workspace shortcuts", () => {
+  it("offers direct palette modes alongside the existing command and editor shortcuts", () => {
+    const resolve = (key: string, modifiers: Partial<ShortcutEventLike> = {}) =>
+      resolveShortcutCommand(
+        event({ key, metaKey: true, ...modifiers }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+        },
+      );
+
+    assert.strictEqual(resolve("k"), "commandPalette.toggle");
+    assert.strictEqual(resolve("p"), "commandPalette.toggle");
+    assert.strictEqual(resolve("P", { shiftKey: true, altKey: true }), "filePicker.toggle");
+    assert.strictEqual(resolve("F", { shiftKey: true }), "editor.openFavorite");
+    assert.strictEqual(resolve("F", { shiftKey: true, altKey: true }), "projectSearch.toggle");
+  });
+
+  it("lets Usage claim its quarter chord without overriding the queued message action elsewhere", () => {
+    const chord = event({ key: "Q", code: "KeyQ", metaKey: true, altKey: true, shiftKey: true });
+    const resolve = (usagePageOpen: boolean) =>
+      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { usagePageOpen },
+      });
+
+    assert.strictEqual(resolve(true), "usage.period.quarter");
+    assert.strictEqual(resolve(false), "thread.steerQueuedMessage");
+  });
+
+  it("scopes Usage letters to its page and excludes editable fields", () => {
+    const resolve = (usagePageOpen: boolean, editableFocus: boolean) =>
+      resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { usagePageOpen, editableFocus },
+      });
+
+    assert.strictEqual(resolve(true, false), "usage.cost");
+    assert.isNull(resolve(true, true));
+    assert.isNull(resolve(false, false));
+  });
+
+  it("preserves composer bold and gives the workspace a modified focus chord", () => {
+    const resolve = (key: string, editableFocus: boolean) =>
+      resolveShortcutCommand(event({ key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus, shellChromeFocus: true },
+      });
+
+    assert.strictEqual(resolve("b", false), "sidebar.toggle");
+    assert.isNull(resolve("b", true));
+    assert.strictEqual(resolve("F6", false), "workspace.focusNext");
+  });
+});
+
+describe("composer send shortcuts", () => {
+  it("routes modified Enter by focused composer, draft status, and active turn", () => {
+    const resolve = (options: {
+      composerFocus: boolean;
+      draftThreadRoute?: boolean;
+      turnRunning?: boolean;
+      altKey?: boolean;
+      shiftKey?: boolean;
+      composerRequiresModifier?: boolean;
+    }) =>
+      resolveShortcutCommand(
+        event({
+          key: "Enter",
+          metaKey: true,
+          altKey: options.altKey ?? false,
+          shiftKey: options.shiftKey ?? false,
+        }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: options },
+      );
+
+    assert.strictEqual(
+      resolve({ composerFocus: true, turnRunning: true }),
+      "composer.sendAlternate",
+    );
+    assert.strictEqual(
+      resolve({ composerFocus: true, draftThreadRoute: true, turnRunning: true }),
+      "composer.sendBackground",
+    );
+    assert.strictEqual(
+      resolve({ composerFocus: true, draftThreadRoute: true, altKey: true }),
+      "composer.sendBackground",
+    );
+    assert.strictEqual(resolve({ composerFocus: true, altKey: true }), "composer.sendAndNewThread");
+    assert.isNull(
+      resolve({ composerFocus: true, draftThreadRoute: true, composerRequiresModifier: true }),
+    );
+    assert.strictEqual(
+      resolve({
+        composerFocus: true,
+        draftThreadRoute: true,
+        composerRequiresModifier: true,
+        shiftKey: true,
+      }),
+      "composer.sendBackground",
+    );
+    assert.isNull(resolve({ composerFocus: true }));
+    assert.isNull(resolve({ composerFocus: false, draftThreadRoute: true, turnRunning: true }));
+  });
+});
+
+describe("cycling focused terminals", () => {
+  it.each([
+    [
+      "MacIntel",
+      { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true },
+      "terminal.previous",
+    ],
+    ["Win32", { key: "]", code: "BracketRight", ctrlKey: true, altKey: true }, "terminal.next"],
+  ] as const)(
+    "resolves the platform chord only with terminal focus on %s",
+    (platform, keys, command) => {
+      for (const terminalFocus of [true, false]) {
+        const resolved = resolveShortcutCommand(event(keys), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { terminalFocus },
+        });
+        if (terminalFocus) assert.strictEqual(resolved, command);
+        else assert.notStrictEqual(resolved, command);
+      }
+    },
+  );
+});
+
+describe("vertical terminal split", () => {
+  it.each([
+    ["MacIntel", { metaKey: true }],
+    ["Linux", { ctrlKey: true }],
+  ] as const)("binds the platform chord only with terminal focus on %s", (platform, modifier) => {
+    const key = event({ key: "D", shiftKey: true, ...modifier });
+    assert.strictEqual(
+      resolveShortcutCommand(key, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: true },
+      }),
+      "terminal.splitVertical",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(key, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: false },
+      }),
+      "composer.dictation",
+    );
+  });
+});
+
 function modShortcut(
   key: string,
   overrides: Partial<Omit<KeybindingShortcut, "key">> = {},
@@ -682,4 +834,29 @@ describe("agent control shortcuts", () => {
     );
     assert.strictEqual(clashes.length, 2);
   });
+});
+
+it("resolves conversation traversal separately from project tabs and leaves focused terminals alone", () => {
+  const options = { platform: "MacIntel", context: { terminalFocus: false } };
+  const previous = event({ key: "PageUp", metaKey: true, altKey: true });
+  const next = event({ key: "PageDown", metaKey: true, altKey: true });
+  const nextTab = event({ key: "]", metaKey: true, shiftKey: true });
+  assert.strictEqual(
+    resolveShortcutCommand(previous, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "thread.previous",
+  );
+  assert.strictEqual(
+    resolveShortcutCommand(next, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "thread.next",
+  );
+  assert.strictEqual(
+    resolveShortcutCommand(nextTab, DEFAULT_RESOLVED_KEYBINDINGS, options),
+    "tab.next",
+  );
+  assert.isNull(
+    resolveShortcutCommand(next, DEFAULT_RESOLVED_KEYBINDINGS, {
+      ...options,
+      context: { terminalFocus: true },
+    }),
+  );
 });

@@ -234,6 +234,8 @@ export const make = Effect.gen(function* () {
         .getMergeRequestDetail(input)
         .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
 
+    getFileStats: (input) =>
+      cli.getMergeRequestFileStats(input).pipe(Effect.mapError(fail("getFileStats"))),
     getDiff: (input) => cli.getMergeRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
     // What each marked file is at the head, which is what tells a mark that still stands from one
@@ -255,6 +257,9 @@ export const make = Effect.gen(function* () {
           number: input.number,
         })
         .pipe(Effect.mapError(fail("listReviewerCandidates"))),
+
+    listRepositoryLabels: (input) =>
+      cli.listRepositoryLabels(input).pipe(Effect.mapError(fail("listRepositoryLabels"))),
 
     searchRepositoryAuthors: (input) =>
       cli

@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/unstable/process";
+import { codexAppServerArgs, resolveCodexLaunchArgs } from "./codexLaunchArgs.ts";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as EffectCodexSchema from "effect-codex-app-server/schema";
 
@@ -1405,18 +1406,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           providerInstanceId: boundInstanceId,
           cwd: input.cwd ?? process.cwd(),
           binaryPath: codexConfig.binaryPath,
+          launchArgs: [
+            ...codexAppServerArgs(
+              resolveCodexLaunchArgs(codexConfig.launchArgs, options?.environment),
+            ).slice(1),
+            ...(mcpSession
+              ? [
+                  "-c",
+                  `mcp_servers.tabs.url=${mcpSession.endpoint}`,
+                  "-c",
+                  'mcp_servers.tabs.bearer_token_env_var="TABS_MCP_BEARER_TOKEN"',
+                ]
+              : []),
+          ],
           ...(mcpSession
             ? {
                 environment: {
                   ...(options?.environment ?? process.env),
                   TABS_MCP_BEARER_TOKEN: mcpSession.authorizationHeader.replace(/^Bearer\s+/, ""),
                 },
-                launchArgs: [
-                  "-c",
-                  `mcp_servers.tabs.url=${mcpSession.endpoint}`,
-                  "-c",
-                  'mcp_servers.tabs.bearer_token_env_var="TABS_MCP_BEARER_TOKEN"',
-                ],
               }
             : {}),
           ...(!mcpSession && options?.environment ? { environment: options.environment } : {}),

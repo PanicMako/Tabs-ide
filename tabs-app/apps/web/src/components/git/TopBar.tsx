@@ -13,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { keybindingsAtom } from "../../state/settings";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -48,26 +48,26 @@ const STATUS_CONFIG: Record<
 > = {
   ok: {
     label: "In sync with remote",
-    dotClass: "bg-emerald-500 shadow-emerald-500/50",
-    badgeClass: "text-emerald-500 bg-emerald-500/10 border-emerald-500/25",
+    dotClass: "bg-foreground/70",
+    badgeClass: "text-muted-foreground border-border/60",
     Icon: CheckCircle2,
   },
   warn: {
     label: "Commits behind remote",
-    dotClass: "bg-amber-500 shadow-amber-500/50",
-    badgeClass: "text-amber-500 bg-amber-500/10 border-amber-500/25",
+    dotClass: "bg-muted-foreground",
+    badgeClass: "text-muted-foreground border-border/60",
     Icon: AlertCircle,
   },
   bad: {
     label: "Merge conflict detected",
-    dotClass: "bg-rose-500 shadow-rose-500/50",
-    badgeClass: "text-rose-500 bg-rose-500/10 border-rose-500/25",
+    dotClass: "bg-destructive",
+    badgeClass: "text-destructive-foreground border-border/60",
     Icon: AlertCircle,
   },
   info: {
     label: "Remote configured",
-    dotClass: "bg-sky-500 shadow-sky-500/50",
-    badgeClass: "text-sky-500 bg-sky-500/10 border-sky-500/25",
+    dotClass: "bg-muted-foreground",
+    badgeClass: "text-muted-foreground border-border/60",
     Icon: CheckCircle2,
   },
 };
@@ -105,7 +105,7 @@ export function TopBar({
         <FolderGit2 size={13} className="text-muted-foreground/70 shrink-0" />
         <span className="text-foreground/90 font-semibold truncate">{repoName}</span>
         <span className="text-muted-foreground/40">/</span>
-        <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-border/80 bg-muted/40 text-foreground shrink-0 font-medium">
+        <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-small border border-border/80 bg-muted/40 text-foreground shrink-0 font-medium">
           <GitBranchIcon size={11} className="text-muted-foreground/80" />
           <span className="git-branch-label truncate" title={branchLabel}>
             {branchLabel}
@@ -129,7 +129,7 @@ export function TopBar({
                     : "GitHub account sign in"
                 }
                 className={cn(
-                  "group relative flex items-center gap-2 h-8 pl-1.5 pr-2.5 rounded-full text-xs font-mono font-medium border transition-all duration-150 select-none cursor-pointer shadow-2xs backdrop-blur-sm",
+                  "group relative flex items-center gap-2 h-8 pl-1.5 pr-2.5 rounded-control text-xs font-mono font-medium border transition-all duration-150 select-none cursor-pointer shadow-2xs backdrop-blur-sm",
                   accountOpen
                     ? "border-primary/50 bg-accent/60 text-foreground ring-1 ring-primary/25"
                     : "border-border/70 bg-background/80 hover:bg-muted/70 hover:border-border text-foreground/90",
@@ -163,7 +163,7 @@ export function TopBar({
             align="end"
             side="bottom"
             sideOffset={6}
-            className="w-80 p-0 rounded-xl border border-border/80 bg-background/95 backdrop-blur-md shadow-2xl overflow-hidden z-50 text-foreground"
+            className="w-80 p-0 rounded-surface border border-border/80 bg-background/95 backdrop-blur-md shadow-2xl overflow-hidden z-50 text-foreground"
           >
             {activeAccountLogin ? (
               <div className="p-3.5 border-b border-border/60 bg-muted/20">
@@ -182,7 +182,7 @@ export function TopBar({
                       <span className="font-semibold text-xs text-foreground truncate">
                         @{activeAccountLogin}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded-full border border-border/60 bg-background/60 font-mono text-muted-foreground/80 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded-small border border-border/60 bg-background/60 font-mono text-muted-foreground/80 shrink-0">
                         <GitHubIcon className="size-2.5" />
                         github.com
                       </span>
@@ -190,7 +190,7 @@ export function TopBar({
                     <div className="mt-1">
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border font-medium",
+                          "inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-small border font-medium",
                           statusInfo.badgeClass,
                         )}
                       >
@@ -242,7 +242,7 @@ export function TopBar({
                           setAccountOpen(false);
                         }}
                         className={cn(
-                          "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer",
+                          "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-control text-left transition-colors cursor-pointer",
                           isCurrent
                             ? "bg-accent/60 text-foreground"
                             : "hover:bg-muted/60 text-muted-foreground hover:text-foreground",
@@ -273,7 +273,7 @@ export function TopBar({
                   onOpenAccounts();
                   setAccountOpen(false);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-control text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
               >
                 <Users className="size-3.5 text-muted-foreground shrink-0" />
                 <span className="flex-1">Manage accounts</span>
@@ -284,7 +284,7 @@ export function TopBar({
                   onOpenSignIn();
                   setAccountOpen(false);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-control text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
               >
                 <UserPlus className="size-3.5 text-muted-foreground shrink-0" />
                 <span className="flex-1">Add another account</span>
@@ -295,7 +295,7 @@ export function TopBar({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setAccountOpen(false)}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-control text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
                 >
                   <ExternalLink className="size-3.5 text-muted-foreground shrink-0" />
                   <span className="flex-1">View profile on GitHub</span>
@@ -315,9 +315,9 @@ export function TopBar({
                 aria-label={terminalOpen ? "Close Git terminal drawer" : "Open Git terminal drawer"}
                 aria-pressed={terminalOpen}
                 className={cn(
-                  "group relative flex items-center gap-2 h-8 px-2.5 rounded-full text-xs font-mono font-medium border transition-all duration-150 select-none cursor-pointer shadow-2xs backdrop-blur-sm",
+                  "group relative flex items-center gap-2 h-8 px-2.5 rounded-control text-xs font-mono font-medium border transition-all duration-150 select-none cursor-pointer shadow-2xs backdrop-blur-sm",
                   terminalOpen
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 dark:text-emerald-300 ring-1 ring-emerald-500/25 hover:bg-emerald-500/15 hover:border-emerald-500/50"
+                    ? "border-border bg-accent text-foreground"
                     : "border-border/70 bg-background/80 hover:bg-muted/70 hover:border-border text-muted-foreground hover:text-foreground",
                 )}
               />
@@ -326,8 +326,7 @@ export function TopBar({
             <span className="flex items-center gap-1.5">
               {terminalOpen ? (
                 <span className="relative flex size-2 shrink-0">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-70" />
-                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                                    <span className="relative inline-flex size-2 rounded-full bg-foreground/70" />
                 </span>
               ) : (
                 <Terminal className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
@@ -336,7 +335,7 @@ export function TopBar({
                 className={cn(
                   "text-xs tracking-tight transition-colors",
                   terminalOpen
-                    ? "font-semibold text-emerald-400 dark:text-emerald-300"
+                    ? "font-semibold text-foreground"
                     : "font-medium text-foreground/90",
                 )}
               >
@@ -345,7 +344,7 @@ export function TopBar({
             </span>
 
             {terminalOpen ? (
-              <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 dark:text-emerald-200 font-sans font-semibold uppercase tracking-wider border border-emerald-500/30">
+              <span className="text-[9px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))] font-medium uppercase tracking-wider">
                 Active
               </span>
             ) : (

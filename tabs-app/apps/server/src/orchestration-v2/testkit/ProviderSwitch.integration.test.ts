@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { join } from "node:path";
 import { vi } from "vitest";
 import { historyResponseItems } from "../ContextHandoffBudget.ts";
 import { assert, describe, it } from "@effect/vitest";
@@ -3452,3 +3454,247 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 });
+
+it.effect(
+  "keeps pre-clear context isolated through queued delivery, retry, server restart, and provider switches",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("fresh-context-boundary");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const generation = yield* Ref.make(0);
+        const failResumeOnce = yield* Ref.make(false);
+        const held = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            injectedHistory,
+            nativeThreadGeneration: generation,
+            failResumeOnce,
+            holdFirstTurn: held,
+            releaseFirstTurn: release,
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            injectedHistory,
+            nativeThreadGeneration: generation,
+          }),
+        ]);
+
+        const databaseLayer = SqlitePersistence.layerFromPath(
+          join(cwd, ".git", "fresh-context-state.sqlite"),
+        ).pipe(Layer.provide(NodeServices.layer));
+        const runtime = (recoverOnStartup: boolean) =>
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "fresh-context-boundary", runtimePolicyOverride: { cwd } },
+            registry,
+            { databaseLayer, recoverOnStartup },
+          );
+
+        const oldText = "The previous conversation has the private marker CARBON.";
+        const freshText = "The new conversation has the marker APRICOT.";
+        const freshCommand = {
+          type: "message.dispatch",
+          commandId: CommandId.make("fresh-context:clear"),
+          threadId,
+          messageId: MessageId.make("fresh-context:clear"),
+          text: freshText,
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          dispatchMode: { type: "queue_after_active" },
+          freshContext: true,
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        const send = (
+          orchestrator: Orchestrator.OrchestratorV2Shape,
+          ordinal: number,
+          text: string,
+          modelSelection: ModelSelection = CODEX_MODEL_SELECTION,
+        ) =>
+          orchestrator.dispatch({
+            ...freshCommand,
+            commandId: CommandId.make(`fresh-context:${ordinal}`),
+            messageId: MessageId.make(`fresh-context:${ordinal}`),
+            text,
+            freshContext: false,
+            modelSelection,
+          });
+        const wait = (
+          orchestrator: Orchestrator.OrchestratorV2Shape,
+          worker: EffectWorker.OrchestrationEffectWorkerV2Shape,
+          ordinal: number,
+        ) =>
+          orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.ordinal === ordinal &&
+                (event.payload.status === "completed" || event.payload.status === "failed"),
+            ),
+            Stream.runHead,
+            Effect.andThen(worker.drain()),
+          );
+
+        const { freshRun, freshThread } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const eventSink = yield* EventSink.EventSinkV2;
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("fresh-context:create"),
+              threadId,
+              projectId,
+              title: "Fresh context",
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: cwd,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* send(orchestrator, 1, oldText);
+            yield* Deferred.await(held);
+            yield* orchestrator.dispatch(freshCommand);
+            yield* orchestrator.dispatch(freshCommand);
+            yield* send(orchestrator, 3, "Keep working in the freshly started conversation.");
+            const queued = yield* orchestrator.getThreadProjection(threadId);
+            const oldThread = queued.providerThreads.find(
+              (candidate) => candidate.id === queued.thread.activeProviderThreadId,
+            )!;
+            assert.deepEqual(
+              queued.runs.map((run) => run.status),
+              ["running", "queued", "queued"],
+            );
+            assert.isUndefined(queued.thread.contextStartRunId);
+
+            yield* Deferred.succeed(release, undefined);
+            yield* wait(orchestrator, worker, 3);
+            const startedFresh = yield* orchestrator.getThreadProjection(threadId);
+            const freshRun = startedFresh.runs[1]!;
+            const freshThread = startedFresh.providerThreads.find(
+              (candidate) => candidate.id === freshRun.providerThreadId,
+            )!;
+            assert.equal(startedFresh.thread.contextStartRunId, freshRun.id);
+            assert.equal(startedFresh.runs[2]?.contextStartRunId, freshRun.id);
+            assert.equal(startedFresh.runs[2]?.providerThreadId, freshThread.id);
+            assert.notEqual(freshThread.id, oldThread.id);
+            assert.notEqual(
+              freshThread.nativeThreadRef?.nativeId,
+              oldThread.nativeThreadRef?.nativeId,
+            );
+            assert.isNull(freshRun.contextHandoffId);
+            assert.isTrue(startedFresh.messages.some((message) => message.text === oldText));
+
+            // An old session can emit a late update after a shared host finished its previous turn.
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("fresh-context:old-thread-late-update"),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: yield* DateTime.now,
+                  payload: oldThread,
+                },
+              ],
+            });
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
+              freshThread.id,
+            );
+
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("fresh-context:stale-notification"),
+              threadId,
+              messageId: MessageId.make("fresh-context:stale-notification"),
+              text: "An earlier provider completed background work on CARBON.",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "provider",
+              notification: {
+                source: { kind: "background_task" },
+                sourceProviderThreadId: oldThread.id,
+                outcome: "completed",
+                summary: "Old work completed",
+              },
+            });
+            assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
+            return { freshRun, freshThread };
+          }).pipe(Effect.provide(runtime(false))),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const restored = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(restored.thread.contextStartRunId, freshRun.id);
+            assert.equal(restored.thread.activeProviderThreadId, freshThread.id);
+            // Exercise transcript recovery after the server reloads the stored native ref.
+            yield* Ref.set(failResumeOnce, true);
+            yield* send(orchestrator, 4, "Continue after reconnecting the provider.");
+            yield* wait(orchestrator, worker, 4);
+            const recovered = yield* orchestrator.getThreadProjection(threadId);
+            assert.isFalse(yield* Ref.get(failResumeOnce));
+            assert.isTrue(
+              recovered.contextHandoffs.some(
+                (handoff) =>
+                  handoff.targetRunId === recovered.runs[3]?.id &&
+                  handoff.summaryText.includes("APRICOT"),
+              ),
+            );
+            yield* send(orchestrator, 5, "Continue with another provider.", CLAUDE_MODEL_SELECTION);
+            yield* wait(orchestrator, worker, 5);
+            yield* send(orchestrator, 6, "Return to the original provider.");
+            yield* wait(orchestrator, worker, 6);
+
+            const finalProjection = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              finalProjection.runs.map((run) => run.status),
+              Array(6).fill("completed"),
+            );
+            assert.equal(finalProjection.runs[5]?.providerThreadId, freshThread.id);
+            assert.equal(finalProjection.thread.contextStartRunId, freshRun.id);
+            assert.isTrue(finalProjection.messages.some((message) => message.text === oldText));
+            const delivered = JSON.stringify({
+              handoffs: finalProjection.contextHandoffs,
+              injected: yield* Ref.get(injectedHistory),
+              turns: (yield* Ref.get(capturedTurns)).slice(1),
+            });
+            assert.include(delivered, "APRICOT");
+            assert.notInclude(delivered, "CARBON");
+            yield* orchestrator.dispatch({
+              ...freshCommand,
+              commandId: CommandId.make("fresh-context:direct-clear"),
+              messageId: MessageId.make("fresh-context:direct-clear"),
+              text: "Start another new conversation now.",
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* wait(orchestrator, worker, 7);
+            const clearedAgain = yield* orchestrator.getThreadProjection(threadId);
+            const directFreshRun = clearedAgain.runs[6]!;
+            assert.equal(clearedAgain.thread.contextStartRunId, directFreshRun.id);
+            assert.isNull(directFreshRun.contextHandoffId);
+            assert.notEqual(directFreshRun.providerThreadId, freshThread.id);
+          }).pipe(Effect.provide(runtime(true))),
+        );
+      }),
+    ),
+  30_000,
+);

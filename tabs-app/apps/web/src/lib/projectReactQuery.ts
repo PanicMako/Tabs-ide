@@ -1,4 +1,5 @@
 import type {
+  ProjectId,
   ProjectReadFileResult,
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
@@ -8,6 +9,8 @@ import { environmentApi } from "~/connection/environmentApiRegistry";
 
 export const projectQueryKeys = {
   all: ["projects"] as const,
+  workspaceFolders: (environmentId: string | null, projectId: ProjectId | null) =>
+    ["projects", environmentId, projectId, "workspace-folders"] as const,
   searchEntries: (environmentId: string | null, cwd: string | null, query: string, limit: number) =>
     ["projects", environmentId, "search-entries", cwd, query, limit] as const,
   searchContents: (
@@ -52,6 +55,22 @@ const EMPTY_READ_FILE_RESULT: ProjectReadFileResult = {
   byteLength: 0,
   truncated: false,
 };
+
+export function projectWorkspaceFoldersQueryOptions(input: {
+  readonly projectId: ProjectId | null;
+  readonly environmentId?: string | undefined;
+}) {
+  return queryOptions({
+    queryKey: projectQueryKeys.workspaceFolders(input.environmentId ?? null, input.projectId),
+    queryFn: async () => {
+      if (!input.projectId) throw new Error("Project folders are unavailable.");
+      const api = await environmentApi(input.environmentId);
+      return api.workspace.listFolders({ projectId: input.projectId });
+    },
+    enabled: input.projectId !== null,
+    retry: false,
+  });
+}
 
 export function projectSearchEntriesQueryOptions(input: {
   cwd: string | null;

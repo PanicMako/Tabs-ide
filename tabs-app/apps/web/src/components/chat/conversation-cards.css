@@ -1,0 +1,239 @@
+/* Quiet inline cards in the conversation: goal, background work, command output, feedback,
+   inline frames. Neutral surfaces, hairlines, theme font roles. */
+
+.conv-card {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+  padding: 10px 14px;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13px;
+  color: var(--foreground);
+}
+.conv-card-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+.conv-card-glyph {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.conv-card-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  font-weight: 500;
+}
+.conv-card-meta {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.conv-card-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.conv-card-body {
+  margin-top: 6px;
+  padding-left: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.conv-card-error {
+  margin-top: 6px;
+  padding-left: 24px;
+  font-size: 12px;
+  color: var(--destructive);
+}
+
+/* Live command output */
+.cmd-output {
+  display: grid;
+  min-width: 0;
+  margin-top: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--muted) 30%, var(--background));
+  overflow: hidden;
+}
+.cmd-output-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.cmd-output-command {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--foreground);
+}
+.cmd-output-status {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.cmd-output-body {
+  max-height: 18rem;
+  overflow: auto;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  padding: 8px 12px;
+}
+.cmd-output-body:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.cmd-output-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+.cmd-output-note {
+  padding: 0 12px 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.cmd-output-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 8px;
+  font-size: 12px;
+  color: var(--destructive);
+}
+
+/* Inline frames (HTML artifact, MCP app) */
+.inline-frame {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-surface);
+  background: var(--background);
+}
+.inline-frame-foot {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  padding: 4px 8px 4px 14px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.inline-frame-state {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  padding: 20px 14px;
+  text-align: center;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.inline-frame-state[data-tone="error"] {
+  color: var(--foreground);
+}
+.inline-frame-skeleton {
+  width: 55%;
+  height: 8px;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--muted) 80%, transparent);
+}
+
+/* Skill and conversation links inside messages: icon + underlined text, no fill. */
+.inline-link-chip {
+  display: inline;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+.inline-link-chip:hover {
+  text-decoration-color: currentColor;
+}
+.inline-link-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-small);
+}
+.inline-link-chip-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.12em;
+  opacity: 0.7;
+}
+.inline-link-chip-icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Agent feedback */
+.feedback-card {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+  padding: 12px 14px;
+  font-family: var(--font-supporting, var(--font-sans));
+}
+.feedback-card > summary {
+  cursor: pointer;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  font-weight: 500;
+}
+.feedback-card > summary [role="status"] {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.feedback-label {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+/* Small quiet metadata in the timeline (counts, timestamps, labels). */
+.conv-meta {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-variant-numeric: tabular-nums;
+}

@@ -1,8 +1,8 @@
 {
   "name": "@tabs/desktop",
-  "homepage": "https://buildwithtabs.com/",
   "version": "2.12.0",
   "private": true,
+  "homepage": "https://buildwithtabs.com/",
   "main": "dist-electron/main.js",
   "exports": {},
   "scripts": {
@@ -10,7 +10,8 @@
     "dev:bundle": "tsdown --watch",
     "dev:backend-bundle": "bun --cwd=../server run dev:bundle",
     "dev:electron": "bun run scripts/dev-electron.mjs",
-    "build": "tsdown",
+    "build:apple-speech": "node scripts/build-apple-speech.mjs",
+    "build": "bun run build:apple-speech && tsdown",
     "start": "bun run scripts/start-electron.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",

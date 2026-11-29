@@ -1,6 +1,32 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { exposeClerkBridge } from "@clerk/electron/preload";
-import type { CodeRailPresentation, DesktopBridge } from "@tabs/contracts";
+import type {
+  CodeRailPresentation,
+  DesktopBridge,
+  DesktopBrowserAnnotationEvent,
+} from "@tabs/contracts";
+import {
+  BROWSER_ANNOTATION_COMPLETE,
+  BROWSER_ANNOTATION_EVENT,
+  BROWSER_ANNOTATION_OPEN,
+  BROWSER_ANNOTATION_UPDATE,
+} from "./browserAnnotationChannels";
+import {
+  PROMPT_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_PROMPT_LINKS_CHANNEL,
+} from "./desktopPromptLinks";
+import {
+  DESKTOP_BROWSER_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_BROWSER_LINKS_CHANNEL,
+} from "./desktopBrowserLinks";
+import {
+  APPLE_SPEECH_AVAILABLE_CHANNEL,
+  APPLE_SPEECH_CANCEL_CHANNEL,
+  APPLE_SPEECH_PREPARE_CHANNEL,
+  APPLE_SPEECH_REQUEST_MIC_PERMISSION_CHANNEL,
+  APPLE_SPEECH_STATUS_CHANNEL,
+  APPLE_SPEECH_TRANSCRIBE_CHANNEL,
+} from "./ipc/appleSpeechChannels";
 import {
   DEVICE_SCREENSHOT_AUTHORIZATION_CHANNEL,
   DEVICE_SCREENSHOT_AUTHORIZATION_REPLY_CHANNEL,
@@ -21,6 +47,9 @@ const PICK_FILE_CHANNEL = "desktop:pick-file";
 const CONFIRM_CHANNEL = "desktop:confirm";
 const SET_THEME_CHANNEL = "desktop:set-theme";
 const SET_ICON_THEME_CHANNEL = "desktop:set-icon-theme";
+const GET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:get-language";
+const SET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:set-language";
+const GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL = "desktop:get-preferred-system-languages";
 const SET_AI_PROVIDER_CHANNEL = "desktop:set-ai-provider";
 const SET_ZOOM_FACTOR_CHANNEL = "desktop:set-zoom-factor";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
@@ -50,6 +79,7 @@ const APP_READY_TO_EXIT_CHANNEL = "desktop:app-ready-to-exit";
 const UPDATE_STATE_CHANNEL = "desktop:update-state";
 const UPDATE_GET_STATE_CHANNEL = "desktop:update-get-state";
 const UPDATE_RETRY_CHECK_CHANNEL = "desktop:update-retry-check";
+const UPDATE_CHECK_CHANNEL = "desktop:update-check";
 const UPDATE_DOWNLOAD_CHANNEL = "desktop:update-download";
 const UPDATE_INSTALL_CHANNEL = "desktop:update-install";
 const GET_WS_URL_CHANNEL = "desktop:get-ws-url";
@@ -86,6 +116,8 @@ const CODE_HOST_SYNC_SESSIONS_CHANNEL = "desktop:code-host:sync-sessions";
 const CODE_HOST_RUN_COMMAND_CHANNEL = "vscode:tabs-code-host:run-command";
 const CODE_HOST_GET_CHROME_STATE_CHANNEL = "desktop:code-host:get-chrome-state";
 const CODE_HOST_CHROME_STATE_CHANNEL = "desktop:code-host:chrome-state";
+const BROWSER_HOST_SHORTCUT_CHANNEL = "desktop:browser-host:shortcut";
+const BROWSER_HOST_SET_SHORTCUTS_CHANNEL = "desktop:browser-host:set-shortcuts";
 const BROWSER_HOST_GET_STATE_CHANNEL = "desktop:browser-host:get-state";
 const EXTENSION_LIST_CHANNEL = "desktop:extension:list";
 const EXTENSION_CHANGED_CHANNEL = "desktop:extension:changed";
@@ -121,6 +153,9 @@ const BROWSER_HOST_ENSURE_SESSION_CHANNEL = "desktop:browser-host:ensure-session
 const BROWSER_HOST_ACTIVATE_SESSION_CHANNEL = "desktop:browser-host:activate-session";
 const BROWSER_HOST_HIDE_SESSION_CHANNEL = "desktop:browser-host:hide-session";
 const BROWSER_HOST_NAVIGATE_SESSION_CHANNEL = "desktop:browser-host:navigate-session";
+const PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL = "desktop:preview-tunnel:access-request";
+const PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL = "desktop:preview-tunnel:access-response";
+const PREVIEW_TUNNEL_INVALIDATE_CHANNEL = "desktop:preview-tunnel:invalidate";
 const BROWSER_HOST_RELOAD_SESSION_CHANNEL = "desktop:browser-host:reload-session";
 const BROWSER_HOST_STOP_SESSION_CHANNEL = "desktop:browser-host:stop-session";
 const BROWSER_HOST_SET_ZOOM_CHANNEL = "desktop:browser-host:set-zoom";
@@ -285,6 +320,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   confirm: (message) => ipcRenderer.invoke(CONFIRM_CHANNEL, message),
   setTheme: (theme) => ipcRenderer.invoke(SET_THEME_CHANNEL, theme),
   setIconTheme: (theme) => ipcRenderer.invoke(SET_ICON_THEME_CHANNEL, theme),
+  getLanguagePreference: () => {
+    const result = ipcRenderer.sendSync(GET_LANGUAGE_PREFERENCE_CHANNEL);
+    return typeof result === "string" ? result : null;
+  },
+  setLanguagePreference: (language) =>
+    ipcRenderer.invoke(SET_LANGUAGE_PREFERENCE_CHANNEL, language),
+  getPreferredSystemLanguages: () => {
+    const result = ipcRenderer.sendSync(GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL);
+    return Array.isArray(result) ? result : [];
+  },
   setAiProvider: (provider) => ipcRenderer.invoke(SET_AI_PROVIDER_CHANNEL, provider),
   setZoomFactor: (factor) => ipcRenderer.invoke(SET_ZOOM_FACTOR_CHANNEL, factor),
   showContextMenu: (items, position) => ipcRenderer.invoke(CONTEXT_MENU_CHANNEL, items, position),
@@ -333,6 +378,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(MENU_ACTION_CHANNEL, wrappedListener);
     };
   },
+  takePendingPromptLinks: () => ipcRenderer.invoke(TAKE_PENDING_PROMPT_LINKS_CHANNEL),
+  onPromptLinksPending: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(PROMPT_LINKS_PENDING_CHANNEL, wrapped);
+    return () => ipcRenderer.removeListener(PROMPT_LINKS_PENDING_CHANNEL, wrapped);
+  },
+  takePendingBrowserLinks: () => ipcRenderer.invoke(TAKE_PENDING_BROWSER_LINKS_CHANNEL),
+  onBrowserLinksPending: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL, wrapped);
+  },
   listDataBackups: () => ipcRenderer.invoke("desktop:data-backups:list"),
   restartForDataBackup: (id, prepareVersion) =>
     ipcRenderer.invoke("desktop:data-backups:restart", id, prepareVersion),
@@ -340,6 +397,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   deleteDataBackup: (id) => ipcRenderer.invoke("desktop:data-backups:delete", id),
   getUpdateState: () => ipcRenderer.invoke(UPDATE_GET_STATE_CHANNEL),
   retryUpdateCheck: () => ipcRenderer.invoke(UPDATE_RETRY_CHECK_CHANNEL),
+  checkForUpdates: () => ipcRenderer.invoke(UPDATE_CHECK_CHANNEL),
   downloadUpdate: () => ipcRenderer.invoke(UPDATE_DOWNLOAD_CHANNEL),
   installUpdate: () => ipcRenderer.invoke(UPDATE_INSTALL_CHANNEL),
   getCodeHostState: () => ipcRenderer.invoke(CODE_HOST_GET_STATE_CHANNEL),
@@ -368,6 +426,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   probeBrowserReadiness: (input) => ipcRenderer.invoke("desktop:browser-readiness", input),
+  supportsRemoteLoopbackPreview: process.platform === "darwin" || process.platform === "linux",
+  onPreviewTunnelAccessRequest: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
+      if (typeof request !== "object" || request === null) return;
+      listener(request as Parameters<typeof listener>[0]);
+    };
+    ipcRenderer.on(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, wrappedListener);
+    };
+  },
+  respondPreviewTunnelAccess: (response) =>
+    ipcRenderer.invoke(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL, response),
+  invalidatePreviewTunnel: (input) => ipcRenderer.invoke(PREVIEW_TUNNEL_INVALIDATE_CHANNEL, input),
   configureBrowserComparison: (input) =>
     ipcRenderer.invoke("desktop:browser-comparison:configure", input),
   closeBrowserComparison: (input) => ipcRenderer.invoke("desktop:browser-comparison:close", input),
@@ -441,6 +513,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   runExtensionPaletteCommand: (input) =>
     ipcRenderer.invoke(EXTENSION_PALETTE_COMMAND_CHANNEL, input),
   hideExtensionTool: (input) => ipcRenderer.invoke(EXTENSION_HIDE_CHANNEL, input),
+  setBrowserShortcuts: (keybindings, terminalOpen) =>
+    ipcRenderer.invoke(BROWSER_HOST_SET_SHORTCUTS_CHANNEL, keybindings, terminalOpen),
+  onBrowserShortcut: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, shortcut: Parameters<typeof listener>[0]) =>
+      listener(shortcut);
+    ipcRenderer.on(BROWSER_HOST_SHORTCUT_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HOST_SHORTCUT_CHANNEL, wrapped);
+    };
+  },
   getBrowserSessionState: (input) =>
     ipcRenderer.invoke(BROWSER_HOST_GET_SESSION_STATE_CHANNEL, input),
   listBrowserWorkflowTabs: () => ipcRenderer.invoke("desktop:browser-host:list-workflow-tabs"),
@@ -481,6 +563,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getBrowserMediaSourceId: (input) => ipcRenderer.invoke(BROWSER_HOST_MEDIA_SOURCE_CHANNEL, input),
   saveBrowserRecording: (input) => ipcRenderer.invoke(BROWSER_HOST_SAVE_RECORDING_CHANNEL, input),
   pickBrowserElement: (input) => ipcRenderer.invoke(BROWSER_HOST_PICK_ELEMENT_CHANNEL, input),
+  browserAnnotationEditor: {
+    open: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_OPEN, input),
+    update: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_UPDATE, input),
+    complete: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_COMPLETE, input),
+    onEvent: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, input: DesktopBrowserAnnotationEvent) =>
+        callback(input);
+      ipcRenderer.on(BROWSER_ANNOTATION_EVENT, listener);
+      return () => { ipcRenderer.removeListener(BROWSER_ANNOTATION_EVENT, listener); };
+    },
+  },
   revealBrowserArtifact: (path) => ipcRenderer.invoke(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL, path),
   copyBrowserArtifactToClipboard: (path) =>
     ipcRenderer.invoke(BROWSER_HOST_COPY_ARTIFACT_CHANNEL, path),
@@ -652,5 +745,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(NOTIFICATION_OVERLAY_DISMISS_CHANNEL, handler);
     };
+  },
+  appleSpeech: {
+    getStatus: () => ipcRenderer.invoke(APPLE_SPEECH_STATUS_CHANNEL),
+    requestMicrophonePermission: () =>
+      ipcRenderer.invoke(APPLE_SPEECH_REQUEST_MIC_PERMISSION_CHANNEL),
+    supportedLocales: () => ipcRenderer.invoke(APPLE_SPEECH_AVAILABLE_CHANNEL),
+    prepare: (locale, options) =>
+      ipcRenderer.invoke(
+        APPLE_SPEECH_PREPARE_CHANNEL,
+        options?.requestId ? { locale, requestId: options.requestId } : locale,
+      ),
+    transcribe: (input) => ipcRenderer.invoke(APPLE_SPEECH_TRANSCRIBE_CHANNEL, input),
+    cancel: (requestId) => ipcRenderer.invoke(APPLE_SPEECH_CANCEL_CHANNEL, requestId),
   },
 } satisfies DesktopBridge);

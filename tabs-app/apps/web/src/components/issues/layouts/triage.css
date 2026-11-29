@@ -1,0 +1,527 @@
+/* Triage: one dense, keyboard-first column. Type, hairlines and neutral surfaces only. */
+.triage {
+  --triage-pad: 24px;
+  --triage-hairline: color-mix(in srgb, var(--border) 55%, transparent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  outline: none;
+}
+.triage-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Command bar */
+.triage-top {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  /* The dialog's own close button sits in the top right corner. */
+  padding: 16px 56px 6px var(--triage-pad);
+}
+.triage-bar {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 14px;
+  min-width: 0;
+}
+.triage-bar-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: color 120ms ease-out;
+}
+.triage-bar:focus-within .triage-bar-icon {
+  color: var(--foreground);
+}
+.triage-bar [data-slot="input-control"] {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+}
+.triage-bar input {
+  padding: 0 !important;
+  font-family: var(--font-sans);
+  font-size: 18px;
+  letter-spacing: -0.2px;
+  text-overflow: ellipsis;
+}
+.triage-bar input::placeholder {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.triage-bar input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 6px;
+  border-radius: var(--radius-control);
+}
+.triage-top-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 14px;
+}
+.triage-count {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+/* Filter line: active filters as text on the left, menus as text on the right */
+.triage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 24px;
+  min-height: 34px;
+  padding: 4px var(--triage-pad) 8px calc(var(--triage-pad) + 32px);
+  border-bottom: 1px solid var(--border);
+}
+.triage-tokens,
+.triage-menus,
+.triage-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.triage-menus {
+  margin-left: auto;
+}
+.triage-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+  color: var(--foreground);
+}
+.triage-token button {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.triage-token button:hover {
+  color: var(--foreground);
+}
+.triage-token button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.triage-token svg {
+  width: 11px;
+  height: 11px;
+}
+.triage-dot {
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}
+.triage-identity {
+  gap: 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.triage-slug {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.triage-identity [data-slot="select-trigger"],
+.triage-menus > [data-slot="select-trigger"],
+.triage-menus > [data-slot="button"] {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+}
+.triage-identity [data-slot="select-trigger"]::before,
+.triage-menus > [data-slot="select-trigger"]::before,
+.triage-menus > [data-slot="button"]::before {
+  display: none;
+}
+.triage-identity [data-slot="select-trigger"]:hover,
+.triage-menus > [data-slot="select-trigger"]:hover,
+.triage-menus > [data-slot="button"]:hover,
+.triage-menus > [data-slot="button"][data-popup-open],
+.triage-menus > [data-slot="select-trigger"][data-popup-open] {
+  background: transparent;
+  color: var(--foreground);
+}
+/* Picker and saved-view triggers read as text with a small chevron. */
+.triage-menus > [data-slot="button"] svg {
+  display: none;
+}
+.triage-menus > [data-slot="button"]::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  margin-left: 6px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  opacity: 0.7;
+}
+
+/* List */
+.triage-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.triage-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px var(--triage-pad) 7px;
+  border-bottom: 1px solid var(--triage-hairline);
+  background: color-mix(in srgb, var(--popover) 86%, transparent);
+  backdrop-filter: blur(12px);
+  font-family: var(--font-section, var(--font-display));
+  font-weight: var(--font-section-weight);
+  font-style: var(--font-section-style);
+  text-transform: var(--font-section-transform);
+  letter-spacing: var(--font-section-tracking);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.triage-group-count {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.triage-group ul {
+  display: flex;
+  flex-direction: column;
+}
+.triage-group li {
+  border-bottom: 1px solid var(--triage-hairline);
+  scroll-margin-top: 34px;
+}
+.triage-group li[data-open="true"] {
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+
+.triage-row {
+  position: relative;
+}
+.triage-row-main {
+  display: grid;
+  grid-template-columns: 14px 5.25rem minmax(0, 1fr) auto 2.75rem;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--triage-pad);
+  text-align: left;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+.triage-row:hover .triage-row-main,
+.triage-row-main:focus-visible,
+.triage-row-main[aria-expanded="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+.triage-row-main:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.triage-row-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.triage-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-row, var(--font-sans));
+  font-weight: var(--font-row-weight, 500);
+  letter-spacing: var(--font-row-tracking, normal);
+  font-size: 13.5px;
+}
+.triage-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  min-width: 6.5rem;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  transition: opacity 120ms ease-out;
+}
+.triage-row-label {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.triage-row-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  color: var(--foreground);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+}
+.triage-row-time {
+  text-align: right;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+/* Quiet actions replace the labels while a row is hovered or focused. */
+.triage-row-actions {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(var(--triage-pad) + 2.75rem + 8px);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 120ms ease-out,
+    visibility 0s linear 120ms;
+}
+.triage-row:is(:hover, :focus-within) .triage-row-actions {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+.triage-row:is(:hover, :focus-within) .triage-row-meta {
+  opacity: 0;
+}
+.triage-row-actions [data-slot="button"] {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+}
+.triage-row-actions [data-slot="button"]:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+.triage-row-actions [data-slot="button"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The detail opens in place, indented under the title column. */
+.triage-expansion-inner {
+  min-height: 8rem;
+  max-width: 54rem;
+  padding: 6px var(--triage-pad) 28px calc(var(--triage-pad) + 26px);
+}
+.triage-expansion [data-presentation="editorial"] {
+  padding: 8px 0 0;
+  overflow: visible;
+  max-height: none;
+}
+.triage-expansion [data-slot="issue-back"] {
+  display: none;
+}
+.triage-pinned-label {
+  margin-bottom: 4px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.triage-more {
+  padding: 14px var(--triage-pad) 22px;
+}
+.triage-alert {
+  padding: 10px var(--triage-pad);
+  font-size: 12.5px;
+  color: var(--destructive);
+}
+
+/* Loading rows are shaped like real rows. */
+.triage-skeleton-row {
+  display: grid;
+  grid-template-columns: 14px 5.25rem minmax(0, 1fr) 2.75rem;
+  align-items: center;
+  column-gap: 12px;
+  height: 40px;
+  padding: 0 var(--triage-pad);
+  border-bottom: 1px solid var(--triage-hairline);
+}
+.triage-skeleton-glyph {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-control);
+}
+.triage-skeleton-key {
+  width: 3rem;
+  height: 10px;
+}
+.triage-skeleton-title {
+  height: 12px;
+}
+.triage-skeleton-time {
+  justify-self: end;
+  width: 1.75rem;
+  height: 10px;
+}
+
+/* Legend */
+.triage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 22px;
+  padding: 9px var(--triage-pad);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.triage-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.triage-legend > span kbd:first-child {
+  margin-right: 0;
+}
+.triage-legend > span kbd:last-of-type {
+  margin-right: 4px;
+}
+
+/* Sheet from the right, over a blurred neutral backdrop */
+.triage-sheet-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+}
+.triage-sheet-layer[data-open="false"] {
+  pointer-events: none;
+}
+.triage-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--popover) 60%, transparent);
+  backdrop-filter: blur(6px);
+}
+.triage-sheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(32rem, 100%);
+  background: var(--popover);
+  border-left: 1px solid var(--border);
+  outline: none;
+}
+.triage-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 6px 24px;
+}
+.triage-sheet-label {
+  font-family: var(--font-section, var(--font-display));
+  font-weight: var(--font-section-weight);
+  font-style: var(--font-section-style);
+  text-transform: var(--font-section-transform);
+  letter-spacing: var(--font-section-tracking);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.triage-sheet-body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+/* Narrow: drop the meta column; the title keeps the room. */
+@media (max-width: 639px) {
+  .triage {
+    --triage-pad: 16px;
+  }
+  .triage-top {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-left: 16px;
+  }
+  .triage-bar {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .triage-top-actions {
+    order: 0;
+    width: calc(100% - 40px);
+    justify-content: space-between;
+  }
+  .triage-filters {
+    padding-left: var(--triage-pad);
+  }
+  .triage-row-main,
+  .triage-skeleton-row {
+    grid-template-columns: 14px 4.5rem minmax(0, 1fr) 2.5rem;
+  }
+  .triage-row-meta {
+    display: none;
+  }
+  .triage-row-actions {
+    right: calc(var(--triage-pad) + 2.5rem + 8px);
+  }
+  .triage-expansion-inner {
+    padding-left: var(--triage-pad);
+  }
+  .issue-url-row form {
+    padding-inline: 16px;
+  }
+}

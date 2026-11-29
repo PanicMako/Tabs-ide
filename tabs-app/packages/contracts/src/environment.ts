@@ -98,10 +98,20 @@ export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
+  peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** The environment can persist model preferences and migrate legacy client values. */
+  modelPreferences: Schema.optionalKey(Schema.Boolean),
+  /** Audio requests can require the exact transcription model allowed by the client. */
+  voiceTranscriptionModelPinning: Schema.optionalKey(Schema.Boolean),
   /** Missing on older servers, which still accept inline image attachments. */
   attachmentUploads: Schema.optionalKey(Schema.Boolean),
   /** Uploaded files may accompany question answers. */
   questionAttachments: Schema.optionalKey(Schema.Boolean),
+  agentFeedback: Schema.optionalKey(Schema.Boolean),
+  automaticAgentFeedback: Schema.optionalKey(Schema.Boolean),
+  remoteLoopbackPreview: Schema.optionalKey(Schema.Boolean),
+  /** Verifies the expected listener PID for an explicit companion-port grant. */
+  remoteLoopbackPreviewCompanions: Schema.optionalKey(Schema.Boolean),
   /** Missing on servers that only accept image attachments. */
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
@@ -114,6 +124,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   pullRequestChecks: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
+  /** Server starts a new provider conversation when message.dispatch sets freshContext. */
+  freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server understands canonical inline context links plus their message context records.
       Absent on servers from before inline context shipped, which drop the records and forward
       the links as literal text -- so a client must serialize context the legacy way for them. */
@@ -124,13 +136,18 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       pre-settlement servers, so clients treat missing as unsupported and
       never send the commands under version skew. */
   threadSettlement: Schema.optionalKey(Schema.Boolean),
+  /** Older environments may not serve the Force stop operation. */
+  threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Server evaluates merge and inactivity settlement without a client. */
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
+  storageCleanupRun: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
   /** Server honors the `worktreesDirectory` setting. */
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
-  /** Server persists the opt-in for continuing interrupted threads after restarts. */
+  /** Whether this server supports the optional copy-on-write checkout cache. */
+  fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  /** Server honors the setting for continuing interrupted threads after restarts. */
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   /** Server resolves `projectSettingsOverrides`; older servers ignore the key. */
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
@@ -175,6 +192,18 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       shaping and validation when this is absent. */
   serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
+  /** Server supports read-only terminal output observation. */
+  queuedRunStart: Schema.optionalKey(Schema.Boolean),
+  terminalObservation: Schema.optionalKey(Schema.Boolean),
+  threadFindStreaming: Schema.optionalKey(Schema.Boolean),
+  commandOutputStreaming: Schema.optionalKey(Schema.Boolean),
+  threadIssueLinks: Schema.optionalKey(Schema.Boolean),
+  threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
+  issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  linearAllTeams: Schema.optionalKey(Schema.Boolean),
+  /** Server streams invalidations for linked pull request and issue thread lists. */
+  linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
+  vcsBranchStatus: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.pull-request.watch and wakes agents on pull request changes. */
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
@@ -187,6 +216,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server can stream self-update progress before acknowledging the
       restart. Clients fall back to server.updateServer when absent. */
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),
+  standaloneServerReleaseTracks: Schema.optionalKey(Schema.Boolean),
   /** Server can durably mark running provider turns before a self-update and
       continue them after the replacement process starts. */
   serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
@@ -201,6 +231,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       Absent on older servers, where clients must clone with the blocking
       `sourceControl.cloneRepository` call instead. */
   projectCloneTracking: Schema.optionalKey(Schema.Boolean),
+  /** Server persists the repository host visibility preferences. */
+  offeredSourceControlProviders: Schema.optionalKey(Schema.Boolean),
+  projectTransfer: Schema.optionalKey(Schema.Boolean),
   /** Server detects `platform.machine` and persists the `environmentIcon`
       setting. Older servers drop the key on write, so clients show the
       picker inert rather than offering a choice that would never stick. */

@@ -20,6 +20,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
   type ProviderReplayEntry,
 } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
@@ -31,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
@@ -39,6 +41,7 @@ import { describe } from "vitest";
 
 import type {
   ProviderAdapterV2Event,
+  ProviderAdapterV2OpenSessionInput,
   ProviderAdapterV2SessionRuntime,
 } from "../ProviderAdapter.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
@@ -64,11 +67,18 @@ const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
   frame: { type: "sdk.response", operation, data },
 });
 const replyData = (operation: string, data: unknown) => reply(operation, { data });
-const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry => ({
+const event = (type: string, data: Record<string, unknown>, version = 1): ProviderReplayEntry => ({
   type: "emit_inbound",
   frame: {
     type: "sdk.event",
-    event: { id: `evt_${type.replaceAll(".", "")}0000`, created: 1, type, data, ...durable },
+    event: {
+      id: `evt_${type.replaceAll(".", "")}0000`,
+      created: 1,
+      type,
+      data,
+      durable: { ...durable.durable, version },
+      ...(type.startsWith("rpc.") ? { location: { directory: WORK } } : {}),
+    },
   },
 });
 const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
@@ -313,7 +323,13 @@ const colorForm = {
  */
 const resumed = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean; readonly supervised?: boolean },
+  options?: {
+    readonly external?: boolean;
+    readonly supervised?: boolean;
+    readonly version?: string;
+    readonly initialGoal?: unknown;
+    readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
+  },
 ) =>
   Effect.gen(function* () {
     const runtime = yield* openCode2ReplayRuntime(
@@ -322,6 +338,9 @@ const resumed = (
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
+        ...(options?.version === "2.2.5"
+          ? [out("rpc.call", "<any>"), reply("rpc.call", { output: options.initialGoal ?? null })]
+          : []),
         ...(options?.supervised === true
           ? [
               out("agent.list", "<any>"),
@@ -332,7 +351,13 @@ const resumed = (
           : []),
         ...entries,
       ]),
-      options?.external === undefined ? undefined : { external: options.external },
+      {
+        ...(options?.external === undefined ? {} : { external: options.external }),
+        ...(options?.version === undefined ? {} : { version: options.version }),
+        ...(options?.publishCommandOutput === undefined
+          ? {}
+          : { publishCommandOutput: options.publishCommandOutput }),
+      },
     );
     const thread = yield* runtime.resumeThread({
       providerThread: providerThread(yield* DateTime.now),
@@ -398,6 +423,122 @@ const history = {
 };
 
 describe("OpenCode2 adapter", () => {
+  it.effect("reads native OpenCode goal state and settles the show command without a prompt", () =>
+    Effect.gen(function* () {
+      const initialGoal = { objective: "Ship review", status: "paused", rounds: 2 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          out("rpc.call", "<any>"),
+          reply("rpc.call", {
+            output: { ...initialGoal, status: "complete", rounds: 3, reason: "Verified" },
+          }),
+        ],
+        { version: "2.2.5", initialGoal },
+      );
+      assert.equal(runtime.providerSession.capabilities.turns.supportsNativeGoals, true);
+      assert.deepInclude(thread.goal, { objective: "Ship review", status: "paused", checks: 2 });
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((row) => row.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal" } });
+      const rows = yield* Fiber.join(events);
+      const goal = rows.findLast((row) => row.type === "provider_thread.updated")?.providerThread
+        .goal;
+      assert.deepInclude(goal, { status: "complete", checks: 3, lastCheck: "Verified" });
+      assert.deepInclude(rows.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds a native OpenCode goal across executions until it is complete", () =>
+    Effect.gen(function* () {
+      const goal = { objective: "Ship review", status: "active", rounds: 1 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("rpc.opencode.goal.changed", { sessionID: SESSION, goal }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("rpc.call", "<any>"),
+          reply("rpc.call", { output: goal }),
+          event("session.execution.started", { sessionID: SESSION }),
+          event("rpc.opencode.goal.changed", {
+            sessionID: SESSION,
+            goal: { ...goal, status: "complete", rounds: 2 },
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { version: "2.2.5" },
+      );
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((row) => row.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const rows = yield* Fiber.join(events);
+      const latest = rows.findLast((row) => row.type === "provider_thread.updated");
+      assert.deepInclude(latest?.providerThread.goal, { status: "complete", checks: 2 });
+      assert.deepInclude(rows.at(-1), { type: "turn.terminal", status: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("settles a native OpenCode goal pause without waiting for a model execution", () =>
+    Effect.gen(function* () {
+      const goal = { objective: "Ship review", status: "active", rounds: 1 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("command.list", "<any>"),
+          reply("command.list", { location: { directory: WORK }, data: [{ name: "goal" }] }),
+          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+          reply("message.list", { data: [], cursor: {} }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          reply("session.command", null),
+          event("rpc.opencode.goal.changed", {
+            sessionID: SESSION,
+            goal: { ...goal, status: "paused" },
+          }),
+        ],
+        { version: "2.2.5", initialGoal: goal },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal pause" } });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("completes native OpenCode goal clear when no goal is set", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("command.list", "<any>"),
+          reply("command.list", { location: { directory: WORK }, data: [{ name: "goal" }] }),
+          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+          reply("message.list", { data: [], cursor: {} }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "clear" }),
+          reply("session.command", {
+            status: 500,
+            body: { _tag: "CommandExecutionError", command: "goal", message: "No goal is set." },
+          }),
+        ],
+        { version: "2.2.5" },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn({ ...input, message: { ...input.message, text: "/goal clear" } });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("switches the session's model and variant before a turn that changed them", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
@@ -508,6 +649,7 @@ describe("OpenCode2 adapter", () => {
         ],
         { external: true },
       ).pipe(Scope.provide(scope));
+      assert.isUndefined(runtime.awaitBackgroundTasks);
       yield* runtime.startTurn(turnInput(thread));
       yield* Scope.close(scope, Exit.void);
     }),
@@ -564,6 +706,410 @@ describe("OpenCode2 adapter", () => {
       yield* Fiber.join(interrupt);
       assert.equal((yield* Fiber.join(terminal))?.status, "interrupted");
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  const shellTool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+  const shellId = "sh_live";
+  const shellCommand = "echo first; echo second";
+  const launchShell = [
+    out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+    promptAccepted,
+    event("session.execution.started", { sessionID: SESSION }),
+    event("session.tool.input.started", { ...shellTool, name: "shell" }),
+    event("session.tool.called", {
+      ...shellTool,
+      input: { command: shellCommand },
+      executed: false,
+    }),
+    event("session.tool.progress", {
+      ...shellTool,
+      assistantMessageID: "msg_unrelated",
+      metadata: { shellID: "sh_unrelated" },
+    }),
+    event("session.tool.progress", { ...shellTool, metadata: { shellID: shellId } }),
+  ];
+  const readShellOutput = (cursor: number) =>
+    out("shell.output", {
+      id: shellId,
+      "location[directory]": WORK,
+      cursor: String(cursor),
+      limit: "65536",
+    });
+  const shellOutput = (output: string, cursor: number) =>
+    reply("shell.output", {
+      data: { output, cursor, size: cursor, truncated: false },
+      location: { directory: WORK },
+    });
+
+  it.live("streams native shell pages by byte cursor and keeps the final tool result", () =>
+    Effect.gen(function* () {
+      const chunks: Array<{ threadId: string; itemId: string; output: string }> = [];
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchShell,
+          readShellOutput(0),
+          shellOutput("🙂\n", 5),
+          readShellOutput(5),
+          shellOutput("second\n", 12),
+          // Leave the next read unresolved so the terminal event can overtake it.
+          readShellOutput(12),
+          reply("shell.output", "<hang>"),
+          event("session.tool.success", {
+            ...shellTool,
+            content: [{ type: "text", text: "canonical result" }],
+            metadata: { exit: 0 },
+            executed: true,
+          }, 2),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        {
+          version: "2.0.23",
+          publishCommandOutput: (threadId, itemId, output) =>
+            Effect.sync(() => {
+              chunks.push({ threadId, itemId, output });
+            }),
+        },
+      );
+      const items: OrchestrationV2TurnItem[] = [];
+      const ended = yield* runtime.events.pipe(
+        Stream.tap((value) =>
+          Effect.sync(() => {
+            if (value.type === "turn_item.updated" && value.turnItem.type === "command_execution") {
+              items.push(value.turnItem);
+            }
+          }),
+        ),
+        Stream.takeUntil((value) => value.type === "turn.terminal"),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Fiber.join(ended);
+      const command = items.at(-1);
+      assert(command?.type === "command_execution");
+      assert.equal(command.status, "completed");
+      assert.equal(command.input, shellCommand);
+      assert.equal(command.output, "canonical result");
+      assert.equal(command.exitCode, 0);
+      assert.deepEqual(chunks, [
+        { threadId, itemId: command.id, output: "🙂\n" },
+        { threadId, itemId: command.id, output: "second\n" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps the last shell output when the execution ends without a tool result", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchShell,
+          readShellOutput(0),
+          shellOutput("partial", 7),
+          readShellOutput(7),
+          reply("shell.output", "<hang>"),
+          event("session.execution.interrupted", { sessionID: SESSION, reason: "user" }),
+        ],
+        { version: "2.0.23", publishCommandOutput: () => Effect.void },
+      );
+      const completed = yield* runtime.events.pipe(
+        Stream.filter((value) => value.type === "turn_item.updated"),
+        Stream.map((value) => value.turnItem),
+        Stream.filter((item) => item.type === "command_execution"),
+        Stream.filter((item) => item.status === "interrupted"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const item = Option.getOrThrow(yield* Fiber.join(completed));
+      assert.equal(item.output, "partial");
+    }).pipe(Effect.scoped),
+  );
+
+  const detachedLaunch = [
+    ...launchShell,
+    event(
+      "session.tool.success",
+      {
+        ...shellTool,
+        content: [{ type: "text", text: "Command moved to the background" }],
+        metadata: { status: "running", shellID: shellId },
+        executed: true,
+      },
+      2,
+    ),
+    event("session.execution.succeeded", { sessionID: SESSION }),
+  ];
+  const shellRequest = (method: "shell.get" | "shell.remove") =>
+    out(method, { id: shellId, "location[directory]": WORK });
+  const detachedStatus = (status: "running" | "exited", extra: Record<string, unknown> = {}) =>
+    reply("shell.get", {
+      data: {
+        id: shellId,
+        status,
+        command: shellCommand,
+        cwd: WORK,
+        shell: "/bin/sh",
+        file: "/work/shell.out",
+        metadata: { sessionID: SESSION },
+        time: { started: 1 },
+        ...extra,
+      },
+      location: { directory: WORK },
+    });
+
+  it.live(
+    "keeps a detached shell after its turn and reconciles its final output after reconnect",
+    () =>
+      Effect.gen(function* () {
+        const chunks: string[] = [];
+        const { runtime, thread } = yield* resumed(
+          [
+            ...detachedLaunch,
+            shellRequest("shell.get"),
+            detachedStatus("running"),
+            readShellOutput(0),
+            shellOutput("first\n", 6),
+            shellRequest("shell.get"),
+            reply("shell.get", "<hang>"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            out("session.active"),
+            reply("session.active", { data: {} }),
+            shellRequest("shell.get"),
+            detachedStatus("exited", { exit: 3 }),
+            readShellOutput(6),
+            shellOutput("last\n", 11),
+          ],
+          {
+            version: "2.0.23",
+            publishCommandOutput: (_threadId, _itemId, output) =>
+              Effect.sync(() => {
+                chunks.push(output);
+              }),
+          },
+        );
+        const seen: ProviderAdapterV2Event[] = [];
+        const completed = yield* runtime.events.pipe(
+          Stream.tap((value) =>
+            Effect.sync(() => {
+              seen.push(value);
+            }),
+          ),
+          Stream.takeUntil(
+            (value) =>
+              value.type === "provider_thread.updated" &&
+              value.providerThread.pendingBackgroundTasks?.length === 0,
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        yield* Fiber.join(completed);
+        const firstRoster = seen.find(
+          (item) =>
+            item.type === "provider_thread.updated" &&
+            item.providerThread.pendingBackgroundTasks?.length === 1,
+        );
+        assert(firstRoster?.type === "provider_thread.updated");
+        assert.deepEqual(firstRoster.providerThread.pendingBackgroundTasks, [
+          { taskId: shellId, kind: "command", description: shellCommand },
+        ]);
+        const command = seen.findLast(
+          (item) => item.type === "turn_item.updated" && item.turnItem.type === "command_execution",
+        );
+        assert(
+          command?.type === "turn_item.updated" && command.turnItem.type === "command_execution",
+        );
+        assert.equal(command.turnItem.status, "failed");
+        assert.equal(command.turnItem.output, "first\nlast\n");
+        assert.equal(command.turnItem.exitCode, 3);
+        assert.deepEqual(chunks, ["first\n"]);
+        assert.isBelow(
+          seen.findIndex((item) => item.type === "turn.terminal"),
+          seen.indexOf(command),
+        );
+        assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops only the owning thread's detached shell and retains its captured output", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        readShellOutput(0),
+        shellOutput("partial", 7),
+        shellRequest("shell.remove"),
+        reply("shell.remove", null),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      const stop = runtime.stopTask!;
+      const wrong = yield* Effect.result(
+        stop({
+          providerThread: { ...thread, id: ProviderThreadId.make("different-provider-thread") },
+          taskId: shellId,
+        }),
+      );
+      assert.isTrue(Result.isFailure(wrong));
+      yield* stop({ providerThread: thread, taskId: shellId });
+      const item = yield* runtime.events.pipe(
+        Stream.filter((value) => value.type === "turn_item.updated"),
+        Stream.map((value) => value.turnItem),
+        Stream.filter((value) => value.type === "command_execution"),
+        Stream.filter((value) => value.status === "interrupted"),
+        Stream.runHead,
+      );
+      assert.equal(Option.getOrThrow(item).output, "partial");
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("marks and releases only verified OpenCode shell waits and clears them on exit", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running", { metadata: { sessionID: "ses_unrelated" } }),
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        shellRequest("shell.get"),
+        detachedStatus("running"),
+        shellRequest("shell.get"),
+        detachedStatus("exited", { exit: 0 }),
+        readShellOutput(0),
+        shellOutput("done", 4),
+      ]);
+      const terminal = yield* Deferred.make<void>();
+      const recorded = yield* runtime.events.pipe(
+        Stream.tap((value) =>
+          value.type === "turn.terminal" ? Deferred.succeed(terminal, undefined) : Effect.void,
+        ),
+        Stream.filter(
+          (value): value is Extract<ProviderAdapterV2Event, { type: "provider_thread.updated" }> =>
+            value.type === "provider_thread.updated",
+        ),
+        Stream.map((event) => event.providerThread.pendingBackgroundTasks),
+        Stream.filter((tasks) => tasks !== undefined),
+        Stream.takeUntil((tasks) => tasks.length === 0),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Deferred.await(terminal);
+      const wait = runtime.awaitBackgroundTasks!;
+      const mark = { providerThread: thread, taskIds: [shellId], awaited: true };
+      assert.deepEqual(
+        yield* wait({
+          ...mark,
+          providerThread: { ...thread, id: ProviderThreadId.make("different-provider-thread") },
+        }),
+        { matched: [] },
+      );
+      assert.deepEqual(
+        yield* wait({
+          ...mark,
+          providerThread: { ...thread, providerSessionId: ProviderSessionId.make("stale-session") },
+        }),
+        { matched: [] },
+      );
+      assert.deepEqual(yield* wait(mark), { matched: [] });
+      assert.deepEqual(yield* wait({ ...mark, taskIds: ["unknown", shellId, shellId] }), {
+        matched: [shellId],
+      });
+      assert.deepEqual(yield* wait({ ...mark, awaited: false }), { matched: [shellId] });
+      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+      assert.deepEqual(yield* wait(mark), { matched: [shellId] });
+      yield* TestClock.adjust("1 second");
+      const snapshots = yield* Fiber.join(recorded);
+      const task = { taskId: shellId, kind: "command" as const, description: shellCommand };
+      assert.deepEqual(snapshots, [
+        [task],
+        [task],
+        [{ ...task, awaited: true }],
+        [task],
+        [{ ...task, awaited: true }],
+        [],
+      ]);
+      assert.deepEqual(yield* wait(mark), { matched: [] });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retains a verified wait from a native wake until its continuation claims the shell",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<void>();
+        const { runtime, thread } = yield* resumed([
+          ...detachedLaunch.slice(2),
+          shellRequest("shell.get"),
+          detachedStatus("running"),
+        ]).pipe(
+          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+            offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+            take: Effect.never,
+          }),
+        );
+        yield* Deferred.await(offered);
+        const wait = runtime.awaitBackgroundTasks!;
+        const mark = { providerThread: thread, taskIds: [shellId], awaited: true };
+        const found = yield* Effect.gen(function* () {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const result = yield* wait(mark);
+            if (result.matched.length > 0) return result.matched;
+            yield* Effect.yieldNow;
+          }
+          return [];
+        });
+        assert.deepEqual(found, [shellId]);
+
+        const pending = yield* runtime.events.pipe(
+          Stream.filter(
+            (
+              value,
+            ): value is Extract<ProviderAdapterV2Event, { type: "provider_thread.updated" }> =>
+              value.type === "provider_thread.updated",
+          ),
+          Stream.flatMap((event) =>
+            Stream.fromIterable(event.providerThread.pendingBackgroundTasks ?? []),
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const continuation = turnInput(thread);
+        yield* runtime.startTurn({
+          ...continuation,
+          message: { ...continuation.message, createdBy: "agent", creationSource: "provider" },
+        });
+        assert.deepEqual(Option.getOrThrow(yield* Fiber.join(pending)), {
+          taskId: shellId,
+          kind: "command",
+          description: shellCommand,
+          awaited: true,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to read or stop a detached ID reported under a different native session", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...detachedLaunch,
+        shellRequest("shell.get"),
+        detachedStatus("running", { metadata: { sessionID: "ses_unrelated" } }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Fiber.join(terminal);
+      const result = yield* Effect.result(
+        runtime.stopTask!({ providerThread: thread, taskId: shellId }),
+      );
+      assert.isTrue(Result.isFailure(result));
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }).pipe(Effect.scoped),
   );
 
   /** A subagent's session as 2.0.18 announced it in the spike's `background` run. */
@@ -652,6 +1198,46 @@ describe("OpenCode2 adapter", () => {
       });
       assert.equal((yield* watch.terminal)?.status, "interrupted");
       assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("individual OpenCode Stop interrupts only the selected child session", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...backgroundLaunch(CHILD),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { interrupted: true }),
+      ]);
+      const row =
+        yield* Deferred.make<
+          Extract<ProviderAdapterV2Event, { type: "subagent.updated" }>["subagent"]
+        >();
+      const outcome = yield* Deferred.make<string>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "subagent.updated" || event.subagent.childThreadId === null) {
+            return Effect.void;
+          }
+          return event.subagent.status === "interrupted"
+            ? Deferred.succeed(outcome, event.subagent.status)
+            : Deferred.succeed(row, event.subagent);
+        }),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      const task = yield* Deferred.await(row);
+      const taskId = task.nativeTaskRef!.nativeId!;
+      const stop = runtime.stopSubagent!;
+      const forged = yield* Effect.result(
+        stop({
+          providerThread: thread,
+          task: { ...task, childThreadId: ThreadId.make("forged") },
+          taskId,
+        }),
+      );
+      assert.equal(forged._tag, "Failure");
+      yield* stop({ providerThread: thread, task, taskId });
+      assert.equal(yield* Deferred.await(outcome), "interrupted");
     }).pipe(Effect.scoped),
   );
 
@@ -2034,6 +2620,11 @@ describe("OpenCode2 adapter", () => {
     Effect.gen(function* () {
       const call = "call-resume";
       const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant_2", id: call };
+      const trackedRule = {
+        action: "external_directory",
+        resource: "/repos/approved/*",
+        effect: "allow",
+      };
       const { runtime, thread } = yield* resumed([
         // A first turn on Full access runs the subagent once.
         ...subagentAsks(CHILD).slice(0, -1),
@@ -2049,7 +2640,10 @@ describe("OpenCode2 adapter", () => {
         // The thread is now Supervised: the parent gets the narrower rules...
         out("agent.list", "<any>"),
         reply("agent.list", agentList),
-        out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+        out("session.update", {
+          sessionID: SESSION,
+          permissions: [...supervisedRules.slice(0, 3), trackedRule, ...supervisedRules.slice(3)],
+        }),
         reply("session.update", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -2070,7 +2664,7 @@ describe("OpenCode2 adapter", () => {
         // The subagent gets them too before its execution runs anything.
         out("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          permissions: [...supervisedRules.slice(0, 3), trackedRule, ...mcpRules],
         }),
         reply("session.update", null),
         event("session.execution.started", { sessionID: CHILD }),
@@ -2106,7 +2700,10 @@ describe("OpenCode2 adapter", () => {
         runOrdinal: 2,
         providerTurnOrdinal: 2,
         attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
-        runtimePolicy: policy("approval-required"),
+        runtimePolicy: {
+          ...policy("approval-required"),
+          extraRoots: ["/repos/approved/", "/repos/untrusted*"],
+        },
       });
       assert.deepEqual(
         [...(yield* Fiber.join(ended))].map((terminal) => terminal.status),

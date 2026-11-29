@@ -109,8 +109,12 @@ export const layerExecutor: Layer.Layer<
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
           case "provider-runtime.continue": {
-            const sourceRunId = effect.request.sourceRunId;
-            return continueRestartedRun({ threadId: effect.threadId, sourceRunId }).pipe(
+            const { sourceRunId, processLossCount } = effect.request;
+            return continueRestartedRun({
+              threadId: effect.threadId,
+              sourceRunId,
+              processLossCount,
+            }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),
               // A continuation that will never run still owes a delegated parent a result.
@@ -362,6 +366,7 @@ export const layerExecutor: Layer.Layer<
           case "provider-thread.rollback":
             return checkpointRollback
               .execute({
+                requestId: effect.commandId,
                 threadId: effect.threadId,
                 providerThreadId: effect.request.providerThreadId,
                 checkpointId: effect.request.checkpointId,
@@ -372,8 +377,8 @@ export const layerExecutor: Layer.Layer<
               })
               .pipe(
                 // The last failed attempt tells waiting clients it failed,
-                // instead of leaving them to time out. Clients get a fixed
-                // message; the worker logs the full cause for each attempt.
+                // instead of leaving them to time out. The worker logs the
+                // full cause, while the client receives the user-facing reason.
                 Effect.tapCause((cause) =>
                   willRetry || Cause.hasInterruptsOnly(cause)
                     ? Effect.void
@@ -383,7 +388,10 @@ export const layerExecutor: Layer.Layer<
                           commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
                           threadId: effect.threadId,
                           requestId: effect.commandId,
-                          message: CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+                          message: Option.match(Cause.findErrorOption(cause), {
+                            onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+                            onSome: (error) => error.message,
+                          }),
                         })
                         .pipe(
                           Effect.catchCause((recordCause) =>

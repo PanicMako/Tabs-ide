@@ -1,7 +1,11 @@
+import type { ThreadId } from "@tabs/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@tabs/contracts/settings";
 import type { Thread } from "../types";
 import { cn } from "../lib/utils";
+import { isSettled, isSnoozed } from "../state/threadLifecycle";
 import {
+  derivePendingApprovals,
+  derivePendingUserInputs,
   findLatestProposedPlan,
   hasActionableProposedPlan,
   isLatestTurnSettled,
@@ -19,6 +23,7 @@ type SidebarThreadSortInput = Pick<Thread, "createdAt" | "updatedAt" | "messages
 
 export interface ThreadStatusPill {
   label:
+    | "Goal"
     | "Working"
     | "Connecting"
     | "Completed"
@@ -34,6 +39,7 @@ const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
   "Pending Approval": 5,
   "Awaiting Input": 4,
   Working: 3,
+  Goal: 3,
   Connecting: 3,
   "Plan Ready": 2,
   Completed: 1,
@@ -41,7 +47,7 @@ const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
 
 type ThreadStatusInput = Pick<
   Thread,
-  "interactionMode" | "latestTurn" | "lastVisitedAt" | "proposedPlans" | "session"
+  "interactionMode" | "latestTurn" | "lastVisitedAt" | "proposedPlans" | "session" | "goal"
 >;
 
 export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">): boolean {
@@ -58,6 +64,59 @@ export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">):
     return true;
   }
   return false;
+}
+
+function sidebarThreadNeedsAttention(thread: Thread): boolean {
+  return (
+    thread.sidebarWork?.needsAttention ??
+    (Boolean(thread.error) ||
+      derivePendingApprovals(thread.activities).length > 0 ||
+      derivePendingUserInputs(thread.activities).length > 0)
+  );
+}
+
+export function sidebarThreadIsWorking(thread: Thread): boolean {
+  return (
+    (thread.sidebarWork?.running ?? isThreadWorking(thread)) && !sidebarThreadNeedsAttention(thread)
+  );
+}
+
+export const EMPTY_SIDEBAR_WORKING_THREADS: ReadonlyMap<ThreadId, number> = new Map();
+const WORKING_EXIT_GRACE_MS = 2_000;
+const STALE_WORK_MS = 60_000;
+
+/** A run can settle just before its continuation starts. Hold placement briefly. */
+export function updateSidebarWorkingThreads(
+  previous: ReadonlyMap<ThreadId, number>,
+  threads: readonly Thread[],
+  now: number,
+): ReadonlyMap<ThreadId, number> {
+  const working = new Map<ThreadId, number>();
+  for (const thread of threads) {
+    if (
+      thread.archivedAt !== null ||
+      thread.pinnedAt ||
+      isSnoozed(thread, now) ||
+      isSettled(thread, thread.updatedAt ?? thread.createdAt) ||
+      sidebarThreadNeedsAttention(thread)
+    )
+      continue;
+
+    if (thread.sidebarWork?.running ?? isThreadWorking(thread)) {
+      working.set(thread.id, Infinity);
+      continue;
+    }
+    const prior = previous.get(thread.id);
+    if (prior === undefined) continue;
+    const completedAt = Date.parse(thread.sidebarWork?.lastCompletedAt ?? "");
+    if (completedAt + STALE_WORK_MS <= now) continue;
+    const deadline = prior === Infinity ? now + WORKING_EXIT_GRACE_MS : prior;
+    if (deadline > now) working.set(thread.id, deadline);
+  }
+  return working.size === previous.size &&
+    [...working].every(([id, deadline]) => previous.get(id) === deadline)
+    ? previous
+    : working;
 }
 
 export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
@@ -89,31 +148,32 @@ export function resolveThreadRowClassName(input: {
   isActive: boolean;
   isSelected: boolean;
 }): string {
+  // Rows are plain at rest; only hover/selected paints an inset control-radius background.
   const baseClassName =
-    "h-7 w-full translate-x-0 cursor-pointer justify-start px-2 text-left select-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+    "h-7 w-full translate-x-0 cursor-pointer justify-start px-2 text-left select-none [font-family:var(--font-row,var(--font-sans))] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
   if (input.isSelected && input.isActive) {
     return cn(
       baseClassName,
-      "bg-primary/22 text-foreground font-medium hover:bg-primary/26 hover:text-foreground dark:bg-primary/30 dark:hover:bg-primary/36",
+      "bg-foreground/12 text-foreground font-medium hover:bg-foreground/14 hover:text-foreground",
     );
   }
 
   if (input.isSelected) {
     return cn(
       baseClassName,
-      "bg-primary/15 text-foreground hover:bg-primary/19 hover:text-foreground dark:bg-primary/22 dark:hover:bg-primary/28",
+      "bg-foreground/9 text-foreground hover:bg-foreground/11 hover:text-foreground",
     );
   }
 
   if (input.isActive) {
     return cn(
       baseClassName,
-      "bg-accent/85 text-foreground font-medium hover:bg-accent hover:text-foreground dark:bg-accent/55 dark:hover:bg-accent/70",
+      "bg-foreground/7 text-foreground font-medium hover:bg-foreground/9 hover:text-foreground",
     );
   }
 
-  return cn(baseClassName, "text-muted-foreground hover:bg-accent hover:text-foreground");
+  return cn(baseClassName, "text-muted-foreground hover:bg-foreground/6 hover:text-foreground");
 }
 
 export function resolveThreadStatusPill(input: {
@@ -143,7 +203,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.session?.status === "running") {
     return {
-      label: "Working",
+      label: thread.goal?.status === "active" ? "Goal" : "Working",
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,

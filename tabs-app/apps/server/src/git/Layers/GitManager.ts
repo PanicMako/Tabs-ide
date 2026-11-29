@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import {
   GitActionProgressEvent,
@@ -21,7 +22,12 @@ import {
 } from "@tabs/shared/git";
 
 import { GitManagerError, type GitManagerServiceError } from "../Errors.ts";
-import { setCachedPushAccess } from "../Services/PushAccessCache.ts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { resolveGitHubRepository } from "../Services/GitHubDirect.ts";
+import { hasGitHubHostSettings } from "../Services/PushAccessCache.ts";
+import * as GitHubCredentials from "../../sourceControl/GitHubCredentials.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import {
   GitManager,
   type GitActionProgressReporter,
@@ -31,7 +37,6 @@ import {
 import { GitCore } from "../Services/GitCore.ts";
 import { GitHubCli, type GitHubPullRequestSummary } from "../Services/GitHubCli.ts";
 import { PullRequestReadCache } from "../Services/PullRequestReadCache.ts";
-import { parseGitHubAuthStatus } from "../Services/GitEnvironment.ts";
 import { makeGitLabCli } from "./GitLabCli.ts";
 import { makeAzureDevOpsCli } from "./AzureDevOpsCli.ts";
 import { makeBitbucketPullRequestApi } from "./BitbucketPullRequestApi.ts";
@@ -551,6 +556,13 @@ export const makeGitManager = Effect.gen(function* () {
   const bitbucketApi = yield* makeBitbucketPullRequestApi;
   const textGeneration = yield* TextGeneration;
   const serverSettingsService = yield* ServerSettingsService;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials).pipe(
+    Effect.flatMap((existing) =>
+      Option.isSome(existing)
+        ? Effect.succeed(existing.value)
+        : GitHubCredentials.make.pipe(Effect.provide(VcsProcess.layer)),
+    ),
+  );
   const pullRequestReadCache = yield* PullRequestReadCache;
   const projectSetupScriptRunner = yield* ProjectSetupScriptRunner;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
@@ -594,35 +606,69 @@ export const makeGitManager = Effect.gen(function* () {
       return "unknown" as const;
     });
 
-  /**
-   * `gh auth status` verifies every signed-in account over the network, so asking it on each
-   * pull request open cost a second or more before any real read began. Who is signed in changes
-   * on the timescale of an account switch, which clears this memo.
-   */
-  const resolveAccountForProvider = (provider: string, cwd: string) =>
+  const resolveAccountForProvider = (provider: string, cwd: string, host?: string) =>
     memoizeGitHubRead(
-      `account:${provider}:${cwd}`,
+      `account:${provider}:${cwd}:${host ?? ""}`,
       30_000,
-      resolveAccountForProviderUncached(provider, cwd),
+      resolveAccountForProviderUncached(provider, cwd, host),
     );
 
-  const resolveAccountForProviderUncached = (provider: string, cwd: string) =>
+  const pullRequestCacheIdentity = Effect.fn("git.pullRequestCacheIdentity")(function* (
+    provider: string,
+    cwd: string,
+    remoteUrl: string,
+    reference: string,
+  ) {
+    const fallbackRepository = parseRepositoryIdentifier(remoteUrl, cwd);
+    if (provider !== "github") {
+      return {
+        account: yield* resolveAccountForProvider(provider, cwd),
+        repository: fallbackRepository,
+        externalReference: false,
+      };
+    }
+
+    const [settings, env, target] = yield* Effect.all([
+      credentials.settings(),
+      HostProcessEnvironment,
+      Effect.promise(() => resolveGitHubRepository(cwd)),
+    ]);
+    const link = parseChangeRequestUrl(reference, "github");
+    const repository = target ? `${target.owner}/${target.name}`.toLowerCase() : fallbackRepository;
+    const host =
+      link?.host ??
+      target?.host ??
+      GitHubCredentials.normalizeGitHubHost(env.GH_HOST || GitHubCredentials.DEFAULT_GITHUB_HOST);
+    if (link === null && target === null && hasGitHubHostSettings(settings)) {
+      return yield* gitManagerError(
+        "resolvePullRequest",
+        "Could not determine the GitHub repository.",
+      );
+    }
+    const fingerprint =
+      GitHubCredentials.hasExplicitGitHubHostSetting(settings, host) ||
+      GitHubCredentials.environmentGitHubToken(host, env) !== undefined
+        ? yield* credentials.get(host).pipe(
+            Effect.map((credential) => credential.credentialFingerprint),
+            Effect.mapError((error) => gitManagerError("resolvePullRequest", error.message)),
+          )
+        : null;
+    return {
+      account:
+        fingerprint === null
+          ? `${host}:${yield* resolveAccountForProvider(provider, cwd, host)}`
+          : `${host}:credential:${fingerprint}`,
+      repository: link?.repository ?? repository,
+      externalReference: link !== null && (host !== target?.host || link.repository !== repository),
+    };
+  });
+
+  const resolveAccountForProviderUncached = (provider: string, cwd: string, host?: string) =>
     Effect.gen(function* () {
       if (provider === "github") {
-        // The active account is on disk in gh's `hosts.yml`; `gh auth status` would verify every
-        // account over the network (~1.5s) just to say the same thing.
         const hosts = yield* Effect.promise(readGhHosts);
-        const onDisk = hosts?.find((account) => account.active)?.login;
+        const onDisk = hosts?.find((account) => account.active && account.host === host)?.login;
         if (onDisk) return onDisk;
-        const authStatus = yield* gitHubCli.getAuthStatus({ cwd }).pipe(
-          Effect.map((out) => {
-            const parsed = parseGitHubAuthStatus(out);
-            const active = parsed.find((a) => a.active);
-            return active?.login ?? parsed[0]?.login ?? null;
-          }),
-          Effect.catch(() => Effect.succeed(null)),
-        );
-        if (authStatus) return authStatus;
       } else if (provider === "gitlab") {
         const authStatus = yield* gitLabCli.getAuthStatus({ cwd }).pipe(
           Effect.map((out) => {
@@ -1323,8 +1369,12 @@ export const makeGitManager = Effect.gen(function* () {
       const provider = yield* requireSupportedPullRequestProvider(input.cwd);
       const reference = normalizePullRequestReference(input.reference);
       const remoteUrl = yield* repositoryRemoteUrl(input.cwd);
-      const repository = parseRepositoryIdentifier(remoteUrl, input.cwd);
-      const account = yield* resolveAccountForProvider(provider, input.cwd);
+      const { account, repository, externalReference } = yield* pullRequestCacheIdentity(
+        provider,
+        input.cwd,
+        remoteUrl,
+        reference,
+      );
       const environmentId = "local";
 
       const scope = {
@@ -1339,6 +1389,11 @@ export const makeGitManager = Effect.gen(function* () {
         const pullRequest =
           provider === "github"
             ? yield* Effect.gen(function* () {
+                if (externalReference) {
+                  return toResolvedPullRequest(
+                    yield* gitHubCli.getPullRequest({ cwd: input.cwd, reference }),
+                  );
+                }
                 // The reads after the pull request itself only need its number. When the
                 // reference already names it, or one lookup can, all four run together instead
                 // of the pull request first and the other three after it.
@@ -1623,8 +1678,11 @@ export const makeGitManager = Effect.gen(function* () {
                 });
 
       const remoteUrl = yield* repositoryRemoteUrl(input.cwd);
-      const repository = parseRepositoryIdentifier(remoteUrl, input.cwd);
-      const account = yield* resolveAccountForProvider(provider, input.cwd);
+      const scope = yield* pullRequestCacheIdentity(provider, input.cwd, remoteUrl, reference).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (scope === null) return { pullRequest };
+      const { account, repository } = scope;
 
       yield* pullRequestReadCache.invalidate({
         provider,
@@ -1708,8 +1766,14 @@ export const makeGitManager = Effect.gen(function* () {
               : bitbucketCreated!;
 
       const remoteUrl = yield* repositoryRemoteUrl(input.cwd);
-      const repository = parseRepositoryIdentifier(remoteUrl, input.cwd);
-      const account = yield* resolveAccountForProvider(provider, input.cwd);
+      const scope = yield* pullRequestCacheIdentity(
+        provider,
+        input.cwd,
+        remoteUrl,
+        String(created?.number ?? ""),
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (scope === null) return { pullRequest: created };
+      const { account, repository } = scope;
 
       yield* pullRequestReadCache.invalidate({
         provider,
@@ -2146,15 +2210,6 @@ export const makeGitManager = Effect.gen(function* () {
           if (currentPhase === "push") {
             const pushDetail =
               (error as { detail?: string })?.detail ?? error?.message ?? String(error);
-            const lower = pushDetail.toLowerCase();
-            if (
-              lower.includes("permission to") ||
-              lower.includes("403") ||
-              lower.includes("write access") ||
-              lower.includes("access denied")
-            ) {
-              setCachedPushAccess(input.cwd, "read_only");
-            }
             if (createdCommitSha) {
               finalError = new GitManagerError({
                 operation: "runStackedAction",

@@ -18,7 +18,7 @@ import type {
   PullRequestReviewerCandidate,
   PullRequestState,
 } from "@tabs/contracts";
-import { TrimmedNonEmptyString } from "@tabs/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@tabs/contracts";
 import { quoteGitPatchPath } from "@tabs/shared/gitPatchPath";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 
@@ -880,6 +880,13 @@ function toReactions(
   );
 }
 
+export function gitLabRestAwardReactions(
+  awards: ReadonlyArray<{ readonly name: string; readonly user: { readonly username: string } }>,
+  viewer: string,
+): ReadonlyArray<PullRequestReaction> {
+  return toReactions({ nodes: awards }, viewer);
+}
+
 /** `gid://gitlab/DiffNote/42` is note 42, which is the id the REST conversation carries. */
 function noteIdOf(gid: string | null | undefined): string | null {
   const id = trimmed(gid)?.split("/").at(-1);
@@ -1030,3 +1037,42 @@ export function decodeRepositoryBlobsJson(
   }
   return Result.succeed(blobs);
 }
+
+export const MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+  project(fullPath: $fullPath) {
+    mergeRequest(iid: $iid) {
+      diffStatsSummary { fileCount }
+      diffStats { path additions deletions }
+    }
+  }
+}`;
+
+export const decodeMergeRequestFileStats = decodeJsonResult(
+  Schema.Struct({
+    errors: Schema.optional(Schema.Array(Schema.Unknown)),
+    data: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          project: Schema.NullOr(
+            Schema.Struct({
+              mergeRequest: Schema.NullOr(
+                Schema.Struct({
+                  diffStatsSummary: Schema.NullOr(Schema.Struct({ fileCount: NonNegativeInt })),
+                  diffStats: Schema.NullOr(
+                    Schema.Array(
+                      Schema.Struct({
+                        path: TrimmedNonEmptyString,
+                        additions: NonNegativeInt,
+                        deletions: NonNegativeInt,
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    ),
+  }),
+);

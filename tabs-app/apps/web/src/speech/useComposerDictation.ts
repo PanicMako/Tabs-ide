@@ -3,31 +3,44 @@ import {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
-  postProcessEnvironmentTranscript,
   selectEnvironmentSpeechModel,
-  VoiceInputController,
   voiceInputBlocksSubmission,
-  type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@tabs/client-runtime/voice-input";
 import type { PreparedConnection } from "@tabs/client-runtime/connection";
-import type {
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  SpeechStreamText,
-  SpeechTranscriptionOptions,
-} from "@tabs/contracts";
-import { chooseSetupSpeechModel, resolveSpeechVocabulary } from "@tabs/shared/speech";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@tabs/contracts";
+import { chooseSetupSpeechModel } from "@tabs/shared/speech";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { m, msg } from "../i18n/messages";
 import { useClientSettings, useServerSettings } from "../state/settings";
-import { chooseRecordingMicrophone } from "./browserMicrophones";
-import { createBrowserVoiceInputPlatform, runSpeech } from "./browserVoiceInput";
+import {
+  readAppleSpeechStatus,
+  refreshAppleSpeechStatus,
+  requestAppleSpeechMicrophonePermission,
+  supportsAppleSpeechLocale,
+  useAppleSpeechStatus,
+} from "./appleSpeech";
+import { runSpeech } from "./browserVoiceInput";
+import {
+  IDLE_DICTATION,
+  cancelComposerDictation,
+  skipComposerDictationCleanup,
+  startComposerDictation,
+  stopComposerDictation,
+  useComposerDictationSession,
+  usePresentComposerDictationTarget,
+  type ComposerDictationTarget,
+} from "./composerDictationSession";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { primaryVoiceConnection } from "./primaryVoiceConnection";
+import {
+  readRemoteVoiceDestination,
+  readVoiceDestinationRevision,
+  useRemoteVoiceDestination,
+} from "./remoteVoiceDestination";
 
-const IDLE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const PREPARING: VoiceInputState = { phase: "preparing", error: null, errorAction: null };
 
 export type DictationSetup = {
@@ -45,9 +58,10 @@ type DraftInput = {
 };
 
 export type ComposerDictationInput = {
-  /** Changing owner (thread, draft) abandons a recording so a late transcript cannot land elsewhere. */
   readonly ownerKey: string;
-  readonly draftText: string;
+  readonly label: string;
+  readonly presented?: boolean;
+  readonly persistentDraft?: ComposerDictationTarget["persistentDraft"];
   readonly projectName?: string | null;
   readonly disabled?: boolean;
   readonly readDraft: () => DraftInput;
@@ -65,34 +79,55 @@ function microphoneSupported() {
   );
 }
 
-/** On-device dictation into a composer draft, transcribed by this window's environment. */
+/** Captures dictation on this device for the active draft and approved transcription destination. */
 export function useComposerDictation(input: ComposerDictationInput) {
   const clientSettings = useClientSettings();
   const projectWords = useServerSettings().speechProjectCustomWords;
+  const remoteDestination = useRemoteVoiceDestination();
+  const appleSpeechStatus = useAppleSpeechStatus();
   const [prepared, setPrepared] = useState<PreparedConnection | null>(null);
-  const [state, setState] = useState<VoiceInputState>(IDLE);
-  const [level, setLevel] = useState(0);
-  const [preview, setPreview] = useState<SpeechStreamText | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const [setup, setSetup] = useState<DictationSetup>(CLOSED_SETUP);
   const [statusValue, setStatusValue] = useState<EnvironmentSpeechStatus | null>(null);
-
+  const activeOwner = useComposerDictationSession((value) => value.ownerKey);
+  const sharedState = useComposerDictationSession((value) => value.state);
+  const ownsRecording = activeOwner === input.ownerKey;
+  const state = preparing ? PREPARING : ownsRecording ? sharedState : IDLE_DICTATION;
+  const level = useComposerDictationSession((value) => (ownsRecording ? value.level : 0));
+  const preview = useComposerDictationSession((value) => (ownsRecording ? value.preview : null));
+  const busyElsewhere = !ownsRecording && voiceInputBlocksSubmission(sharedState);
   const latest = useRef({ input, clientSettings, projectWords });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props and settings to the asynchronous recording controller
-  useEffect(() => {
+  const startRequest = useRef(0);
+  useLayoutEffect(() => {
     latest.current = { input, clientSettings, projectWords };
   });
-  const revision = useRef({ ownerKey: input.ownerKey, text: input.draftText, value: 0 });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks draft revisions so a late transcript cannot overwrite an edited draft
+  const target = useMemo<ComposerDictationTarget>(
+    () => ({
+      ownerKey: input.ownerKey,
+      label: input.label,
+      persistentDraft: input.persistentDraft,
+      readDraft: () => {
+        const current = latest.current.input;
+        return current.ownerKey === input.ownerKey && !current.disabled
+          ? current.readDraft()
+          : null;
+      },
+      commitDraft: (text, selection) => {
+        const current = latest.current.input;
+        if (current.ownerKey !== input.ownerKey || current.disabled) return false;
+        current.commitDraft(text, selection);
+        return true;
+      },
+    }),
+    [input.ownerKey, input.label, input.persistentDraft],
+  );
+  usePresentComposerDictationTarget(target, input.presented !== false);
   useEffect(() => {
-    const current = revision.current;
-    if (current.ownerKey !== input.ownerKey || current.text !== input.draftText) {
-      revision.current = {
-        ownerKey: input.ownerKey,
-        text: input.draftText,
-        value: current.value + 1,
-      };
-    }
-  }, [input.ownerKey, input.draftText]);
+    if (input.disabled && input.presented !== false) cancelComposerDictation(input.ownerKey);
+    return () => {
+      startRequest.current += 1;
+    };
+  }, [input.ownerKey, input.disabled, input.presented]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the window's environment connection once for speech requests
   useEffect(() => {
@@ -122,192 +157,163 @@ export function useComposerDictation(input: ComposerDictationInput) {
     };
   }, [prepared]);
 
-  const controllerRef = useRef<VoiceInputController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the recording controller for the resolved environment connection
-  useEffect(() => {
-    if (!prepared) return;
-    let disposed = false;
-    const readDraft = (): VoiceDraftSnapshot => {
-      const current = latest.current.input;
-      const draft = current.readDraft();
-      if (revision.current.ownerKey !== current.ownerKey || revision.current.text !== draft.text) {
-        revision.current = {
-          ownerKey: current.ownerKey,
-          text: draft.text,
-          value: revision.current.value + 1,
-        };
+  const startRecording = useCallback(
+    (connection: PreparedConnection) => {
+      const current = latest.current;
+      if (current.input.ownerKey !== target.ownerKey || current.input.disabled) {
+        return Promise.resolve();
       }
-      return {
-        ownerKey: current.ownerKey,
-        text: draft.text,
-        selection: draft.selection,
-        revision: revision.current.value,
-      };
-    };
-    let controller: VoiceInputController;
-    const platform = createBrowserVoiceInputPlatform({
-      prepared,
-      getCloudProvider: () => {
-        const settings = latest.current.clientSettings;
-        return settings.voiceTranscriptionProvider === "local"
+      return startComposerDictation({
+        target,
+        prepared: connection,
+        settings: current.clientSettings,
+        projectWords: current.projectWords,
+        projectName: current.input.projectName ?? null,
+      });
+    },
+    [target],
+  );
+
+  const openSetup = useCallback(
+    async (connection: PreparedConnection, selectedModelId: string, request: number) => {
+      setSetup({ ...CLOSED_SETUP, open: true });
+      const catalog = await runSpeech(getEnvironmentSpeechModels(connection)).catch(() => null);
+      if (request !== startRequest.current) return;
+      const choice = chooseSetupSpeechModel(catalog?.models ?? [], {
+        selectedModelId,
+        intent: latest.current.clientSettings.speechLanguage,
+        preferred: preferredSpeechLanguages(),
+      });
+      setSetup({
+        open: true,
+        model: choice?.model ?? null,
+        downloading: false,
+        error: choice
           ? null
-          : { provider: settings.voiceTranscriptionProvider, model: settings.voiceCloudModel };
-      },
-      getTranscriptionOptions: (): SpeechTranscriptionOptions => {
-        const { clientSettings: settings, projectWords: project, input: current } = latest.current;
-        return {
-          speechLanguage: settings.speechLanguage,
-          speechTranslateToEnglish: settings.speechTranslateToEnglish,
-          speechCustomWords: resolveSpeechVocabulary({
-            personal: settings.speechCustomWords,
-            project,
-            hints: [current.projectName ?? ""],
-          }),
-          speechRemoveFillerWords: settings.speechRemoveFillerWords,
-          speechSilenceFiltering: settings.speechSilenceFiltering,
-        };
-      },
-      getMicrophoneId: chooseRecordingMicrophone,
-      onLevel: setLevel,
-      onDurationLimit: () => void controller.stop(),
-      onText: (text) => {
-        if (!disposed) setPreview(text);
-      },
-      onError: (message) => {
-        if (!disposed) void controller.interruptRecording(message);
-      },
-    });
-    controller = new VoiceInputController({
-      retryFailedRecording: true,
-      // Opt-in clean-up by the writing model; returning null inserts the raw transcript.
-      postProcess: (transcript, { signal, draft }) => {
-        const { clientSettings: settings, projectWords: project, input: current } = latest.current;
-        if (!settings.speechCleanupEnabled || current.ownerKey !== draft.ownerKey) return null;
-        const limit = 1_024;
-        const start = Math.max(0, Math.min(draft.selection.start, draft.text.length));
-        const end = Math.max(start, Math.min(draft.selection.end, draft.text.length));
-        const before = draft.text.slice(Math.max(0, start - limit), start);
-        const selected = draft.text.slice(start, Math.min(end, start + limit));
-        return runSpeech(
-          postProcessEnvironmentTranscript(
-            prepared,
-            transcript,
-            {
-              text: before + selected + draft.text.slice(end, end + limit),
-              selection: { start: before.length, end: before.length + selected.length },
-            },
-            {
-              speechCustomWords: resolveSpeechVocabulary({
-                personal: settings.speechCustomWords,
-                project,
-                hints: [current.projectName ?? ""],
-              }),
-              speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
-            },
-            () => !disposed,
-          ),
-          { signal },
-        ).then((result) => result.text);
-      },
-      onPostProcessingError: () =>
-        toastManager.add({
-          type: "warning",
-          title: "Transcript clean-up failed",
-          description: "The original transcript was added.",
-        }),
-      recorder: platform.recorder,
-      getTranscriber: () => platform.transcriber,
-      requestPermission: async () => ({ granted: true, canAskAgain: true }),
-      configureRecording: async () => undefined,
-      releaseRecording: async () => platform.cancelRecording(),
-      deleteRecording: platform.deleteRecording,
-      readDraft,
-      commitDraft: (text, selection) => {
-        if (latest.current.input.disabled) return;
-        latest.current.input.commitDraft(text, selection);
-      },
-      onStateChange: (value) => {
-        if (disposed) return;
-        setState(value);
-        if (value.phase !== "recording" && value.phase !== "transcribing") setPreview(null);
-      },
-    });
-    controllerRef.current = controller;
-    return () => {
-      disposed = true;
-      controller.dispose();
-      if (controllerRef.current === controller) controllerRef.current = null;
-    };
-  }, [prepared]);
+          : catalog
+            ? msg("No speech model matches your language. Pick one in Settings → Voice.")
+            : msg("Could not load speech models. Try again."),
+      });
+    },
+    [],
+  );
 
-  const previousOwner = useRef(input.ownerKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons the recording when the draft's owner changes or the editor is disabled
+  const previousAppleSpeech = useRef(clientSettings.voiceAppleSpeechEnabled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates in-flight model and permission probes when the local transcriber changes
   useEffect(() => {
-    if (previousOwner.current === input.ownerKey && !input.disabled) return;
-    previousOwner.current = input.ownerKey;
-    controllerRef.current?.ownerChanged();
-    setSetup(CLOSED_SETUP);
-  }, [input.ownerKey, input.disabled]);
-
-  const openSetup = useCallback(async (connection: PreparedConnection, selectedModelId: string) => {
-    setSetup({ ...CLOSED_SETUP, open: true });
-    const catalog = await runSpeech(getEnvironmentSpeechModels(connection)).catch(() => null);
-    const choice = chooseSetupSpeechModel(catalog?.models ?? [], {
-      selectedModelId,
-      intent: latest.current.clientSettings.speechLanguage,
-      preferred: preferredSpeechLanguages(),
-    });
-    setSetup({
-      open: true,
-      model: choice?.model ?? null,
-      downloading: false,
-      error: choice
-        ? null
-        : catalog
-          ? "No speech model matches your language. Pick one in Settings → Voice."
-          : "Could not load speech models. Try again.",
-    });
-  }, []);
+    if (previousAppleSpeech.current === clientSettings.voiceAppleSpeechEnabled) return;
+    previousAppleSpeech.current = clientSettings.voiceAppleSpeechEnabled;
+    if (readRemoteVoiceDestination() !== null) return;
+    startRequest.current += 1;
+    setPreparing(false);
+  }, [clientSettings.voiceAppleSpeechEnabled]);
 
   const start = useCallback(async () => {
-    const controller = controllerRef.current;
-    if (!controller || !prepared || latest.current.input.disabled) return;
-    // A cloud provider needs no local model; the platform checks its key when recording starts.
-    if (latest.current.clientSettings.voiceTranscriptionProvider !== "local") {
-      setLevel(0);
-      await controller.start();
+    if (!prepared || latest.current.input.disabled || busyElsewhere) return;
+    const request = ++startRequest.current;
+    const destinationRevision = readVoiceDestinationRevision();
+    if (readRemoteVoiceDestination() !== null) {
+      await startRecording(prepared);
       return;
     }
-    setState(PREPARING);
+    if (latest.current.clientSettings.voiceAppleSpeechEnabled) {
+      setPreparing(true);
+      await refreshAppleSpeechStatus().catch(() => undefined);
+      if (request !== startRequest.current) return;
+      let appleStatus = readAppleSpeechStatus();
+      if (appleStatus.available && appleStatus.microphonePermission === "not-determined") {
+        await requestAppleSpeechMicrophonePermission().catch(() => false);
+        if (request !== startRequest.current) return;
+        appleStatus = readAppleSpeechStatus();
+      }
+      setPreparing(false);
+      if (
+        destinationRevision !== readVoiceDestinationRevision() ||
+        !latest.current.clientSettings.voiceAppleSpeechEnabled ||
+        readRemoteVoiceDestination() !== null
+      ) {
+        return;
+      }
+      if (!appleStatus.available) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Apple Speech is not available")),
+          description:
+            appleStatus.reason === "unsupported-platform" ||
+            appleStatus.reason === "unsupported-os-version"
+              ? m(msg("Apple Speech requires the Tabs desktop app on macOS 26 or later."))
+              : m(msg("Apple Speech is not available on this Mac.")),
+        });
+        return;
+      }
+      if (
+        appleStatus.microphonePermission === "denied" ||
+        appleStatus.microphonePermission === "restricted"
+      ) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Microphone access denied")),
+          description: m(
+            msg("Allow Tabs to access your microphone in System Settings → Privacy & Security."),
+          ),
+        });
+        return;
+      }
+      const speechLanguage = latest.current.clientSettings.speechLanguage;
+      if (
+        speechLanguage !== "auto" &&
+        appleStatus.locales.length > 0 &&
+        !supportsAppleSpeechLocale(appleStatus.locales, speechLanguage)
+      ) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Unsupported Apple Speech language")),
+          description: m(msg('Apple Speech does not support "{language}" on this Mac.'), {
+            language: speechLanguage,
+          }),
+        });
+        return;
+      }
+      await startRecording(prepared);
+      return;
+    }
+    if (latest.current.clientSettings.voiceTranscriptionProvider !== "local") {
+      await startRecording(prepared);
+      return;
+    }
+    setPreparing(true);
     let status: EnvironmentSpeechStatus;
     try {
       status = await runSpeech(getEnvironmentSpeechStatus(prepared));
     } catch (error) {
-      setState(IDLE);
+      if (request !== startRequest.current) return;
+      setPreparing(false);
+      if (destinationRevision !== readVoiceDestinationRevision()) return;
       toastManager.add({
         type: "error",
-        title: "Could not start voice input",
+        title: m(msg("Could not start voice input")),
         description: error instanceof Error ? error.message : String(error),
       });
       return;
     }
+    if (request !== startRequest.current) return;
+    setPreparing(false);
+    if (destinationRevision !== readVoiceDestinationRevision()) return;
     setStatusValue(status);
-    setState(IDLE);
     if (!status.supported) {
       toastManager.add({
         type: "error",
-        title: "Voice input is not available",
+        title: m(msg("Voice input is not available")),
         description: status.reason,
       });
       return;
     }
     if (status.state === "missing-model") {
-      await openSetup(prepared, status.modelId);
+      await openSetup(prepared, status.modelId, request);
       return;
     }
-    setLevel(0);
-    await controller.start();
-  }, [openSetup, prepared]);
+    await startRecording(prepared);
+  }, [busyElsewhere, openSetup, prepared, startRecording]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while the setup prompt owns an active model download
   useEffect(() => {
@@ -331,26 +337,30 @@ export function useComposerDictation(input: ComposerDictationInput) {
   const downloadModel = useCallback(async () => {
     const modelId = setup.model?.id;
     if (!prepared || !modelId || setup.downloading) return;
+    const request = ++startRequest.current;
     setSetup((current) => ({ ...current, downloading: true, error: null }));
     try {
       const { models } = await runSpeech(downloadEnvironmentSpeechModel(prepared, modelId));
+      if (request !== startRequest.current) return;
       // A download cancelled elsewhere still resolves, so select the model only once it landed.
       const installed = models.some(({ id, state: s }) => id === modelId && s === "installed");
       if (!installed) throw new Error("The model is not ready.");
       await runSpeech(selectEnvironmentSpeechModel(prepared, modelId));
+      if (request !== startRequest.current) return;
       setSetup(CLOSED_SETUP);
-      setLevel(0);
-      await controllerRef.current?.start();
+      await startRecording(prepared);
     } catch {
+      if (request !== startRequest.current) return;
       setSetup((current) => ({
         ...current,
         downloading: false,
-        error: "Could not download the speech model. Check your connection and try again.",
+        error: msg("Could not download the speech model. Check your connection and try again."),
       }));
     }
-  }, [prepared, setup.downloading, setup.model?.id]);
+  }, [prepared, setup.downloading, setup.model?.id, startRecording]);
 
   const closeSetup = useCallback(() => {
+    startRequest.current += 1;
     const modelId = setup.model?.id;
     if (prepared && modelId && setup.downloading) {
       void runSpeech(cancelEnvironmentSpeechModelDownload(prepared, modelId)).catch(
@@ -360,21 +370,34 @@ export function useComposerDictation(input: ComposerDictationInput) {
     setSetup(CLOSED_SETUP);
   }, [prepared, setup.downloading, setup.model?.id]);
 
+  useEffect(() => {
+    if ((remoteDestination !== null || clientSettings.voiceAppleSpeechEnabled) && setup.open) {
+      closeSetup();
+    }
+  }, [remoteDestination, clientSettings.voiceAppleSpeechEnabled, setup.open, closeSetup]);
+
   return {
     available:
       prepared !== null &&
+      !busyElsewhere &&
       microphoneSupported() &&
-      (clientSettings.voiceTranscriptionProvider !== "local" || statusValue?.supported === true),
+      (remoteDestination !== null ||
+        (clientSettings.voiceAppleSpeechEnabled
+          ? appleSpeechStatus.available
+          : clientSettings.voiceTranscriptionProvider !== "local" ||
+            statusValue?.supported === true)),
     state,
     level,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
-    blocksSubmission: voiceInputBlocksSubmission(state),
     setup: { ...setup, download: downloadModel, close: closeSetup },
     start,
-    stop: useCallback(() => controllerRef.current?.stop() ?? Promise.resolve(), []),
+    stop: useCallback(() => stopComposerDictation(input.ownerKey), [input.ownerKey]),
+    skipCleanup: useCallback(() => skipComposerDictationCleanup(input.ownerKey), [input.ownerKey]),
     cancel: useCallback(() => {
+      startRequest.current += 1;
+      setPreparing(false);
       setSetup(CLOSED_SETUP);
-      controllerRef.current?.cancel();
-    }, []),
+      cancelComposerDictation(input.ownerKey);
+    }, [input.ownerKey]),
   };
 }

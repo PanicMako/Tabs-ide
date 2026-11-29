@@ -31,7 +31,9 @@ import { withProviderAccent } from "./providerAccent";
 import { instanceLoginCommand } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { AntigravityAccount } from "./AntigravityAccount";
+import { CodexSavedSignIns } from "./CodexSavedSignIns";
 import { getDriverOption } from "./providerDriverMeta";
+import { managedProviderFields, managedProviderFieldLabels } from "./providerSettings.shared";
 import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
@@ -113,6 +115,7 @@ async function mutate(
 }
 
 export function CustomAgentProviders(props: {
+  readonly managedPolicy?: import("@tabs/contracts").ManagedPolicySummary | undefined;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly serverProviders: ReadonlyArray<ServerProvider>;
   /** Runs a sign-in command in a terminal, as the provider cards do. */
@@ -174,7 +177,10 @@ export function CustomAgentProviders(props: {
               (provider) => provider.instanceId === instanceId,
             );
             const config = acpConfig(instance);
-            const enabled = instance.enabled !== false;
+            const allowed = props.managedPolicy?.limits?.providers?.allowedDrivers;
+            const denied = allowed !== undefined && !allowed.includes(instance.driver);
+            const enabled = !denied && instance.enabled !== false;
+            const fields = managedProviderFields(props.managedPolicy, instance.driver);
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
             const loginCommand =
               instance.driver !== "antigravity" &&
@@ -187,7 +193,9 @@ export function CustomAgentProviders(props: {
                 key={instanceId}
                 title={instance.displayName ?? preset?.name ?? instanceId}
                 description={
-                  live?.message ??
+                  (denied
+                    ? `${props.managedPolicy?.organization} has disabled this provider driver.`
+                    : live?.message) ??
                   [config.commandPath, ...(config.commandArgs ?? [])].filter(Boolean).join(" ")
                 }
                 status={
@@ -201,9 +209,7 @@ export function CustomAgentProviders(props: {
                           ? "Not installed"
                           : (live?.status ?? "Checking…")}
                     {preset?.badge ? (
-                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] text-amber-500">
-                        {preset.badge}
-                      </span>
+                      <span className="text-[11px] text-muted-foreground/80">· {preset.badge}</span>
                     ) : null}
                   </span>
                 }
@@ -258,6 +264,7 @@ export function CustomAgentProviders(props: {
                     <Switch
                       aria-label={`Enable ${instance.displayName ?? instanceId}`}
                       checked={enabled}
+                      disabled={denied}
                       onCheckedChange={(checked) =>
                         void run(
                           () =>
@@ -273,6 +280,17 @@ export function CustomAgentProviders(props: {
                   </div>
                 }
               >
+                {fields.length > 0 ? (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Managed by {props.managedPolicy?.organization}.{" "}
+                    {managedProviderFieldLabels(fields)}.
+                  </p>
+                ) : null}
+                {instance.driver === "codex" && live?.setup?.canAuthenticate ? (
+                  <div className="-mx-4 mt-3 sm:-mx-5">
+                    <CodexSavedSignIns instanceId={live.instanceId} />
+                  </div>
+                ) : null}
                 {instance.driver === "antigravity" && enabled && live?.installed ? (
                   <div className="-mx-4 mt-3 sm:-mx-5">
                     <AntigravityAccount
@@ -291,11 +309,13 @@ export function CustomAgentProviders(props: {
         <ProviderEnvironmentDialog
           instanceId={editingEnvironment}
           instance={props.instances[editingEnvironment]}
+          managedPolicy={props.managedPolicy}
           onClose={() => setEditingEnvironment(null)}
         />
       ) : null}
       <AddProviderDialog
         open={dialogOpen}
+        managedPolicy={props.managedPolicy}
         onOpenChange={setDialogOpen}
         instances={props.instances}
         labelsByDriver={labelsByDriver}

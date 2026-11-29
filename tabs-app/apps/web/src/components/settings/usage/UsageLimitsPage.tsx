@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { RefreshCwIcon } from "lucide-react";
 import {
+  applyUsageCommand,
   usageActiveSubTabAtom,
   usageSummaryStateAtom,
   fetchUsageSummary,
@@ -17,6 +18,11 @@ import { Button } from "../../ui/button";
 import { cn } from "../../../lib/utils";
 import { SettingsSectionHeader } from "../SettingsLayout";
 import { MotionEnter } from "../../ui/motion-enter";
+import { isCommandPaletteOpen } from "../../../commandPaletteContext";
+import { isEditableTarget } from "../../../lib/editContextMenu";
+import { resolveShortcutCommand } from "../../../keybindings";
+import { useKeybindings } from "../../../state/settings";
+import { isUsageCommand } from "../../../state/usageCommands";
 
 const PAGES: ReadonlyArray<{ value: UsageSubTab; label: string; caption: string }> = [
   { value: "usage", label: "Usage", caption: "What your agents spent" },
@@ -24,6 +30,7 @@ const PAGES: ReadonlyArray<{ value: UsageSubTab; label: string; caption: string 
 ];
 
 export function UsageLimitsPage() {
+  const keybindings = useKeybindings();
   const activeSubTab = useAtomValue(usageActiveSubTabAtom);
   const summaryState = useAtomValue(usageSummaryStateAtom);
   const [refreshingLimits, setRefreshingLimits] = useState(false);
@@ -33,6 +40,30 @@ export function UsageLimitsPage() {
     initUsageListeners();
     void fetchUsageSummary();
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        isEditableTarget(target) ||
+        target?.closest('select, [aria-modal="true"], [role="menu"]')
+      ) {
+        return;
+      }
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: { usagePageOpen: true, shellChromeFocus: document.hasFocus() },
+      });
+      if (!command || !isUsageCommand(command)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applyUsageCommand(command);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [keybindings]);
 
   const refreshing = activeSubTab === "usage" ? summaryState.loading : refreshingLimits;
   const handleRefresh = async () => {

@@ -609,6 +609,23 @@ jobs:
             ~\AppData\Local\electron-builder\Cache
           key: electron-builder-binaries-${{ runner.os }}-${{ matrix.arch }}-v1
 
+      - name: Select Apple Speech build SDK
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ "$(xcrun --sdk macosx --show-sdk-version)" =~ ^(2[6-9]|[3-9][0-9])\. ]]; then
+            exit 0
+          fi
+          for developer_dir in /Applications/Xcode*.app/Contents/Developer; do
+            sdk=$(DEVELOPER_DIR="$developer_dir" xcrun --sdk macosx --show-sdk-version 2>/dev/null || true)
+            if [[ "$sdk" =~ ^(2[6-9]|[3-9][0-9])\. ]]; then
+              printf 'DEVELOPER_DIR=%s\n' "$developer_dir" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::The Apple Speech helper requires a macOS 26 or newer SDK."
+          exit 1
+
       - name: Build desktop artifact
         working-directory: tabs-app
         shell: bash

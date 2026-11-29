@@ -107,7 +107,7 @@ export const TestingAutomate = memo(function TestingAutomate({ onNavigate }: Tes
               Review or add cases
             </Button>
           </div>
-          <div className="max-h-64 overflow-auto rounded-xl border border-border/60">
+          <div className="max-h-64 overflow-auto rounded-surface border border-border/60">
             {readyCases.map((testCase) => (
               <label
                 key={testCase.id}
@@ -156,7 +156,7 @@ export const TestingAutomate = memo(function TestingAutomate({ onNavigate }: Tes
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/60 bg-muted/20 p-4">
             <div>
               <div className="text-sm font-medium text-foreground">Playwright TypeScript</div>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -270,7 +270,7 @@ export const TestingAutomate = memo(function TestingAutomate({ onNavigate }: Tes
           {advancedOptionsOpen ? (
             <div
               id="testing-advanced-options"
-              className="space-y-5 rounded-xl border border-border/60 bg-muted/10 p-4"
+              className="space-y-5 rounded-surface border border-border/60 bg-muted/10 p-4"
             >
               <p className="text-xs leading-5 text-muted-foreground">
                 Change these only when your team has a specific repository layout, template, or
@@ -333,7 +333,7 @@ export const TestingAutomate = memo(function TestingAutomate({ onNavigate }: Tes
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 p-4">
+              <div className="flex items-center justify-between gap-4 rounded-control border border-border/70 p-4">
                 <div>
                   <label htmlFor="testing-network-replay" className="text-sm font-medium">
                     Capture sanitized network replay metadata

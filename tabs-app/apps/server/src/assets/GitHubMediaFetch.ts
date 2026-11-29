@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import {
   FetchHttpClient,
   HttpClient,
@@ -13,6 +14,7 @@ import {
 } from "effect/unstable/http";
 
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 
 /**
  * Exactly the hosts the credential is for. Everything a redirect leads to — the presigned
@@ -66,35 +68,56 @@ const tokenCache = new Map<string, { readonly at: number; readonly token: Redact
 const githubToken = Effect.fn("GitHubMediaFetch.githubToken")(function* (input: {
   readonly cwd: string;
   readonly host: string;
-}) {
+}): Effect.fn.Return<
+  { readonly disabled: boolean; readonly token: Redacted.Redacted | null },
+  never,
+  GitHubCli.GitHubCli
+> {
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
+  if (Option.isSome(credentials)) {
+    const resolved = yield* credentials.value.get(input.host).pipe(Effect.result);
+    if (Result.isSuccess(resolved)) {
+      return { disabled: false, token: resolved.success.token };
+    }
+    if (resolved.failure._tag === "GitHubHostDisabledError") {
+      return { disabled: true, token: null };
+    }
+    return { disabled: false, token: null };
+  }
   // `gh` stores a token per host, not per repository, so the directory it runs in is not part
   // of the answer and must not fragment the cache a client could otherwise churn. This route
   // pins no credential; if it ever does, the pin belongs in this key.
   const key = input.host;
   const now = yield* Clock.currentTimeMillis;
   const cached = tokenCache.get(key);
-  if (cached !== undefined && now - cached.at < TOKEN_CACHE_TTL_MS) return cached.token;
+  if (cached !== undefined && now - cached.at < TOKEN_CACHE_TTL_MS) {
+    return { disabled: false, token: cached.token };
+  }
   const github = yield* GitHubCli.GitHubCli;
   // No credential is a normal state: a public asset still loads, and a private one fails the way
   // it does in a browser that is not signed in.
-  const token = yield* github
+  const result = yield* github
     .execute({
       cwd: input.cwd,
       args: ["auth", "token", "--hostname", input.host],
       env: { GH_DEBUG: "" },
     })
-    .pipe(
-      Effect.map((output) => output.stdout.trim()),
-      Effect.orElseSucceed(() => ""),
-    );
+    .pipe(Effect.result);
+  if (Result.isFailure(result)) {
+    return {
+      disabled: result.failure._tag === "GitHubCliHostDisabledError",
+      token: null,
+    };
+  }
+  const token = result.success.stdout.trim();
   // A login or recovered CLI failure must take effect on the next media request.
-  if (token.length === 0) return null;
+  if (token.length === 0) return { disabled: false, token: null };
   if (tokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
     tokenCache.delete(tokenCache.keys().next().value!);
   }
   const redacted = Redacted.make(token);
   tokenCache.set(key, { at: now, token: redacted });
-  return redacted;
+  return { disabled: false, token: redacted };
 });
 
 /**
@@ -146,7 +169,16 @@ export const githubMediaResponse = Effect.fn("GitHubMediaFetch.githubMediaRespon
   requestHeaders: Record<string, string | undefined>,
 ) {
   // Both media hosts are served by github.com's account, which is the host `gh` stores it under.
-  const token = yield* githubToken({ cwd: asset.cwd, host: "github.com" });
+  const { disabled, token } = yield* githubToken({ cwd: asset.cwd, host: "github.com" });
+  if (disabled) {
+    return HttpServerResponse.empty({
+      status: 403,
+      headers: {
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
   const forwarded: Record<string, string> = {};
   for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = requestHeaders[name];

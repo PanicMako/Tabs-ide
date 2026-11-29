@@ -25,6 +25,17 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { EnvironmentId } from "@tabs/contracts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { unmanagedSettings } from "../policy/managedSettings.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
+import * as EventSink from "./EventSink.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
@@ -100,12 +111,20 @@ const providerInstance = {
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
 
+const deniedInstanceId = ProviderInstanceId.make("old-denied-account");
+
 const layerTestProviderInstanceRegistry = Layer.succeed(
   ProviderInstanceRegistry.ProviderInstanceRegistry,
   {
     getInstance: (instanceId) =>
       Effect.succeed(instanceId === modelSelection.instanceId ? providerInstance : undefined),
     listInstances: Effect.succeed([providerInstance]),
+    policyDenial: (instanceId) =>
+      Effect.succeed(
+        instanceId === deniedInstanceId
+          ? "Example Corp does not allow this provider driver."
+          : undefined,
+      ),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.never,
@@ -114,6 +133,7 @@ const layerTestProviderInstanceRegistry = Layer.succeed(
 
 const layerQueueTest = Layer.mergeAll(
   RuntimeLayer.layer,
+  RuntimeLayer.layerEventSink,
   ComposerQueueWorker.layer.pipe(Layer.provide(RuntimeLayer.layer)),
 ).pipe(
   Layer.provide(Scheduler.layer),
@@ -128,7 +148,176 @@ const layerQueueTest = Layer.mergeAll(
   Layer.provideMerge(layerPlatformTest),
 );
 
+const managedQueue = layerQueueTest.pipe(
+  Layer.provide(
+    Layer.succeed(ManagedPolicy, {
+      settings: unmanagedSettings,
+      summary: { organization: "Example", lockedSettings: [], limits: { maxRuntimeMode: "auto" } },
+    }),
+  ),
+);
+const managedWorkflow = WorkflowAgentThreads.layer.pipe(
+  Layer.provideMerge(managedQueue),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(PeerLinks)({}),
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+      Layer.succeed(WorkflowForge, unavailableForge),
+      Layer.mock(ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+      }),
+      Layer.mock(ProviderRegistry)({}),
+      Layer.mock(ProjectService.ProjectService)({}),
+      ServerSettings.layerTest(),
+    ),
+  ),
+);
+
+it.layer(managedWorkflow)("managed durable workflow execution", (it) => {
+  it.effect("refuses to continue a persisted above-limit thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const workflow = yield* WorkflowAgents;
+      const threadId = ThreadId.make("old-workflow-thread");
+      const projectId = ProjectId.make("project-managed-workflow");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("managed-workflow-create"),
+        threadId,
+        projectId,
+        title: "Existing workflow thread",
+        modelSelection,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const rejected = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("managed-workflow-broaden"),
+          threadId,
+          runtimeMode: "full-access",
+        }),
+      );
+      assert.match(rejected.message, /managed|limits agent access/i);
+
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("persisted-broad-mode"),
+            type: "thread.runtime-mode-updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...thread, runtimeMode: "full-access" },
+          },
+        ],
+      });
+      const blocked = yield* Effect.flip(
+        workflow.start({
+          key: "persisted-workflow-step",
+          origin: { runId: "persisted-workflow-run", workflow: "continue", step: "agent" },
+          title: "Resume",
+          prompt: "Continue prior work",
+          model: undefined,
+          outputSchema: undefined,
+          project: undefined,
+          environment: undefined,
+          thread: threadId,
+        }),
+      );
+      assert.include(blocked.message, "Example limits agent access");
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.thread.runtimeMode, "full-access");
+      assert.deepEqual(projection.runs, []);
+    }),
+  );
+});
+
 it.layer(layerQueueTest)("ComposerQueueWorker durability and migration", (it) => {
+  it.effect("keeps a persisted scheduled entry queued when its driver is denied", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("denied-scheduled-thread");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("denied-scheduled-create"),
+        threadId,
+        projectId: ProjectId.make("denied-scheduled-project"),
+        title: "Scheduled thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = {
+        type: "message.dispatch" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        commandId: CommandId.make("denied-scheduled-send"),
+        threadId,
+        messageId: MessageId.make("denied-scheduled-message"),
+        text: "Send later",
+        attachments: [],
+        modelSelection,
+        scheduledFor: DateTime.addDuration(now, "1 hour"),
+        dispatchMode: { type: "queue_after_active" as const },
+      };
+      const deniedSelection = { ...modelSelection, instanceId: deniedInstanceId };
+      const rejected = yield* orchestrator
+        .dispatch({
+          ...send,
+          commandId: CommandId.make("new-denied-message"),
+          modelSelection: deniedSelection,
+        })
+        .pipe(Effect.flip);
+      assert.include(rejected.message, "Example Corp");
+      yield* orchestrator.dispatch(send);
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("persisted-denied-scheduled-run"),
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            providerInstanceId: deniedInstanceId,
+            occurredAt: now,
+            payload: {
+              ...queued,
+              providerInstanceId: deniedInstanceId,
+              modelSelection: deniedSelection,
+            },
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 hour");
+      yield* orchestrator.resumeQueuedRuns;
+      const rejection = yield* orchestrator
+        .dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("send-denied-run-now"),
+          threadId,
+          runId: queued.id,
+        })
+        .pipe(Effect.flip);
+      assert.include(rejection.message, "Example Corp");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.runs[0]?.status, "queued");
+      assert.equal(after.runs[0]?.providerInstanceId, deniedInstanceId);
+      assert.deepEqual(after.runs[0]?.scheduledFor, queued.scheduledFor);
+    }),
+  );
+
   it.effect("duplicate acknowledgements are idempotent and preserve queue order", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

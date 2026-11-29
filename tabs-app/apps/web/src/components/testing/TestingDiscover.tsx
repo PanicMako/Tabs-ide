@@ -207,7 +207,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
   return (
     <div className="space-y-6">
       {locatorLibrary?.featureAvailable && locatorLibrary.experience === "classic" ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/70 bg-muted/20 px-4 py-3">
           <div>
             <div className="text-sm font-medium">Classic discovery</div>
             <div className="text-xs text-muted-foreground">
@@ -294,7 +294,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                           onClick={() => setExplorationScope(option.id as TestingExplorationScope)}
                           disabled={busyAction !== null || authCaptureOpen}
                           className={cn(
-                            "flex flex-col text-left p-3 rounded-xl border transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed",
+                            "flex flex-col text-left p-3 rounded-surface border transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed",
                             active
                               ? "border-foreground/30 bg-card text-foreground shadow-sm ring-1 ring-border/80"
                               : "border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40 hover:text-foreground",
@@ -364,7 +364,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                           }
                           disabled={busyAction !== null || authCaptureOpen}
                           className={cn(
-                            "flex flex-col text-left p-3 rounded-xl border transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed",
+                            "flex flex-col text-left p-3 rounded-surface border transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed",
                             active
                               ? "border-foreground/30 bg-card text-foreground shadow-sm ring-1 ring-border/80"
                               : "border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40 hover:text-foreground",
@@ -386,7 +386,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                 </div>
 
                 {authenticationMode === "local-profile" ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/70 bg-muted/20 p-3.5">
                     <div className="flex items-center gap-2">
                       <span
                         className={cn(
@@ -430,7 +430,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     )}
                   </div>
                 ) : authenticationMode === "connected-session" ? (
-                  <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5">
+                  <div className="rounded-surface border border-border/70 bg-muted/20 p-3.5">
                     <div className="space-y-2">
                       <label
                         htmlFor="testing-cdp-endpoint"
@@ -519,7 +519,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                   </p>
                 ) : null}
 
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-surface border border-border/70 bg-card/60 p-3.5 shadow-sm">
                   <div className="flex items-center gap-2.5">
                     <span
                       className={cn(
@@ -659,7 +659,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
 
               return (
                 <div
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/60 p-1 text-xs shadow-xs"
+                  className="inline-flex items-center gap-1.5 rounded-control border border-border/70 bg-card/60 p-1 text-xs shadow-xs"
                   role="navigation"
                   aria-label="Locator workflow progression"
                 >
@@ -668,7 +668,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     type="button"
                     onClick={() => setWorkflowStep(1)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center gap-1.5 rounded-control px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       workflowStep === 1
                         ? "border border-primary/30 bg-primary/10 font-semibold text-foreground shadow-xs"
                         : step1Done
@@ -705,7 +705,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     type="button"
                     onClick={() => setWorkflowStep(2)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center gap-1.5 rounded-control px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       workflowStep === 2
                         ? "border border-primary/30 bg-primary/10 font-semibold text-foreground shadow-xs"
                         : step2Done
@@ -742,7 +742,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     type="button"
                     onClick={() => setWorkflowStep(3)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center gap-1.5 rounded-control px-3 py-1 font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       workflowStep === 3
                         ? "border border-primary/30 bg-primary/10 font-semibold text-foreground shadow-xs"
                         : step3Done
@@ -778,7 +778,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
             {workflowStep === 1 ? (
               <section
                 className={cn(
-                  "rounded-2xl border border-border/70 bg-card shadow-sm",
+                  "rounded-surface border border-border/70 bg-card shadow-sm",
                   locatorPreviewExpanded ? "overflow-visible" : "overflow-hidden",
                 )}
               >
@@ -787,7 +787,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
+                          <span className="rounded-control bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
                             Step 1 of 3
                           </span>
                           <span className="text-xs text-muted-foreground font-medium">
@@ -894,7 +894,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                       </div>
                     </div>
                     <div
-                      className="flex gap-3 rounded-xl border border-border/60 bg-muted/20 p-3"
+                      className="flex gap-3 rounded-surface border border-border/60 bg-muted/20 p-3"
                       role="note"
                     >
                       <HelpCircleIcon
@@ -921,7 +921,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                         className="w-full"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <CollapsibleTrigger className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-card/70 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition">
+                          <CollapsibleTrigger className="inline-flex items-center gap-2 rounded-surface border border-border/70 bg-card/70 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition">
                             <SlidersHorizontalIcon
                               aria-hidden="true"
                               className="size-3.5 text-foreground"
@@ -966,7 +966,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                         </div>
 
                         <CollapsibleContent className="mt-3">
-                          <div className="rounded-xl border border-border/70 bg-card/75 p-4 shadow-2xs space-y-4">
+                          <div className="rounded-surface border border-border/70 bg-card/75 p-4 shadow-2xs space-y-4">
                             <div className="grid gap-4 sm:grid-cols-2">
                               {/* What to capture */}
                               <div className="space-y-1.5">
@@ -1039,7 +1039,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                             </div>
 
                             {locatorMode === "automatic" ? (
-                              <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/25 p-3 sm:grid-cols-2">
+                              <div className="grid gap-3 rounded-control border border-border/60 bg-muted/25 p-3 sm:grid-cols-2">
                                 <div className="space-y-1">
                                   <label
                                     htmlFor="locator-max-elements"
@@ -1110,7 +1110,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     className={cn(
                       "min-w-0",
                       locatorPreviewExpanded &&
-                        "fixed inset-3 z-[80] flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl",
+                        "fixed inset-3 z-[80] flex min-h-0 flex-col overflow-hidden rounded-surface border border-border bg-card shadow-2xl",
                     )}
                     role={locatorPreviewExpanded ? "dialog" : undefined}
                     aria-modal={locatorPreviewExpanded ? true : undefined}
@@ -1259,7 +1259,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                             onUrlChange={setLocatorNavigateUrl}
                           />
                         ) : (
-                          <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/40 p-8 text-center text-sm text-muted-foreground">
+                          <div className="flex h-full min-h-80 items-center justify-center rounded-control border border-dashed border-border/70 bg-background/40 p-8 text-center text-sm text-muted-foreground">
                             Enter a starting URL above. The page stays contained here while you
                             navigate and scroll.
                           </div>
@@ -1348,12 +1348,12 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
 
             {/* STEP 2: CHOOSE LOCATORS */}
             {workflowStep === 2 ? (
-              <section className="rounded-2xl border border-border/70 bg-card shadow-sm overflow-hidden">
+              <section className="rounded-surface border border-border/70 bg-card shadow-sm overflow-hidden">
                 <div className="border-b border-border/60 bg-muted/15 p-4 sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="rounded-md bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
+                        <span className="rounded-control bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
                           Step 2 of 3
                         </span>
                         <span className="text-xs text-muted-foreground font-medium">
@@ -1390,7 +1390,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                         <div
                           key={entry.id}
                           className={cn(
-                            "block rounded-xl border p-3 transition-colors",
+                            "block rounded-surface border p-3 transition-colors",
                             selected
                               ? "border-primary/40 bg-primary/5"
                               : "border-border/60 bg-background/70",
@@ -1429,7 +1429,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                               <span className="mt-1 block text-xs text-muted-foreground">
                                 {entry.semanticContext}
                               </span>
-                              <code className="mt-2 block overflow-x-auto rounded-md bg-muted/70 px-2 py-1.5 text-[10px] leading-4 text-muted-foreground">
+                              <code className="mt-2 block overflow-x-auto rounded-control bg-muted/70 px-2 py-1.5 text-[10px] leading-4 text-muted-foreground">
                                 {testingLocatorCode(entry)}
                               </code>
                             </span>
@@ -1494,7 +1494,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
+                          <span className="rounded-control bg-primary/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
                             Step 3 of 3
                           </span>
                           <span className="text-xs text-muted-foreground font-medium">
@@ -1528,7 +1528,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                       ].map(([number, label, description]) => (
                         <div
                           key={number}
-                          className="flex gap-3 rounded-xl border border-border/60 bg-muted/15 p-3"
+                          className="flex gap-3 rounded-surface border border-border/60 bg-muted/15 p-3"
                         >
                           <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-foreground">
                             {number}
@@ -1542,7 +1542,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                         </div>
                       ))}
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/60 p-4">
                       <div className="max-w-2xl">
                         <h4 className="text-sm font-semibold">
                           {locatorFolderResult
@@ -1601,7 +1601,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                               `${locatorFolderResult.filesParsed}/${locatorFolderResult.filesScanned}`,
                             ],
                           ].map(([label, value]) => (
-                            <div key={label} className="rounded-lg bg-muted/35 p-3">
+                            <div key={label} className="rounded-control bg-muted/35 p-3">
                               <div className="font-semibold">{value}</div>
                               <div className="text-xs text-muted-foreground">{label}</div>
                             </div>
@@ -1628,7 +1628,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                           .map((item) => (
                             <div
                               key={item.id}
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 p-3"
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border/60 p-3"
                             >
                               <div>
                                 <div className="font-mono text-sm">{item.locatorKey}</div>
@@ -1702,7 +1702,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                             <div
                               key={page.id}
                               className={cn(
-                                "mb-1 flex items-center rounded-lg",
+                                "mb-1 flex items-center rounded-control",
                                 selectedLocatorPage.id === page.id
                                   ? "bg-primary/10 text-foreground"
                                   : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
@@ -1714,7 +1714,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                   selectedLocatorPage.id === page.id ? "page" : undefined
                                 }
                                 onClick={() => setSelectedLocatorPageId(page.id)}
-                                className="min-w-0 flex-1 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="min-w-0 flex-1 rounded-control px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 <span className="block truncate text-sm font-medium">
                                   {page.name}
@@ -1792,7 +1792,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                   {selectedLocatorPage.urlPattern}
                                 </CardDescription>
                               </div>
-                              <div className="rounded-lg bg-muted/40 px-3 py-2 text-right">
+                              <div className="rounded-control bg-muted/40 px-3 py-2 text-right">
                                 <div className="text-sm font-semibold">
                                   {
                                     selectedLocatorPage.entries.filter(
@@ -1811,7 +1811,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                               capture. Deleting the page never changes repository files.
                             </p>
                             <OrbitGroup
-                              className="tabs-segmented mt-4 inline-flex flex-wrap items-center rounded-full w-fit"
+                              className="tabs-segmented mt-4 inline-flex flex-wrap items-center rounded-control w-fit"
                               role="tablist"
                               aria-label="Page Object details"
                             >
@@ -1828,7 +1828,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                   id={`locator-page-tab-${id}`}
                                   type="button"
                                   size="sm"
-                                  className="rounded-full"
+                                  className="rounded-control"
                                   variant={locatorPageTab === id ? "secondary" : "ghost"}
                                   role="tab"
                                   aria-selected={locatorPageTab === id}
@@ -1872,7 +1872,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                           >
                             {locatorPageTab === "locators" ? (
                               <div className="space-y-4">
-                                <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                                <div className="rounded-surface border border-primary/20 bg-primary/5 p-4">
                                   <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div>
                                       <h4 className="text-sm font-semibold">
@@ -1991,7 +1991,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                             {entry.strategy} · {entry.classification} ·{" "}
                                             {entry.verificationStatus} · {entry.syncStatus}
                                           </div>
-                                          <code className="mt-2 block max-w-2xl overflow-x-auto rounded-md bg-muted/55 px-2 py-1.5 text-[10px] leading-4 text-muted-foreground">
+                                          <code className="mt-2 block max-w-2xl overflow-x-auto rounded-control bg-muted/55 px-2 py-1.5 text-[10px] leading-4 text-muted-foreground">
                                             {testingLocatorCode(entry)}
                                           </code>
                                         </div>
@@ -2062,7 +2062,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                     </div>
                                   ) : null}
                                 </div>
-                                <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/95 p-3 shadow-sm backdrop-blur">
+                                <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/70 bg-background/95 p-3 shadow-sm backdrop-blur">
                                   <p className="text-xs text-muted-foreground" aria-live="polite">
                                     {locatorCodeEntryIds.size} locator
                                     {locatorCodeEntryIds.size === 1 ? "" : "s"} selected
@@ -2131,7 +2131,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                   <div className="space-y-3">
                                     <div
                                       id="locator-code-edit-help"
-                                      className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs leading-5 text-muted-foreground"
+                                      className="rounded-control border border-primary/20 bg-primary/5 p-3 text-xs leading-5 text-muted-foreground"
                                     >
                                       Small code edits are saved as a new local version. Keep the
                                       exported {selectedLocatorPage.pageObject.className} class.
@@ -2177,7 +2177,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                     </div>
                                   </div>
                                 ) : (
-                                  <pre className="max-h-[32rem] overflow-auto rounded-xl border border-border/60 bg-background/70 p-4 text-xs leading-5">
+                                  <pre className="max-h-[32rem] overflow-auto rounded-surface border border-border/60 bg-background/70 p-4 text-xs leading-5">
                                     <code>{selectedLocatorPage.pageObject.code}</code>
                                   </pre>
                                 )}
@@ -2285,7 +2285,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                   </span>
                                 </div>
                                 {locatorRepositoryProposal ? (
-                                  <div className="space-y-4 rounded-xl border border-border/70 bg-muted/15 p-4">
+                                  <div className="space-y-4 rounded-surface border border-border/70 bg-muted/15 p-4">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                       <div>
                                         <div className="flex items-center gap-2">
@@ -2327,7 +2327,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                           <div className="mb-2 text-xs font-medium text-muted-foreground">
                                             Current repository file
                                           </div>
-                                          <pre className="max-h-80 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-[10px] leading-4">
+                                          <pre className="max-h-80 overflow-auto rounded-control border border-border/60 bg-background p-3 text-[10px] leading-4">
                                             <code>{locatorRepositoryProposal.existingCode}</code>
                                           </pre>
                                         </div>
@@ -2336,7 +2336,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                         <div className="mb-2 text-xs font-medium text-muted-foreground">
                                           Proposed page object
                                         </div>
-                                        <pre className="max-h-80 overflow-auto rounded-lg border border-primary/20 bg-background p-3 text-[10px] leading-4">
+                                        <pre className="max-h-80 overflow-auto rounded-control border border-primary/20 bg-background p-3 text-[10px] leading-4">
                                           <code>{locatorRepositoryProposal.proposedCode}</code>
                                         </pre>
                                       </div>
@@ -2349,7 +2349,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                                 {selectedLocatorPage.entries.map((entry) => (
                                   <div
                                     key={entry.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 p-3"
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border/60 p-3"
                                   >
                                     <span className="font-mono text-xs">{entry.locatorKey}</span>
                                     <span className="text-xs text-muted-foreground">
@@ -2377,7 +2377,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                 </section>
 
                 {/* Step 3 Footer Navigation */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border/70 bg-card p-4">
                   <Button
                     type="button"
                     variant="outline"
@@ -2593,7 +2593,7 @@ export const TestingDiscover = memo(function TestingDiscover({ projectId }: Test
                 Changes since preview require another review.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-3 rounded-xl border border-border/70 bg-muted/25 p-4">
+            <div className="space-y-3 rounded-surface border border-border/70 bg-muted/25 p-4">
               <div className="break-all font-mono text-sm">
                 {locatorRepositoryProposal?.relativePath}
               </div>

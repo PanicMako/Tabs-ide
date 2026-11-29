@@ -12,6 +12,7 @@ import { authCommand } from "./cli/auth.ts";
 import { appCommand } from "./cli/app.ts";
 import { connectCommand } from "./cli/connect.ts";
 import { pairCommand } from "./cli/pair.ts";
+import { policyCommand } from "./cli/policy.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
@@ -26,6 +27,7 @@ import { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import { themeCommand } from "./cli/theme.ts";
 import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
+import { workflowCommand } from "./cli/workflow.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer);
 
@@ -70,6 +72,7 @@ export const makeCli = ({ commandName = "tabs", cloudEnabled = hasCloudPublicCon
       appCommand,
       pairCommand,
       authCommand,
+      policyCommand,
       projectCommand,
       serviceCommand,
       updateCommand,
@@ -82,6 +85,7 @@ export const makeCli = ({ commandName = "tabs", cloudEnabled = hasCloudPublicCon
       themeCommand,
       traceCommand,
       triageCommand,
+      workflowCommand,
       cloudEnabled ? connectCommand : connectUnavailableCommand,
     ]),
   );

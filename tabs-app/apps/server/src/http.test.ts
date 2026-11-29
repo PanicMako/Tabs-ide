@@ -783,6 +783,17 @@ describe("assetResponseHeaders", () => {
     }
   });
 
+  it("serves XHTML as an active document only inside a sandboxed origin", () => {
+    const expected = {
+      "Content-Type": "application/xhtml+xml",
+      "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups",
+    };
+    expect(assetResponseHeaders("/tmp/report.XHTML")).toMatchObject(expected);
+    expect(
+      assetResponseHeaders("/tmp/report", { mimeType: "Application/XHTML+XML" }),
+    ).toMatchObject(expected);
+  });
+
   it("downloads uploaded documents without executing their content", () => {
     expect(assetResponseHeaders("/attachments/upload.html", { download: true })).toMatchObject({
       "Content-Disposition": "attachment",

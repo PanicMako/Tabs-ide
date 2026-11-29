@@ -18,6 +18,7 @@ import { useTerminalAttachmentTargets } from "~/lib/terminalAttachmentTargets";
 import { appendTerminalContextsToPrompt } from "~/lib/terminalContext";
 import { ContextMenuHost } from "~/components/ui/ContextMenuHost";
 import { showContextMenuFallback } from "~/contextMenuFallback";
+import { terminalActions } from "~/state/terminal";
 
 const environmentId = EnvironmentId.makeUnsafe("environment");
 const threadId = ThreadId.makeUnsafe("thread");
@@ -143,6 +144,18 @@ async function reviewSelectedOutput() {
   await page.getByRole("menuitem", { name: "Review selection for chat" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
 }
+
+it("starts a vertical split from the companion terminal toolbar", async () => {
+  const split = vi.spyOn(terminalActions, "split").mockImplementation(() => undefined);
+  const view = await renderTerminal();
+  try {
+    await page.getByRole("button", { name: "Split terminal vertically" }).click();
+    expect(split).toHaveBeenCalledWith("thread", expect.any(String), "vertical");
+  } finally {
+    split.mockRestore();
+    await view.unmount();
+  }
+});
 
 it("puts only the reviewed excerpt and its exact PTY identity into the provider prompt", async () => {
   const view = await renderTerminal();

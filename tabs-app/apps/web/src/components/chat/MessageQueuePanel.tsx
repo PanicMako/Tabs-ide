@@ -27,6 +27,7 @@ import { CompanionEmpty } from "../agents/companion/CompanionChrome";
 import { SchedulePicker } from "../ui/SchedulePicker";
 import { useMessageQueue, type MessageQueueOptions } from "./useMessageQueue";
 import { QueueLedgerView } from "./QueueLayouts";
+import "./conversation-cards.css";
 
 if (typeof window !== "undefined") {
   (window as any).__tabsMessageQueueStore = useMessageQueueStore;
@@ -80,6 +81,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
     updateSchedule: handleUpdateSchedule,
     reorder: handleReorder,
     sendOrRetry,
+    canSendNow,
   } = queue;
   const latest = useRef({ queuedItems, sendOrRetry });
   latest.current = { queuedItems, sendOrRetry };
@@ -128,8 +130,8 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
           </TooltipTrigger>
           <TooltipPopup>
             Messages send in order when the agent is idle and the composer is empty. Scheduled
-            messages wait until their time arrives. Send next moves a message to the front and
-            removes its schedule.
+            messages wait until their time arrives. Send now starts the selected message when the
+            thread is stopped. Send next moves it to the front while the agent runs.
           </TooltipPopup>
         </Tooltip>
         {queuedItems.length > 0 && (
@@ -184,13 +186,13 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     {timeVal} {timeSuffix ?? ""}
                   </time>
                   {item.isServerAuthoritative && (
-                    <span className="text-[10px] text-muted-foreground ml-auto font-mono">
+                    <span className="conv-meta ml-auto text-[11px] text-muted-foreground">
                       server
                     </span>
                   )}
                   {item.intakeStatus === "cancellation_requested" && (
                     <span
-                      className="text-[11px] text-amber-500 font-medium ml-2"
+                      className="conv-meta ml-2 text-[11px] text-muted-foreground"
                       data-testid="queue-cancelling-badge"
                     >
                       Cancelling...
@@ -216,7 +218,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                 {item.dispatchError && (
                   <p
                     role="alert"
-                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
                   >
                     {item.dispatchError}
                   </p>
@@ -225,7 +227,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                   <p
                     role="alert"
                     data-testid="queue-cancellation-error"
-                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
                   >
                     Cancellation failed:{" "}
                     {item.cancellationError || "Unable to cancel queued run on server."}
@@ -302,7 +304,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     <button
                       type="button"
                       onClick={() => handleUpdateSchedule(item, null)}
-                      className="text-[10px] text-muted-foreground hover:text-foreground underline cursor-pointer ml-1"
+                      className="conv-meta ml-1 cursor-pointer rounded-small text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
                     >
                       Clear time
                     </button>
@@ -359,17 +361,19 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     aria-label={
                       item.dispatchError
                         ? `Retry sending queued message ${index + 1}`
-                        : `Send queued message ${index + 1} next`
+                        : `Send queued message ${index + 1} ${canSendNow(item) ? "now" : "next"}`
                     }
                     disabled={
                       inFlightActionIds.has(item.id) ||
                       item.intakeStatus === "cancellation_requested"
                     }
                     onClick={() => void sendOrRetry(item)}
-                    className="h-6 gap-1 px-2 text-[11px] font-medium text-foreground hover:bg-accent cursor-pointer disabled:opacity-50"
+                    className="h-7 cursor-pointer gap-1.5 px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
                   >
                     <SendIcon className="size-3 text-foreground" />
-                    <span>{item.dispatchError ? "Retry" : "Send next"}</span>
+                    <span>
+                      {item.dispatchError ? "Retry" : canSendNow(item) ? "Send now" : "Send next"}
+                    </span>
                   </Button>
                 </div>
               </article>

@@ -1,7 +1,17 @@
+import { useVcsBranch } from "../hooks/useVcsBranch";
 import { resolveToolbarStyle } from "../lib/toolbarStyles";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
-import { buildThreadTree, markActiveThreadPath, splitSidebarHelpers } from "../lib/threadTree";
+import { resolveThreadCurrentPullRequestLink } from "@tabs/shared/threadPullRequests";
+import { composerThreadReference } from "@tabs/shared/threadReference";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
+import {
+  buildThreadTree,
+  markActiveThreadPath,
+  resolveAdjacentThreadId,
+  splitSidebarHelpers,
+} from "../lib/threadTree";
 import {
   WorkspaceToolActions,
   KeepWorkspaceToolDialog,
@@ -67,13 +77,17 @@ import { useSurfaceMotionSettings } from "../panelAnimations";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
 import { BrowserToolbar } from "./browser/BrowserToolbar";
 import { BrowserHandoffControls, BrowserToolActivity } from "./browser/BrowserHandoffControls";
+import { BrowserFindBar } from "./agents/companion/BrowserFindBar";
+import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { BrowserViewPanel } from "./browser/BrowserViewPanel";
 import { showCustomConfirm } from "../lib/customConfirm";
+import { isEditableTarget } from "../lib/editContextMenu";
 import { useOpenExtensionToolRequests } from "../extensionToolRequests";
 import { PageErrorsChip, pageErrorAnnotation } from "./browser/PageErrorsChip";
 import {
   BROWSER_DEVICE_PRESETS,
   formatBrowserViewportLabel,
+  stepBrowserZoom,
 } from "./browser/browserViewportPresets";
 import { ExtensionToolSurface } from "./ExtensionToolSurface";
 import { useInstalledExtensions } from "../state/extensions";
@@ -81,6 +95,8 @@ import { extensionProfileForProject } from "@tabs/shared/extensions";
 import type { FileDiffMetadata, Hunk } from "@pierre/diffs";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   MessageId,
@@ -88,6 +104,7 @@ import {
   type DesktopBrowserHostState,
   type DesktopBrowserSessionState,
   type DesktopCodeHostState,
+  type DesktopPreviewTunnelTarget,
   type GitApplyHunkMode,
   type ProjectId,
   type PreviewAnnotationPayload,
@@ -106,11 +123,20 @@ import {
   startNativeBrowserRecording,
   stopNativeBrowserRecording,
 } from "./NativePreviewAutomationHost";
-import { PreviewAnnotationEditor } from "./PreviewAnnotationEditor";
+import { BrowserAnnotationDraft } from "./BrowserAnnotationDraft";
 import { BrowserComparisonView } from "./browser/BrowserComparisonView";
 import { RecordIssueDialog } from "./browser/RecordIssueDialog";
 import { RunBrowserQuickActionDialog } from "./browser/RunBrowserQuickActionDialog";
 import { ServerReadinessBadge } from "./browser/ServerReadinessBadge";
+import {
+  classifyPreviewEnvironment,
+  isLocalPreviewEnvironment,
+  isPreviewBindingDiscovered,
+  supportsRemotePreviewCompanions,
+  parseLoopbackUrlPort,
+} from "../browser/browserTargetResolver";
+import { connectedEnvironmentApi } from "../connection/environmentApiRegistry";
+import { useDiscoveredPortsState } from "../portDiscoveryState";
 import {
   type ProjectToolKind,
   type ProjectWorkspaceSettings,
@@ -131,7 +157,7 @@ import {
   setActiveAgentDrag,
   clearActiveAgentDrag,
 } from "./agents/agentDragPayload";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
   activateProjectSurface,
@@ -141,6 +167,13 @@ import {
 } from "../lib/projectSurfaceCoordinator";
 import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
+import { IssuesDialog } from "./issues/IssuesDialog";
+import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
+import { PeerThreadShareDialog } from "./chat/PeerThreadShareDialog";
+import { issueAgentPrompt, issueRef } from "./issues/issueLogic";
+import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
+import { matchesIssueTracker, registerIssueLinkHost, resolveIssueLink } from "../lib/openIssueLink";
+import type { IssueDetail, IssueRef, IssueScopeRef } from "@tabs/contracts";
 
 import {
   ArrowDownIcon,
@@ -161,6 +194,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   FlaskConicalIcon,
+  FolderIcon,
   FolderSearchIcon,
   GitBranchIcon,
   GlobeIcon,
@@ -222,6 +256,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useId,
 } from "react";
 
 import { useDesktopIconThemeSync } from "../hooks/useDesktopIconTheme";
@@ -243,10 +278,13 @@ import { isRelayMessage } from "@tabs/shared/relayCommand";
 import { delegateRelayAgent, submitRelayMessage } from "../relay/relayFeedback";
 import { resolveRelayDestination } from "../relay/relayDestination";
 import { useUnreadNotificationCount } from "../stores/notificationStore";
+import { remotePreviewDestination, resolveSearchUrlTemplate } from "@tabs/shared/preview";
+import { resolveOmniboxInput } from "./agents/companion/browserOmnibox";
 import { useSettings } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
 import { useAppClosing } from "../hooks/useAppClosing";
 import { useDebouncedValue } from "@tanstack/react-pacer";
+import { parseDiffRouteSearch } from "../diffRouteSearch";
 import { isElectron } from "../env";
 import { toGitUserFacingErrorMessage } from "../lib/gitErrorMessages";
 import { clipTestingPreviewBounds } from "../lib/testingPreviewBounds";
@@ -259,6 +297,7 @@ import {
   gitInitMutationOptions,
   gitStashListQueryOptions,
   gitStatusQueryOptions,
+  invalidateGitQueries,
 } from "../lib/gitReactQuery";
 import { GitAccountMenu } from "./git/GitAccountMenu";
 import { GitEnvironmentGate } from "./git/GitEnvironmentGate";
@@ -284,7 +323,11 @@ import {
   newThreadId,
 } from "../lib/utils";
 import { APP_VERSION } from "../branding";
-import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
+import {
+  environmentApi,
+  environmentConfig,
+  isPrimaryEnvironment,
+} from "../connection/environmentApiRegistry";
 import {
   BROWSER_SELECTION_REVIEW_EVENT,
   type BrowserSelectionReviewTarget,
@@ -318,14 +361,14 @@ import { TabsExtensionIcon, type Icon } from "./Icons";
 import GitCommitComposer from "./GitCommitComposer";
 import { FusedModelPicker } from "./chat/FusedModelPicker";
 import type { ProviderPickerKind } from "../session-logic";
-import { normalizeThreadRenameTitle } from "./Sidebar.logic";
+import { normalizeThreadRenameTitle, sidebarThreadIsWorking } from "./Sidebar.logic";
 import { readModelStateAtom } from "../state/readModel";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { useServerConfig } from "../state/settings";
 import { Badge } from "./ui/badge";
 import { initializeZoom, resetZoom, zoomIn, zoomOut } from "../state/zoom";
 import { Button } from "./ui/button";
-import { useOpenAddProjectCommandPalette } from "../commandPaletteContext";
+import { isCommandPaletteOpen, useOpenAddProjectCommandPalette } from "../commandPaletteContext";
 import { WorkspaceWelcomeScreen } from "./WorkspaceWelcomeScreen";
 import { WorkspaceTour } from "./WorkspaceTour";
 import { readTourProjectTool, useGuidedTourStore } from "../stores/guidedTourStore";
@@ -398,6 +441,7 @@ import {
   DEFAULT_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   type Project,
+  type TerminalSplitDirection,
   type Thread,
 } from "../types";
 import { type ProjectBrowserToolState } from "../workspaceShellStore";
@@ -437,7 +481,7 @@ import {
   WorkspaceBrowserIcon,
   WorkspaceTerminalIcon,
 } from "./WorkspaceToolMarks";
-import { nextAppearancePreference } from "~/lib/appearanceCycle";
+import { nextAppearanceMode } from "~/lib/appearanceCycle";
 import { focusWorkspaceArea, installWorkspaceFocusTracking } from "~/lib/workspaceFocus";
 import { takeClosedProject } from "~/lib/closedProjects";
 import { requestPreviewFind } from "~/lib/previewFind";
@@ -481,6 +525,7 @@ import { BrowserPlanetIcon } from "./BrowserPlanetIcon";
 import { AssistantBubbleIcon } from "./AssistantBubbleIcon";
 import { SidebarSquircleIcon } from "./SidebarSquircleIcon";
 import { useAgentsSidebarMotion } from "./useAgentsSidebarMotion";
+import { useSidebarWorkingThreads } from "./useSidebarWorkingThreads";
 import { NewThreadComposeIcon } from "./NewThreadComposeIcon";
 import { CodeHeaderBar } from "./code/CodeHeaderBar";
 import { useCodeAssistantPanels } from "./code/useCodeAssistantPanels";
@@ -491,16 +536,25 @@ import {
   type CodeChromeState,
   type CodeRailPresentation,
 } from "@tabs/shared/codeChrome";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  threadJumpIndexFromCommand,
+  threadTraversalDirectionFromCommand,
+} from "../keybindings";
 import { useKeybindings } from "../state/settings";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { projectsAtom, threadsAtom, threadsHydratedAtom } from "../state/threads";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { useCodeHostPrewarm } from "../hooks/useCodeHostPrewarm";
 import { isUnderStartupTransform } from "../lib/startupStaging";
+import { useT } from "../i18n/I18nProvider";
 
 /** Horizontal step per nesting level in the thread list; the tree guides are drawn against it. */
 const THREAD_TREE_INDENT_PX = 20;
+const CollapsedProjectFolders = Schema.Array(Schema.String);
+const EMPTY_COLLAPSED_PROJECT_FOLDERS: readonly string[] = [];
 /** Vertical centre of a row's title (py-2 plus half a 20px line), where its branch meets it. */
 const THREAD_TREE_TITLE_CENTER_PX = 18;
 /** The list's row gap (space-y-0.5), which each guide bridges upward. */
@@ -511,7 +565,7 @@ const THREAD_TREE_LINE = "color-mix(in srgb, var(--foreground) 20%, var(--backgr
 const THREAD_TREE_LINE_LIT = "color-mix(in srgb, var(--foreground) 78%, var(--background))";
 
 /**
- * One nested row's tree guide: the rail from the sibling above, a rounded
+ * One nested row's tree guide: the rail from the sibling above, a rounded-small
  * branch into the title, and (unless last) the rail on to the next sibling.
  * Segments abut exactly, so the rail reads as one unbroken line, and each part
  * lights on its own so only the path down to the open thread is bright.
@@ -651,7 +705,7 @@ function BrowserViewportSelector(props: {
       >
         <SelectTrigger
           size="xs"
-          className="min-w-[10rem] rounded-full border-border/70 bg-card/70 px-3 text-xs font-medium text-foreground shadow-none hover:bg-accent/50"
+          className="min-w-[10rem] rounded-control border-border/70 bg-card/70 px-3 text-xs font-medium text-foreground shadow-none hover:bg-accent/50"
         >
           {formatBrowserViewportLabel(props.browserState)}
         </SelectTrigger>
@@ -710,6 +764,94 @@ type EmbeddedWorkspaceMode = {
   workspaceRoot: string | null;
   tool: "agents" | "server" | "browser" | "code" | "git";
 };
+
+function WorkspaceThreadCheckout({
+  cwd,
+  environmentId,
+  worktree,
+  taskBranch,
+  cachedBranch,
+}: {
+  cwd: string;
+  environmentId: string | undefined;
+  worktree: boolean;
+  taskBranch: string | null | undefined;
+  cachedBranch: string | null | undefined;
+}) {
+  const live = useVcsBranch(cwd, environmentId);
+  const checkedOut = live === null ? cachedBranch : live.isRepo ? live.refName : null;
+  const unavailable = live?.isRepo === false && worktree;
+  const detached = live?.isRepo === true && live.refName === null;
+  if (!checkedOut || !taskBranch) {
+    const label = unavailable
+      ? "Worktree unavailable"
+      : detached
+        ? "Detached HEAD"
+        : checkedOut
+          ? `Checked out: ${checkedOut}`
+          : null;
+    return label ? (
+      <p className="flex items-center gap-2 text-muted-foreground">
+        <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="truncate">{label}</span>
+      </p>
+    ) : null;
+  }
+  const isBranchMatch = taskBranch === checkedOut;
+  return (
+    <div
+      className={cn(
+        "rounded-control border px-3.5 py-2.5 text-xs transition-colors",
+        isBranchMatch
+          ? "border-success/25 bg-success/10"
+          : "border-warning/25 bg-warning/10",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-center gap-1.5 font-semibold leading-none",
+          isBranchMatch
+            ? "text-success"
+            : "text-warning",
+        )}
+      >
+        {isBranchMatch ? (
+          <CircleCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        ) : (
+          <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        )}
+        <span>{isBranchMatch ? "On task branch" : "Different branch checked out"}</span>
+      </div>
+      <div className="mt-2 space-y-1 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 text-muted-foreground">Checked out:</span>
+          <code
+            title={checkedOut}
+            className={cn(
+              "max-w-[150px] truncate rounded-small px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
+              isBranchMatch
+                ? "bg-success/15 text-success"
+                : "bg-warning/15 text-warning",
+            )}
+          >
+            {checkedOut}
+          </code>
+        </div>
+        {!isBranchMatch && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="shrink-0 text-muted-foreground">Task branch:</span>
+            <code
+              title={taskBranch}
+              className="max-w-[150px] truncate rounded-small bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight text-foreground/80"
+            >
+              {taskBranch}
+            </code>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function resolveEmbeddedWorkspaceMode(): EmbeddedWorkspaceMode {
   if (typeof window === "undefined") {
@@ -1062,6 +1204,22 @@ function normalizeBrowserUrl(rawUrl: string): string {
   return `https://${trimmed}`;
 }
 
+function resolveBrowserAddressBar(value: string, searchTemplate: string): string | null {
+  const input = value.trim();
+  if (!input) return null;
+  if (input === "about:blank") return input;
+  try {
+    return resolveOmniboxInput(input, searchTemplate);
+  } catch (error) {
+    toastManager.add({
+      type: "error",
+      title: "Could not open address",
+      description: error instanceof Error ? error.message : "Check the address and try again.",
+    });
+    return null;
+  }
+}
+
 function isSameWebUrl(urlA: string | null | undefined, urlB: string | null | undefined): boolean {
   if (!urlA || !urlB) return false;
   const normA = normalizeBrowserUrl(urlA);
@@ -1093,6 +1251,8 @@ function useDesktopBrowserNavigation({
   lastRequestedUrl,
   adoptSession,
   preserveInitialLiveUrl = false,
+  remoteEnvironmentId,
+  remoteTarget,
 }: {
   bridge: Window["desktopBridge"];
   ready: boolean;
@@ -1103,6 +1263,8 @@ function useDesktopBrowserNavigation({
   lastRequestedUrl: { current: string | null };
   adoptSession: (state: DesktopBrowserSessionState) => void;
   preserveInitialLiveUrl?: boolean;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
 }) {
   useEffect(() => {
     if (!bridge || !ready || !url) return;
@@ -1125,7 +1287,12 @@ function useDesktopBrowserNavigation({
           adoptSession(current);
           return;
         }
-        return bridge.navigateBrowserSession({ ...target, url });
+        return bridge.navigateBrowserSession({
+          ...target,
+          url,
+          ...(remoteEnvironmentId !== undefined ? { remoteEnvironmentId } : {}),
+          ...(remoteTarget !== undefined ? { remoteTarget } : {}),
+        });
       })
       .catch(() => {
         if (!disposed && lastRequestedUrl.current === url) lastRequestedUrl.current = null;
@@ -1141,6 +1308,8 @@ function useDesktopBrowserNavigation({
     preserveInitialLiveUrl,
     projectId,
     ready,
+    remoteEnvironmentId,
+    remoteTarget,
     sessionId,
     url,
   ]);
@@ -1268,6 +1437,7 @@ function ProjectTabs(props: {
   hasToolbar?: boolean;
   showWelcome?: boolean;
 }) {
+  const t = useT();
   const windowControlsInset = useWindowControlsInset(
     isWindowsDesktop || isMacDesktop,
     isMacDesktop ? { left: 92, right: 0 } : { left: 0, right: 140 },
@@ -1333,7 +1503,7 @@ function ProjectTabs(props: {
                 style={interfaceStudyAccent(project.id)}
                 data-active={active ? "true" : undefined}
                 className={cn(
-                  "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
+                  "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-control border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
                   active
                     ? cn(
                         "relative -mb-px border-border bg-card text-card-foreground",
@@ -1349,7 +1519,7 @@ function ProjectTabs(props: {
                     render={
                       <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                         {isTabIconVisible && (
-                          <span className="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden">
+                          <span className="flex size-4 shrink-0 items-center justify-center rounded-small overflow-hidden">
                             <ProjectFavicon
                               project={{
                                 workspaceRoot: project.cwd,
@@ -1398,7 +1568,7 @@ function ProjectTabs(props: {
                 <button
                   type="button"
                   className={cn(
-                    "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
+                    "no-drag shrink-0 rounded-control p-1 transition duration-150 cursor-pointer",
                     active
                       ? "text-muted-foreground hover:bg-muted hover:text-foreground"
                       : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
@@ -1423,7 +1593,7 @@ function ProjectTabs(props: {
               data-slot="workspace-project-tab"
               data-active={active ? "true" : undefined}
               className={cn(
-                "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
+                "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-control border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
                 active
                   ? cn(
                       "relative -mb-px border-border bg-card text-card-foreground",
@@ -1445,12 +1615,12 @@ function ProjectTabs(props: {
                     : "font-medium text-muted-foreground group-hover:text-foreground",
                 )}
               >
-                New Tab
+                {t("New Tab")}
               </button>
               <button
                 type="button"
                 className={cn(
-                  "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
+                  "no-drag shrink-0 rounded-control p-1 transition duration-150 cursor-pointer",
                   active
                     ? "text-muted-foreground hover:bg-muted hover:text-foreground"
                     : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
@@ -1469,8 +1639,8 @@ function ProjectTabs(props: {
         {/* Integrated "+" button */}
         <button
           type="button"
-          className="no-drag mb-1 shrink-0 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
-          aria-label="New tab"
+          className="no-drag mb-1 shrink-0 rounded-control p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
+          aria-label={t("New tab")}
           data-tour-new-tab
           onClick={props.onNewTab}
         >
@@ -1491,11 +1661,11 @@ function ProjectTabs(props: {
             variant="ghost"
             size="sm"
             data-slot="workspace-settings-trigger"
-            className="shrink-0 rounded-full text-muted-foreground hover:text-foreground text-xs h-7 px-2.5"
+            className="shrink-0 rounded-control text-muted-foreground hover:text-foreground text-xs h-7 px-2.5"
             onClick={props.onOpenSettings}
           >
             <SettingsIcon className="size-3.5" />
-            Settings
+            {t("Settings")}
           </Button>
         </div>
       ) : null}
@@ -1522,6 +1692,7 @@ function ProjectToolBar(props: {
   onSelectTool: (toolId: string) => void;
   onOpenSettings: () => void;
 }) {
+  const t = useT();
   const { toolbarStyle } = useSettings();
   const activeIndex = props.availableTools.findIndex((t) => t.id === props.activeToolId);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -1567,7 +1738,7 @@ function ProjectToolBar(props: {
         )}
         ref={trackRef}
         role="tablist"
-        aria-label="Project tools"
+        aria-label={t("Project tools")}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
@@ -1627,7 +1798,7 @@ function ProjectToolBar(props: {
                     (tool.icon ?? toolIcon(tool.kind))
                   )}
                 </span>
-                <span>{tool.label}</span>
+                <span>{t(tool.label)}</span>
                 {toolActivityIndicator && (
                   <span
                     className={cn(
@@ -1658,11 +1829,11 @@ function ProjectToolBar(props: {
           variant="ghost"
           size="sm"
           data-slot="workspace-settings-trigger"
-          className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+          className="shrink-0 rounded-control text-muted-foreground hover:text-foreground"
           onClick={props.onOpenSettings}
         >
           <SettingsIcon className="size-4" />
-          Settings
+          {t("Settings")}
         </Button>
       </div>
     </div>
@@ -1811,22 +1982,189 @@ function parseShortcutSegments(label: string): string[] {
   return Array.from(label);
 }
 
+function AgentsSidebarDisclosure(props: {
+  icon: typeof FolderIcon;
+  label: string;
+  count?: number | undefined;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = props.icon;
+  return (
+    <button
+      type="button"
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+      className="mt-2 flex min-h-8 w-full items-center gap-1.5 rounded-control px-2 text-left text-xs font-medium text-muted-foreground hover:bg-accent/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      {props.open ? (
+        <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      )}
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="flex-1 truncate">{props.label}</span>
+      {props.count !== undefined && <span className="tabular-nums">{props.count}</span>}
+    </button>
+  );
+}
+
 function AgentsThreadList(props: {
+  active: boolean;
   project: Project;
   threads: ReadonlyArray<Thread>;
   activeThreadId: ThreadId | null;
   onSelectThread: (threadId: ThreadId) => void;
   onOpenThreadToSide?: (threadId: ThreadId) => void;
   onCreateThread: () => void;
-  onDeleteThread: (thread: Thread) => void | Promise<void>;
+  onDeleteThread: (thread: Thread, checkoutId?: string) => Promise<void>;
   onArchiveThread: (thread: Thread) => void | Promise<void>;
   onUnarchiveThread: (thread: Thread) => void | Promise<void>;
   children: ReactNode;
 }) {
+  const keybindings = useKeybindings();
   const newThreadShortcutLabel =
-    shortcutLabelForCommand(useKeybindings(), "chat.new") ??
-    shortcutLabelForCommand(useKeybindings(), "chat.newLocal");
+    shortcutLabelForCommand(keybindings, "chat.new") ??
+    shortcutLabelForCommand(keybindings, "chat.newLocal");
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null);
+  const [selectedCheckoutId, setSelectedCheckoutId] = useState<string>();
+  const deleteWorktreePathId = useId();
+  const deleteEnvironmentId = threadPendingDelete
+    ? (threadPendingDelete.environmentId ?? props.project.environmentId)
+    : undefined;
+  const deleteWorktreePath = threadPendingDelete?.worktreePath;
+  const deleteWorktreeThreads = useQuery({
+    queryKey: [
+      "agents",
+      "delete-worktree-threads",
+      deleteEnvironmentId,
+      threadPendingDelete?.id,
+      deleteWorktreePath,
+    ],
+    queryFn:
+      deleteEnvironmentId && deleteWorktreePath
+        ? async () => {
+            const api = await environmentApi(deleteEnvironmentId);
+            return api.orchestration.getWorktreeThreadIds({ worktreePath: deleteWorktreePath });
+          }
+        : skipToken,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const deleteWorktreeThreadIds = deleteWorktreeThreads.data?.threadIds;
+  const eligibleThreadId =
+    deleteWorktreeThreads.isSuccess &&
+    deleteWorktreeThreadIds?.length === 1 &&
+    deleteWorktreeThreadIds[0] === threadPendingDelete?.id
+      ? threadPendingDelete?.id
+      : undefined;
+  const deleteWorktreeEligibility = useQuery({
+    queryKey: [
+      "agents",
+      "delete-worktree-eligibility",
+      deleteEnvironmentId,
+      eligibleThreadId,
+      deleteWorktreePath,
+    ],
+    queryFn:
+      deleteEnvironmentId && eligibleThreadId && deleteWorktreePath
+        ? async () => {
+            const api = await environmentApi(deleteEnvironmentId);
+            return (
+              (await api.maintenance?.cleanupThreadWorktree?.({
+                threadId: eligibleThreadId,
+                worktreePath: deleteWorktreePath,
+              })) ?? null
+            );
+          }
+        : skipToken,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const checkoutId =
+    !deleteWorktreeThreads.isFetching &&
+    !deleteWorktreeEligibility.isFetching &&
+    deleteWorktreeEligibility.isSuccess &&
+    deleteWorktreeEligibility.data?.status === "ready"
+      ? deleteWorktreeEligibility.data.checkoutId
+      : undefined;
+  const removeCheckout = checkoutId !== undefined && selectedCheckoutId === checkoutId;
+  const closeDeleteDialog = () => {
+    setThreadPendingDelete(null);
+    setSelectedCheckoutId(undefined);
+  };
+  const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
+  const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
+  const t = useT();
+  const newThreadTooltip = newThreadShortcutLabel
+    ? t("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
+    : t("New thread");
+  const { copyToClipboard: copyConversationLink } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: t("Conversation link copied") }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: t("Failed to copy conversation link"),
+        description: error.message,
+      }),
+  });
+  let deleteWorktreeStatus = t("Could not verify which threads are linked to this worktree.");
+  if (deleteWorktreeThreads.isFetching) {
+    deleteWorktreeStatus = t("Checking linked threads…");
+  } else if (eligibleThreadId) {
+    if (checkoutId) {
+      deleteWorktreeStatus = t("This is the only thread linked to this worktree.");
+    } else if (deleteWorktreeEligibility.isFetching) {
+      deleteWorktreeStatus = t("Checking whether the worktree can be removed…");
+    } else {
+      deleteWorktreeStatus =
+        deleteWorktreeEligibility.data?.status === "kept"
+          ? deleteWorktreeEligibility.data.detail
+          : t("Worktree removal is unavailable on this connection.");
+    }
+  } else if (threadPendingDelete && deleteWorktreeThreadIds?.includes(threadPendingDelete.id)) {
+    deleteWorktreeStatus = t("This worktree is linked to multiple threads.");
+  }
+  const serverConfig = useServerConfig();
+  const projectIsLocal = isPrimaryEnvironment(props.project.environmentId);
+  const remoteConfig = useQuery({
+    ...serverConfigQueryOptions(props.project.environmentId),
+    enabled: !projectIsLocal,
+  });
+  const projectConfig = projectIsLocal ? serverConfig : remoteConfig.data;
+  const scratchRoot =
+    projectConfig?.canCreateProjectFromThread === true ? projectConfig.scratchWorkspaceRoot : null;
+  const promoteThread = useMutation({
+    mutationFn: async (thread: Thread) => {
+      const api = await environmentApi(thread.environmentId ?? props.project.environmentId);
+      return api.projects.createFromThread({ threadId: thread.id });
+    },
+    onSuccess: () => {
+      setThreadToPromote(null);
+      toastManager.add({ type: "success", title: "Project created" });
+    },
+  });
+  const peerLinkSharingAvailable =
+    serverConfig?.environment.capabilities.peerLinks === true && projectIsLocal;
+  const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
+  const workingShelfEnabled = useSettings((settings) => settings.sidebarWorkingShelfEnabled);
+  const [workingShelfOpen, setWorkingShelfOpen] = useLocalStorage(
+    "tabs:agents-working-shelf-expanded:v1",
+    true,
+    Schema.Boolean,
+  );
+  const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
+  const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
+    "tabs:collapsed-agent-project-folders:v1",
+    EMPTY_COLLAPSED_PROJECT_FOLDERS,
+    CollapsedProjectFolders,
+  );
+  const projectKey = projectUiStateKey(props.project.environmentId, props.project.id);
+  const folderCollapsed = collapsedFolders.includes(projectKey);
+  const [snoozedShelfOpen, setSnoozedShelfOpen] = useState(false);
+  const [settledShelfOpen, setSettledShelfOpen] = useState(false);
   const [lifecycleNow, setLifecycleNow] = useState(() => Date.now());
   const [showSettledView, setShowSettledView] = useState(false);
   const [showSnoozedView, setShowSnoozedView] = useState(false);
@@ -2081,9 +2419,7 @@ function AgentsThreadList(props: {
     },
     [draggedPinnedThreadId, props.threads],
   );
-  const [agentsState, setAgentsState] = useProjectAgentsState(
-    projectUiStateKey(props.project.environmentId, props.project.id),
-  );
+  const [agentsState, setAgentsState] = useProjectAgentsState(projectKey);
   const view = agentsState.threadListView;
   const setView = useCallback(
     (v: "current" | "archived" | ((prev: "current" | "archived") => "current" | "archived")) => {
@@ -2115,11 +2451,11 @@ function AgentsThreadList(props: {
   const overlayMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode) === "overlay";
   const [overlayShown, setOverlayShown] = useState(false);
   const overlayHideTimer = useRef<number | null>(null);
-  const showOverlay = () => {
+  const showOverlay = useCallback(() => {
     if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
     overlayHideTimer.current = null;
     setOverlayShown(true);
-  };
+  }, []);
   const hideOverlaySoon = () => {
     if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
     overlayHideTimer.current = window.setTimeout(() => {
@@ -2148,7 +2484,7 @@ function AgentsThreadList(props: {
   const collapsed = overlayMode ? false : dockedCollapsed;
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   useAgentsSidebarMotion(sidebarRef, collapsed);
-  const toggleCollapsed = () => {
+  const toggleCollapsed = useCallback(() => {
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -2158,11 +2494,25 @@ function AgentsThreadList(props: {
       }
       return next;
     });
-  };
+  }, []);
 
   const activeThreads = props.threads.filter((thread) => thread.archivedAt === null);
   const archivedThreads = props.threads.filter((thread) => thread.archivedAt !== null);
   const normalizedThreadSearch = threadSearch.trim().toLocaleLowerCase();
+  const projectFolderLayout =
+    boringSidebarEnabled && !collapsed && view === "current" && !normalizedThreadSearch;
+  const activeTaskView =
+    view === "current" && (projectFolderLayout || (!showSettledView && !showSnoozedView));
+  const showWorkingShelf =
+    activeTaskView &&
+    workingShelfEnabled &&
+    !projectFolderLayout &&
+    !collapsed &&
+    !normalizedThreadSearch;
+  const sidebarWorkingThreads = useSidebarWorkingThreads(
+    workingShelfEnabled && !boringSidebarEnabled,
+    props.threads,
+  );
   const matchesThreadSearch = (thread: Thread): boolean => {
     if (!normalizedThreadSearch) return true;
     return [
@@ -2186,6 +2536,7 @@ function AgentsThreadList(props: {
 
     const pinned: Thread[] = [];
     const active: Thread[] = [];
+    const working: Thread[] = [];
     const snoozed: Thread[] = [];
     const settled: Thread[] = [];
     for (const thread of searchedActiveThreads) {
@@ -2194,8 +2545,13 @@ function AgentsThreadList(props: {
         snoozed.push(thread);
       } else if (isSettled(entry, thread.updatedAt ?? thread.createdAt)) {
         settled.push(thread);
-      } else if (entry.pinnedAt !== null) {
+      } else if (entry.pinnedAt) {
         pinned.push(thread);
+      } else if (
+        showWorkingShelf &&
+        (sidebarWorkingThreads.has(thread.id) || sidebarThreadIsWorking(thread))
+      ) {
+        working.push(thread);
       } else {
         active.push(thread);
       }
@@ -2219,13 +2575,34 @@ function AgentsThreadList(props: {
       return rightAttention - leftAttention || eventTime(right) - eventTime(left);
     };
     pinned.splice(0, pinned.length, ...sortPinnedThreads(pinned));
-    active.sort(byAttentionThenEvent);
+    active.sort(
+      showWorkingShelf
+        ? (left, right) =>
+            (right.sidebarWork?.needsAttention ? 1 : 0) -
+              (left.sidebarWork?.needsAttention ? 1 : 0) ||
+            Math.max(eventTime(right), Date.parse(right.sidebarWork?.lastCompletedAt ?? "") || 0) -
+              Math.max(eventTime(left), Date.parse(left.sidebarWork?.lastCompletedAt ?? "") || 0)
+        : byAttentionThenEvent,
+    );
+    working.sort(
+      (left, right) =>
+        Date.parse(right.sidebarWork?.lastSentAt ?? right.createdAt) -
+        Date.parse(left.sidebarWork?.lastSentAt ?? left.createdAt),
+    );
     snoozed.sort((left, right) => {
       const leftWake = Date.parse(left.snoozedUntil ?? "");
       const rightWake = Date.parse(right.snoozedUntil ?? "");
       return leftWake - rightWake;
     });
     settled.sort((left, right) => eventTime(right) - eventTime(left));
+    if (projectFolderLayout) {
+      return [
+        { name: "pinned" as const, threads: pinned },
+        { name: "active" as const, threads: active },
+        { name: "snoozed" as const, threads: snoozed },
+        { name: "settled" as const, threads: settled },
+      ];
+    }
     if (showSnoozedView) {
       return [{ name: "snoozed" as const, threads: snoozed }];
     }
@@ -2235,13 +2612,17 @@ function AgentsThreadList(props: {
     return [
       { name: "pinned" as const, threads: pinned },
       { name: "active" as const, threads: active },
+      { name: "working" as const, threads: working },
     ];
   }, [
     lifecycleNow,
+    projectFolderLayout,
     searchedActiveThreads,
     searchedArchivedThreads,
     showSettledView,
     showSnoozedView,
+    showWorkingShelf,
+    sidebarWorkingThreads,
     view,
   ]);
   // Plain sub-agents are helpers of the thread that started them, reached from
@@ -2286,6 +2667,114 @@ function AgentsThreadList(props: {
   const searchedActionableCount =
     searchedActiveThreads.length - searchedSettledCount - searchedSnoozedCount;
   const searchedArchivedCount = searchedArchivedThreads.length;
+  type SidebarItem =
+    | { kind: "disclosure"; section: "active" | "working" | "snoozed" | "settled" }
+    | (typeof visibleThreads)[number];
+  const workingCount = visibleThreads.filter(
+    (entry) => entry.kind === "thread" && entry.section === "working" && entry.depth === 0,
+  ).length;
+  const sidebarItems =
+    projectFolderLayout || showWorkingShelf
+      ? threadSections.flatMap<SidebarItem>(({ name }) => {
+          const rows = visibleThreads.filter((entry) => entry.section === name);
+          if (name === "pinned" || name === "archived") return rows;
+          if (name === "active" && !projectFolderLayout) return rows;
+          if (name === "working" && rows.length === 0) return [];
+          if (name === "snoozed" && snoozedCount === 0) return [];
+          if (
+            name === "settled" &&
+            settledCount === 0 &&
+            !olderHistory.hasMore &&
+            !olderHistory.countsPending &&
+            !olderHistory.loading &&
+            !olderHistory.error
+          )
+            return [];
+          const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
+          const open = {
+            active: !folderCollapsed,
+            working: workingShelfOpen,
+            snoozed: snoozedShelfOpen,
+            settled: settledShelfOpen,
+          }[name];
+          return items.concat(
+            open
+              ? rows
+              : rows.filter(
+                  (row) => row.kind === "thread" && row.thread.id === props.activeThreadId,
+                ),
+          );
+        })
+      : visibleThreads;
+
+  const { active, activeThreadId, onSelectThread } = props;
+  useEffect(() => {
+    if (!active) return;
+    const threadIds = sidebarItems.flatMap((item) =>
+      item.kind === "thread" ? [item.thread.id] : [],
+    );
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[aria-modal="true"]')) return;
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: {
+          editableFocus: isEditableTarget(target),
+          shellChromeFocus: document.hasFocus(),
+          terminalFocus: isTerminalFocused(),
+        },
+      });
+      if (command === "sidebar.toggle" && !isEditableTarget(target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const focusInside = sidebarRef.current?.contains(target);
+        if (overlayMode) {
+          if (overlayShown) {
+            if (focusInside) focusWorkspaceArea(1);
+            setOverlayShown(false);
+          } else {
+            showOverlay();
+            window.requestAnimationFrame(() =>
+              sidebarRef.current?.querySelector("button")?.focus(),
+            );
+          }
+        } else {
+          toggleCollapsed();
+          if (focusInside) {
+            window.requestAnimationFrame(() =>
+              sidebarRef.current?.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(),
+            );
+          }
+        }
+        return;
+      }
+      const direction = threadTraversalDirectionFromCommand(command);
+      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
+      const threadId = direction
+        ? resolveAdjacentThreadId(threadIds, activeThreadId, direction)
+        : jumpIndex === null
+          ? null
+          : threadIds[jumpIndex];
+      if (!threadId || threadId === activeThreadId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onSelectThread(threadId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    active,
+    activeThreadId,
+    keybindings,
+    onSelectThread,
+    overlayMode,
+    overlayShown,
+    showOverlay,
+    sidebarItems,
+    toggleCollapsed,
+  ]);
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1">
@@ -2336,9 +2825,10 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="Expand sidebar"
+                      aria-label={t("Expand sidebar")}
+                      data-sidebar-toggle
                       onClick={toggleCollapsed}
-                      className="group relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="group relative flex size-8 shrink-0 items-center justify-center rounded-control bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
                   }
                 >
@@ -2347,7 +2837,7 @@ function AgentsThreadList(props: {
                 </TooltipTrigger>
                 <TooltipPopup side="right" align="center">
                   <span className="font-medium">{props.project.name}</span>
-                  <span className="ml-1.5 text-muted-foreground">Expand sidebar</span>
+                  <span className="ml-1.5 text-muted-foreground">{t("Expand sidebar")}</span>
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2358,16 +2848,16 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="New thread"
+                      aria-label={t("New thread")}
                       onClick={props.onCreateThread}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
                   }
                 >
                   <NewThreadComposeIcon className="size-5" />
                 </TooltipTrigger>
                 <TooltipPopup side="right" align="center">
-                  {newThreadShortcutLabel ? `New thread (${newThreadShortcutLabel})` : "New thread"}
+                  {newThreadTooltip}
                 </TooltipPopup>
               </Tooltip>
             </div>
@@ -2381,20 +2871,21 @@ function AgentsThreadList(props: {
                   render={
                     <button
                       type="button"
-                      aria-label="Collapse sidebar"
+                      aria-label={t("Collapse sidebar")}
+                      data-sidebar-toggle
                       onClick={toggleCollapsed}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-control text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
                     />
                   }
                 >
                   <SidebarSquircleIcon className="size-5" />
                 </TooltipTrigger>
                 <TooltipPopup side="bottom" align="start">
-                  Collapse sidebar
+                  {t("Collapse sidebar")}
                 </TooltipPopup>
               </Tooltip>
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm">
-                <span className="shrink-0 font-medium text-muted-foreground/80">Agents</span>
+                <span className="shrink-0 font-medium text-muted-foreground/80">{t("Agents")}</span>
                 <span
                   className="shrink-0 select-none font-normal text-muted-foreground/40"
                   aria-hidden="true"
@@ -2424,10 +2915,8 @@ function AgentsThreadList(props: {
               type="button"
               data-workspace-action="new-thread"
               onClick={props.onCreateThread}
-              aria-label="New thread"
-              title={
-                newThreadShortcutLabel ? `New thread (${newThreadShortcutLabel})` : "New thread"
-              }
+              aria-label={t("New thread")}
+              title={newThreadTooltip}
               className="new-thread-action group relative flex min-h-10 w-full min-w-0 items-center p-[2.5px] transition-transform active:scale-[0.985]"
             >
               <span className="new-thread-action-face flex min-h-10 w-full min-w-0 items-center justify-start gap-2.5 px-3.5 py-2">
@@ -2436,12 +2925,12 @@ function AgentsThreadList(props: {
                   data-new-thread-label
                   className="min-w-0 truncate text-left text-sm font-normal leading-none"
                 >
-                  New Thread
+                  {t("New Thread")}
                 </span>
                 {newThreadShortcutLabel && (
                   <kbd
                     className="new-thread-shortcut ml-auto inline-flex shrink-0 items-center gap-0.5 py-0.5 font-sans font-medium select-none"
-                    aria-label={`Shortcut: ${newThreadShortcutLabel}`}
+                    aria-label={t("Shortcut: {shortcut}", { shortcut: newThreadShortcutLabel })}
                   >
                     {parseShortcutSegments(newThreadShortcutLabel).map((segment, i) => (
                       <span key={i} className="inline-block leading-none">
@@ -2457,29 +2946,29 @@ function AgentsThreadList(props: {
             <div
               className="mt-3 flex items-center justify-between border-b border-border/40 px-2"
               role="tablist"
-              aria-label="Task view"
+              aria-label={t("Task view")}
             >
               <div className="flex items-center gap-5">
                 <button
                   type="button"
                   role="tab"
                   id="tab-active"
-                  aria-selected={view === "current" && !showSettledView && !showSnoozedView}
+                  aria-selected={activeTaskView}
                   onClick={() => {
                     setView("current");
                     setShowSettledView(false);
                     setShowSnoozedView(false);
                   }}
                   className={cn(
-                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
-                    view === "current" && !showSettledView && !showSnoozedView
+                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
+                    activeTaskView
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
                   )}
                 >
                   <span className="relative inline-flex items-center">
-                    <span>Active</span>
-                    {view === "current" && !showSettledView && !showSnoozedView && (
+                    <span>{t("Active")}</span>
+                    {activeTaskView && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
                   </span>
@@ -2498,14 +2987,14 @@ function AgentsThreadList(props: {
                     setShowSnoozedView(false);
                   }}
                   className={cn(
-                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
+                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
                     view === "current" && showSettledView && !showSnoozedView
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
                   )}
                 >
                   <span className="relative inline-flex items-center">
-                    <span>Wrapped</span>
+                    <span>{t("Wrapped")}</span>
                     {view === "current" && showSettledView && !showSnoozedView && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
@@ -2525,8 +3014,8 @@ function AgentsThreadList(props: {
                         id="tab-archive"
                         aria-label={
                           view === "archived"
-                            ? "Back to open threads"
-                            : `Archive (${archivedThreads.length})`
+                            ? t("Back to open threads")
+                            : t("Archive ({count})", { count: archivedThreads.length })
                         }
                         aria-selected={view === "archived"}
                         onClick={() => {
@@ -2535,7 +3024,7 @@ function AgentsThreadList(props: {
                           setShowSnoozedView(false);
                         }}
                         className={cn(
-                          "group relative flex items-center justify-center pb-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
+                          "group relative flex items-center justify-center pb-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
                           view === "archived"
                             ? "text-foreground font-semibold"
                             : "text-muted-foreground/60 hover:text-foreground",
@@ -2552,8 +3041,8 @@ function AgentsThreadList(props: {
                   </TooltipTrigger>
                   <TooltipPopup side="bottom" align="end">
                     {view === "archived"
-                      ? "Return to threads"
-                      : `Archive (${archivedThreads.length})`}
+                      ? t("Return to threads")
+                      : t("Archive ({count})", { count: archivedThreads.length })}
                   </TooltipPopup>
                 </Tooltip>
               </div>
@@ -2578,23 +3067,25 @@ function AgentsThreadList(props: {
                     event.currentTarget.blur();
                   }
                 }}
-                aria-label="Search tasks"
-                placeholder="Search tasks…"
-                className="h-8 w-full rounded-xl border border-border/50 bg-muted/25 pl-8 pr-7 text-xs font-sans text-foreground placeholder:text-muted-foreground/50 shadow-2xs outline-none transition hover:border-border/80 hover:bg-muted/40 focus:border-border/90 focus:bg-background focus:ring-2 focus:ring-foreground/10"
+                aria-label={t("Search tasks")}
+                placeholder={t("Search tasks…")}
+                className="h-8 w-full rounded-control border border-border/50 bg-muted/25 pl-8 pr-7 text-xs font-sans text-foreground placeholder:text-muted-foreground/50 shadow-2xs outline-none transition hover:border-border/80 hover:bg-muted/40 focus:border-border/90 focus:bg-background focus:ring-2 focus:ring-foreground/10"
               />
               {threadSearch ? (
                 <button
                   type="button"
-                  aria-label="Clear task search"
+                  aria-label={t("Clear task search")}
                   onClick={() => setThreadSearch("")}
-                  className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
                 </button>
               ) : null}
               <span className="sr-only" aria-live="polite">
                 {normalizedThreadSearch
-                  ? `${visibleThreads.length} matching task${visibleThreads.length === 1 ? "" : "s"}`
+                  ? visibleThreads.length === 1
+                    ? t("{count} matching task", { count: visibleThreads.length })
+                    : t("{count} matching tasks", { count: visibleThreads.length })
                   : ""}
               </span>
             </div>
@@ -2604,17 +3095,17 @@ function AgentsThreadList(props: {
         {/* ── Thread list ── */}
         <ScrollArea hideScrollbars className="min-h-0 flex-1">
           <div className={cn("space-y-0.5", collapsed ? "p-1.5" : "px-2 pb-2")}>
-            {showSnoozedView && !collapsed && (
+            {showSnoozedView && !collapsed && !projectFolderLayout && (
               <div className="mb-2 flex items-center justify-between border-b border-border/50 px-1 pb-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowSnoozedView(false)}
-                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
                   Back to active
                 </button>
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                <span className="rounded-small bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
                   {snoozedCount}
                 </span>
               </div>
@@ -2625,7 +3116,7 @@ function AgentsThreadList(props: {
               !olderHistory.loading &&
               !olderHistory.countsPending &&
               !collapsed && (
-                <div className="rounded-xl border border-dashed border-border/60 p-4 text-center text-xs text-muted-foreground/75 space-y-2.5">
+                <div className="rounded-surface border border-dashed border-border/60 p-4 text-center text-xs text-muted-foreground/75 space-y-2.5">
                   <p>
                     No tasks match “{threadSearch.trim()}” in{" "}
                     <span className="font-medium text-foreground">
@@ -2642,7 +3133,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(false);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedActionableCount} matching in Open</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -2658,7 +3149,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(true);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedSettledCount} matching in Done</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -2674,7 +3165,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(false);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedArchivedCount} matching in Archive</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -2691,26 +3182,83 @@ function AgentsThreadList(props: {
                   ? settledCount === 0
                   : actionableCount === 0) &&
               !normalizedThreadSearch &&
-              !collapsed && (
-                <div className="rounded-xl border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
+              !collapsed &&
+              !projectFolderLayout && (
+                <div className="rounded-surface border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
                   {view === "archived"
-                    ? "No archived threads."
+                    ? t("No archived threads.")
                     : showSnoozedView
-                      ? "No snoozed threads."
+                      ? t("No snoozed threads.")
                       : showSettledView
-                        ? "Nothing is done yet."
-                        : "Nothing open. Start a new thread above."}
+                        ? t("Nothing is done yet.")
+                        : t("Nothing open. Start a new thread above.")}
                 </div>
               )}
 
             {normalizedThreadSearch &&
               (olderHistory.loading || olderHistory.hasMore || olderHistory.countsPending) && (
                 <p role="status" className="p-2 text-xs text-muted-foreground">
-                  Searching older tasks…
+                  {t("Searching older tasks…")}
                 </p>
               )}
-            {visibleThreads.map((entry) => {
+            {sidebarItems.map((entry) => {
+              if (entry.kind === "disclosure") {
+                const { section } = entry;
+                if (section === "active") {
+                  return (
+                    <Fragment key={section}>
+                      <AgentsSidebarDisclosure
+                        icon={FolderIcon}
+                        label={props.project.name}
+                        open={!folderCollapsed}
+                        onToggle={() =>
+                          setCollapsedFolders((previous) =>
+                            previous.includes(projectKey)
+                              ? previous.filter((key) => key !== projectKey)
+                              : [...previous, projectKey],
+                          )
+                        }
+                      />
+                      {!folderCollapsed && actionableCount === 0 && (
+                        <p className="px-3 py-2 text-xs text-muted-foreground">
+                          {t("Nothing open. Start a new thread above.")}
+                        </p>
+                      )}
+                    </Fragment>
+                  );
+                }
+                if (section === "working") {
+                  return (
+                    <AgentsSidebarDisclosure
+                      key={section}
+                      icon={ZapIcon}
+                      label={t("Working")}
+                      count={workingCount}
+                      open={workingShelfOpen}
+                      onToggle={() => setWorkingShelfOpen((previous) => !previous)}
+                    />
+                  );
+                }
+                const snoozed = section === "snoozed";
+                return (
+                  <AgentsSidebarDisclosure
+                    key={section}
+                    icon={snoozed ? Clock3Icon : CircleCheckIcon}
+                    label={snoozed ? t("Snoozed") : t("Wrapped")}
+                    count={snoozed ? snoozedCount : settledCount}
+                    open={snoozed ? snoozedShelfOpen : settledShelfOpen}
+                    onToggle={() =>
+                      snoozed
+                        ? setSnoozedShelfOpen((previous) => !previous)
+                        : setSettledShelfOpen((previous) => !previous)
+                    }
+                  />
+                );
+              }
               const { thread, section, first, depth } = entry;
+              const inProjectFolder = projectFolderLayout && section === "active";
+              const multiline = inProjectFolder && multilineFolderRows;
+              const rowIndent = (depth + Number(inProjectFolder)) * THREAD_TREE_INDENT_PX;
               if (entry.kind === "summary") {
                 return (
                   <button
@@ -2719,10 +3267,10 @@ function AgentsThreadList(props: {
                     onClick={() => toggleParentCollapsed(thread.id)}
                     aria-label={`Show ${entry.count} nested under ${thread.title}`}
                     style={{
-                      marginLeft: `${depth * THREAD_TREE_INDENT_PX}px`,
-                      width: `calc(100% - ${depth * THREAD_TREE_INDENT_PX}px)`,
+                      marginLeft: `${rowIndent}px`,
+                      width: `calc(100% - ${rowIndent}px)`,
                     }}
-                    className="relative flex h-7 items-center rounded-lg px-2.5 text-left text-sm text-muted-foreground/70 hover:bg-accent/30 hover:text-foreground"
+                    className="relative flex h-7 items-center rounded-control px-2.5 text-left text-sm text-muted-foreground/70 hover:bg-accent/30 hover:text-foreground"
                   >
                     <ThreadTreeGuide last railLit={false} branchLit={false} branchY={14} />
                     {entry.count} nested
@@ -2746,6 +3294,30 @@ function AgentsThreadList(props: {
                   : workingHelpers > 0
                     ? `${workingHelpers} sub-agent${workingHelpers === 1 ? "" : "s"} working`
                     : null;
+              let folderMetadata: {
+                branch: string | null;
+                pr: string | null;
+                agent: string;
+              } | null = null;
+              if (multiline) {
+                const currentPr = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
+                const projectStatus = projectGitStatusQuery.data;
+                const prNumber =
+                  currentPr?.number ??
+                  thread.linkedPullRequest?.number ??
+                  (thread.branch && !thread.worktreePath && projectStatus?.branch === thread.branch
+                    ? projectStatus.pr?.number
+                    : undefined);
+                const instanceId = thread.modelSelection.instanceId;
+                const provider = isPrimaryEnvironment(props.project.environmentId)
+                  ? serverConfig?.providers.find((item) => item.instanceId === instanceId)
+                  : undefined;
+                folderMetadata = {
+                  branch: thread.branch,
+                  pr: prNumber === undefined ? null : t("PR #{number}", { number: prNumber }),
+                  agent: provider ? resolveProviderInstanceDisplayName(provider) : instanceId,
+                };
+              }
               const isArchived = thread.archivedAt !== null;
               const isRenaming = renamingThreadId === thread.id;
               const lifecycleEntry = thread;
@@ -2777,11 +3349,22 @@ function AgentsThreadList(props: {
                         : section === "pinned"
                           ? "pinned"
                           : "active";
+              const accessibleRowLabel = [
+                thread.title,
+                accessibleState,
+                props.project.name,
+                folderMetadata?.branch,
+                folderMetadata?.pr,
+                folderMetadata?.agent,
+                inProjectFolder && helperLabel,
+              ]
+                .filter(Boolean)
+                .join(", ");
               const threadInspector = (
                 <div className="space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-2">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-foreground shadow-sm">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border/60 bg-muted/40 text-foreground shadow-sm">
                         <ProviderIcon
                           instanceId={thread.modelSelection.instanceId}
                           provider={thread.session?.provider}
@@ -2797,70 +3380,19 @@ function AgentsThreadList(props: {
                         </span>
                       </span>
                     </div>
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                    <span className="shrink-0 rounded-small bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
                       {accessibleState}
                     </span>
                   </div>
-                  {thread.branch &&
-                    projectGitStatusQuery.data?.branch &&
-                    (() => {
-                      const isBranchMatch = thread.branch === projectGitStatusQuery.data.branch;
-                      return (
-                        <div
-                          className={cn(
-                            "rounded-[calc(var(--radius-surface)-12px)] border px-3.5 py-2.5 text-xs transition-colors",
-                            isBranchMatch
-                              ? "border-emerald-500/25 bg-emerald-500/[0.08] dark:border-emerald-500/20 dark:bg-emerald-500/10"
-                              : "border-amber-500/25 bg-amber-500/[0.08] dark:border-amber-500/20 dark:bg-amber-500/10",
-                          )}
-                        >
-                          <div
-                            className={cn(
-                              "flex items-center gap-1.5 font-semibold leading-none",
-                              isBranchMatch
-                                ? "text-emerald-700 dark:text-emerald-400"
-                                : "text-amber-700 dark:text-amber-400",
-                            )}
-                          >
-                            {isBranchMatch ? (
-                              <CircleCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                            ) : (
-                              <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                            )}
-                            <span>
-                              {isBranchMatch ? "On task branch" : "Different branch checked out"}
-                            </span>
-                          </div>
-                          <div className="mt-2 space-y-1 text-[11px]">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="shrink-0 text-muted-foreground">Checked out:</span>
-                              <code
-                                title={projectGitStatusQuery.data.branch}
-                                className={cn(
-                                  "max-w-[150px] truncate rounded px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
-                                  isBranchMatch
-                                    ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                                    : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-                                )}
-                              >
-                                {projectGitStatusQuery.data.branch}
-                              </code>
-                            </div>
-                            {!isBranchMatch && (
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="shrink-0 text-muted-foreground">Task branch:</span>
-                                <code
-                                  title={thread.branch}
-                                  className="max-w-[150px] truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight text-foreground/80"
-                                >
-                                  {thread.branch}
-                                </code>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                  <WorkspaceThreadCheckout
+                    cwd={thread.worktreePath ?? props.project.cwd}
+                    environmentId={thread.environmentId ?? props.project.environmentId}
+                    worktree={thread.worktreePath !== null}
+                    taskBranch={thread.branch}
+                    cachedBranch={
+                      thread.worktreePath ? thread.branch : projectGitStatusQuery.data?.branch
+                    }
+                  />
                   <p className="flex items-center gap-2 text-muted-foreground">
                     <FolderSearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="truncate">{props.project.name}</span>
@@ -2875,21 +3407,13 @@ function AgentsThreadList(props: {
                       <span className="truncate">Thread branch: {thread.branch}</span>
                     </p>
                   )}
-                  {projectGitStatusQuery.data?.branch && (
-                    <p className="flex items-center gap-2 text-muted-foreground">
-                      <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="truncate">
-                        Checked out: {projectGitStatusQuery.data.branch}
-                      </span>
-                    </p>
-                  )}
                   <p className="flex items-center gap-2 text-muted-foreground">
                     <MonitorIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="truncate">{thread.worktreePath ?? props.project.cwd}</span>
                   </p>
                   <p className="text-muted-foreground/70">Local workspace · {thread.runtimeMode}</p>
                   {section === "snoozed" && wakeLabel && (
-                    <div className="flex items-center gap-2 rounded-[calc(var(--radius-surface)-12px)] border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-700 dark:text-blue-300">
+                    <div className="flex items-center gap-2 rounded-control border border-info/25 bg-info/10 px-3.5 py-2 text-xs text-info">
                       <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>Wakes automatically at {wakeLabel}</span>
                     </div>
@@ -2905,7 +3429,7 @@ function AgentsThreadList(props: {
                       Pinned
                     </div>
                   )}
-                  {!collapsed && first && section === "snoozed" && (
+                  {!collapsed && !projectFolderLayout && first && section === "snoozed" && (
                     <div className="mt-2 flex w-full items-center gap-2 border-t border-border/40 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
                       <Clock3Icon aria-hidden="true" className="size-3.5" />
                       <span>Snoozed</span>
@@ -2949,13 +3473,14 @@ function AgentsThreadList(props: {
                       event.preventDefault();
                       void dropPinnedThread(thread.id);
                     }}
+                    data-sidebar-folder-row={
+                      inProjectFolder ? (multiline ? "multiline" : "compact") : undefined
+                    }
                     style={
-                      depth > 0 && !collapsed
-                        ? { marginLeft: `${depth * THREAD_TREE_INDENT_PX}px` }
-                        : undefined
+                      rowIndent > 0 && !collapsed ? { marginLeft: `${rowIndent}px` } : undefined
                     }
                     className={cn(
-                      "group relative flex items-center rounded-lg transition duration-150",
+                      "group relative flex items-center rounded-control transition duration-150",
                       collapsed ? "justify-center" : "",
                       "bg-transparent hover:bg-accent/30",
                       !collapsed && section === "settled" && "opacity-75",
@@ -2967,7 +3492,9 @@ function AgentsThreadList(props: {
                         last={lastChild}
                         railLit={pathMark.railLit}
                         branchLit={pathMark.elbowLit}
-                        branchY={THREAD_TREE_TITLE_CENTER_PX}
+                        branchY={
+                          inProjectFolder ? (multiline ? 12 : 16) : THREAD_TREE_TITLE_CENTER_PX
+                        }
                       />
                     )}
                     {/* An open nested thread keeps the bar on its family's top thread; its own row is marked by the lit guide. */}
@@ -2995,7 +3522,7 @@ function AgentsThreadList(props: {
                                 props.onSelectThread(thread.id);
                               }}
                               className={cn(
-                                "relative flex size-9 items-center justify-center rounded-lg transition-colors",
+                                "relative flex size-9 items-center justify-center rounded-control transition-colors",
                                 active
                                   ? "text-foreground"
                                   : "text-muted-foreground/60 hover:bg-accent/40 hover:text-foreground",
@@ -3008,7 +3535,7 @@ function AgentsThreadList(props: {
                           )}
                           <span
                             aria-hidden="true"
-                            className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-muted/35 text-muted-foreground"
+                            className="flex size-7 items-center justify-center rounded-control border border-border/50 bg-muted/35 text-muted-foreground"
                           >
                             <ProviderIcon
                               instanceId={thread.modelSelection.instanceId}
@@ -3029,9 +3556,9 @@ function AgentsThreadList(props: {
                                     className={cn(
                                       "size-2 rounded-full",
                                       attn.tone === "red"
-                                        ? "bg-red-400"
+                                        ? "bg-destructive"
                                         : attn.tone === "amber"
-                                          ? "bg-amber-400"
+                                          ? "bg-warning"
                                           : "bg-primary",
                                     )}
                                   />
@@ -3055,7 +3582,7 @@ function AgentsThreadList(props: {
                             )}
                             onClick={(event) => event.stopPropagation()}
                           >
-                            <div className="group/rename-capsule relative flex items-center w-full rounded-lg border border-primary/40 bg-zinc-900/90 shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
+                            <div className="group/rename-capsule relative flex items-center w-full rounded-control border border-primary/40 bg-card shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
                               {section === "pinned" && (
                                 <PinIcon
                                   aria-hidden="true"
@@ -3089,7 +3616,7 @@ function AgentsThreadList(props: {
                                   }
                                 }}
                                 onClick={(event) => event.stopPropagation()}
-                                aria-label="Rename thread"
+                                aria-label={t("Rename thread")}
                                 className="h-6 w-full min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-semibold text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-0"
                               />
                               <div className="flex items-center gap-0.5 shrink-0">
@@ -3101,9 +3628,9 @@ function AgentsThreadList(props: {
                                     renamingCommittedRef.current = true;
                                     cancelRename();
                                   }}
-                                  aria-label="Cancel rename"
-                                  title="Cancel (Esc)"
-                                  className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                                  aria-label={t("Cancel rename")}
+                                  title={t("Cancel (Esc)")}
+                                  className="flex size-5 items-center justify-center rounded-small text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                                 >
                                   <XIcon className="size-3 stroke-[2.5]" />
                                 </button>
@@ -3116,10 +3643,10 @@ function AgentsThreadList(props: {
                                     renamingCommittedRef.current = true;
                                     void commitRename(thread, renamingTitle, thread.title);
                                   }}
-                                  aria-label="Confirm rename"
-                                  title="Save (Enter)"
+                                  aria-label={t("Confirm rename")}
+                                  title={t("Save (Enter)")}
                                   className={cn(
-                                    "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
+                                    "flex size-5 items-center justify-center rounded-small transition active:scale-95 cursor-pointer",
                                     renamingTitle.trim().length === 0
                                       ? "opacity-30 cursor-not-allowed text-muted-foreground"
                                       : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
@@ -3157,9 +3684,14 @@ function AgentsThreadList(props: {
                                   }}
                                   className={cn(
                                     "min-w-0 flex-1 text-left",
-                                    section === "settled" ? "px-2.5 py-1.5" : "px-2.5 py-2",
+                                    inProjectFolder
+                                      ? "min-h-8 px-2.5 py-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                      : section === "settled"
+                                        ? "px-2.5 py-1.5"
+                                        : "px-2.5 py-2",
                                   )}
-                                  aria-label={`${thread.title}, ${accessibleState}, ${props.project.name}`}
+                                  aria-current={active ? "page" : undefined}
+                                  aria-label={accessibleRowLabel}
                                 />
                               }
                             >
@@ -3185,9 +3717,9 @@ function AgentsThreadList(props: {
                                       className={cn(
                                         "size-1.5 shrink-0 rounded-full",
                                         attn.tone === "red"
-                                          ? "bg-red-400"
+                                          ? "bg-destructive"
                                           : attn.tone === "amber"
-                                            ? "bg-amber-400"
+                                            ? "bg-warning"
                                             : "bg-primary",
                                       )}
                                     />
@@ -3200,7 +3732,8 @@ function AgentsThreadList(props: {
                                     startRename(thread);
                                   }}
                                   className={cn(
-                                    "truncate text-sm font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                                    "truncate font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                                    inProjectFolder ? "text-xs" : "text-sm",
                                     active
                                       ? "text-foreground font-semibold"
                                       : isArchived
@@ -3210,6 +3743,15 @@ function AgentsThreadList(props: {
                                 >
                                   {overmindDisplayTitle(thread.title)}
                                 </div>
+                                {inProjectFolder && helperLabel && (
+                                  <span
+                                    aria-hidden="true"
+                                    title={helperLabel}
+                                    className="shrink-0 text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                                  >
+                                    <BotIcon className="size-3.5" />
+                                  </span>
+                                )}
                                 {entry.childCount > 0 && (
                                   <span
                                     aria-hidden="true"
@@ -3237,7 +3779,31 @@ function AgentsThreadList(props: {
                                   </span>
                                 )}
                               </div>
-                              {section !== "settled" && (
+                              {folderMetadata && (
+                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pr-2 text-[11px] leading-4 text-muted-foreground group-hover:pr-[170px] group-focus-within:pr-[170px]">
+                                  {folderMetadata.branch && (
+                                    <>
+                                      <GitBranchIcon
+                                        aria-hidden="true"
+                                        className="size-3 shrink-0"
+                                      />
+                                      <span className="truncate" title={folderMetadata.branch}>
+                                        {folderMetadata.branch}
+                                      </span>
+                                    </>
+                                  )}
+                                  {folderMetadata.pr && (
+                                    <span className="shrink-0">{folderMetadata.pr}</span>
+                                  )}
+                                  <span
+                                    className="max-w-[45%] shrink-0 truncate"
+                                    title={folderMetadata.agent}
+                                  >
+                                    {folderMetadata.agent}
+                                  </span>
+                                </div>
+                              )}
+                              {!inProjectFolder && section !== "settled" && (
                                 <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/55 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px] transition-all">
                                   {section === "snoozed" ? (
                                     <Clock3Icon className="size-3 shrink-0 text-muted-foreground/60" />
@@ -3280,7 +3846,7 @@ function AgentsThreadList(props: {
                         )}
                         <div
                           className={cn(
-                            "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch overflow-hidden rounded-full border border-border/80 bg-card/95 shadow-md shadow-black/15 backdrop-blur-md transition duration-150 dark:border-zinc-700/80 dark:bg-zinc-800/95 dark:shadow-black/50",
+                            "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch gap-0.5 rounded-control p-0.5 border border-border/80 bg-card/95 shadow-sm backdrop-blur-md transition duration-150 ",
                             isRenaming
                               ? "hidden"
                               : openThreadMenuId === thread.id
@@ -3299,7 +3865,7 @@ function AgentsThreadList(props: {
                               }
                               title={entry.collapsed ? "Show nested" : "Hide nested"}
                               onClick={() => toggleParentCollapsed(thread.id)}
-                              className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                              className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                             >
                               {entry.collapsed ? (
                                 <ChevronRightIcon aria-hidden="true" className="size-3.5" />
@@ -3316,11 +3882,13 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"
+                                        lifecycleEntry.pinnedAt
+                                          ? t("Unpin thread")
+                                          : t("Pin thread")
                                       }
                                       aria-pressed={lifecycleEntry.pinnedAt !== null}
                                       className={cn(
-                                        "flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
+                                        "flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
                                         lifecycleEntry.pinnedAt &&
                                           "bg-primary/15 text-foreground hover:bg-primary/25 hover:text-foreground",
                                       )}
@@ -3331,7 +3899,7 @@ function AgentsThreadList(props: {
                                   <PinIcon className="size-3.5" />
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"}
+                                  {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
                                 </TooltipPopup>
                               </Tooltip>
                               <Tooltip>
@@ -3340,7 +3908,9 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        section === "settled" ? "Reopen thread" : "Mark thread done"
+                                        section === "settled"
+                                          ? t("Reopen thread")
+                                          : t("Mark thread done")
                                       }
                                       className="flex h-full items-center gap-1.5 px-2 text-[11px] font-semibold text-foreground/90 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
@@ -3348,10 +3918,12 @@ function AgentsThreadList(props: {
                                   }
                                 >
                                   <CircleCheckIcon className="size-3.5 shrink-0" />
-                                  <span>{section === "settled" ? "Reopen" : "Mark done"}</span>
+                                  <span>
+                                    {section === "settled" ? t("Reopen") : t("Mark done")}
+                                  </span>
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {section === "settled" ? "Reopen" : "Mark as done"}
+                                  {section === "settled" ? t("Reopen") : t("Mark as done")}
                                 </TooltipPopup>
                               </Tooltip>
                               <Tooltip>
@@ -3360,9 +3932,9 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        threadIsSnoozed ? "Wake thread now" : "Snooze thread"
+                                        threadIsSnoozed ? t("Wake thread now") : t("Snooze thread")
                                       }
-                                      className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                                      className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "snooze")}
                                     />
                                   }
@@ -3370,7 +3942,7 @@ function AgentsThreadList(props: {
                                   <Clock3Icon className="size-3.5" />
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {threadIsSnoozed ? "Wake now" : "Snooze for 1 hour"}
+                                  {threadIsSnoozed ? t("Wake now") : t("Snooze for 1 hour")}
                                 </TooltipPopup>
                               </Tooltip>
                               <div className="my-auto h-3.5 w-px bg-border/60 shrink-0" />
@@ -3384,8 +3956,10 @@ function AgentsThreadList(props: {
                               render={
                                 <button
                                   type="button"
-                                  aria-label={`Thread actions for ${thread.title}`}
-                                  className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+                                  aria-label={t("Thread actions for {title}", {
+                                    title: thread.title,
+                                  })}
+                                  className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
                                 />
                               }
                             >
@@ -3401,13 +3975,13 @@ function AgentsThreadList(props: {
                                   document.activeElement.blur();
                                 }
                               }}
-                              className="min-w-48 rounded-xl border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
+                              className="min-w-48 rounded-surface border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
                             >
                               {!isArchived && (
                                 <>
                                   <MenuItem onClick={() => props.onOpenThreadToSide?.(thread.id)}>
                                     <Columns2Icon className="size-3.5" />
-                                    Open to the side
+                                    {t("Open to the side")}
                                   </MenuItem>
                                   <MenuItem
                                     onClick={(event) => {
@@ -3417,23 +3991,23 @@ function AgentsThreadList(props: {
                                     }}
                                   >
                                     <PencilIcon className="size-3.5" />
-                                    Rename thread
+                                    {t("Rename thread")}
                                   </MenuItem>
                                   <MenuItem onClick={() => void dispatchLifecycle(thread, "pin")}>
                                     <PinIcon className="size-3.5" />
-                                    {lifecycleEntry.pinnedAt ? "Unpin thread" : "Pin thread"}
+                                    {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
                                   </MenuItem>
                                   {lifecycleEntry.pinnedAt && (
                                     <>
                                       <MenuItem onClick={() => void movePinnedThread(thread, "up")}>
                                         <ArrowUpIcon className="size-3.5" />
-                                        Move pinned thread up
+                                        {t("Move pinned thread up")}
                                       </MenuItem>
                                       <MenuItem
                                         onClick={() => void movePinnedThread(thread, "down")}
                                       >
                                         <ArrowDownIcon className="size-3.5" />
-                                        Move pinned thread down
+                                        {t("Move pinned thread down")}
                                       </MenuItem>
                                     </>
                                   )}
@@ -3442,14 +4016,14 @@ function AgentsThreadList(props: {
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
                                     >
                                       <CircleCheckIcon className="size-3.5" />
-                                      Reopen
+                                      {t("Reopen")}
                                     </MenuItem>
                                   ) : (
                                     <MenuItem
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
                                     >
                                       <CircleCheckIcon className="size-3.5" />
-                                      Mark as done
+                                      {t("Mark as done")}
                                     </MenuItem>
                                   )}
                                   {threadIsSnoozed ? (
@@ -3457,13 +4031,13 @@ function AgentsThreadList(props: {
                                       onClick={() => void dispatchLifecycle(thread, "snooze")}
                                     >
                                       <Clock3Icon className="size-3.5" />
-                                      Wake now
+                                      {t("Wake now")}
                                     </MenuItem>
                                   ) : (
                                     <MenuSub>
                                       <MenuSubTrigger>
                                         <Clock3Icon className="size-3.5" />
-                                        Snooze
+                                        {t("Snooze")}
                                       </MenuSubTrigger>
                                       <MenuSubPopup>
                                         {resolveSnoozePresets().map((preset) => (
@@ -3496,25 +4070,64 @@ function AgentsThreadList(props: {
                                     }}
                                   >
                                     <PencilIcon className="size-3.5" />
-                                    Rename thread
+                                    {t("Rename thread")}
                                   </MenuItem>
                                   <MenuItem onClick={() => void props.onUnarchiveThread(thread)}>
                                     <ArchiveRestoreIcon className="size-3.5" />
-                                    Unarchive thread
+                                    {t("Unarchive thread")}
                                   </MenuItem>
                                 </>
                               ) : (
                                 <MenuItem onClick={() => void props.onArchiveThread(thread)}>
                                   <ArchiveIcon className="size-3.5" />
-                                  Archive thread
+                                  {t("Archive thread")}
                                 </MenuItem>
                               )}
+                              {(thread.environmentId ?? props.project.environmentId) && (
+                                <MenuItem
+                                  onClick={() => {
+                                    const environmentId =
+                                      thread.environmentId ?? props.project.environmentId;
+                                    if (!environmentId) return;
+                                    copyConversationLink(
+                                      composerThreadReference(
+                                        environmentId,
+                                        thread.id,
+                                        thread.title,
+                                      ),
+                                      undefined,
+                                    );
+                                  }}
+                                >
+                                  <CopyIcon aria-hidden="true" className="size-3.5" />
+                                  {t("Copy conversation link")}
+                                </MenuItem>
+                              )}
+                              {peerLinkSharingAvailable && (
+                                <MenuItem onClick={() => setThreadToShare(thread)}>
+                                  Share with linked environments…
+                                </MenuItem>
+                              )}
+                              {scratchRoot &&
+                                props.project.cwd === scratchRoot &&
+                                thread.worktreePath &&
+                                thread.worktreePath !== scratchRoot && (
+                                  <MenuItem
+                                    onClick={() => {
+                                      promoteThread.reset();
+                                      setThreadToPromote(thread);
+                                    }}
+                                  >
+                                    <FolderIcon aria-hidden="true" className="size-3.5" />
+                                    {t("Create Project from Thread…")}
+                                  </MenuItem>
+                                )}
                               <MenuItem
                                 variant="destructive"
                                 onClick={() => setThreadPendingDelete(thread)}
                               >
                                 <Trash2Icon className="size-3.5" />
-                                Delete thread
+                                {t("Delete thread")}
                               </MenuItem>
                             </MenuPopup>
                           </Menu>
@@ -3526,7 +4139,9 @@ function AgentsThreadList(props: {
               );
             })}
             {view === "current" &&
-              (showSettledView || normalizedThreadSearch) &&
+              (projectFolderLayout
+                ? settledShelfOpen
+                : showSettledView || normalizedThreadSearch) &&
               (olderHistory.hasMore || olderHistory.loading || olderHistory.error) && (
                 <div className="p-2">
                   {olderHistory.error && (
@@ -3536,7 +4151,7 @@ function AgentsThreadList(props: {
                   )}
                   <button
                     type="button"
-                    className="min-h-8 w-full rounded-lg border border-border px-2 text-xs"
+                    className="min-h-8 w-full rounded-control border border-border px-2 text-xs"
                     disabled={olderHistory.loading}
                     onClick={olderHistory.error ? olderHistory.retry : olderHistory.loadMore}
                   >
@@ -3550,7 +4165,7 @@ function AgentsThreadList(props: {
               )}
           </div>
         </ScrollArea>
-        {view === "current" && !showSettledView && !showSnoozedView && snoozedCount > 0 && (
+        {!projectFolderLayout && activeTaskView && snoozedCount > 0 && (
           <div className={cn("shrink-0 border-t border-border/50", collapsed ? "p-1.5" : "p-2")}>
             <Tooltip>
               <TooltipTrigger
@@ -3560,7 +4175,7 @@ function AgentsThreadList(props: {
                     aria-label={`Open ${snoozedCount} snoozed thread${snoozedCount === 1 ? "" : "s"}`}
                     onClick={() => setShowSnoozedView(true)}
                     className={cn(
-                      "flex items-center rounded-xl border border-border/50 bg-muted/25 text-muted-foreground transition-all hover:border-border hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center rounded-surface border border-border/50 bg-muted/25 text-muted-foreground transition-all hover:border-border hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       collapsed
                         ? "size-9 justify-center"
                         : "w-full justify-between px-3 py-2.5 shadow-sm",
@@ -3573,7 +4188,7 @@ function AgentsThreadList(props: {
                   {!collapsed && (
                     <>
                       <span className="text-xs font-semibold">Snoozed</span>
-                      <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold">
+                      <span className="rounded-small bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold">
                         {snoozedCount}
                       </span>
                     </>
@@ -3594,7 +4209,7 @@ function AgentsThreadList(props: {
                     type="button"
                     aria-label="Back to active threads"
                     onClick={() => setShowSnoozedView(false)}
-                    className="flex size-9 items-center justify-center rounded-xl border border-border/50 bg-muted/25 text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex size-9 items-center justify-center rounded-control border border-border/50 bg-muted/25 text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 }
               >
@@ -3616,33 +4231,113 @@ function AgentsThreadList(props: {
         </AgentBackground>
       </div>
 
-      {/* ── Delete confirmation dialog ── */}
+      {threadToShare && (
+        <PeerThreadShareDialog
+          threadId={threadToShare.id}
+          title={threadToShare.title}
+          onClose={() => setThreadToShare(null)}
+        />
+      )}
       <AlertDialog
-        open={threadPendingDelete !== null}
+        open={threadToPromote !== null}
         onOpenChange={(open) => {
-          if (!open) setThreadPendingDelete(null);
+          if (!open && !promoteThread.isPending) setThreadToPromote(null);
         }}
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete thread?</AlertDialogTitle>
+            <AlertDialogTitle>{t("Create project from thread?")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {threadPendingDelete
-                ? `"${threadPendingDelete.title}" will be removed and its conversation history permanently cleared.`
-                : ""}
+              {threadToPromote
+                ? t(
+                    "The folder, branch, and history for “{title}” stay in place. Other conversations using this folder will join the project.",
+                    { title: threadToPromote.title },
+                  )
+                : null}
             </AlertDialogDescription>
+            {promoteThread.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {promoteThread.error.message}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose
+              render={<Button variant="outline" disabled={promoteThread.isPending} />}
+            >
+              {t("Cancel")}
+            </AlertDialogClose>
+            <Button
+              disabled={promoteThread.isPending}
+              onClick={() => {
+                if (threadToPromote) promoteThread.mutate(threadToPromote);
+              }}
+            >
+              {promoteThread.isPending ? t("Creating project…") : t("Create project")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+      {/* ── Delete confirmation dialog ── */}
+      <AlertDialog
+        open={threadPendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) closeDeleteDialog();
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete thread?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {threadPendingDelete
+                ? t('"{title}" will be removed and its conversation history permanently cleared.', {
+                    title: threadPendingDelete.title,
+                  })
+                : ""}
+            </AlertDialogDescription>
+            {deleteWorktreePath && (
+              <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+                {deleteWorktreeStatus}
+              </p>
+            )}
+          </AlertDialogHeader>
+          {checkoutId && (
+            <label className="flex min-w-0 items-start gap-2 text-sm">
+              <Checkbox
+                aria-label={t("Also remove the Git worktree")}
+                aria-describedby={deleteWorktreePathId}
+                checked={removeCheckout}
+                onCheckedChange={(checked) =>
+                  setSelectedCheckoutId(checked ? checkoutId : undefined)
+                }
+              />
+              <span className="min-w-0">
+                {t("Also remove the Git worktree")}
+                <span
+                  id={deleteWorktreePathId}
+                  className="block break-all text-xs text-muted-foreground"
+                >
+                  {deleteWorktreePath}
+                </span>
+              </span>
+            </label>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>{t("Cancel")}</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {
                 const target = threadPendingDelete;
-                setThreadPendingDelete(null);
-                if (target) void props.onDeleteThread(target);
+                closeDeleteDialog();
+                if (target) {
+                  void props.onDeleteThread(
+                    { ...target, environmentId: deleteEnvironmentId },
+                    removeCheckout ? checkoutId : undefined,
+                  );
+                }
               }}
             >
-              Delete thread
+              {removeCheckout ? t("Delete thread and worktree") : t("Delete thread")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -3676,16 +4371,12 @@ function CodeHostUnavailableView(props: {
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto bg-background/50">
       <div className="flex min-h-full items-center justify-center p-6 md:p-10">
         <div
-          className="relative w-full max-w-2xl overflow-hidden rounded-lg border border-border/70 bg-card/85 p-8 shadow-2xl backdrop-blur-2xl md:p-10"
+          className="relative w-full max-w-2xl overflow-hidden rounded-surface border border-border/70 bg-card/85 p-8 backdrop-blur-2xl md:p-10"
           style={{ fontFamily: "var(--font-sans)" }}
         >
-          {/* Subtle background glow */}
-          <div className="pointer-events-none absolute -left-20 -top-20 size-60 rounded-full bg-primary/10 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-20 -right-20 size-60 rounded-full bg-primary/5 blur-3xl" />
-
           {/* Header Icon + Title */}
           <div className="relative mb-6">
-            <div className="mb-4 inline-flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-primary shadow-sm">
+            <div className="mb-4 inline-flex size-14 items-center justify-center rounded-surface border border-border/70 bg-muted/40 text-foreground">
               <CodeIcon className="size-7" />
             </div>
             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
@@ -3702,7 +4393,7 @@ function CodeHostUnavailableView(props: {
 
           {/* Copyable Build Command */}
           {!isProjectFolderMissing && (
-            <div className="relative mb-6 overflow-hidden rounded-2xl border border-border/60 bg-muted/30 p-3.5 backdrop-blur-sm">
+            <div className="relative mb-6 overflow-hidden rounded-surface border border-border/60 bg-muted/30 p-3.5 backdrop-blur-sm">
               <div className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 <span className="flex items-center gap-1.5">
                   <TerminalSquareIcon className="size-3.5 text-muted-foreground/80" />
@@ -3710,7 +4401,7 @@ function CodeHostUnavailableView(props: {
                 </span>
                 <span className="text-[10px] text-muted-foreground/60">One-time setup</span>
               </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-border/40 bg-background/80 px-3.5 py-2.5 font-mono text-xs text-foreground">
+              <div className="flex items-center justify-between gap-3 rounded-surface border border-border/40 bg-background/80 px-3.5 py-2.5 font-mono text-xs text-foreground">
                 <code className="select-all overflow-x-auto whitespace-pre font-mono text-xs">
                   {buildCommand}
                 </code>
@@ -3719,12 +4410,12 @@ function CodeHostUnavailableView(props: {
                   variant="ghost"
                   size="xs"
                   onClick={handleCopy}
-                  className="shrink-0 gap-1.5 rounded-full text-xs font-sans text-muted-foreground hover:text-foreground"
+                  className="shrink-0 gap-1.5 rounded-control text-xs font-sans text-muted-foreground hover:text-foreground"
                 >
                   {copied ? (
                     <>
-                      <CheckIcon className="size-3.5 text-emerald-500" />
-                      <span className="text-emerald-500">Copied</span>
+                      <CheckIcon className="size-3.5 text-success" />
+                      <span className="text-success">Copied</span>
                     </>
                   ) : (
                     <>
@@ -3739,7 +4430,7 @@ function CodeHostUnavailableView(props: {
 
           {/* Unified Action Buttons */}
           <div className="relative flex flex-wrap items-center gap-2.5 pt-1">
-            <Button type="button" onClick={props.onOpenInEditor} className="gap-2 rounded-full">
+            <Button type="button" onClick={props.onOpenInEditor} className="gap-2 rounded-control">
               <ExternalLinkIcon className="size-3.5" />
               Open in External Editor
             </Button>
@@ -3747,7 +4438,7 @@ function CodeHostUnavailableView(props: {
               type="button"
               variant="outline"
               onClick={props.onRetry}
-              className="gap-2 rounded-full"
+              className="gap-2 rounded-control"
             >
               <RefreshCwIcon className="size-3.5" />
               Retry Connection
@@ -3756,7 +4447,7 @@ function CodeHostUnavailableView(props: {
               type="button"
               variant="outline"
               onClick={() => openWelcomeWizard()}
-              className="gap-2 rounded-full"
+              className="gap-2 rounded-control"
             >
               <CompassIcon className="size-3.5" />
               Open Setup Wizard
@@ -3791,14 +4482,14 @@ function CodeHostUnavailableView(props: {
             </div>
 
             {showDiagnostics && (
-              <div className="mt-3 space-y-2 rounded-xl border border-border/50 bg-muted/20 p-3.5 font-mono text-[11px] text-muted-foreground">
+              <div className="mt-3 space-y-2 rounded-surface border border-border/50 bg-muted/20 p-3.5 font-mono text-[11px] text-muted-foreground">
                 <div>
                   <span className="font-semibold text-foreground/80">Workspace Root: </span>
                   <span className="break-all">{props.project.cwd}</span>
                 </div>
                 <div>
                   <span className="font-semibold text-foreground/80">Diagnostic Info: </span>
-                  <p className="mt-1 whitespace-pre-wrap break-all rounded bg-background/50 p-2 font-mono text-[10px] text-muted-foreground/90">
+                  <p className="mt-1 whitespace-pre-wrap break-all rounded-small bg-background/50 p-2 font-mono text-[10px] text-muted-foreground/90">
                     {rawReason}
                   </p>
                 </div>
@@ -3932,7 +4623,7 @@ function FallbackCodeTool(props: { project: Project }) {
             </Button>
           </div>
 
-          <div className="rounded-2xl border border-border/70 bg-background/70 p-4 text-sm">
+          <div className="rounded-surface border border-border/70 bg-background/70 p-4 text-sm">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-medium text-foreground">Workspace Root</div>
@@ -3940,7 +4631,7 @@ function FallbackCodeTool(props: { project: Project }) {
               </div>
               <Badge variant="outline">Nonce {codeState.navigationNonce}</Badge>
             </div>
-            <div className="mt-4 rounded-xl border border-border/60 bg-background/80 p-3">
+            <div className="mt-4 rounded-surface border border-border/60 bg-background/80 p-3">
               <div className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
                 Current Handoff
               </div>
@@ -3959,15 +4650,15 @@ function FallbackCodeTool(props: { project: Project }) {
               placeholder="Search files and folders in this project"
             />
           </div>
-          <ScrollArea className="min-h-0 flex-1 rounded-xl border border-border/70">
+          <ScrollArea className="min-h-0 flex-1 rounded-surface border border-border/70">
             <div className="space-y-1 p-2">
               {trimmedQuery.length === 0 ? (
                 focusedRelativePath ? (
-                  <div className="rounded-xl border border-border/60 bg-background/70 p-2">
+                  <div className="rounded-surface border border-border/60 bg-background/70 p-2">
                     <div className="px-2 pb-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
                       Last Focused File
                     </div>
-                    <div className="flex items-center gap-2 rounded-lg px-2 py-2">
+                    <div className="flex items-center gap-2 rounded-control px-2 py-2">
                       <VscodeEntryIcon
                         pathValue={focusedRelativePath}
                         kind="file"
@@ -3996,7 +4687,7 @@ function FallbackCodeTool(props: { project: Project }) {
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
+                  <div className="rounded-surface border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
                     Start typing to search the project tree. When Git or Agents hands a file off to
                     Code, it will appear here too.
                   </div>
@@ -4008,7 +4699,7 @@ function FallbackCodeTool(props: { project: Project }) {
                   <div
                     key={entry.path}
                     className={cn(
-                      "flex items-center gap-2 rounded-xl border border-transparent px-2 py-2 transition-colors",
+                      "flex items-center gap-2 rounded-control border border-transparent px-2 py-2 transition-colors",
                       focusedRelativePath === entry.path && entry.kind === "file"
                         ? "border-primary/40 bg-primary/10"
                         : "hover:border-border/70 hover:bg-accent/50",
@@ -4169,28 +4860,28 @@ function CodeWorkbenchSkeleton(props: { error: string | null }) {
         {[60, 80, 48, 70, 54, 66].map((width, index) => (
           <div
             key={index}
-            className="h-2.5 animate-pulse rounded bg-muted"
+            className="h-2.5 animate-pulse rounded-small bg-muted"
             style={{ width: `${width}%`, animationDelay: `${index * 90}ms` }}
           />
         ))}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3">
-          <div className="h-4 w-24 animate-pulse rounded bg-muted" />
-          <div className="h-4 w-20 animate-pulse rounded bg-muted/60" />
+          <div className="h-4 w-24 animate-pulse rounded-small bg-muted" />
+          <div className="h-4 w-20 animate-pulse rounded-small bg-muted/60" />
         </div>
         <div className="relative flex-1 p-5">
           <div className="flex flex-col gap-2.5">
             {rows.map((width, index) => (
               <div
                 key={index}
-                className="h-2.5 animate-pulse rounded bg-muted/70"
+                className="h-2.5 animate-pulse rounded-small bg-muted/70"
                 style={{ width: `${width}%`, animationDelay: `${index * 70}ms` }}
               />
             ))}
           </div>
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="rounded-2xl border border-border/70 bg-background/90 px-5 py-4 text-sm text-muted-foreground shadow-lg backdrop-blur-sm">
+            <div className="rounded-surface border border-border/70 bg-background/90 px-5 py-4 text-sm text-muted-foreground shadow-lg backdrop-blur-sm">
               {props.error ?? "Building your editor…"}
             </div>
           </div>
@@ -4203,6 +4894,7 @@ function CodeWorkbenchSkeleton(props: { error: string | null }) {
 let cachedDesktopCodeHostState: DesktopCodeHostState | null = null;
 
 function DesktopCodeTool(props: { project: Project }) {
+  const t = useT();
   const aiProvider = useSettings((s) => s.aiProvider ?? "copilot");
   const api = readNativeApi();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -4281,7 +4973,7 @@ function DesktopCodeTool(props: { project: Project }) {
   const sideChatThreadId = sideChatThreadIdOverride ?? defaultSideChatThread?.id ?? null;
   const sideChatThreadTitle =
     projectThreads.find((thread) => thread.id === sideChatThreadId)?.title ||
-    (sideChatThreadId ? "New chat" : "Chat");
+    (sideChatThreadId ? t("New chat") : t("Chat"));
 
   // Fix 1: Auto-create a thread when side chat opens with no thread
   useEffect(() => {
@@ -4732,7 +5424,7 @@ function DesktopCodeTool(props: { project: Project }) {
               onPointerDown={startSideChatResize}
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize chat"
+              aria-label={t("Resize chat")}
               className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize hover:bg-primary/40"
             />
             {/* Compact header: current thread, a history toggle (opens a full
@@ -4741,15 +5433,15 @@ function DesktopCodeTool(props: { project: Project }) {
             <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 pl-3 pr-1.5">
               <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                {showSideChatHistory ? "History" : sideChatThreadTitle}
+                {showSideChatHistory ? t("History") : sideChatThreadTitle}
               </span>
               <button
                 type="button"
-                aria-label="Thread history"
+                aria-label={t("Thread history")}
                 aria-pressed={showSideChatHistory}
                 onClick={() => setShowSideChatHistory((open) => !open)}
                 className={cn(
-                  "flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex size-7 items-center justify-center rounded-control text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                   showSideChatHistory && "bg-accent text-foreground",
                 )}
               >
@@ -4757,9 +5449,9 @@ function DesktopCodeTool(props: { project: Project }) {
               </button>
               <button
                 type="button"
-                aria-label="New chat thread"
+                aria-label={t("New chat thread")}
                 onClick={() => void onNewSideChatThread()}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-7 items-center justify-center rounded-control text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <PlusIcon className="size-4" />
               </button>
@@ -4772,7 +5464,7 @@ function DesktopCodeTool(props: { project: Project }) {
                     if (sideChatThreads.length === 0) {
                       return (
                         <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-                          No threads yet. Hit + to start one.
+                          {t("No threads yet. Hit + to start one.")}
                         </div>
                       );
                     }
@@ -4785,7 +5477,7 @@ function DesktopCodeTool(props: { project: Project }) {
                           setShowSideChatHistory(false);
                         }}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                          "flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
                           thread.id === sideChatThreadId
                             ? "bg-accent/60 text-foreground"
                             : "text-muted-foreground",
@@ -4793,7 +5485,7 @@ function DesktopCodeTool(props: { project: Project }) {
                       >
                         <AssistantBubbleIcon className="size-3.5 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">
-                          {thread.title || "Untitled"}
+                          {thread.title || t("Untitled")}
                         </span>
                       </button>
                     ));
@@ -4820,9 +5512,9 @@ function DesktopCodeTool(props: { project: Project }) {
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
                   <AssistantBubbleIcon className="size-6 text-muted-foreground" />
-                  <div className="text-sm font-medium text-foreground">No chat yet</div>
+                  <div className="text-sm font-medium text-foreground">{t("No chat yet")}</div>
                   <div className="text-xs text-muted-foreground">
-                    Hit + to start a thread, or open one from history.
+                    {t("Hit + to start a thread, or open one from history.")}
                   </div>
                 </div>
               )}
@@ -6273,7 +6965,7 @@ function GitTool(props: {
           <div className="flex flex-col min-h-0 min-w-0 gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex items-center gap-3">
-                <div className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-foreground">
+                <div className="flex size-10 items-center justify-center rounded-surface bg-primary/10 text-foreground">
                   <GitBranchIcon className="size-5" />
                 </div>
                 <div className="min-w-0">
@@ -6291,7 +6983,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-full gap-1.5"
+                  className="rounded-control gap-1.5"
                   onClick={() => {
                     // Suggest the next patch version (e.g. 1.2.15 → 1.2.16) so a
                     // release is one click; still editable for minor/major bumps.
@@ -6311,7 +7003,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-full gap-1.5"
+                  className="rounded-control gap-1.5"
                   onClick={() => {
                     emitGitWorkspaceTelemetry("git_terminal_dock_toggled", {
                       open: !terminalOpen,
@@ -6326,7 +7018,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant={isBasicMode ? "outline" : "default"}
-                  className="rounded-full"
+                  className="rounded-control"
                   onClick={() => {
                     const nextMode = isBasicMode ? "advanced" : "basic";
                     if (nextMode === "advanced") {
@@ -6340,14 +7032,14 @@ function GitTool(props: {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border/40 bg-background/50 px-5 py-4 shadow-sm backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-surface border border-border/40 bg-background/50 px-5 py-4 shadow-sm backdrop-blur-xl">
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <Menu highlightItemOnHover={false}>
                   <MenuTrigger
                     render={
                       <button
                         type="button"
-                        className="flex items-center gap-2 rounded-full border border-border/50 bg-background/70 px-3 py-1.5 transition-colors hover:border-border hover:bg-background"
+                        className="flex items-center gap-2 rounded-control border border-border/50 bg-background/70 px-3 py-1.5 transition-colors hover:border-border hover:bg-background"
                       />
                     }
                   >
@@ -6421,7 +7113,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-full gap-1.5"
+                  className="rounded-control gap-1.5"
                   disabled={syncActionsDisabled}
                   onClick={handlePullLatest}
                   title="Download commits from the remote and merge them into your branch"
@@ -6429,7 +7121,7 @@ function GitTool(props: {
                   <ArrowDownIcon className="size-3.5" />
                   Pull
                   {behindCount > 0 ? (
-                    <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-semibold text-foreground">
+                    <span className="rounded-small bg-primary/15 px-1.5 text-[11px] font-semibold text-foreground">
                       {behindCount}
                     </span>
                   ) : null}
@@ -6437,7 +7129,7 @@ function GitTool(props: {
                 <Button
                   type="button"
                   size="sm"
-                  className="rounded-full gap-1.5"
+                  className="rounded-control gap-1.5"
                   disabled={syncActionsDisabled}
                   onClick={handlePushCurrentBranch}
                   title="Upload your local commits to the remote (e.g. GitHub)"
@@ -6445,7 +7137,7 @@ function GitTool(props: {
                   <ArrowUpIcon className="size-3.5" />
                   Push
                   {aheadCount > 0 ? (
-                    <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px] font-semibold">
+                    <span className="rounded-small bg-primary-foreground/20 px-1.5 text-[11px] font-semibold">
                       {aheadCount}
                     </span>
                   ) : null}
@@ -6454,7 +7146,7 @@ function GitTool(props: {
                   type="button"
                   size="icon-sm"
                   variant="ghost"
-                  className="rounded-full"
+                  className="rounded-control"
                   disabled={syncActionsDisabled}
                   onClick={handleFetchLatest}
                   aria-label="Fetch latest"
@@ -6466,7 +7158,7 @@ function GitTool(props: {
             </div>
 
             {currentOperation ? (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+              <div className="rounded-surface border border-warning/30 bg-warning/5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-foreground">
@@ -6492,7 +7184,7 @@ function GitTool(props: {
                   <Button
                     type="button"
                     size="sm"
-                    className="rounded-full"
+                    className="rounded-control"
                     disabled={gitTaskInFlight !== null}
                     onClick={handleContinueOperation}
                   >
@@ -6503,7 +7195,7 @@ function GitTool(props: {
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="rounded-full"
+                      className="rounded-control"
                       disabled={gitTaskInFlight !== null}
                       onClick={handleSkipRebase}
                     >
@@ -6514,7 +7206,7 @@ function GitTool(props: {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-full text-destructive hover:text-destructive"
+                    className="rounded-control text-destructive hover:text-destructive"
                     disabled={gitTaskInFlight !== null}
                     onClick={() => void handleAbortOperation()}
                   >
@@ -6535,7 +7227,7 @@ function GitTool(props: {
             />
 
             <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(320px,0.82fr)_minmax(0,1fr)]">
-              <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5">
+              <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5">
                 <div className="mb-4 flex min-w-0 flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-semibold text-foreground">Changes</h3>
@@ -6545,7 +7237,7 @@ function GitTool(props: {
                       </Badge>
                     )}
                     {stagedFiles.length > 0 && (
-                      <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      <span className="rounded-small bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
                         {stagedFiles.length} staged
                       </span>
                     )}
@@ -6577,7 +7269,7 @@ function GitTool(props: {
 
                 <div className="space-y-4">
                   {conflictedFiles.length > 0 ? (
-                    <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
+                    <div className="rounded-surface border border-destructive/30 bg-destructive/5 p-4">
                       <div className="text-sm font-semibold text-foreground">
                         {conflictedFiles.length} merge conflict
                         {conflictedFiles.length === 1 ? "" : "s"} to resolve
@@ -6679,14 +7371,14 @@ function GitTool(props: {
                     onDiscardFile={handleDiscardFile}
                   />
                   {!hasWorkingTreeChanges ? (
-                    <div className="rounded-xl border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
+                    <div className="rounded-surface border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
                       {gitStatusQuery.isLoading ? "Loading changes..." : "Working tree is clean."}
                     </div>
                   ) : null}
                 </div>
               </div>
 
-              <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5 flex flex-col min-h-[500px]">
+              <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5 flex flex-col min-h-[500px]">
                 <div className="flex min-w-0 flex-row items-start justify-between gap-4 border-b border-border/40 pb-4 mb-4">
                   <div className="min-w-0">
                     <h3 className="text-base font-semibold text-foreground">Diff</h3>
@@ -6826,7 +7518,7 @@ function GitTool(props: {
 
                   {resolverFilePath ? (
                     <div className="grid min-h-0 flex-1 gap-4 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-                      <div className="flex min-h-0 flex-col gap-3 rounded-xl border border-border/70 bg-background/40 p-4">
+                      <div className="flex min-h-0 flex-col gap-3 rounded-surface border border-border/70 bg-background/40 p-4">
                         {conflictedFiles.length > 1 ? (
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-3">
@@ -6860,7 +7552,7 @@ function GitTool(props: {
                                 </Button>
                               </div>
                             </div>
-                            <ScrollArea className="max-h-28 rounded-xl border border-border/70 bg-background/60">
+                            <ScrollArea className="max-h-28 rounded-surface border border-border/70 bg-background/60">
                               <div className="flex gap-2 p-2">
                                 {conflictedFiles.map((file) => (
                                   <Button
@@ -6917,7 +7609,7 @@ function GitTool(props: {
                         </div>
                         {resolverMode === "manual" ? (
                           conflictSnapshotQuery.isLoading ? (
-                            <div className="rounded-xl border border-border/70 bg-background/60 px-3 py-4 text-sm text-muted-foreground">
+                            <div className="rounded-surface border border-border/70 bg-background/60 px-3 py-4 text-sm text-muted-foreground">
                               Loading base / ours / theirs…
                             </div>
                           ) : (
@@ -7054,7 +7746,7 @@ function GitTool(props: {
                           ) : null}
                         </div>
                         {resolverMode === "ai" ? (
-                          <div className="rounded-xl border border-dashed border-border/70 bg-background/60 p-3 text-sm text-muted-foreground">
+                          <div className="rounded-surface border border-dashed border-border/70 bg-background/60 p-3 text-sm text-muted-foreground">
                             {!activeAgentsThread
                               ? "AI conflict fix uses this project's Agents runtime. Open Agents or create a thread, then generate the fix from this same panel."
                               : aiConflictState.status === "waiting"
@@ -7067,7 +7759,7 @@ function GitTool(props: {
                                     : "Use Generate Fix to send this conflicted file to the current Agents thread and review the returned proposal here."}
                           </div>
                         ) : conflictFileQuery.isLoading ? (
-                          <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
+                          <div className="rounded-surface border border-border/70 p-4 text-sm text-muted-foreground">
                             Loading conflicted file...
                           </div>
                         ) : (
@@ -7092,7 +7784,7 @@ function GitTool(props: {
                           </div>
                         )}
                       </div>
-                      <div className="flex min-h-0 flex-col rounded-xl border border-border/70 bg-background/40">
+                      <div className="flex min-h-0 flex-col rounded-surface border border-border/70 bg-background/40">
                         <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
                           <div>
                             <div className="text-sm font-medium text-foreground">Patch Preview</div>
@@ -7126,13 +7818,13 @@ function GitTool(props: {
                       </div>
                     </div>
                   ) : diffQuery.isLoading ? (
-                    <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
+                    <div className="rounded-surface border border-border/70 p-4 text-sm text-muted-foreground">
                       Loading diff...
                     </div>
                   ) : diffQuery.data ? (
                     <div className="flex min-h-0 flex-1 flex-col gap-3">
                       {selectedPath ? (
-                        <div className="rounded-xl border border-border/70 bg-background/40 p-3">
+                        <div className="rounded-surface border border-border/70 bg-background/40 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <div className="text-sm font-medium text-foreground">
@@ -7154,20 +7846,20 @@ function GitTool(props: {
                             )}
                           </div>
                           {hunkActionState.unavailableReason ? (
-                            <div className="mt-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
+                            <div className="mt-3 rounded-control border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
                               {hunkActionState.unavailableReason}
                             </div>
                           ) : selectedPatchHunks.length === 0 ? (
-                            <div className="mt-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
+                            <div className="mt-3 rounded-control border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
                               No hunks were parsed from this diff.
                             </div>
                           ) : (
-                            <ScrollArea className="mt-3 h-36 rounded-lg border border-border/70">
+                            <ScrollArea className="mt-3 h-36 rounded-control border border-border/70">
                               <div className="space-y-2 p-2">
                                 {selectedPatchHunks.map((hunk, index) => (
                                   <div
                                     key={`${selectedPath}:hunk:${hunk.deletionStart}:${hunk.additionStart}:${hunk.deletionLineIndex}:${hunk.additionLineIndex}`}
-                                    className="rounded-lg border border-border/70 bg-card/40 px-3 py-2"
+                                    className="rounded-control border border-border/70 bg-card/40 px-3 py-2"
                                   >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div>
@@ -7228,7 +7920,7 @@ function GitTool(props: {
                       />
                     </div>
                   ) : (
-                    <div className="space-y-3 rounded-xl border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
+                    <div className="space-y-3 rounded-surface border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
                       {changedFiles.length > 0 ? (
                         <div className="space-y-2">
                           <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
@@ -7260,7 +7952,7 @@ function GitTool(props: {
               </div>
             </div>
 
-            <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
+            <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-base font-semibold text-foreground">History</h3>
                 <div className="flex items-center gap-2">
@@ -7294,11 +7986,11 @@ function GitTool(props: {
                 </div>
               </div>
               {historyCommits.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
+                <div className="rounded-surface border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
                   {historyQuery.isLoading ? "Loading commits…" : "No commits yet."}
                 </div>
               ) : (
-                <ScrollArea className="max-h-[440px] rounded-xl border border-border/40">
+                <ScrollArea className="max-h-[440px] rounded-surface border border-border/40">
                   <div className="space-y-0.5 p-2">
                     {historyCommits.map((commit, index) => (
                       <button
@@ -7312,7 +8004,7 @@ function GitTool(props: {
                           );
                         }}
                         className={cn(
-                          "flex w-full gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent",
+                          "flex w-full gap-3 rounded-control px-3 py-2 text-left transition-colors hover:bg-accent",
                           activeHistoryCommit?.sha === commit.sha &&
                             !selectedPath &&
                             "bg-primary/10",
@@ -7369,7 +8061,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4 pt-6">
-                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     New Branch
                   </div>
@@ -7399,7 +8091,7 @@ function GitTool(props: {
                   </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-xl border border-border/70 bg-background/70 p-3">
+                  <div className="rounded-surface border border-border/70 bg-background/70 p-3">
                     <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                       Local
                     </div>
@@ -7407,7 +8099,7 @@ function GitTool(props: {
                       {localBranches.length}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border/70 bg-background/70 p-3">
+                  <div className="rounded-surface border border-border/70 bg-background/70 p-3">
                     <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                       Remote
                     </div>
@@ -7416,14 +8108,14 @@ function GitTool(props: {
                     </div>
                   </div>
                 </div>
-                <ScrollArea className="max-h-72 rounded-xl border border-border/70">
+                <ScrollArea className="max-h-72 rounded-surface border border-border/70">
                   <div className="space-y-1 p-2">
                     {branchesQuery.data?.branches.length ? (
                       branchesQuery.data.branches.map((branch: GitBranch) => (
                         <div
                           key={`${branch.isRemote ? "remote" : "local"}:${branch.name}`}
                           className={cn(
-                            "rounded-lg border px-3 py-2 text-sm",
+                            "rounded-control border px-3 py-2 text-sm",
                             branchToolsTarget === branch.name && !branch.isRemote
                               ? "border-primary/40 bg-primary/10"
                               : "border-border/60 bg-background/30",
@@ -7481,7 +8173,7 @@ function GitTool(props: {
                   </div>
                 </ScrollArea>
                 <Collapsible open={branchManagerOpen} onOpenChange={setBranchManagerOpen}>
-                  <div className="rounded-xl border border-border/70 bg-background/60">
+                  <div className="rounded-surface border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">Branch management</div>
@@ -7637,7 +8329,7 @@ function GitTool(props: {
               </CardHeader>
               <CardContent className="space-y-3 pt-6">
                 <Collapsible open={advancedActionsOpen} onOpenChange={setAdvancedActionsOpen}>
-                  <div className="rounded-xl border border-border/70 bg-background/60">
+                  <div className="rounded-surface border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">Merge / Rebase</div>
@@ -7656,7 +8348,7 @@ function GitTool(props: {
                     <CollapsibleContent className="border-t border-border/70">
                       <div className="space-y-3 p-3">
                         {currentOperation ? (
-                          <div className="rounded-lg border border-border/70 bg-background/50 p-3 text-sm text-muted-foreground">
+                          <div className="rounded-control border border-border/70 bg-background/50 p-3 text-sm text-muted-foreground">
                             The active {currentOperation.kind} is already surfaced in the main
                             workspace above.
                           </div>
@@ -7785,7 +8477,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 pt-6">
-                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     Revert / Cherry-pick
                   </div>
@@ -7823,7 +8515,7 @@ function GitTool(props: {
                     </Button>
                   </div>
                 </div>
-                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     Create tag
                   </div>
@@ -7869,7 +8561,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4 pt-6">
-                <ScrollArea className="max-h-80 rounded-xl border border-border/70">
+                <ScrollArea className="max-h-80 rounded-surface border border-border/70">
                   <div className="space-y-1 p-2">
                     {historyCommits.length ? (
                       historyCommits.map((commit, index) => (
@@ -7884,7 +8576,7 @@ function GitTool(props: {
                             );
                           }}
                           className={cn(
-                            "flex w-full gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent",
+                            "flex w-full gap-3 rounded-control px-3 py-2 text-left transition-colors hover:bg-accent",
                             activeHistoryCommit?.sha === commit.sha &&
                               !selectedPath &&
                               "bg-primary/10",
@@ -7898,7 +8590,7 @@ function GitTool(props: {
                               className={cn(
                                 "relative z-10 mt-0.5 size-2.5 rounded-full border bg-card shadow-sm",
                                 commit.isHead
-                                  ? "border-primary bg-primary shadow-[0_0_0_4px_rgba(59,130,246,0.14)]"
+                                  ? "border-primary bg-primary"
                                   : "border-primary/40",
                               )}
                             />
@@ -7949,7 +8641,7 @@ function GitTool(props: {
                   </div>
                 </ScrollArea>
                 <Collapsible open={stashPanelOpen} onOpenChange={setStashPanelOpen}>
-                  <div className="rounded-xl border border-border/70 bg-background/60">
+                  <div className="rounded-surface border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">
@@ -7989,13 +8681,13 @@ function GitTool(props: {
                           </Button>
                         </div>
                         <Separator />
-                        <ScrollArea className="h-56 rounded-lg border border-border/70">
+                        <ScrollArea className="h-56 rounded-control border border-border/70">
                           <div className="space-y-2 p-2">
                             {stashEntries.length ? (
                               stashEntries.map((entry) => (
                                 <div
                                   key={entry.stashRef}
-                                  className="rounded-lg border border-border/70 bg-card/40 p-2"
+                                  className="rounded-control border border-border/70 bg-card/40 p-2"
                                 >
                                   <div className="text-sm font-medium text-foreground">
                                     {entry.stashRef}
@@ -8104,7 +8796,7 @@ function GitTool(props: {
                   </SelectPopup>
                 </Select>
               </label>
-              <div className="rounded-md bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+              <div className="rounded-control bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
                 {releaseVersion.trim().length > 0 && releaseBranch.trim().length > 0
                   ? `gh workflow run release.yml --ref ${releaseBranch.trim()} --field version=${releaseVersion.trim().replace(/^v/, "")}`
                   : "Type a version and pick a branch to enable the release."}
@@ -8297,10 +8989,10 @@ function GitChangeSection(props: {
     props.title === "Conflicts"
       ? "bg-destructive"
       : props.title === "Staged"
-        ? "bg-emerald-500"
+        ? "bg-success"
         : props.title === "Untracked"
-          ? "bg-sky-500"
-          : "bg-amber-500";
+          ? "bg-info"
+          : "bg-warning";
   if (props.files.length === 0) {
     return null;
   }
@@ -8323,7 +9015,7 @@ function GitChangeSection(props: {
             <div
               key={`${props.title}:${file.path}`}
               className={cn(
-                "group flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5 transition-colors",
+                "group flex items-center gap-2.5 rounded-control border px-2.5 py-1.5 transition-colors",
                 isSelected
                   ? "border-primary/40 bg-primary/10"
                   : "border-transparent hover:border-border/50 hover:bg-muted/30",
@@ -8449,7 +9141,7 @@ function GitConflictTextPane(props: {
   contents: string | null | undefined;
 }) {
   return (
-    <div className="min-h-0 rounded-xl border border-border/70 bg-background/60">
+    <div className="min-h-0 rounded-surface border border-border/70 bg-background/60">
       <div className="border-b border-border/70 px-3 py-2">
         <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
           {props.title}
@@ -8470,8 +9162,9 @@ function DesktopBrowserChrome(props: {
   /** The controls cannot be folded away (a blank page). */
   chromePinned?: boolean | undefined;
   projectId: ProjectId;
-  environmentId: Project["environmentId"];
   projectCwd: string;
+  environmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   sessionId?: string | undefined;
   title: string;
   isChromeExpanded: boolean;
@@ -8488,6 +9181,11 @@ function DesktopBrowserChrome(props: {
 }) {
   const api = readNativeApi();
   const bridge = window.desktopBridge;
+  const root = useRef<HTMLDivElement>(null);
+  const addressField = useRef<HTMLInputElement>(null);
+  const pendingAddressFocus = useRef(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findTick, setFindTick] = useState(0);
 
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const recordingSessionId = props.sessionId ?? props.sessionState.sessionId;
@@ -8508,7 +9206,11 @@ function DesktopBrowserChrome(props: {
     ),
   );
   const [comparisonOpen, setComparisonOpen] = useState(false);
-  const [pendingAnnotation, setPendingAnnotation] = useState<PreviewAnnotationPayload | null>(null);
+  const [pendingAnnotation, setPendingAnnotation] = useState<{
+    annotation: PreviewAnnotationPayload;
+    projectId: ProjectId;
+    sessionId: string | undefined;
+  } | null>(null);
   const browserHistory = useBrowserHistoryStore((state) => state.entries);
   const recordBrowserHistory = useBrowserHistoryStore((state) => state.record);
   const clearBrowserHistory = useBrowserHistoryStore((state) => state.clear);
@@ -8533,31 +9235,102 @@ function DesktopBrowserChrome(props: {
   const sessionArg = props.sessionId
     ? { projectId: props.projectId, sessionId: props.sessionId }
     : { projectId: props.projectId };
-  const clearBrowserData = useCallback(async () => {
-    if (!bridge || clearingBrowserData) return;
-    // In-app dialog, never a native one (see CLAUDE.md).
-    const confirmed = await showCustomConfirm(
-      "Clear cookies, cache, and site storage for this browser session? This will sign you out of sites using the same browser profile.",
-    );
-    if (!confirmed) return;
-    setClearingBrowserData(true);
-    try {
-      await bridge.clearBrowserSessionData(sessionArg);
-      toastManager.add({
-        type: "success",
-        title: "Browser data cleared",
-        description: "Cookies, cache, and site storage were cleared and the page was reloaded.",
-      });
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: "Could not clear browser data",
-        description: cause instanceof Error ? cause.message : String(cause),
-      });
-    } finally {
-      setClearingBrowserData(false);
+  const focusAddress = () => {
+    const input = addressField.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
+    } else {
+      pendingAddressFocus.current = true;
+      props.setIsChromeExpanded(true);
     }
-  }, [bridge, clearingBrowserData, sessionArg]);
+  };
+  useLayoutEffect(() => {
+    const input = addressField.current;
+    if (!input || !pendingAddressFocus.current) return;
+    pendingAddressFocus.current = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [props.isChromeExpanded]);
+
+  const reload = (ignoreCache = false) =>
+    void bridge?.reloadBrowserSession({ ...sessionArg, ignoreCache });
+  const closeFind = () => {
+    setFindOpen(false);
+    void bridge?.stopFindInBrowser?.(sessionArg);
+    focusAddress();
+  };
+  const onKeyDown = useBrowserShortcuts({
+    root,
+    projectId: props.projectId,
+    sessionId: props.sessionId ?? "browser",
+    handle: (shortcut) => {
+      if (shortcut === "preview.focusUrl") {
+        focusAddress();
+        return true;
+      }
+      if (!bridge || shortcut === "preview.toggle") return false;
+      if (shortcut === "preview.refresh") {
+        reload();
+      } else if (shortcut === "preview.find") {
+        if (!bridge.findInBrowser) return false;
+        setFindOpen(true);
+        setFindTick((tick) => tick + 1);
+      } else {
+        void bridge.setBrowserZoomFactor({
+          ...sessionArg,
+          zoomFactor:
+            shortcut === "preview.resetZoom"
+              ? 1
+              : stepBrowserZoom(
+                  props.sessionState.zoomFactor,
+                  shortcut === "preview.zoomIn" ? 1 : -1,
+                ),
+        });
+      }
+      return true;
+    },
+  });
+
+  const externalUrl = props.sessionState.currentUrl ?? props.normalizedUrl;
+  const openExternally =
+    props.environmentId &&
+    !isLocalPreviewEnvironment(props.environmentId) &&
+    (parseLoopbackUrlPort(externalUrl) !== null ||
+      parseLoopbackUrlPort(props.normalizedUrl) !== null)
+      ? undefined
+      : () => void api?.shell.openExternal(externalUrl);
+
+  const clearBrowserData = useCallback(
+    async (clear?: "cookies" | "cache") => {
+      if (!bridge || clearingBrowserData) return;
+      const data = clear ?? "cookies, cache, and site storage";
+      const confirmed = await showCustomConfirm(
+        clear === "cache"
+          ? "Clear the cache for this browser profile?"
+          : `Clear ${data} for this browser profile? This will sign you out of sites using the same profile.`,
+      );
+      if (!confirmed) return;
+      setClearingBrowserData(true);
+      try {
+        await bridge.clearBrowserSessionData({ ...sessionArg, ...(clear ? { clear } : {}) });
+        toastManager.add({
+          type: "success",
+          title: "Browser data cleared",
+          description: "The browser data was cleared and the page was reloaded.",
+        });
+      } catch (cause) {
+        toastManager.add({
+          type: "error",
+          title: "Could not clear browser data",
+          description: cause instanceof Error ? cause.message : String(cause),
+        });
+      } finally {
+        setClearingBrowserData(false);
+      }
+    },
+    [bridge, clearingBrowserData, sessionArg],
+  );
   const captureScreenshot = useCallback(async () => {
     if (!bridge || capturingScreenshot) return;
     setCapturingScreenshot(true);
@@ -8652,7 +9425,7 @@ function DesktopBrowserChrome(props: {
           : { projectId: props.projectId },
       );
       if (!annotation) return;
-      setPendingAnnotation(annotation);
+      setPendingAnnotation({ annotation, projectId: props.projectId, sessionId: props.sessionId });
     } catch (cause) {
       toastManager.add({
         type: "error",
@@ -8704,6 +9477,8 @@ function DesktopBrowserChrome(props: {
 
   return (
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       className={cn(
         "relative flex h-full min-h-0 flex-col",
         props.isChromeExpanded ? "gap-2 pt-2" : "",
@@ -8715,16 +9490,16 @@ function DesktopBrowserChrome(props: {
             {props.sessionState.pendingPermission ? (
               <div
                 role="alert"
-                className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded bg-amber-500/10 border border-amber-500/25 text-xs text-foreground"
+                className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-small bg-warning/10 border border-warning/25 text-xs text-foreground"
               >
                 <div className="flex items-center gap-2 min-w-0 truncate">
-                  <ShieldAlertIcon className="size-4 text-amber-500 shrink-0" />
+                  <ShieldAlertIcon className="size-4 text-warning shrink-0" />
                   <span className="truncate">
                     <strong className="font-semibold text-foreground">
                       {props.sessionState.pendingPermission.origin}
                     </strong>{" "}
                     wants access to{" "}
-                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                    <span className="font-semibold text-warning">
                       {props.sessionState.pendingPermission.permission}
                     </span>
                   </span>
@@ -8769,18 +9544,14 @@ function DesktopBrowserChrome(props: {
               canGoForward={props.sessionState.canGoForward}
               onBack={() => void bridge?.goBackBrowserSession(sessionArg)}
               onForward={() => void bridge?.goForwardBrowserSession(sessionArg)}
-              onReload={(ignoreCache) =>
-                void bridge?.reloadBrowserSession({ ...sessionArg, ignoreCache })
-              }
+              onReload={reload}
               loading={props.sessionState.loading}
               onStop={
                 bridge?.stopBrowserSession
                   ? () => void bridge.stopBrowserSession?.(sessionArg)
                   : undefined
               }
-              onExternal={() =>
-                void api?.shell.openExternal(props.sessionState.currentUrl ?? props.normalizedUrl)
-              }
+              onExternal={openExternally}
               onCollapse={
                 props.companion || props.chromePinned
                   ? undefined
@@ -8788,7 +9559,7 @@ function DesktopBrowserChrome(props: {
               }
               address={
                 <form
-                  className="flex h-9 min-w-0 items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-1.5 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
+                  className="flex h-9 min-w-0 items-center gap-1 rounded-control border border-border/70 bg-muted/40 px-1.5 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
                   onSubmit={(event) => {
                     event.preventDefault();
                     props.submitDraftUrl();
@@ -8798,22 +9569,21 @@ function DesktopBrowserChrome(props: {
                     compact
                     securityContext={props.sessionState.securityContext}
                     currentUrl={props.sessionState.currentUrl}
-                    onOpenExternal={() =>
-                      void api?.shell.openExternal(
-                        props.sessionState.currentUrl ?? props.normalizedUrl,
-                      )
-                    }
+                    onOpenExternal={openExternally}
                   />
                   <Input
+                    ref={addressField}
                     className="h-8 min-w-0 flex-1 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
                     value={props.draftUrl}
                     onChange={(event) => props.setDraftUrl(event.target.value)}
                     onFocus={(event) => event.currentTarget.select()}
-                    placeholder="Enter a URL"
-                    aria-label={`${props.title} URL`}
+                    placeholder="Search or enter address"
+                    aria-label={`${props.title} search or address`}
                   />
                   <ServerReadinessBadge
                     compact
+                    environmentId={props.environmentId}
+                    remoteTarget={props.remoteTarget}
                     currentUrl={props.sessionState.currentUrl || props.normalizedUrl}
                     onNavigateToUrl={(url) => {
                       props.setDraftUrl(url);
@@ -8950,11 +9720,21 @@ function DesktopBrowserChrome(props: {
                         <MenuSeparator />
                         <MenuItem
                           disabled={clearingBrowserData}
+                          onClick={() => void clearBrowserData("cookies")}
+                        >
+                          Clear cookies
+                        </MenuItem>
+                        <MenuItem
+                          disabled={clearingBrowserData}
+                          onClick={() => void clearBrowserData("cache")}
+                        >
+                          Clear cache
+                        </MenuItem>
+                        <MenuItem
+                          disabled={clearingBrowserData}
                           onClick={() => void clearBrowserData()}
                         >
-                          {clearingBrowserData
-                            ? "Clearing browser data…"
-                            : "Clear cookies and cache"}
+                          {clearingBrowserData ? "Clearing browser data…" : "Clear all site data"}
                         </MenuItem>
                       </MenuPopup>
                     </Menu>
@@ -9011,7 +9791,7 @@ function DesktopBrowserChrome(props: {
         createPortal(
           <div className="flex items-center gap-1.5 pr-1">
             {activeRecordingControls}
-            <div className="flex items-center rounded-lg border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
+            <div className="flex items-center rounded-control border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
               <div className="flex items-center">
                 <Tooltip>
                   <TooltipTrigger
@@ -9020,7 +9800,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
+                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
                         disabled={!props.sessionState.canGoBack}
                         onClick={() => void bridge?.goBackBrowserSession(sessionArg)}
                         aria-label="Back"
@@ -9040,7 +9820,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
+                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
                         disabled={!props.sessionState.canGoForward}
                         onClick={() => void bridge?.goForwardBrowserSession(sessionArg)}
                         aria-label="Forward"
@@ -9060,7 +9840,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
                         onClick={() => void bridge?.reloadBrowserSession(sessionArg)}
                         aria-label={
                           props.sessionState.loading
@@ -9094,7 +9874,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
                         onClick={() => props.setIsChromeExpanded(true)}
                         aria-label={`Show ${props.title} controls`}
                       >
@@ -9113,12 +9893,9 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
-                        onClick={() =>
-                          void api?.shell.openExternal(
-                            props.sessionState.currentUrl ?? props.normalizedUrl,
-                          )
-                        }
+                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        onClick={openExternally}
+                        disabled={!openExternally}
                         aria-label={`Open ${props.title} externally`}
                       >
                         <ExternalLinkIcon className="size-3.5" />
@@ -9136,7 +9913,7 @@ function DesktopBrowserChrome(props: {
           props.toolbarTarget,
         )
       ) : null}
-      {isPrimaryEnvironment(props.environmentId) && (
+      {isPrimaryEnvironment(props.environmentId ?? undefined) && (
         <BrowserHandoffControls
           key={props.sessionState.assignedTaskId ?? ""}
           state={props.sessionState}
@@ -9147,12 +9924,28 @@ function DesktopBrowserChrome(props: {
           className="shrink-0 border-b border-border/70 px-3 py-1"
         />
       )}
+      {findOpen && bridge?.findInBrowser && (
+        <BrowserFindBar
+          find={(text, direction) =>
+            bridge.findInBrowser!({
+              ...sessionArg,
+              text,
+              forward: direction.forward,
+              findNext: direction.next,
+            })
+          }
+          onClose={closeFind}
+          focusTick={findTick}
+        />
+      )}
       <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
         {props.children}
-        {pendingAnnotation ? (
-          <PreviewAnnotationEditor
-            key={pendingAnnotation.id}
-            annotation={pendingAnnotation}
+        {pendingAnnotation?.projectId === props.projectId && pendingAnnotation.sessionId === props.sessionId ? (
+          <BrowserAnnotationDraft
+            key={pendingAnnotation.annotation.id}
+            projectId={pendingAnnotation.projectId}
+            sessionId={pendingAnnotation.sessionId}
+            annotation={pendingAnnotation.annotation}
             onCancel={() => setPendingAnnotation(null)}
             onAttach={attachAnnotation}
           />
@@ -9218,6 +10011,7 @@ function DesktopBrowserTool(props: {
   runningProcessIds?: ReadonlyArray<string> | undefined;
   onRunProcess?: ((processId: string) => void) | undefined;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const startupOverlayMotionRef = useGsapEnter<HTMLDivElement>("backdrop");
   const [api, setBrowserEnvironmentApi] = useState<Awaited<
     ReturnType<typeof environmentApi>
@@ -9290,6 +10084,43 @@ function DesktopBrowserTool(props: {
     browserState.currentUrl ||
       resolveProjectDefaultBrowserUrl(props.project, props.projectSettings),
   );
+  const remoteEnvironmentId = props.project.environmentId ?? null;
+  const isRemoteProject = Boolean(
+    remoteEnvironmentId && !isLocalPreviewEnvironment(remoteEnvironmentId),
+  );
+  const remotePortsState = useDiscoveredPortsState(isRemoteProject ? remoteEnvironmentId : null);
+  const urlPort = parseLoopbackUrlPort(normalizedUrl);
+  const remoteSupport = isRemoteProject ? classifyPreviewEnvironment(remoteEnvironmentId) : "local";
+  const remoteConnected =
+    !isRemoteProject ||
+    Boolean(remoteEnvironmentId && connectedEnvironmentApi(remoteEnvironmentId));
+  const storedRemoteTarget =
+    "remoteTarget" in browserState ? (browserState.remoteTarget ?? null) : null;
+  const candidateRemoteTarget =
+    isRemoteProject &&
+    storedRemoteTarget &&
+    storedRemoteTarget.environmentId === remoteEnvironmentId &&
+    (urlPort === null
+      ? storedRemoteTarget.companionPorts?.length
+      : remotePreviewDestination(storedRemoteTarget, urlPort) !== null)
+      ? storedRemoteTarget
+      : null;
+  const activeRemoteTarget =
+    candidateRemoteTarget &&
+    remoteSupport === "remote-tunnel" &&
+    remoteConnected &&
+    (candidateRemoteTarget.pid === undefined ||
+      supportsRemotePreviewCompanions(candidateRemoteTarget.environmentId)) &&
+    (isPreviewBindingDiscovered(candidateRemoteTarget, remotePortsState.servers) ||
+      isPreviewBindingDiscovered(candidateRemoteTarget))
+      ? candidateRemoteTarget
+      : null;
+  const isRemoteLoopbackUnavailable =
+    isRemoteProject && urlPort !== null && activeRemoteTarget === null;
+  const initialUrlRef = useRef(normalizedUrl);
+  initialUrlRef.current = isRemoteLoopbackUnavailable ? "" : normalizedUrl;
+  const unavailableRef = useRef(isRemoteLoopbackUnavailable);
+  unavailableRef.current = isRemoteLoopbackUnavailable;
 
   // Find a preset that matches the current URL.
   const allServerPresets = props.projectSettings.serverPresets ?? [];
@@ -9363,7 +10194,6 @@ function DesktopBrowserTool(props: {
     };
   }, [api, bridge, isTransientStartup, matchingRunningPreset, props.project.id]);
 
-  const getInitialBrowserUrl = useEffectEvent(() => normalizedUrl);
   useEffect(() => {
     if (!bridge) {
       return;
@@ -9375,6 +10205,7 @@ function DesktopBrowserTool(props: {
       sessionId: "browser",
       partitionMode: props.projectSettings.browser?.partitionMode,
       partitionProfile: props.projectSettings.browser?.partitionProfile,
+      remoteEnvironmentId: isRemoteProject ? props.project.environmentId : undefined,
     });
     void bridge
       .getBrowserHostState()
@@ -9397,17 +10228,20 @@ function DesktopBrowserTool(props: {
       .ensureBrowserSession({
         projectId: props.project.id,
         sessionId: "browser",
-        initialUrl: getInitialBrowserUrl(),
+        initialUrl: initialUrlRef.current,
         partition,
+        remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+        remoteTarget: activeRemoteTarget,
         // Show the page while it loads instead of a blank frame until it is done.
         waitForLoad: false,
       })
-      .then(() =>
-        bridge.activateBrowserSession({
+      .then(() => {
+        if (disposed || unavailableRef.current) return;
+        return bridge.activateBrowserSession({
           projectId: props.project.id,
           sessionId: "browser",
-        }),
-      )
+        });
+      })
       .catch(() => undefined);
 
     const unsubscribe = bridge.onBrowserSessionState((nextState) => {
@@ -9424,7 +10258,10 @@ function DesktopBrowserTool(props: {
       void bridge.hideBrowserSession().catch(() => undefined);
     };
   }, [
+    activeRemoteTarget,
     bridge,
+    isRemoteProject,
+    props.project.environmentId,
     props.project.id,
     props.projectSettings.browser?.partitionMode,
     props.projectSettings.browser?.partitionProfile,
@@ -9432,18 +10269,20 @@ function DesktopBrowserTool(props: {
 
   useDesktopBrowserNavigation({
     bridge,
-    ready: hostState.available,
+    ready: hostState.available && !isRemoteLoopbackUnavailable,
     projectId: props.project.id,
     sessionId: "browser",
     currentUrl: sessionState.currentUrl,
     url: normalizedUrl,
     lastRequestedUrl: lastRequestedUrlRef,
     adoptSession: setSessionState,
+    remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+    remoteTarget: activeRemoteTarget,
   });
 
   const persistNativeUrl = useEffectEvent((url: string | null) => {
-    if (url && !isSameWebUrl(url, browserState.currentUrl))
-      setBrowserCurrentUrl(props.project.id, url);
+    if (!url || (isRemoteProject && url === "about:blank") || isRemoteLoopbackUnavailable) return;
+    if (!isSameWebUrl(url, browserState.currentUrl)) setBrowserCurrentUrl(props.project.id, url);
   });
   useEffect(() => {
     persistNativeUrl(sessionState.currentUrl);
@@ -9533,7 +10372,7 @@ function DesktopBrowserTool(props: {
 
   useEffect(() => {
     if (!bridge || !hostState.available) return;
-    if (isLocalOffline || isTransientStartup) {
+    if (isLocalOffline || isTransientStartup || isRemoteLoopbackUnavailable) {
       void bridge.hideBrowserSession().catch(() => undefined);
     } else {
       void bridge
@@ -9542,7 +10381,14 @@ function DesktopBrowserTool(props: {
         })
         .catch(() => undefined);
     }
-  }, [bridge, hostState.available, isLocalOffline, isTransientStartup, props.project.id]);
+  }, [
+    bridge,
+    hostState.available,
+    isLocalOffline,
+    isRemoteLoopbackUnavailable,
+    isTransientStartup,
+    props.project.id,
+  ]);
 
   // Keep a ref so the overlay-detection closure below always reads the current
   // loading/error state without needing to re-register the MutationObserver.
@@ -9581,8 +10427,9 @@ function DesktopBrowserTool(props: {
   }, []);
 
   const submitDraftUrl = useCallback(() => {
-    setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl));
-  }, [draftUrl, props.project.id, setBrowserCurrentUrl]);
+    const destination = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (destination) setBrowserCurrentUrl(props.project.id, destination);
+  }, [draftUrl, props.project.id, searchTemplate, setBrowserCurrentUrl]);
 
   if (!bridge || !hostState.available) {
     return (
@@ -9596,10 +10443,12 @@ function DesktopBrowserTool(props: {
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-6">
-            <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
-              <ExternalLinkIcon className="size-3.5" />
-              Open In Browser
-            </Button>
+            {isRemoteProject && urlPort !== null ? null : (
+              <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
+                <ExternalLinkIcon className="size-3.5" />
+                Open In Browser
+              </Button>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -9611,6 +10460,7 @@ function DesktopBrowserTool(props: {
       projectCwd={props.project.cwd}
       projectId={props.project.id}
       environmentId={props.project.environmentId}
+      remoteTarget={activeRemoteTarget}
       sessionId="browser"
       title="Browser"
       isChromeExpanded={isChromeExpanded}
@@ -9629,7 +10479,7 @@ function DesktopBrowserTool(props: {
           ref={startupOverlayMotionRef}
           className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/80 backdrop-blur-xl"
         >
-          <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-5">
+          <div className="pointer-events-auto max-w-md w-full rounded-surface border border-border bg-card shadow-2xl p-5 space-y-5">
             <div className="flex items-center justify-between border-b border-border/60 pb-3.5">
               <div className="flex items-center gap-2.5">
                 <ServerIcon className="size-4 text-muted-foreground shrink-0" />
@@ -9640,7 +10490,7 @@ function DesktopBrowserTool(props: {
                   <p className="text-[11px] text-muted-foreground font-mono">{normalizedUrl}</p>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[10px] font-medium text-foreground">
+              <span className="inline-flex items-center gap-1.5 rounded-small border border-primary/30 bg-primary/10 px-2.5 py-1 text-[10px] font-medium text-foreground">
                 <Spinner className="size-3" />
                 Starting
               </span>
@@ -9662,6 +10512,36 @@ function DesktopBrowserTool(props: {
               </Button>
             </div>
           </div>
+        </div>
+      ) : isRemoteLoopbackUnavailable ? (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/85 backdrop-blur-xl">
+          <Card className="pointer-events-auto max-w-md w-full border-border bg-card shadow-2xl">
+            <CardHeader>
+              <CardTitle>
+                {!remoteConnected
+                  ? "Remote environment disconnected"
+                  : remoteSupport !== "remote-tunnel"
+                    ? "Remote loopback preview unavailable"
+                    : `Port ${urlPort} is no longer active`}
+              </CardTitle>
+              <CardDescription>
+                {!remoteConnected
+                  ? "Reconnect the owning environment to reopen this server."
+                  : remoteSupport !== "remote-tunnel"
+                    ? "Remote loopback previews require a supported SSH or direct desktop connection."
+                    : `Port ${urlPort} is unavailable. Open a running server from the conversation’s Servers list.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => workspaceShellActions.setActiveTool(props.project.id, "agents")}
+              >
+                Back to Agents
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       ) : isLocalOffline ? (
         <UniversalDevServerOfflineNotice
@@ -9735,6 +10615,7 @@ function EmbeddedBrowserTool(props: {
   runningProcessIds?: ReadonlyArray<string> | undefined;
   onRunProcess?: ((processId: string) => void) | undefined;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const api = readNativeApi();
   const browserState = useAtomValue(workspaceShellAtom, (state) => {
     const sessionExisting =
@@ -9765,6 +10646,10 @@ function EmbeddedBrowserTool(props: {
     [],
   );
   const [draftUrl, setDraftUrl] = useState(browserState.currentUrl);
+  const submitDraftUrl = () => {
+    const destination = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (destination) setBrowserCurrentUrl(props.project.id, destination);
+  };
   const [embedBlocked, setEmbedBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -9828,17 +10713,12 @@ function EmbeddedBrowserTool(props: {
                 onChange={(event) => setDraftUrl(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
-                  setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl));
+                  submitDraftUrl();
                 }}
-                placeholder="Enter a URL"
+                placeholder="Search or enter address"
+                aria-label="Search or enter address"
               />
-              <Button
-                type="button"
-                size="xs"
-                onClick={() =>
-                  setBrowserCurrentUrl(props.project.id, normalizeBrowserUrl(draftUrl))
-                }
-              >
+              <Button type="button" size="xs" onClick={submitDraftUrl}>
                 Go
               </Button>
             </div>
@@ -9881,7 +10761,7 @@ function EmbeddedBrowserTool(props: {
         </CardContent>
       </Card>
 
-      <div className="relative z-0 min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/70 bg-card p-1.5">
+      <div className="relative z-0 min-h-0 flex-1 overflow-hidden rounded-surface border border-border/70 bg-card p-1.5">
         {isLocalOffline ? (
           <UniversalDevServerOfflineNotice
             preset={matchingIdlePreset}
@@ -9911,7 +10791,7 @@ function EmbeddedBrowserTool(props: {
         ) : (
           <div className="flex h-full min-h-0 items-center justify-center overflow-hidden">
             <div
-              className="overflow-hidden rounded-xl border border-border/70 bg-background shadow-lg"
+              className="overflow-hidden rounded-control border border-border/70 bg-background shadow-lg"
               style={{
                 width: viewportWidth ? `min(${viewportWidth}px, 100%)` : "100%",
                 height: viewportHeight ? `min(${viewportHeight}px, 100%)` : "100%",
@@ -10005,7 +10885,7 @@ function UniversalDevServerOfflineNotice(props: {
       ref={motionRef}
       className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/80 backdrop-blur-xl"
     >
-      <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-5">
+      <div className="pointer-events-auto max-w-md w-full rounded-surface border border-border bg-card shadow-2xl p-5 space-y-5">
         {/* Header section with clean unboxed icon and subtle monotone pill */}
         <div className="flex items-center justify-between border-b border-border/60 pb-3.5">
           <div className="flex items-center gap-2.5">
@@ -10017,7 +10897,7 @@ function UniversalDevServerOfflineNotice(props: {
               <p className="text-[11px] text-muted-foreground font-mono">{props.url}</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 rounded-small border border-border bg-muted/50 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
             <span className="size-1.5 rounded-full bg-muted-foreground/60" />
             Not responding
           </span>
@@ -10098,6 +10978,7 @@ export function DesktopCustomEmbedTool(props: {
   partitionProfile?: string | undefined;
   sessionId: string;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const api = readNativeApi();
   const bridge = window.desktopBridge;
   const projectSettings = useProjectWorkspaceSettings(props.project.id);
@@ -10178,8 +11059,8 @@ export function DesktopCustomEmbedTool(props: {
     [setBrowserScopedState],
   );
   const submitDraftUrl = () => {
-    const nextUrl = normalizeBrowserUrl(draftUrl);
-    if (!nextUrl || nextUrl.length === 0) return;
+    const nextUrl = resolveBrowserAddressBar(draftUrl, searchTemplate);
+    if (!nextUrl) return;
     setBrowserSessionUrl(props.project.id, props.sessionId, nextUrl);
     if (bridge && hostState.available && !props.resumeLastVisitedPage) {
       void bridge
@@ -10257,11 +11138,13 @@ export function DesktopCustomEmbedTool(props: {
     // subscription for each address change can issue duplicate navigations.
     let disposed = false;
     setHostStarting(true);
+    const isRemoteProject = !isLocalPreviewEnvironment(props.project.environmentId);
     const partition = resolveBrowserPartition({
       projectId: props.project.id,
       sessionId: props.sessionId,
       partitionMode: props.partitionMode,
       partitionProfile: props.partitionProfile,
+      remoteEnvironmentId: isRemoteProject ? props.project.environmentId : undefined,
     });
     void (async () => {
       try {
@@ -10276,6 +11159,8 @@ export function DesktopCustomEmbedTool(props: {
           sessionId: props.sessionId,
           initialUrl: normalizedUrl,
           partition,
+          remoteEnvironmentId: isRemoteProject ? props.project.environmentId : null,
+          remoteTarget: null,
           // Show the page while it loads instead of a blank frame until it is done.
           waitForLoad: false,
         });
@@ -10663,7 +11548,7 @@ function CustomEmbedTool(props: {
         </CardContent>
       </Card>
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-border/70 bg-card p-4">
+      <div className="min-h-0 flex-1 overflow-auto rounded-surface border border-border/70 bg-card p-4">
         {embedBlocked ? (
           <div className="flex h-full min-h-[24rem] items-center justify-center">
             <Card className="max-w-lg">
@@ -10682,7 +11567,7 @@ function CustomEmbedTool(props: {
             </Card>
           </div>
         ) : (
-          <div className="h-full overflow-hidden rounded-2xl border border-border/70 bg-background">
+          <div className="h-full overflow-hidden rounded-control border border-border/70 bg-background">
             {loading ? (
               <div className="flex h-12 items-center justify-center border-b border-border/70 bg-muted/30 text-sm text-muted-foreground">
                 <Spinner className="mr-2 size-4" />
@@ -10777,12 +11662,12 @@ function CustomProcessTool(props: {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div className="pointer-events-none absolute right-3 top-3 z-20">
-        <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background/80 shadow-sm backdrop-blur-sm">
+        <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-control border border-border/80 bg-background/80 p-0.5 shadow-sm backdrop-blur-sm">
           <Button
             type="button"
             size="icon-xs"
             variant="ghost"
-            className="rounded-none"
+            className="rounded-small"
             onClick={() => props.onRestartProcess(props.process.id)}
             aria-label={`Restart ${props.process.label}`}
           >
@@ -10794,7 +11679,7 @@ function CustomProcessTool(props: {
               type="button"
               size="icon-xs"
               variant="ghost"
-              className="rounded-none"
+              className="rounded-small"
               onClick={() => props.onStopProcess(props.process.id)}
               aria-label={`Stop ${props.process.label}`}
             >
@@ -10805,7 +11690,7 @@ function CustomProcessTool(props: {
               type="button"
               size="icon-xs"
               variant="ghost"
-              className="rounded-none"
+              className="rounded-small"
               onClick={() => props.onRunProcess(props.process.id)}
               aria-label={`Start ${props.process.label}`}
             >
@@ -10839,7 +11724,6 @@ function CustomProcessTool(props: {
           ]}
           activeTerminalGroupId={`group-${props.process.id}`}
           focusRequestId={props.focusRequestId}
-          onSplitTerminal={() => {}}
           onNewTerminal={() => {}}
           onActiveTerminalChange={props.onActivateTerminal}
           onCloseTerminal={props.onCloseTerminal}
@@ -11388,7 +12272,7 @@ function ServerTool(props: {
                           type="button"
                           onClick={() => selectPreset(preset.id)}
                           className={cn(
-                            "w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm transition-all border border-transparent cursor-pointer",
+                            "w-full flex items-center justify-between px-3 py-2.5 rounded-surface text-left text-sm transition-all border border-transparent cursor-pointer",
                             isSelected
                               ? "bg-accent text-accent-foreground font-medium border-border/70"
                               : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -11475,7 +12359,7 @@ function ServerTool(props: {
                     {/* Validation notice */}
                     {(!editingPresetDraft.label?.trim() ||
                       !editingPresetDraft.commands?.some((c: string) => c.trim().length > 0)) && (
-                      <div className="rounded-xl border border-border bg-muted px-3 py-2.5 text-xs text-muted-foreground leading-normal">
+                      <div className="rounded-surface border border-border bg-muted px-3 py-2.5 text-xs text-muted-foreground leading-normal">
                         Each preset needs a label and at least one command step before saving.
                       </div>
                     )}
@@ -11484,7 +12368,7 @@ function ServerTool(props: {
                   <div className="space-y-6">
                     <div>
                       <div className="flex items-center gap-3">
-                        <div className="flex size-10 items-center justify-center rounded-xl bg-muted/60 border border-border/60 shrink-0 text-foreground">
+                        <div className="flex size-10 items-center justify-center rounded-surface bg-muted/60 border border-border/60 shrink-0 text-foreground">
                           {resolvePresetIconElement(selectedPreset, "size-5")}
                         </div>
                         <div className="min-w-0">
@@ -11527,7 +12411,7 @@ function ServerTool(props: {
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                         Command Steps
                       </div>
-                      <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 font-mono text-xs leading-relaxed text-foreground space-y-1 max-h-48 overflow-y-auto">
+                      <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 font-mono text-xs leading-relaxed text-foreground space-y-1 max-h-48 overflow-y-auto">
                         {selectedPreset.commands.map((cmd, idx) => (
                           <div key={idx} className="truncate flex items-start gap-2">
                             <span className="text-muted-foreground/60 w-4 text-right shrink-0">
@@ -11552,7 +12436,7 @@ function ServerTool(props: {
                           <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                             Browser Tool Integration
                           </div>
-                          <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
+                          <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
                             <div className="flex justify-between border-b border-border/40 pb-3">
                               <span className="text-muted-foreground">URL Target</span>
                               {selectedPreset.previewUrl ? (
@@ -11585,7 +12469,7 @@ function ServerTool(props: {
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                           Configuration
                         </div>
-                        <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
+                        <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
                           <div
                             className={cn(
                               "flex justify-between",
@@ -11767,6 +12651,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   });
   const projects = useAtomValue(projectsAtom);
   const threads = useAtomValue(threadsAtom);
+  const tagVisibleThreads = useAtomValue(tagVisibleThreadsAtom);
   const { handleNewThread } = useHandleNewThread();
   const workspaceState = useWorkspaceShellState();
   const {
@@ -12198,6 +13083,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const routeTerminalState = useThreadTerminalState(routeThreadId ?? null);
   const terminalOpen = routeTerminalState?.terminalOpen ?? false;
+  useEffect(() => {
+    void window.desktopBridge
+      ?.setBrowserShortcuts?.(keybindings, terminalOpen)
+      .catch(() => undefined);
+  }, [keybindings, terminalOpen]);
 
   const handleCreateProject = useCallback(
     async (initializeGit = false) => {
@@ -12417,15 +13307,22 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   }, [openPendingTab, closePendingTab, requestCloseProject, focusProject, navigate]);
 
   const ensureProjectForWorkspaceRoot = useCallback(
-    async (workspaceRoot: string): Promise<ProjectId> => {
-      const existing = projects.find((project) => project.cwd === workspaceRoot);
+    async (workspaceRoot: string, environmentId: string | null = null): Promise<ProjectId> => {
+      const existing = projects.find(
+        (project) =>
+          project.cwd === workspaceRoot &&
+          (environmentId === null
+            ? isPrimaryEnvironment(project.environmentId)
+            : project.environmentId === environmentId),
+      );
       if (existing) {
         openProject(existing.id);
         return existing.id;
       }
 
       const projectId = newProjectId();
-      await ensureNativeApi().orchestration.dispatchCommand({
+      const api = environmentId === null ? ensureNativeApi() : await environmentApi(environmentId);
+      await api.orchestration.dispatchCommand({
         type: "project.create",
         commandId: newCommandId(),
         projectId,
@@ -12443,8 +13340,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const openProjectSourcePalette = useOpenAddProjectCommandPalette();
   const handleClonedRepository = useCallback(
-    async (clonedPath: string) => {
-      const projectId = await ensureProjectForWorkspaceRoot(clonedPath);
+    async (clonedPath: string, environmentId: string | null) => {
+      const projectId = await ensureProjectForWorkspaceRoot(clonedPath, environmentId);
       if (activePendingTabId) {
         resolvePendingTab(activePendingTabId, projectId);
       }
@@ -12464,6 +13361,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const openProjectSources = () =>
     openProjectSourcePalette({
+      environmentId: activeProject?.environmentId ?? null,
       openClonedProject: handleClonedRepository,
       openLocalProject: async (initializeGit) => {
         try {
@@ -12561,19 +13459,58 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     [handleNewThread, setActiveProject, setActiveTool, settings.defaultThreadEnvMode],
   );
 
+  const threadDeleteQueryClient = useQueryClient();
   const handleDeleteThread = useCallback(
-    async (thread: Thread) => {
-      const api = await environmentApi(thread.environmentId);
-      await api.orchestration.dispatchCommand({
-        type: "thread.delete",
-        commandId: newCommandId(),
-        threadId: thread.id,
-      });
+    async (thread: Thread, checkoutId?: string) => {
+      let api: Awaited<ReturnType<typeof environmentApi>>;
+      try {
+        api = await environmentApi(thread.environmentId);
+        await api.orchestration.dispatchCommand({
+          type: "thread.delete",
+          commandId: newCommandId(),
+          threadId: thread.id,
+        });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: "Could not confirm thread deletion",
+          description: error instanceof Error ? error.message : undefined,
+        });
+        return;
+      }
       if (routeThreadId === thread.id && routeEnvironmentId === thread.environmentId) {
         void navigate({ to: "/" });
       }
+      if (checkoutId === undefined || !thread.worktreePath) return;
+
+      try {
+        const result = await api.maintenance?.cleanupThreadWorktree?.({
+          threadId: thread.id,
+          worktreePath: thread.worktreePath,
+          checkoutId,
+        });
+        if (result?.status === "removed") {
+          void invalidateGitQueries(threadDeleteQueryClient);
+          toastManager.add({ type: "success", title: "Thread deleted and worktree removed" });
+        } else {
+          toastManager.add({
+            type: "warning",
+            title: "Thread deleted. Worktree kept.",
+            description:
+              result?.status === "kept"
+                ? result.detail
+                : "Worktree removal is unavailable on this connection.",
+          });
+        }
+      } catch (error) {
+        toastManager.add({
+          type: "warning",
+          title: "Thread deleted. Could not confirm worktree removal.",
+          description: error instanceof Error ? error.message : undefined,
+        });
+      }
     },
-    [navigate, routeEnvironmentId, routeThreadId],
+    [navigate, routeEnvironmentId, routeThreadId, threadDeleteQueryClient],
   );
 
   const handleArchiveThread = useCallback(
@@ -12652,14 +13589,23 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     ],
   );
 
-  const { theme: themePreference, setTheme: setThemePreference } = useTheme();
+  const { appearanceMode, setAppearanceMode } = useTheme();
+  const diffRouteOpen = parseDiffRouteSearch(location.search).diff === "1";
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      const panel = useRightPanelStore.getState();
       const command = resolveShortcutCommand(event, keybindings, {
         context: {
           terminalFocus: isTerminalFocused(),
           terminalOpen,
+          rightPanelOpen:
+            activeTool?.kind === "agents" &&
+            routeThreadId !== null &&
+            !isActivePendingTab &&
+            !useSettingsLayerStore.getState().open &&
+            (panel.isOpen || diffRouteOpen),
+          previewOpen: panel.isOpen && !panel.choosingSurface && panel.activeTab === "browser",
           shellChromeFocus: document.hasFocus(),
         },
       });
@@ -12718,6 +13664,18 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             projects.some((project) => project.id === candidate),
         );
         if (projectId) workspaceShellActions.openProject(projectId as never);
+        return;
+      }
+      if (command === "preview.toggle") {
+        if (activeTool?.kind !== "agents") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (panel.isOpen && !panel.choosingSurface && panel.activeTab === "browser") {
+          panel.closePanel();
+        } else {
+          panel.openPanel("browser");
+        }
         return;
       }
       if (command === "preview.find") {
@@ -12781,7 +13739,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       if (command === "appearance.cycle") {
         event.preventDefault();
         event.stopPropagation();
-        setThemePreference(nextAppearancePreference(themePreference));
+        setAppearanceMode(nextAppearanceMode(appearanceMode));
         return;
       }
 
@@ -12867,14 +13825,18 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     openPendingTab,
     navigate,
     handleNewThread,
+    activeTool?.kind,
     activeProject?.environmentId,
     workspaceState.session.activeProjectId,
     settings.defaultThreadEnvMode,
     availableTools,
     handleSelectTool,
-    themePreference,
-    setThemePreference,
+    appearanceMode,
+    setAppearanceMode,
     projects,
+    diffRouteOpen,
+    routeThreadId,
+    isActivePendingTab,
   ]);
 
   useEffect(() => {
@@ -12976,11 +13938,14 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     },
     [gitTerminalThreadId, storeSetTerminalHeight],
   );
-  const splitGitTerminal = useCallback(() => {
-    if (!gitTerminalThreadId) return;
-    storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`);
-    setShellTerminalFocusRequestId((value) => value + 1);
-  }, [gitTerminalThreadId, storeSplitTerminal]);
+  const splitGitTerminal = useCallback(
+    (direction: TerminalSplitDirection) => {
+      if (!gitTerminalThreadId) return;
+      storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`, direction);
+      setShellTerminalFocusRequestId((value) => value + 1);
+    },
+    [gitTerminalThreadId, storeSplitTerminal],
+  );
   const createNewGitTerminal = useCallback(() => {
     if (!gitTerminalThreadId) return;
     storeNewTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`);
@@ -13128,11 +14093,14 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     },
     [serverThreadId, storeSetTerminalHeight],
   );
-  const splitServerTerminal = useCallback(() => {
-    if (!serverThreadId) return;
-    storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`);
-    setShellTerminalFocusRequestId((value) => value + 1);
-  }, [serverThreadId, storeSplitTerminal]);
+  const splitServerTerminal = useCallback(
+    (direction: TerminalSplitDirection) => {
+      if (!serverThreadId) return;
+      storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`, direction);
+      setShellTerminalFocusRequestId((value) => value + 1);
+    },
+    [serverThreadId, storeSplitTerminal],
+  );
   const createNewServerTerminal = useCallback(() => {
     if (!serverThreadId) return;
     storeNewTerminal(serverThreadId, `terminal-${randomUUID()}`);
@@ -13672,7 +14640,6 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
                   activeProjectSettings.serverPresets.find((preset) => preset.id === terminalId)
                     ?.label ?? "Terminal",
               }}
-              onSplitTerminal={splitServerTerminal}
               onNewTerminal={createNewServerTerminal}
               onActiveTerminalChange={activateServerTerminal}
               onCloseTerminal={closeServerTerminal}
@@ -14018,15 +14985,16 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const agentsTool = activeProject ? (
     <AgentsThreadList
+      active={activeTool?.kind === "agents" && !isSettingsShown}
       project={activeProject}
       threads={sortProjectThreads(
-        threads.filter(
+        tagVisibleThreads.filter(
           (thread) =>
             thread.projectId === activeProject.id &&
             thread.environmentId === activeProject.environmentId,
         ),
       )}
-      activeThreadId={routeThreadId}
+      activeThreadId={routeEnvironmentId === activeProject.environmentId ? routeThreadId : null}
       onSelectThread={(threadId) => {
         if (!activeProject.environmentId) return;
         const pKey = projectUiStateKey(activeProject.environmentId, activeProject.id);
@@ -14284,6 +15252,56 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
           (action) => action.id === browserActionToRun?.actionId,
         )
       : undefined;
+  const [issueProject, setIssueProject] = useState<{
+    project: Project & { environmentId: EnvironmentId };
+    initialIssue: IssueRef | null;
+  } | null>(null);
+  const issueQueryClient = useQueryClient();
+  const issueLinkProjects = useRef(projects);
+  issueLinkProjects.current = projects;
+  useEffect(() => {
+    let request = 0;
+    let mounted = true;
+    const trackerKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+      ["issues", environmentId, projectId, "trackers"] as const;
+    const unregister = registerIssueLinkHost(async (target, origin) => {
+      const current = ++request;
+      const result = await resolveIssueLink(
+        target,
+        origin,
+        issueLinkProjects.current,
+        async (project, candidate) => {
+          if (!mounted || current !== request) return null;
+          try {
+            const api = await environmentApi(project.environmentId);
+            const trackers = await issueQueryClient.fetchQuery({
+              queryKey: trackerKey(project.environmentId, project.id),
+              queryFn: () => api.issues.trackers({ projectId: project.id }),
+              staleTime: 30_000,
+              retry: false,
+            });
+            if (!trackers.some((tracker) => matchesIssueTracker(tracker, candidate))) return null;
+            return await api.issues.resolveUrl({ projectId: project.id, url: candidate.url });
+          } catch {
+            // The original hyperlink remains usable if its tracker cannot be resolved here.
+            return null;
+          }
+        },
+        (project) =>
+          issueQueryClient.getQueryData<readonly IssueScopeRef[]>(
+            trackerKey(project.environmentId, project.id),
+          ) ?? [],
+      );
+      if (!mounted || current !== request) return true;
+      if (!result) return false;
+      setIssueProject({ project: result.project, initialIssue: result.issue });
+      return true;
+    });
+    return () => {
+      mounted = false;
+      unregister();
+    };
+  }, [issueQueryClient]);
   const [toolToKeep, setToolToKeep] = useState<WorkspaceToolActionTarget | null>(null);
   const requestKeepTool = (id: string) =>
     setToolToKeep(availableTools.find((tool) => tool.id === id) ?? null);
@@ -14351,6 +15369,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         "search",
         "code",
         "git",
+        "issues",
         "extension-tool",
       ].includes(id) &&
       !activeProject
@@ -14847,6 +15866,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       await sendQuickRelay(query);
     } else if (id === "clipboard") {
       setClipboardOpen(true);
+    } else if (id === "issues" && activeIssuesProject) {
+      setIssueProject({
+        project: activeIssuesProject,
+        initialIssue: activeIssueLinks[0]?.ref ?? null,
+      });
     } else if (id === "session-search") {
       openSessionSearch(query.trim());
     } else if (id === "ask-teammate") {
@@ -14980,6 +16004,72 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   };
   const AttachmentPicker =
     attachmentPicker?.kind === "browser" ? AttachOpenBrowserDialog : AttachRunningDeviceDialog;
+  const issueProjectEnvironment = activeProject?.environmentId;
+  const activeIssuesProject =
+    activeProject && issueProjectEnvironment
+      ? { ...activeProject, environmentId: issueProjectEnvironment }
+      : null;
+  const currentIssueThread =
+    activeTool?.kind === "agents" && activeIssuesProject
+      ? threads.find(
+          (thread) =>
+            thread.id === routeThreadId &&
+            thread.environmentId === activeIssuesProject.environmentId &&
+            thread.projectId === activeIssuesProject.id,
+        )
+      : undefined;
+  const activeIssueLinks = currentIssueThread ? threadIssueLinksOf(currentIssueThread) : [];
+  const openIssueThread = async (
+    project: Project & { environmentId: EnvironmentId },
+    threadId: ThreadId,
+  ) => {
+    setActiveProject(project.id);
+    setActiveTool(project.id, "agents");
+    workspaceShellActions.rememberThread(project.id, threadId);
+    agentsLayoutActions.openInActivePane(
+      projectUiStateKey(project.environmentId, project.id),
+      threadId,
+    );
+    await navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: project.environmentId, threadId },
+    });
+    setIssueProject(null);
+  };
+
+  const startIssueThread = async (
+    project: Project & { environmentId: EnvironmentId },
+    issue: IssueDetail,
+  ) => {
+    const api = await environmentApi(project.environmentId);
+    const threadId = newThreadId();
+    const ref = issueRef(issue);
+    const multi = environmentConfig(project.environmentId)?.environment.capabilities
+      .threadIssueLinks;
+    await api.orchestration.dispatchCommand({
+      type: "thread.create",
+      commandId: newCommandId(),
+      threadId,
+      projectId: project.id,
+      title: `${issue.displayKey} ${issue.title}`,
+      modelSelection:
+        project.defaultModelSelection ?? makeAppModelSelection("codex", DEFAULT_MODEL),
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      linkedIssue: ref,
+      ...(multi
+        ? { initialIssueLink: { ref, displayKey: issue.displayKey, title: issue.title } }
+        : {}),
+    });
+    createScopedComposerDraftActions(project.environmentId).setPrompt(
+      threadId,
+      issueAgentPrompt(issue),
+    );
+    await openIssueThread(project, threadId);
+  };
+
   return (
     <QuickActionsHost
       execute={runQuickAction}
@@ -15090,6 +16180,73 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             onClose={() => setBrowserActionToRun(null)}
           />
         )}
+        {issueProject && (
+          <IssuesDialog
+            key={JSON.stringify([
+              issueProject.project.environmentId,
+              issueProject.project.id,
+              issueProject.initialIssue ? threadIssueIdentity(issueProject.initialIssue) : null,
+            ])}
+            projectId={issueProject.project.id}
+            environmentId={issueProject.project.environmentId}
+            projectName={issueProject.project.name}
+            initialIssue={issueProject.initialIssue}
+            threads={threads.filter(
+              (thread) =>
+                thread.projectId === issueProject.project.id &&
+                thread.environmentId === issueProject.project.environmentId,
+            )}
+            onClose={() => setIssueProject(null)}
+            onOpenThread={(threadId, projectId) => {
+              const environmentId = issueProject.project.environmentId;
+              const target = projects.find(
+                (project) => project.id === projectId && project.environmentId === environmentId,
+              );
+              return openIssueThread(
+                target ? { ...target, environmentId } : issueProject.project,
+                threadId,
+              );
+            }}
+            onStartAgent={(issue) => startIssueThread(issueProject.project, issue)}
+            multipleThreadLinks={
+              environmentConfig(issueProject.project.environmentId)?.environment.capabilities
+                .threadIssueLinks === true
+            }
+            onLinkThread={async (threadId, issue) => {
+              const environmentId = issueProject.project.environmentId;
+              const api = await environmentApi(environmentId);
+              const commandId = newCommandId();
+              await api.orchestration.dispatchCommand(
+                environmentConfig(environmentId)?.environment.capabilities.threadIssueLinks
+                  ? { type: "thread.issue.link", commandId, threadId, issue }
+                  : {
+                      type: "thread.metadata.update",
+                      commandId,
+                      threadId,
+                      linkedIssue: issue.ref,
+                      expectedLinkedIssue: null,
+                    },
+              );
+            }}
+            onUnlinkThread={async (threadId, issue) => {
+              const environmentId = issueProject.project.environmentId;
+              const api = await environmentApi(environmentId);
+              const commandId = newCommandId();
+              await api.orchestration.dispatchCommand(
+                environmentConfig(environmentId)?.environment.capabilities.threadIssueLinks
+                  ? { type: "thread.issue.unlink", commandId, threadId, issue }
+                  : {
+                      type: "thread.metadata.update",
+                      commandId,
+                      threadId,
+                      linkedIssue: null,
+                      expectedLinkedIssue: issue,
+                    },
+              );
+            }}
+          />
+        )}
+        <LinkedThreadsHost />
         <SessionSearchPanel
           runInTerminal={
             activeProject ? (command) => runQuickAction("scratch-terminal", command) : undefined
@@ -15296,7 +16453,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             "workspace-content-host relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
             isInterfaceStudy &&
               !isSettingsSurfaceActive &&
-              "study-workspace-card rounded-xl bg-card relative z-1",
+              "study-workspace-card rounded-surface bg-card relative z-1",
           )}
         >
           <ToolErrorBoundary

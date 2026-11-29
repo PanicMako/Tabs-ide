@@ -1,7 +1,12 @@
-import { refreshTheme } from "../../hooks/useTheme";
+import {
+  readAppearanceModePreference,
+  refreshTheme,
+  setAppearanceModePreference,
+} from "../../hooks/useTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_MODEL, type DesktopCodeHostState } from "@tabs/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import gsap from "gsap";
 
 import { useCompleteOnboarding } from "../../onboarding/firstRun";
 import { readNativeApi } from "../../nativeApi";
@@ -13,16 +18,16 @@ import { updateClientSettings } from "../../state/settings";
 import { isElectron } from "../../env";
 import { afterStartupPaint } from "../../lib/afterStartupPaint";
 import { APP_VERSION } from "../../branding";
+import { MOTION_EASE } from "../../lib/motion";
+import { useSurfaceMotionSettings } from "../../panelAnimations";
 import { ClaudeAI, OpenRouterIcon, OpenAI, OpenCodeIcon } from "../Icons";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import {
   BRIGHT_WALLPAPERS,
   WALLPAPERS,
   getInitialWallpaper,
   saveWallpaperPreference,
 } from "./wallpapers";
-import { AppIconStep, AppearanceStep } from "./PersonalizeSteps";
+import { AppIconStep, AppearanceStep, type SetupProjectStatus } from "./PersonalizeSteps";
 import { WelcomeOverview } from "./WelcomeOverview";
 import { SetupHeader } from "./SetupHeader";
 import { WallpaperGalleryModal } from "./WallpaperGalleryModal";
@@ -593,6 +598,11 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const [isCheckingCodeHost, setIsCheckingCodeHost] = useState(false);
   const [showBuildGuide, setShowBuildGuide] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
+  const [projectStatus, setProjectStatus] = useState<SetupProjectStatus>({ kind: "idle" });
+  const motion = useSurfaceMotionSettings();
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const shownStepRef = useRef<number | null>(null);
 
   // Setup flow: 0 = showcase prototype, 1 = choose app icon, 2 = choose appearance
   const [setupStep, setSetupStep] = useState<0 | 1 | 2>(0);
@@ -614,23 +624,10 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   });
   const [selectedAppearance, setSelectedAppearance] = useState<"system" | "dark" | "light">(() => {
     try {
-      const storedTheme = localStorage.getItem("tabs:theme");
-      if (
-        storedTheme === "tabs-monotone-light" ||
-        storedTheme === "tabs-light" ||
-        storedTheme === "light"
-      )
-        return "light";
-      if (
-        storedTheme === "tabs-monotone" ||
-        storedTheme === "tabs-dark" ||
-        storedTheme === "true-black" ||
-        storedTheme === "dark"
-      )
-        return "dark";
-      if (storedTheme === "system") return "system";
-    } catch {}
-    return "system";
+      return readAppearanceModePreference();
+    } catch {
+      return "system";
+    }
   });
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== "undefined" && window.matchMedia
@@ -893,17 +890,8 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const handleAppearanceSelect = useCallback(
     (mode: "system" | "dark" | "light") => {
       setSelectedAppearance(mode);
-      const themePref =
-        mode === "light" ? "tabs-monotone-light" : mode === "dark" ? "tabs-monotone" : "system";
       try {
-        localStorage.setItem("tabs:theme", themePref);
-        refreshTheme();
-        if (typeof document !== "undefined") {
-          const isDark = mode === "dark" || (mode === "system" && systemPrefersDark);
-          document.documentElement.classList.toggle("dark", isDark);
-          document.documentElement.dataset.theme =
-            mode === "system" ? (isDark ? "tabs-monotone" : "tabs-monotone-light") : themePref;
-        }
+        setAppearanceModePreference(mode);
       } catch {}
 
       // If app icon is set to "system", dynamically sync dock icon to match newly chosen theme
@@ -991,27 +979,42 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const handleAddProject = useCallback(async () => {
     void playClick();
     const api = readNativeApi();
-    if (!api) return;
-    const cwd = await api.dialogs.pickFolder();
+    if (!api) {
+      setProjectStatus({
+        kind: "error",
+        message: "Folder picking is only available in the desktop app. You can add one later.",
+      });
+      return;
+    }
+    let cwd: string | null = null;
+    try {
+      cwd = await api.dialogs.pickFolder();
+    } catch {
+      setProjectStatus({ kind: "error", message: "Couldn't open the folder picker. Try again." });
+      return;
+    }
     if (!cwd) return;
-    const existing = projects.find((project) => project.cwd === cwd);
-    if (existing) return;
-
-    const projectId = newProjectId();
-    const createdAt = new Date().toISOString();
-    await api.orchestration
-      .dispatchCommand({
+    const name = basenameOfPath(cwd);
+    if (projects.some((project) => project.cwd === cwd)) {
+      setProjectStatus({ kind: "exists", name });
+      return;
+    }
+    setProjectStatus({ kind: "adding" });
+    try {
+      await api.orchestration.dispatchCommand({
         type: "project.create",
         commandId: newCommandId(),
-        projectId,
-        title: basenameOfPath(cwd),
+        projectId: newProjectId(),
+        title: name,
         workspaceRoot: cwd,
         defaultModelSelection: makeAppModelSelection("codex", DEFAULT_MODEL),
-        createdAt,
-      })
-      .catch((err) => {
-        console.warn("[Onboarding] Failed to create project", err);
+        createdAt: new Date().toISOString(),
       });
+      setProjectStatus({ kind: "added", name });
+    } catch (err) {
+      console.warn("[Onboarding] Failed to create project", err);
+      setProjectStatus({ kind: "error", message: `Couldn't add ${name}. Pick another folder.` });
+    }
   }, [playClick, projects]);
 
   // Cinematic Sci-Fi Hyperspace Jump & Celestial Launch Chime
@@ -1162,14 +1165,8 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       }
     }
 
-    const themePref =
-      selectedAppearance === "light"
-        ? "tabs-monotone-light"
-        : selectedAppearance === "dark"
-          ? "tabs-monotone"
-          : "system";
     try {
-      localStorage.setItem("tabs:theme", themePref);
+      setAppearanceModePreference(selectedAppearance);
       refreshTheme();
     } catch {}
 
@@ -1215,6 +1212,38 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       onDone?.();
     }, 550);
   }, [isLaunching, isSkipping, playSkipChime, stopMusic, completeOnboarding, onDone]);
+
+  // Step changes slide the track and fade the steps; the first paint just sets the state.
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    const slides = slideRefs.current.filter((slide): slide is HTMLDivElement => slide !== null);
+    if (!track) return;
+    const animate = motion.active && shownStepRef.current !== null;
+    const previous = shownStepRef.current;
+    shownStepRef.current = setupStep;
+    gsap.killTweensOf([track, ...slides]);
+    const rest = () => {
+      gsap.set(track, { xPercent: -setupStep * 100 });
+      slides.forEach((slide, index) => gsap.set(slide, { opacity: index === setupStep ? 1 : 0 }));
+    };
+    if (!animate || previous === setupStep) {
+      rest();
+      return;
+    }
+    gsap.to(track, {
+      xPercent: -setupStep * 100,
+      duration: motion.seconds(1),
+      ease: MOTION_EASE.settle,
+    });
+    slides.forEach((slide, index) => {
+      gsap.to(slide, {
+        opacity: index === setupStep ? 1 : 0,
+        duration: motion.seconds(0.7),
+        ease: index === setupStep ? MOTION_EASE.enter : MOTION_EASE.exit,
+      });
+    });
+    return () => gsap.killTweensOf([track, ...slides]);
+  }, [setupStep, motion.active, motion.seconds]);
 
   const currentProviderMeta = PROVIDERS.find((p) => p.id === selectedProvider) ?? PROVIDERS[0];
   const CurrentProviderIcon = currentProviderMeta.icon;
@@ -1329,12 +1358,12 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       >
         {/* Horizontal Sliding Carousel Track: Spans full width so clipping boundaries are at the screen edges, never near the cards */}
         <div className="relative w-full overflow-hidden py-10 -my-8">
-          <div
-            className="flex w-full items-center transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
-            style={{ transform: `translateX(-${setupStep * 100}%)` }}
-          >
+          <div ref={trackRef} className="flex w-full items-center will-change-transform">
             {/* ── SLIDE 0: Welcome overview ── */}
             <div
+              ref={(node) => {
+                slideRefs.current[0] = node;
+              }}
               inert={setupStep !== 0 ? true : undefined}
               aria-hidden={setupStep !== 0}
               className={cn(
@@ -1352,6 +1381,9 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
 
             {/* ── SLIDE 1: App Icon Picker ── */}
             <div
+              ref={(node) => {
+                slideRefs.current[1] = node;
+              }}
               inert={setupStep !== 1 ? true : undefined}
               aria-hidden={setupStep !== 1}
               className={cn(
@@ -1375,6 +1407,9 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
 
             {/* ── SLIDE 2: Appearance Picker ── */}
             <div
+              ref={(node) => {
+                slideRefs.current[2] = node;
+              }}
               inert={setupStep !== 2 ? true : undefined}
               aria-hidden={setupStep !== 2}
               className={cn(
@@ -1393,6 +1428,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
                 onLaunch={triggerLaunch}
                 launching={isLaunching}
                 onAddProject={handleAddProject}
+                projectStatus={projectStatus}
               />
             </div>
           </div>
@@ -1407,23 +1443,30 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
           isSkipping && "translate-y-6 opacity-0 pointer-events-none",
         )}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>You can re-open this setup anytime in Settings.</span>
-          {!codeHostState?.available && (
-            <button
-              type="button"
-              onClick={() => setShowBuildGuide((b) => !b)}
-              className="text-white/90 hover:text-white underline text-[11px]"
-            >
-              Code-OSS build guide
-            </button>
+          {isCheckingCodeHost && !codeHostState && (
+            <span role="status">Checking the editor...</span>
+          )}
+          {codeHostState && !codeHostState.available && (
+            <span role="status" className="inline-flex items-center gap-2">
+              The built-in editor isn't built on this machine yet.
+              <button
+                type="button"
+                aria-expanded={showBuildGuide}
+                onClick={() => setShowBuildGuide((b) => !b)}
+                className="rounded-small px-1 text-white underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
+              >
+                Code-OSS build guide
+              </button>
+            </span>
           )}
         </div>
 
         {showBuildGuide && (
-          <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 rounded-2xl border border-white/20 bg-black/90 p-4 backdrop-blur-2xl shadow-2xl text-xs max-w-lg space-y-2">
+          <div className="fixed bottom-14 left-1/2 z-50 max-w-lg -translate-x-1/2 space-y-3 rounded-surface border border-white/15 bg-black/80 p-4 text-xs backdrop-blur-2xl">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-white">Local Code-OSS Compilation</span>
+              <span className="font-medium text-white">Local Code-OSS Compilation</span>
               <button
                 type="button"
                 onClick={() => setShowBuildGuide(false)}
@@ -1432,12 +1475,12 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
                 Close
               </button>
             </div>
-            <div className="rounded-lg bg-white/10 p-2 font-mono text-[11px] text-white flex items-center justify-between">
+            <div className="rounded-small bg-white/10 px-3 py-2 font-mono text-[11px] text-white flex items-center justify-between gap-3">
               <span>cd ../tabs-code-oss && npm install && npm run compile</span>
               <button
                 type="button"
                 onClick={handleCopyBuild}
-                className="text-cyan-400 hover:text-cyan-300 ml-2"
+                className="shrink-0 text-white/90 underline underline-offset-2 hover:text-white"
               >
                 {copiedCommand ? "Copied" : "Copy"}
               </button>
@@ -1445,9 +1488,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
           </div>
         )}
 
-        <span className="text-[11px] font-mono text-white/90">
-          Tabs IDE Public Beta • v{APP_VERSION}
-        </span>
+        <span>Tabs IDE Public Beta • v{APP_VERSION}</span>
       </footer>
     </div>
   );

@@ -9,11 +9,14 @@
  * @module @tabs/shared/keybindings
  */
 import {
+  type DesktopBrowserShortcutCommand,
+  type KeybindingCommand,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   MAX_WHEN_EXPRESSION_DEPTH,
   type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
 } from "@tabs/contracts";
 
 type WhenToken =
@@ -25,7 +28,10 @@ type WhenToken =
   | { type: "rparen" };
 
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+  { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus" },
   { key: "mod+p", command: "commandPalette.toggle" },
+  { key: "mod+alt+shift+p", command: "filePicker.toggle", when: "!terminalFocus" },
+  { key: "mod+alt+shift+f", command: "projectSearch.toggle", when: "!terminalFocus" },
   { key: "mod+,", command: "window.settings" },
   { key: "mod+shift+w", command: "window.close" },
   { key: "mod+r", command: "window.reload" },
@@ -47,6 +53,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+k", command: "quickActions.toggle" },
   { key: "mod+alt+shift+y", command: "agent.takeOver" },
   { key: "mod+alt+shift+x", command: "agent.stopAll" },
+  { key: "mod+u", command: "usage.open", when: "!terminalFocus" },
   { key: "mod+alt+u", command: "usage.open" },
   { key: "mod+alt+l", command: "usage.limits" },
   { key: "mod+alt+shift+c", command: "usage.cost" },
@@ -54,52 +61,99 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+d", command: "usage.period.day" },
   { key: "mod+alt+shift+w", command: "usage.period.week" },
   { key: "mod+alt+shift+m", command: "usage.period.month" },
-  { key: "mod+alt+shift+q", command: "usage.period.quarter" },
   { key: "mod+shift+t", command: "view.reopenClosed", when: "shellChromeFocus" },
   { key: "f6", command: "workspace.focusNext" },
   { key: "shift+f6", command: "workspace.focusPrevious" },
+  { key: "mod+f6", command: "workspace.focusNext", when: "shellChromeFocus" },
+  { key: "mod+shift+f6", command: "workspace.focusPrevious", when: "shellChromeFocus" },
+  {
+    key: "mod+b",
+    command: "sidebar.toggle",
+    when: "!editableFocus && !terminalFocus && shellChromeFocus",
+  },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
+  { key: "mod+alt+pageup", command: "thread.previous", when: "!terminalFocus" },
+  { key: "mod+alt+pagedown", command: "thread.next", when: "!terminalFocus" },
+  { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+t", command: "appearance.cycle" },
+  { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
   { key: "mod+alt+y", command: "theme.select" },
+  { key: "mod+alt+shift+t", command: "themeEditor.toggle", when: "!terminalFocus" },
   { key: "mod+alt+e", command: "themeEditor.toggle" },
   { key: "mod+alt+b", command: "rightPanel.toggle", when: "!terminalFocus" },
+  { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+alt+d", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+alt+shift+s", command: "snapshot.capture", when: "!terminalFocus" },
   { key: "mod+alt+w", command: "rightPanel.close", when: "!terminalFocus" },
+  { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
   { key: "mod+alt+n", command: "rightPanel.new", when: "!terminalFocus" },
   { key: "mod+alt+m", command: "rightPanel.toggleMaximized", when: "!terminalFocus" },
   { key: "alt+1", command: "workspace.basicMode" },
   { key: "alt+2", command: "workspace.advancedMode" },
   { key: "mod+j", command: "terminal.toggle" },
-  { key: "mod+shift+j", command: "thread.toggleSurface" },
+  { key: "mod+shift+j", command: "thread.toggleSurface", when: "!previewFocus" },
+  { key: "mod+shift+j", command: "preview.toggle", when: "previewFocus" },
+  { key: "mod+alt+shift+j", command: "preview.toggle", when: "!terminalFocus" },
+  { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
+  { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
+  { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod++", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod+shift+=", command: "preview.zoomIn", when: "previewFocus" },
+  { key: "mod+-", command: "preview.zoomOut", when: "previewFocus" },
+  { key: "mod+0", command: "preview.resetZoom", when: "previewFocus" },
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
+  { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
+  { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
+  { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
+  { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
+  { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "composer.stash", when: "!terminalFocus" },
+  { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
   { key: "mod+alt+enter", command: "composer.sendAndNewThread", when: "!terminalFocus" },
   { key: "mod+shift+enter", command: "composer.sendAlternate", when: "!terminalFocus" },
   { key: "mod+alt+shift+enter", command: "composer.sendBackground", when: "!terminalFocus" },
+  { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
+  {
+    key: "mod+enter",
+    command: "composer.sendBackground",
+    when: "composerFocus && draftThreadRoute",
+  },
+  {
+    key: "mod+alt+enter",
+    command: "composer.sendBackground",
+    when: "composerFocus && draftThreadRoute",
+  },
+  { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
+  { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
   { key: "mod+alt+shift+e", command: "composer.effort", when: "!terminalFocus" },
   { key: "mod+alt+arrowup", command: "composer.increaseEffort", when: "!terminalFocus" },
   { key: "mod+alt+arrowdown", command: "composer.decreaseEffort", when: "!terminalFocus" },
+  { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
   { key: "mod+alt+g", command: "composer.branch", when: "!terminalFocus" },
+  { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
   { key: "mod+alt+o", command: "composer.workspace", when: "!terminalFocus" },
   { key: "mod+alt+j", command: "composer.previousWorktree", when: "!terminalFocus" },
+  { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+alt+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+alt+f", command: "preview.find", when: "!terminalFocus" },
   { key: "mod+alt+shift+h", command: "composer.cycleHost", when: "!terminalFocus" },
+  { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+alt+p", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+l", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+shift+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
-  { key: "mod+f", command: "chat.find", when: "!terminalFocus" },
+  { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+  { key: "mod+f", command: "preview.find", when: "previewFocus" },
   { key: "mod+shift+f", command: "editor.openFavorite" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
+  { key: "mod+shift+k", command: "pullRequest.copyNumber", when: "!terminalFocus" },
   { key: "mod+alt+c", command: "pullRequest.copyNumber", when: "!terminalFocus" },
   { key: "mod+.", command: "thread.stop", when: "!terminalFocus" },
   { key: "mod+z", command: "thread.undo", when: "!terminalFocus" },
@@ -128,7 +182,17 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+7", command: "tool.jumpTo7", when: "shellChromeFocus" },
   { key: "mod+8", command: "tool.jumpTo8", when: "shellChromeFocus" },
   { key: "mod+9", command: "tool.jumpTo9", when: "shellChromeFocus" },
+  { key: "mod+alt+shift+q", command: "usage.period.quarter", when: "usagePageOpen" },
+  { key: "c", command: "usage.cost", when: "usagePageOpen && !editableFocus" },
+  { key: "l", command: "usage.limits", when: "usagePageOpen && !editableFocus" },
+  { key: "t", command: "usage.tokens", when: "usagePageOpen && !editableFocus" },
+  { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
+  { key: "mod+shift+2", command: "usage.period.week", when: "usagePageOpen" },
+  { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+  { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
   // Only while the model picker is open: the picker passes `modelPickerOpen`, nothing else does.
+  { key: "mod+shift+arrowdown", command: "modelPicker.nextProvider", when: "modelPickerOpen" },
+  { key: "mod+shift+arrowup", command: "modelPicker.previousProvider", when: "modelPickerOpen" },
   { key: "mod+]", command: "modelPicker.nextProvider", when: "modelPickerOpen" },
   { key: "mod+[", command: "modelPicker.previousProvider", when: "modelPickerOpen" },
   { key: "mod+1", command: "modelPicker.jump.1", when: "modelPickerOpen" },
@@ -419,7 +483,7 @@ export interface ShortcutModifierStateLike {
   altKey: boolean;
 }
 
-const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
+export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Backquote: "`",
   Backslash: "\\",
   BracketLeft: "[",
@@ -495,4 +559,81 @@ export function matchesShortcut(
 ): boolean {
   if (!matchesShortcutModifiers(event, shortcut, platform)) return false;
   return resolveEventKeys(event).has(shortcut.key);
+}
+
+function evaluateWhenNode(
+  node: KeybindingWhenNode,
+  context: Readonly<Record<string, boolean | undefined>>,
+): boolean {
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return Boolean(context[node.name]);
+    case "not":
+      return !evaluateWhenNode(node.node, context);
+    case "and":
+      return evaluateWhenNode(node.left, context) && evaluateWhenNode(node.right, context);
+    case "or":
+      return evaluateWhenNode(node.left, context) || evaluateWhenNode(node.right, context);
+  }
+}
+
+export function matchesWhenClause(
+  whenAst: KeybindingWhenNode | undefined,
+  context: Readonly<Record<string, boolean | undefined>>,
+): boolean {
+  if (!whenAst) return true;
+  return evaluateWhenNode(whenAst, context);
+}
+
+export function shortcutForContext(
+  binding: ResolvedKeybindingRule,
+  context: Readonly<Record<string, boolean | undefined>>,
+): KeybindingShortcut {
+  const shortcut = binding.shortcut;
+  if (
+    context.composerRequiresModifier &&
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
+export function resolveShortcutCommand(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  platform: string,
+  context: Readonly<Record<string, boolean | undefined>>,
+): KeybindingCommand | null {
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    if (!matchesWhenClause(binding.whenAst, context)) continue;
+    if (!matchesShortcut(event, shortcutForContext(binding, context), platform)) continue;
+    return binding.command;
+  }
+  return null;
+}
+
+export function isBrowserShortcutCommand(
+  command: KeybindingCommand | null,
+): command is DesktopBrowserShortcutCommand {
+  return (
+    command === "preview.focusUrl" ||
+    command === "preview.refresh" ||
+    command === "preview.zoomIn" ||
+    command === "preview.zoomOut" ||
+    command === "preview.resetZoom" ||
+    command === "preview.find" ||
+    command === "preview.toggle"
+  );
 }

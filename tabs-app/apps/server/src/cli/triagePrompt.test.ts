@@ -8,8 +8,25 @@ import {
   buildTriageContext,
   buildTriageLaunchPrompt,
   buildTriageSeedPrompt,
+  TABS_REPOSITORY_URL,
+  type TriageContextInput,
   TRIAGE_PLAYBOOK,
 } from "./triagePrompt.ts";
+
+const samplePaths = {
+  stateDir: "/home/u/.t3/userdata",
+  dbPath: "/home/u/.t3/userdata/state.sqlite",
+  settingsPath: "/home/u/.t3/userdata/settings.json",
+  logsDir: "/home/u/.t3/userdata/logs",
+  serviceLogPath: "/home/u/.t3/userdata/logs/boot-service.log",
+  desktopBackendLogGlob: "/home/u/.t3/userdata/logs/server-child*.log*",
+  serverTracePath: "/home/u/.t3/userdata/logs/server.trace.ndjson",
+  providerEventLogPath: "/home/u/.t3/userdata/logs/provider/events.log",
+  terminalLogsDir: "/home/u/.t3/userdata/logs/terminals",
+  providerStatusCacheDir: "/home/u/.t3/caches",
+  secretsDir: "/home/u/.t3/userdata/secrets",
+  sourceCacheDir: "/home/u/.t3/source",
+} satisfies TriageContextInput["paths"];
 
 it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
   // Old releases fetch the repo copy from `main` and follow it when it differs
@@ -47,20 +64,7 @@ it("context file carries every path the playbook depends on", () => {
     nodeVersion: "v24.0.0",
     launchedAs: "npx t3 triage",
     server: "running (pid 42, http://127.0.0.1:4501)",
-    paths: {
-      stateDir: "/home/u/.t3/userdata",
-      dbPath: "/home/u/.t3/userdata/state.sqlite",
-      settingsPath: "/home/u/.t3/userdata/settings.json",
-      logsDir: "/home/u/.t3/userdata/logs",
-      serviceLogPath: "/home/u/.t3/userdata/logs/boot-service.log",
-      desktopBackendLogGlob: "/home/u/.t3/userdata/logs/server-child*.log*",
-      serverTracePath: "/home/u/.t3/userdata/logs/server.trace.ndjson",
-      providerEventLogPath: "/home/u/.t3/userdata/logs/provider/events.log",
-      terminalLogsDir: "/home/u/.t3/userdata/logs/terminals",
-      providerStatusCacheDir: "/home/u/.t3/caches",
-      secretsDir: "/home/u/.t3/userdata/secrets",
-      sourceCacheDir: "/home/u/.t3/source",
-    },
+    paths: samplePaths,
   });
   assert.include(context, "/home/u/.t3/userdata/state.sqlite");
   assert.include(context, "/home/u/.t3/userdata/logs/server.trace.ndjson");
@@ -71,4 +75,77 @@ it("context file carries every path the playbook depends on", () => {
   assert.include(context, "/home/u/.t3/source");
   assert.include(context, "npx t3 triage");
   assert.include(context, "v0.0.33");
+  assert.include(context, TABS_REPOSITORY_URL);
+});
+
+it("renders in-progress, exact, fallback, and failed source clone sections for desktop context", () => {
+  const cloning = buildTriageContext({
+    generatedAt: "2026-09-24T00:00:00.000Z",
+    version: "2.10.0",
+    releaseTag: "v2.10.0",
+    os: "darwin arm64 (25.0.0)",
+    nodeVersion: "v24.0.0",
+    launchedAs: "Tabs desktop",
+    server: "running (pid 42)",
+    traceSummaryPath: "/home/u/.t3/userdata/triage/run/trace-summary.json",
+    sourceClone: {
+      kind: "cloning",
+      directory: "/home/u/.t3/source/abc123",
+      ref: "v2.10.0",
+      commit: "abc123",
+      serverVersion: "2.10.0",
+      resolution: "release-tag",
+      phase: "fetching",
+    },
+    paths: samplePaths,
+  });
+  assert.include(cloning, "## Source");
+  assert.include(cloning, "/home/u/.t3/source/abc123  (v2.10.0, commit abc123)");
+  assert.include(cloning, "current phase: fetching");
+  assert.include(cloning, "Wait for it instead of");
+  assert.notInclude(cloning, samplePaths.secretsDir);
+
+  const mainFallback = buildTriageContext({
+    generatedAt: "2026-09-24T00:00:00.000Z",
+    version: "2.10.0-nightly.20260924.1",
+    releaseTag: "v2.10.0-nightly.20260924.1",
+    os: "darwin arm64 (25.0.0)",
+    nodeVersion: "v24.0.0",
+    launchedAs: "Tabs desktop",
+    server: "running (pid 42)",
+    traceSummaryPath: "/home/u/.t3/userdata/triage/run/trace-summary.json",
+    sourceClone: {
+      kind: "cloned",
+      directory: "/home/u/.t3/source/def456",
+      ref: "main",
+      commit: "def456",
+      serverVersion: "2.10.0-nightly.20260924.1",
+      resolution: "main-fallback",
+      shortCommit: "0123456789ab",
+    },
+    paths: samplePaths,
+  });
+  assert.include(mainFallback, "has no published release tag or full revision metadata");
+  assert.include(mainFallback, "build commit prefix 0123456789ab");
+
+  const failed = buildTriageContext({
+    generatedAt: "2026-09-24T00:00:00.000Z",
+    version: "2.10.0",
+    releaseTag: "v2.10.0",
+    os: "darwin arm64 (25.0.0)",
+    nodeVersion: "v24.0.0",
+    launchedAs: "Tabs desktop",
+    server: "running (pid 42)",
+    traceSummaryPath: "/home/u/.t3/userdata/triage/run/trace-summary.json",
+    sourceClone: {
+      kind: "failed",
+      serverVersion: "2.10.0",
+      reason: "Timed out resolving source ref after 5000ms.",
+      repositoryUrl: TABS_REPOSITORY_URL,
+      expectedTag: "v2.10.0",
+    },
+    paths: samplePaths,
+  });
+  assert.include(failed, "Timed out resolving source ref after 5000ms.");
+  assert.include(failed, `Clone it from ${TABS_REPOSITORY_URL} (expected tag v2.10.0)`);
 });

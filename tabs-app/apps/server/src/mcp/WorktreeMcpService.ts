@@ -22,6 +22,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 
@@ -153,6 +154,11 @@ const make = Effect.gen(function* () {
       );
 
     const projection = yield* loadThread(scope);
+    const limit = runtimeModeLimitReason(
+      serverSettings.managedPolicy,
+      projection.thread.runtimeMode,
+    );
+    if (limit !== undefined) return yield* failure("capability_denied", limit);
     if (projection.thread.worktreePath !== null) {
       return yield* alreadyInWorktree(projection.thread.worktreePath);
     }
@@ -398,7 +404,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
 
         let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
-        if (input.runSetupScript ?? true) {
+        const ceiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+        if (
+          (input.runSetupScript ?? true) &&
+          (ceiling === undefined || ceiling === "full-access")
+        ) {
           setupScript = yield* setupScriptRunner
             .runForThread({
               threadId: scope.thread.threadId,

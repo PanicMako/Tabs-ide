@@ -1,4 +1,9 @@
-export type ComposerTriggerKind = "path" | "slash-command" | "slash-model" | "skill";
+export type ComposerTriggerKind =
+  | "path"
+  | "pull-request"
+  | "slash-command"
+  | "slash-model"
+  | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
 
 export interface ComposerTrigger {
@@ -56,35 +61,14 @@ export function detectComposerTrigger(
   const lineStart = text.lastIndexOf("\n", Math.max(0, cursor - 1)) + 1;
   const linePrefix = text.slice(lineStart, cursor);
 
-  if (linePrefix.startsWith("/")) {
-    const commandMatch = /^\/(\S*)$/.exec(linePrefix);
-    if (commandMatch) {
-      const commandQuery = commandMatch[1] ?? "";
-      if (commandQuery.toLowerCase() === "model") {
-        return {
-          kind: "slash-model",
-          query: "",
-          rangeStart: lineStart,
-          rangeEnd: cursor,
-        };
-      }
-      return {
-        kind: "slash-command",
-        query: commandQuery,
-        rangeStart: lineStart,
-        rangeEnd: cursor,
-      };
-    }
-
-    const modelMatch = /^\/model(?:\s+(.*))?$/.exec(linePrefix);
-    if (modelMatch) {
-      return {
-        kind: "slash-model",
-        query: (modelMatch[1] ?? "").trim(),
-        rangeStart: lineStart,
-        rangeEnd: cursor,
-      };
-    }
+  const modelMatch = /^\/model\s+(.*)$/i.exec(linePrefix);
+  if (modelMatch) {
+    return {
+      kind: "slash-model",
+      query: (modelMatch[1] ?? "").trim(),
+      rangeStart: lineStart,
+      rangeEnd: cursor,
+    };
   }
 
   const wsCheck = isWhitespaceChar ?? isWhitespace;
@@ -95,10 +79,29 @@ export function detectComposerTrigger(
   const tokenStart = tokenIdx + 1;
 
   const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("$")) {
+  if (token.startsWith("/")) {
+    let wordEnd = cursor;
+    while (wordEnd < text.length && !wsCheck(text[wordEnd] ?? "")) wordEnd++;
+    if (/[/\\]/.test(text.slice(tokenStart + 1, wordEnd))) return null;
+    return {
+      kind: "slash-command",
+      query: token.slice(1),
+      rangeStart: tokenStart,
+      rangeEnd: cursor,
+    };
+  }
+  const pullRequest = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
+  if (pullRequest && !/^[@\p{Sc}]/u.test(token) && !/[\p{L}\p{N}_-]/u.test(text[cursor] ?? "")) {
+    const query = pullRequest[1] ?? "";
+    return { kind: "pull-request", query, rangeStart: cursor - query.length - 1, rangeEnd: cursor };
+  }
+  const skillPrefix = /^\p{Sc}/u.exec(token);
+  if (skillPrefix) {
+    const query = token.slice(skillPrefix[0].length);
+    if (/^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query)) return null;
     return {
       kind: "skill",
-      query: token.slice(1),
+      query,
       rangeStart: tokenStart,
       rangeEnd: cursor,
     };

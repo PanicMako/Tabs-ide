@@ -593,7 +593,7 @@ function CodeBlock({ block }: { readonly block: DocCodeBlock }) {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950/60 shadow-2xs">
+    <div className="overflow-hidden rounded-surface border border-zinc-200/90 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950/60 shadow-2xs">
       {/* Window Chrome Header */}
       <div className="flex items-center justify-between border-b border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100/90 dark:bg-zinc-900/90 px-3.5 py-2 select-none">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -612,13 +612,13 @@ function CodeBlock({ block }: { readonly block: DocCodeBlock }) {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="rounded border border-zinc-200 dark:border-zinc-700/80 bg-white dark:bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+          <span className="rounded-small border border-zinc-200 dark:border-zinc-700/80 bg-white dark:bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
             {block.language}
           </span>
           <button
             type="button"
             onClick={handleCopy}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer border border-transparent hover:border-zinc-300/60 dark:hover:border-zinc-700/60"
+            className="flex items-center gap-1 rounded-control px-2 py-0.5 text-[10.5px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer border border-transparent hover:border-zinc-300/60 dark:hover:border-zinc-700/60"
             aria-label={`Copy ${block.label}`}
           >
             {copied ? (
@@ -674,7 +674,7 @@ function TipBlock({ tip }: { readonly tip: DocTip }) {
   return (
     <div
       className={cn(
-        "flex gap-2.5 rounded-xl border p-3 text-xs leading-relaxed transition-colors",
+        "flex gap-2.5 rounded-surface border p-3 text-xs leading-relaxed transition-colors",
         config.container,
       )}
     >
@@ -701,7 +701,7 @@ function StepCodeSnippet({ code }: { readonly code: string }) {
   };
 
   return (
-    <div className="group/code mt-2 flex items-center justify-between gap-3 rounded-lg border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/80 dark:bg-zinc-900/40 px-3 py-2">
+    <div className="group/code mt-2 flex items-center justify-between gap-3 rounded-control border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/80 dark:bg-zinc-900/40 px-3 py-2">
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <span className="select-none font-mono text-xs text-zinc-400 dark:text-zinc-500 font-medium">
           $
@@ -713,7 +713,7 @@ function StepCodeSnippet({ code }: { readonly code: string }) {
       <button
         type="button"
         onClick={handleCopy}
-        className="shrink-0 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer border border-transparent hover:border-zinc-300/60 dark:hover:border-zinc-700/60"
+        className="shrink-0 flex items-center gap-1 rounded-small px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer border border-transparent hover:border-zinc-300/60 dark:hover:border-zinc-700/60"
         aria-label="Copy command"
       >
         {copied ? (
@@ -814,7 +814,7 @@ export function DocumentationSettings({
         <div className="space-y-1.5">
           <div className="flex items-center gap-2.5">
             <SettingsPageTitle className="mb-2">Documentation</SettingsPageTitle>
-            <span className="rounded-full border border-border/60 bg-muted/60 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="rounded-small border border-border/60 bg-muted/60 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               Guides & Reference
             </span>
           </div>
@@ -855,7 +855,7 @@ export function DocumentationSettings({
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-muted-foreground hover:text-foreground p-1 rounded-control transition-colors"
                   aria-label="Clear search"
                 >
                   <XIcon className="size-3.5" />
@@ -887,7 +887,7 @@ export function DocumentationSettings({
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
                   className={cn(
-                    "rounded-full px-3 py-1 text-xs transition-all cursor-pointer select-none",
+                    "rounded-control px-3 py-1 text-xs transition-all cursor-pointer select-none",
                     isSelected
                       ? "bg-foreground text-background font-semibold shadow-2xs"
                       : "bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/50",
@@ -921,7 +921,7 @@ export function DocumentationSettings({
                 <div
                   key={topic.id}
                   className={cn(
-                    "group relative overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-border/60 bg-card transition duration-200 shadow-2xs",
+                    "group relative overflow-hidden rounded-surface border border-zinc-200/90 dark:border-border/60 bg-card transition duration-200 shadow-2xs",
                     "hover:border-zinc-300 dark:hover:border-border/80 hover:shadow-xs",
                     isExpanded && "border-zinc-300 dark:border-border/80 shadow-xs",
                   )}
@@ -950,18 +950,18 @@ export function DocumentationSettings({
                           <h3 className="text-[14.5px] font-semibold text-foreground tracking-tight">
                             {topic.title}
                           </h3>
-                          <span className="rounded-full border border-border/40 bg-muted/30 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          <span className="rounded-small border border-border/40 bg-muted/30 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                             {topic.categoryLabel}
                           </span>
                           {/* Feature indicator badges */}
                           {hasSteps && (
-                            <span className="flex items-center gap-1 rounded-full border border-border/50 bg-muted/40 px-2 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            <span className="flex items-center gap-1 rounded-small border border-border/50 bg-muted/40 px-2 py-0.5 text-[9.5px] font-medium text-muted-foreground">
                               <ZapIcon className="size-2.5 text-muted-foreground" />
                               Guide
                             </span>
                           )}
                           {hasCode && (
-                            <span className="flex items-center gap-1 rounded-full border border-border/50 bg-muted/40 px-2 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            <span className="flex items-center gap-1 rounded-small border border-border/50 bg-muted/40 px-2 py-0.5 text-[9.5px] font-medium text-muted-foreground">
                               <CodeIcon className="size-2.5 text-muted-foreground" />
                               Examples
                             </span>
@@ -975,7 +975,7 @@ export function DocumentationSettings({
 
                     <button
                       type="button"
-                      className="text-muted-foreground hover:text-foreground shrink-0 p-1 rounded-md transition-colors mt-0.5"
+                      className="text-muted-foreground hover:text-foreground shrink-0 p-1 rounded-control transition-colors mt-0.5"
                       aria-hidden="true"
                       tabIndex={-1}
                     >
@@ -1057,7 +1057,7 @@ export function DocumentationSettings({
                               {topic.shortcuts!.map((shortcut) => (
                                 <div
                                   key={shortcut.label}
-                                  className="flex items-center justify-between rounded-lg border border-zinc-200/80 dark:border-zinc-800/60 bg-zinc-50/60 dark:bg-zinc-900/30 px-3 py-2"
+                                  className="flex items-center justify-between rounded-control border border-zinc-200/80 dark:border-zinc-800/60 bg-zinc-50/60 dark:bg-zinc-900/30 px-3 py-2"
                                 >
                                   <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                                     {shortcut.label}
@@ -1066,7 +1066,7 @@ export function DocumentationSettings({
                                     {shortcut.keys.map((key) => (
                                       <kbd
                                         key={key}
-                                        className="inline-flex items-center justify-center rounded border border-zinc-300/80 dark:border-zinc-700/80 bg-white dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-800 dark:text-zinc-200 shadow-2xs"
+                                        className="inline-flex items-center justify-center rounded-small border border-zinc-300/80 dark:border-zinc-700/80 bg-white dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-800 dark:text-zinc-200 shadow-2xs"
                                       >
                                         {key}
                                       </kbd>
@@ -1110,7 +1110,7 @@ export function DocumentationSettings({
 
             {/* Empty search state */}
             {visibleTopics.length === 0 ? (
-              <div className="py-14 text-center space-y-3 rounded-2xl border border-dashed border-border/60 bg-muted/10">
+              <div className="py-14 text-center space-y-3 rounded-surface border border-dashed border-border/60 bg-muted/10">
                 <BookOpenIcon className="size-8 mx-auto text-muted-foreground/40" />
                 <p className="text-sm font-medium text-foreground">
                   No topics match &ldquo;{query}&rdquo;

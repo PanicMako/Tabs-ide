@@ -9,6 +9,12 @@ describe("parsePullRequestReference", () => {
     );
   });
 
+  it("accepts TanStack Source pull request URLs", () => {
+    expect(parsePullRequestReference("https://source.tanstack.com/@TanStack/router/pull/42")).toBe(
+      "https://source.tanstack.com/@TanStack/router/pull/42",
+    );
+  });
+
   it("accepts raw numbers", () => {
     expect(parsePullRequestReference("42")).toBe("42");
   });

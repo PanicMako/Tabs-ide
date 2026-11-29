@@ -33,6 +33,7 @@ import {
   type AgentCliSession,
 } from "~/stores/agentCliStore";
 import { threadSurfaceKey } from "~/stores/threadSurfaceStore";
+import type { TerminalSplitDirection } from "~/types";
 import ThreadTerminalDrawer, {
   type TerminalLaunchProfile,
 } from "~/components/ThreadTerminalDrawer";
@@ -206,7 +207,10 @@ export const AgentCliSurface = memo(function AgentCliSurface({
   );
 
   const launch = useCallback(
-    async (option: AgentCliOption, settings: { fork?: boolean; split?: boolean } = {}) => {
+    async (
+      option: AgentCliOption,
+      settings: { fork?: boolean; split?: TerminalSplitDirection } = {},
+    ) => {
       if (launching) return;
       setLaunching(true);
       try {
@@ -220,7 +224,7 @@ export const AgentCliSurface = memo(function AgentCliSurface({
         const session = await makeSession(option, settings.fork ?? false);
         useAgentCliStore
           .getState()
-          .add(scope, session, settings.split ? { split: true } : undefined);
+          .add(scope, session, settings.split ? { split: settings.split } : undefined);
         setFocusRequestId((value) => value + 1);
       } finally {
         setLaunching(false);
@@ -443,7 +447,7 @@ export const AgentCliSurface = memo(function AgentCliSurface({
               {allOptions.map((option) => (
                 <MenuItem
                   key={`split-${option.instanceId}`}
-                  onClick={() => void launch(option, { split: true })}
+                  onClick={() => void launch(option, { split: "horizontal" })}
                 >
                   <Columns2Icon aria-hidden="true" className="size-3.5" />
                   <span className="flex-1 truncate">{option.label}</span>
@@ -486,10 +490,7 @@ export const AgentCliSurface = memo(function AgentCliSurface({
         showControls={true}
         terminalIds={workspace.sessions.map((session) => session.terminalId)}
         activeTerminalId={activeSession?.terminalId ?? ""}
-        terminalGroups={workspace.groups.map((group) => ({
-          id: group.id,
-          terminalIds: [...group.terminalIds],
-        }))}
+        terminalGroups={workspace.groups}
         activeTerminalGroupId={
           workspace.groups.find((group) =>
             group.terminalIds.includes(activeSession?.terminalId ?? ""),
@@ -498,10 +499,10 @@ export const AgentCliSurface = memo(function AgentCliSurface({
         terminalLabels={terminalLabels}
         launchProfiles={launchProfiles}
         focusRequestId={focusRequestId}
-        onSplitTerminal={() => {
+        onSplitTerminal={(direction) => {
           const option =
             options.find((entry) => entry.instanceId === activeSession?.instanceId) ?? SHELL_OPTION;
-          void launch(option, { split: true });
+          void launch(option, { split: direction });
         }}
         onNewTerminal={() => void launch(selected)}
         onActiveTerminalChange={(terminalId) =>

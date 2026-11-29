@@ -32,6 +32,9 @@ export default defineConfig(async (env) => {
   return mergeConfig(
     resolvedViteConfig,
     defineConfig({
+      optimizeDeps: {
+        include: ["react-dom/client"],
+      },
       resolve: {
         alias: {
           "~": srcPath,

@@ -212,7 +212,8 @@ it("deletes automations with custom confirmation and supports canceling deletion
   const view = await render(<WorkspaceAutomations context={context} />);
   try {
     await page.getByRole("button", { name: "Automations", exact: true }).click();
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
 
     // Custom confirm dialog appears
     await expect
@@ -224,7 +225,8 @@ it("deletes automations with custom confirmation and supports canceling deletion
     expect(calls.delete).not.toHaveBeenCalled();
 
     // Click delete again and confirm
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect.poll(() => calls.delete.mock.calls.length).toBe(1);
     expect(calls.delete.mock.calls[0]![0]).toEqual({ id: task.id });
@@ -280,13 +282,15 @@ it("handles webhook token rotation, delivery inspection, and deliberate credenti
     expect(writeText).toHaveBeenCalledWith(webhookTask.webhook!.url!);
 
     // Rotate token with custom confirmation
-    await page.getByRole("button", { name: "Rotate token", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Rotate token", exact: true }).click();
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect.poll(() => calls.rotateToken.mock.calls.length).toBe(1);
     expect(calls.rotateToken.mock.calls[0]![0]).toEqual({ id: webhookTask.id });
 
     // Inspect deliveries
-    await page.getByRole("button", { name: "Deliveries", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Deliveries", exact: true }).click();
     await expect.element(page.getByText("Webhook deliveries")).toBeInTheDocument();
     await expect.element(page.getByText("42 bytes")).toBeInTheDocument();
 
@@ -324,7 +328,8 @@ it("rejects stale edits with requireExisting and preserves fields without conver
   const view = await render(<WorkspaceAutomations context={context} />);
   try {
     await page.getByRole("button", { name: "Automations", exact: true }).click();
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
 
     // Edit title
     const nameInput = page.getByRole("textbox", { name: "Name", exact: true });
@@ -375,8 +380,8 @@ it("disables mutation controls for readonly users", async () => {
       .element(page.getByRole("switch", { name: "Enable Readonly inspection" }))
       .toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Run now" })).toBeDisabled();
-    await expect.element(page.getByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("menuitem", { name: "Delete" })).not.toBeInTheDocument();
     await expect
       .element(page.getByRole("button", { name: "Add automation" }))
       .not.toBeInTheDocument();
@@ -404,7 +409,8 @@ it("preserves a fractional-minute interval when editing the title", async () => 
   const view = await render(<WorkspaceAutomations context={context} />);
   try {
     await page.getByRole("button", { name: "Automations", exact: true }).click();
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Renamed interval");
     await page.getByRole("button", { name: "Save automation", exact: true }).click();
     await expect.poll(() => calls.upsert.mock.calls.length).toBe(1);

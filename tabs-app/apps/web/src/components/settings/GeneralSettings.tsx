@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, useCallback } from "react";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@tabs/client-runtime/locales";
 import { MotionDurationPreview } from "./MotionDurationPreview";
 import { LoaderCircleIcon, RotateCcwIcon } from "lucide-react";
 import {
@@ -7,21 +8,27 @@ import {
   DEFAULT_PANEL_ANIMATION_DURATION_MS,
   DEFAULT_REDUCED_MOTION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
+  type HtmlPreviewWidth,
 } from "@tabs/contracts/settings";
 import type { AiProvider, ServerProvider } from "@tabs/contracts";
 import { createModelSelection } from "@tabs/shared/model";
 import { useDebouncedSettingField, useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useTheme } from "../../hooks/useTheme";
+import { useT } from "../../i18n/I18nProvider";
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { useGuidedTourStore } from "../../stores/guidedTourStore";
 import { useResetOnboarding } from "../../onboarding/firstRun";
 import { useZoomFactor } from "../../state/zoom";
 import { useWorkspaceActiveProjectId } from "../../state/workspaceShell";
 import { useWorkspaceAppearanceStore } from "../../stores/workspaceAppearanceStore";
 import { useServerConfig } from "../../state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { isElectron } from "../../env";
+import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
 import DataRecoverySettings from "./DataRecoverySettings";
+import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
 import { ZoomRuler } from "./ZoomRuler";
 import { PanelAnimationPill } from "./PanelAnimationPill";
 import { Switch } from "../ui/switch";
@@ -31,13 +38,16 @@ import { ThreadFlowSettings } from "./ThreadFlowSettings";
 import { NewWorkSettings } from "./NewWorkSettings";
 import { SnapShotSettings } from "./SnapShotSettings";
 import { ComposerFormattingSettings } from "./ComposerFormattingSettings";
+import { openWorkflows } from "../workflows/workflowsStore";
 import { toastManager } from "../ui/toast";
 import { SettingsProviderModelPicker } from "../chat/SettingsProviderModelPicker";
+import { WorkspaceDetailsMenu } from "../chat/WorkspaceDetailsMenu";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import {
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionState,
 } from "../../modelSelection";
+import { useTextGenerationTargets } from "../../textGenerators";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
@@ -55,6 +65,12 @@ import {
   requestOsNotificationPermission,
   setOsNotificationsEnabled,
 } from "../../stores/notificationStore";
+
+const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
+  chat: "Match chat",
+  wide: "Wide",
+  full: "Full width",
+};
 
 const DESKTOP_ICON_OPTIONS = [
   {
@@ -162,17 +178,35 @@ function OsNotificationsToggle() {
 }
 
 export function GeneralSettings() {
+  const t = useT();
   const resetOnboarding = useResetOnboarding();
   const navigate = useNavigate();
   const { confirm } = useConfirm();
   const { setTheme } = useTheme();
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
+  const languageValue =
+    settings.language === SYSTEM_LANGUAGE ||
+    (SUPPORTED_LOCALES as ReadonlyArray<string>).includes(settings.language)
+      ? settings.language
+      : SYSTEM_LANGUAGE;
   const [zoomFactor, updateZoom] = useZoomFactor();
   const activeProjectId = useWorkspaceActiveProjectId();
   const [isReloadingCode, setIsReloadingCode] = useState(false);
   const [isReloadingBrowser, setIsReloadingBrowser] = useState(false);
+  const [hiddenTagsInput, setHiddenTagsInput] = useState("");
+  useEffect(() => {
+    setHiddenTagsInput(settings.hiddenThreadTags.join("\n"));
+  }, [settings.hiddenThreadTags]);
   const serverConfig = useServerConfig();
+  const streamingPolicy = policyForLockedSetting(
+    serverConfig?.managedPolicy,
+    "responseStreamingMode",
+  );
+  const workspaceModePolicy = policyForLockedSetting(
+    serverConfig?.managedPolicy,
+    "defaultThreadEnvMode",
+  );
   const showProjectTabIcons = useWorkspaceAppearanceStore((s) => s.showProjectTabIcons);
   const agentsSidebarMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode);
   const setAgentsSidebarMode = useWorkspaceAppearanceStore((s) => s.setAgentsSidebarMode);
@@ -201,6 +235,10 @@ export function GeneralSettings() {
 
   const serverProviders = serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
 
+  const titleInstructions = useDebouncedSettingField({
+    value: settings.threadTitleInstructions,
+    onPersist: (value) => updateSettings({ threadTitleInstructions: value.trim() }),
+  });
   const textGenerationModelSelection = useMemo(
     () => resolveAppModelSelectionState(settings, serverProviders),
     [settings, serverProviders],
@@ -209,29 +247,39 @@ export function GeneralSettings() {
   const textGenModel = textGenerationModelSelection.model;
   const textGenModelOptions = textGenerationModelSelection.options;
 
-  const gitModelInstanceEntries = useMemo(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(serverProviders), settings),
-      ),
-    [serverProviders, settings],
-  );
+  const textGenerationTargets = useTextGenerationTargets({
+    settings,
+    providers: serverProviders,
+    selections: [textGenerationModelSelection],
+  });
+  const gitModelInstanceEntries = textGenerationTargets.entries;
   const textGenInstanceEntry = useMemo(
     () => gitModelInstanceEntries.find((entry) => entry.instanceId === textGenInstanceId),
     [gitModelInstanceEntries, textGenInstanceId],
   );
   const textGenProvider = textGenInstanceEntry?.driverKind ?? "codex";
+  const fallbackSelection = settings.fallbackModelSelection;
+  const fallbackEntry = gitModelInstanceEntries.find(
+    (entry) => entry.instanceId === fallbackSelection?.instanceId,
+  );
   const gitModelOptionsByInstance = useMemo(
     () =>
-      getCustomModelOptionsByInstance(settings, serverProviders, textGenInstanceId, textGenModel),
-    [settings, serverProviders, textGenInstanceId, textGenModel],
+      getCustomModelOptionsByInstance(
+        settings,
+        textGenerationTargets.providers,
+        textGenInstanceId,
+        textGenModel,
+      ),
+    [settings, textGenerationTargets.providers, textGenInstanceId, textGenModel],
   );
 
   return (
     <div className="space-y-6">
       <SettingsSectionHeader
-        title="General"
-        description="Customize appearance, assistant behavior, display settings, and workspace preferences."
+        title={t("General")}
+        description={t(
+          "Customize appearance, assistant behavior, display settings, and workspace preferences.",
+        )}
         actions={
           <SettingsHeaderPortal>
             <Button
@@ -240,18 +288,35 @@ export function GeneralSettings() {
               className="no-drag cursor-pointer"
               onClick={async () => {
                 const confirmed = await confirm(
-                  "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Assistant output, New threads, and Confirmations.",
+                  streamingPolicy || workspaceModePolicy
+                    ? t(
+                        "Restore default settings?\n\nManaged settings will keep their current values.",
+                      )
+                    : t(
+                        "Restore default settings?\n\nThis will reset: Theme, Time format, Diff wrapping, Reasoning effort display, Assistant output, New threads, and Confirmations.",
+                      ),
                 );
                 if (confirmed) {
                   setTheme("system");
                   updateSettings({
                     aiProvider: DEFAULT_UNIFIED_SETTINGS.aiProvider,
                     timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+                    mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
                     diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
-                    enableAssistantStreaming: DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
-                    responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-                    defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
+                    effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+                    ...(streamingPolicy
+                      ? {}
+                      : {
+                          enableAssistantStreaming:
+                            DEFAULT_UNIFIED_SETTINGS.enableAssistantStreaming,
+                          responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
+                        }),
+                    ...(workspaceModePolicy
+                      ? {}
+                      : { defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode }),
+                    fallbackModelSelection: null,
                     confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
                     confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
                     confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
                     confirmTabClose: DEFAULT_UNIFIED_SETTINGS.confirmTabClose,
@@ -260,14 +325,100 @@ export function GeneralSettings() {
               }}
             >
               <RotateCcwIcon className="size-3.5 mr-1" />
-              Restore defaults
+              {t("Restore defaults")}
             </Button>
           </SettingsHeaderPortal>
         }
       />
 
       {/* Group 1: Appearance & Interface */}
-      <SettingsSection title="Appearance & Interface">
+      <SettingsSection title={t("Appearance & Interface")}>
+        <SettingsRow
+          title={t("Language")}
+          description={t("System default follows your browser or OS language.")}
+          resetAction={
+            settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? (
+              <SettingResetButton
+                label={t("language")}
+                onClick={() =>
+                  updateSettings({
+                    language: DEFAULT_UNIFIED_SETTINGS.language,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={languageValue}
+              onValueChange={(value) => {
+                if (value) {
+                  updateSettings({ language: value });
+                }
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("Language")}>
+                <SelectValue>
+                  {languageValue === SYSTEM_LANGUAGE
+                    ? t(TIMESTAMP_FORMAT_LABELS.locale)
+                    : nativeLanguageName(languageValue)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
+                  {t(TIMESTAMP_FORMAT_LABELS.locale)}
+                </SelectItem>
+                {SUPPORTED_LOCALES.map((locale) => (
+                  <SelectItem hideIndicator key={locale} value={locale}>
+                    {nativeLanguageName(locale)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={t("HTML preview width")}
+          description={t("Choose how much of the conversation pane inline HTML previews can use.")}
+          resetAction={
+            settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
+              <SettingResetButton
+                label={t("HTML preview width")}
+                onClick={() =>
+                  updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select<HtmlPreviewWidth>
+              value={settings.htmlPreviewWidth}
+              onValueChange={(value) => value && updateSettings({ htmlPreviewWidth: value })}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("HTML preview width")}>
+                <SelectValue>{t(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {Object.entries(HTML_PREVIEW_WIDTH_LABELS).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {t(label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title="Render math"
+          description="Typeset inline formulas, display equations, and fenced math blocks in chat messages."
+          control={
+            <Switch
+              aria-label="Render math"
+              checked={settings.mathRenderingEnabled}
+              onCheckedChange={(checked) => updateSettings({ mathRenderingEnabled: checked })}
+            />
+          }
+        />
         <SettingsRow
           title="Zoom & Scale"
           description="Drag the ruler or choose a percentage. Click the value to reset."
@@ -318,12 +469,12 @@ export function GeneralSettings() {
         ) : null}
 
         <SettingsRow
-          title="Time format"
-          description="System default follows your browser or OS clock preference."
+          title={t("Time format")}
+          description={t("System default follows your browser or OS clock preference.")}
           resetAction={
             settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
               <SettingResetButton
-                label="time format"
+                label={t("time format")}
                 onClick={() =>
                   updateSettings({
                     timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
@@ -339,10 +490,12 @@ export function GeneralSettings() {
               onValueChange={(fmt) => updateSettings({ timestampFormat: fmt })}
               options={(["locale", "12-hour", "24-hour"] as const).map((fmt) => ({
                 value: fmt,
-                label: TIMESTAMP_FORMAT_LABELS[fmt],
-                ariaLabel: `Time format: ${TIMESTAMP_FORMAT_LABELS[fmt]}`,
+                label: t(TIMESTAMP_FORMAT_LABELS[fmt]),
+                ariaLabel: t("Time format: {format}", {
+                  format: t(TIMESTAMP_FORMAT_LABELS[fmt]),
+                }),
               }))}
-              aria-label="Time format"
+              aria-label={t("Time format")}
             />
           }
         />
@@ -473,6 +626,79 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          title="Reasoning effort display"
+          description="Show the selected reasoning level next to the model as a name or as bars."
+          resetAction={
+            settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+              <SettingResetButton
+                label="reasoning effort display"
+                onClick={() =>
+                  updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.effortDisplay}
+              onValueChange={(value) => {
+                if (value === "label" || value === "bars") updateSettings({ effortDisplay: value });
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label="Reasoning effort display">
+                <SelectValue>{settings.effortDisplay === "bars" ? "Bars" : "Word"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="label">Word</SelectItem>
+                <SelectItem value="bars">Bars</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={t("Thread details")}
+          description={t("Choose what appears in the thread's workspace card.")}
+          control={<WorkspaceDetailsMenu inSettings />}
+        />
+        <SettingsRow
+          title="Open subagents and side chats in"
+          description="Hold Command or Control, or middle-click a conversation, to use the other location."
+          resetAction={
+            settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget ? (
+              <SettingResetButton
+                label="where subagents and side chats open"
+                onClick={() =>
+                  updateSettings({
+                    sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.sideThreadOpenTarget}
+              onValueChange={(value) => {
+                if (value === "panel" || value === "main")
+                  updateSettings({ sideThreadOpenTarget: value });
+              }}
+            >
+              <SelectTrigger
+                className="w-full sm:w-44"
+                aria-label="Open subagents and side chats in"
+              >
+                <SelectValue>
+                  {settings.sideThreadOpenTarget === "panel" ? "Side panel" : "Main view"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="panel">Side panel</SelectItem>
+                <SelectItem value="main">Main view</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
           title="Project logo in titlebar tabs"
           description="Display each project's logo or icon next to its name in the top window tabs by default. Can be overridden per project in Workspace settings."
           control={
@@ -497,6 +723,30 @@ export function GeneralSettings() {
                 { value: "overlay", label: "Overlay" },
               ]}
               aria-label="Agents sidebar"
+            />
+          }
+        />
+        <SettingsRow
+          title={t("Working shelf")}
+          description={t("Group running and monitoring conversations in the Agents sidebar.")}
+          resetAction={
+            settings.sidebarWorkingShelfEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
+              <SettingResetButton
+                label={t("Working shelf")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarWorkingShelfEnabled}
+              onCheckedChange={(checked) => updateSettings({ sidebarWorkingShelfEnabled: checked })}
+              aria-label={t("Working shelf")}
             />
           }
         />
@@ -535,6 +785,7 @@ export function GeneralSettings() {
 
         <SettingsRow
           title="Assistant output"
+          managedPolicy={streamingPolicy}
           description="Show the first response text immediately. Turn off to wait for the complete response."
           resetAction={
             settings.responseStreamingMode !== DEFAULT_UNIFIED_SETTINGS.responseStreamingMode ? (
@@ -551,6 +802,7 @@ export function GeneralSettings() {
           }
           control={
             <Switch
+              disabled={Boolean(streamingPolicy)}
               checked={settings.responseStreamingMode === "token"}
               onCheckedChange={(checked) =>
                 updateSettings({
@@ -624,7 +876,7 @@ export function GeneralSettings() {
                         ...settings,
                         textGenerationModelSelection: createModelSelection(instanceId, model),
                       },
-                      serverProviders,
+                      textGenerationTargets.providers,
                     ),
                   });
                 }}
@@ -656,6 +908,75 @@ export function GeneralSettings() {
                 }}
               />
             </div>
+          }
+        />
+        <SettingsRow
+          title="Fallback model"
+          description="Use this model for new conversations when the default model reaches its usage limit."
+          resetAction={
+            fallbackSelection ? (
+              <SettingResetButton
+                label="fallback model"
+                onClick={() => updateSettings({ fallbackModelSelection: null })}
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full flex-wrap items-center justify-end gap-2">
+              <SettingsProviderModelPicker
+                activeInstanceId={fallbackSelection?.instanceId ?? textGenInstanceId}
+                model={fallbackSelection?.model ?? textGenModel}
+                instanceEntries={gitModelInstanceEntries}
+                modelOptionsByInstance={gitModelOptionsByInstance}
+                triggerVariant="outline"
+                triggerClassName="min-w-0 max-w-none shrink-0"
+                triggerAriaLabel="Fallback model"
+                {...(fallbackSelection === null ? { triggerLabel: "None" } : {})}
+                onInstanceModelChange={(instanceId, model) => {
+                  updateSettings({
+                    fallbackModelSelection: createModelSelection(instanceId, model),
+                  });
+                }}
+              />
+              {fallbackSelection &&
+                fallbackEntry &&
+                (fallbackEntry.driverKind === "codex" ||
+                  fallbackEntry.driverKind === "claudeAgent") && (
+                  <TraitsPicker
+                    provider={fallbackEntry.driverKind === "codex" ? "codex" : "claudeAgent"}
+                    models={fallbackEntry.models}
+                    model={fallbackSelection.model}
+                    prompt=""
+                    onPromptChange={() => {}}
+                    modelOptions={fallbackSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    triggerVariant="outline"
+                    onModelOptionsChange={(options) =>
+                      updateSettings({
+                        fallbackModelSelection: createModelSelection(
+                          fallbackSelection.instanceId,
+                          fallbackSelection.model,
+                          options,
+                        ),
+                      })
+                    }
+                  />
+                )}
+            </div>
+          }
+        />
+        <SettingsRow
+          title="Thread title instructions"
+          description="Guide generated titles for new threads and when you regenerate a title."
+          control={
+            <Textarea
+              rows={3}
+              className="w-80 max-w-full"
+              aria-label="Thread title instructions"
+              value={titleInstructions.value}
+              onChange={(event) => titleInstructions.onChange(event.currentTarget.value)}
+              onBlur={titleInstructions.onBlur}
+            />
           }
         />
       </SettingsSection>
@@ -718,14 +1039,56 @@ export function GeneralSettings() {
       </SettingsSection>
 
       {/* Group 4: Workspace & Confirmations */}
-      <SettingsSection title="Workspace & Confirmations">
+      <SettingsSection title={t("Thread tags")}>
         <SettingsRow
-          title="New threads"
-          description="Pick the default workspace mode for newly created draft threads."
+          title={t("Hide tagged threads")}
+          description={t(
+            "Hide matching threads from active lists, archived threads, and thread pickers.",
+          )}
+          control={
+            <Switch
+              checked={settings.hideTaggedThreads}
+              onCheckedChange={(checked) => updateSettings({ hideTaggedThreads: checked })}
+              aria-label={t("Hide tagged threads")}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("Hidden tags")}
+          description={t("Enter one tag per line.")}
+          control={
+            <Textarea
+              aria-label={t("Hidden thread tags")}
+              rows={3}
+              value={hiddenTagsInput}
+              onChange={(event) => setHiddenTagsInput(event.target.value)}
+              onBlur={() =>
+                updateSettings({
+                  hiddenThreadTags: [
+                    ...new Set(
+                      hiddenTagsInput
+                        .split(/\r?\n/)
+                        .map((tag) => tag.trim())
+                        .filter(Boolean),
+                    ),
+                  ],
+                })
+              }
+              className="w-full sm:w-64"
+            />
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection title={t("Workspace & Confirmations")}>
+        <SettingsRow
+          title={t("New threads")}
+          managedPolicy={workspaceModePolicy}
+          description={t("Pick the default workspace mode for newly created draft threads.")}
           resetAction={
             settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode ? (
               <SettingResetButton
-                label="new threads"
+                label={t("new threads")}
                 onClick={() =>
                   updateSettings({
                     defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
@@ -736,6 +1099,7 @@ export function GeneralSettings() {
           }
           control={
             <Select
+              disabled={Boolean(workspaceModePolicy)}
               value={settings.defaultThreadEnvMode}
               onValueChange={(value) => {
                 if (value !== "local" && value !== "worktree") return;
@@ -744,17 +1108,17 @@ export function GeneralSettings() {
                 });
               }}
             >
-              <SelectTrigger className="w-full sm:w-44" aria-label="Default thread mode">
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("Default thread mode")}>
                 <SelectValue>
-                  {settings.defaultThreadEnvMode === "worktree" ? "New worktree" : "Local"}
+                  {settings.defaultThreadEnvMode === "worktree" ? t("New worktree") : t("Local")}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value="local">
-                  Local
+                  {t("Local")}
                 </SelectItem>
                 <SelectItem hideIndicator value="worktree">
-                  New worktree
+                  {t("New worktree")}
                 </SelectItem>
               </SelectPopup>
             </Select>
@@ -762,12 +1126,14 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
-          title="Agent CLI"
-          description="Add a Chat / CLI switch to each thread so you can run the agent's own command-line tool (Claude Code, Codex and others) in place of the chat. Toggle a thread with ⌘⇧J."
+          title={t("Agent CLI")}
+          description={t(
+            "Add a Chat / CLI switch to each thread so you can run the agent's own command-line tool (Claude Code, Codex and others) in place of the chat. Toggle a thread with ⌘⇧J.",
+          )}
           resetAction={
             settings.agentCliEnabled !== DEFAULT_UNIFIED_SETTINGS.agentCliEnabled ? (
               <SettingResetButton
-                label="agent CLI"
+                label={t("agent CLI")}
                 onClick={() =>
                   updateSettings({
                     agentCliEnabled: DEFAULT_UNIFIED_SETTINGS.agentCliEnabled,
@@ -784,18 +1150,20 @@ export function GeneralSettings() {
                   agentCliEnabled: Boolean(checked),
                 })
               }
-              aria-label="Enable agent CLI in threads"
+              aria-label={t("Enable agent CLI in threads")}
             />
           }
         />
 
         <SettingsRow
-          title="Archive confirmation"
-          description="Ask before archiving a thread. Archiving can always be undone from the toast that follows."
+          title={t("Archive confirmation")}
+          description={t(
+            "Ask before archiving a thread. Archiving can always be undone from the toast that follows.",
+          )}
           resetAction={
             settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive ? (
               <SettingResetButton
-                label="archive confirmation"
+                label={t("archive confirmation")}
                 onClick={() =>
                   updateSettings({
                     confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
@@ -812,18 +1180,46 @@ export function GeneralSettings() {
                   confirmThreadArchive: Boolean(checked),
                 })
               }
-              aria-label="Confirm thread archiving"
+              aria-label={t("Confirm thread archiving")}
             />
           }
         />
 
         <SettingsRow
-          title="Unpin confirmation"
-          description="Ask before unpinning a thread."
+          title={t("Terminal close confirmation")}
+          description={t("Ask before closing a terminal and ending its session.")}
+          resetAction={
+            settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
+              <SettingResetButton
+                label={t("terminal close confirmation")}
+                onClick={() =>
+                  updateSettings({
+                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.confirmTerminalClose}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  confirmTerminalClose: Boolean(checked),
+                })
+              }
+              aria-label={t("Confirm terminal close")}
+            />
+          }
+        />
+
+        <SettingsRow
+          title={t("Unpin confirmation")}
+          description={t("Ask before unpinning a thread.")}
           resetAction={
             settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
               <SettingResetButton
-                label="unpin confirmation"
+                label={t("unpin confirmation")}
                 onClick={() =>
                   updateSettings({
                     confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -840,18 +1236,18 @@ export function GeneralSettings() {
                   confirmThreadUnpin: Boolean(checked),
                 })
               }
-              aria-label="Confirm thread unpinning"
+              aria-label={t("Confirm thread unpinning")}
             />
           }
         />
 
         <SettingsRow
-          title="Delete confirmation"
-          description="Ask before deleting a thread and its chat history."
+          title={t("Delete confirmation")}
+          description={t("Ask before deleting a thread and its chat history.")}
           resetAction={
             settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
               <SettingResetButton
-                label="delete confirmation"
+                label={t("delete confirmation")}
                 onClick={() =>
                   updateSettings({
                     confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
@@ -868,18 +1264,18 @@ export function GeneralSettings() {
                   confirmThreadDelete: Boolean(checked),
                 })
               }
-              aria-label="Confirm thread deletion"
+              aria-label={t("Confirm thread deletion")}
             />
           }
         />
 
         <SettingsRow
-          title="Confirm tab close"
-          description="Ask before closing a project tab (cmd/ctrl+W or the tab's × button)."
+          title={t("Confirm tab close")}
+          description={t("Ask before closing a project tab (cmd/ctrl+W or the tab's × button).")}
           resetAction={
             settings.confirmTabClose !== DEFAULT_UNIFIED_SETTINGS.confirmTabClose ? (
               <SettingResetButton
-                label="confirm tab close"
+                label={t("confirm tab close")}
                 onClick={() =>
                   updateSettings({
                     confirmTabClose: DEFAULT_UNIFIED_SETTINGS.confirmTabClose,
@@ -896,14 +1292,16 @@ export function GeneralSettings() {
                   confirmTabClose: Boolean(checked),
                 })
               }
-              aria-label="Confirm before closing a tab"
+              aria-label={t("Confirm before closing a tab")}
             />
           }
         />
 
         <SettingsRow
-          title="Confirm before quitting"
-          description="Ask for confirmation when quitting the app (Cmd+Q / closing the window)."
+          title={t("Confirm before quitting")}
+          description={t(
+            "Ask for confirmation when quitting the app (Cmd+Q / closing the window).",
+          )}
           control={
             <Switch
               checked={confirmBeforeQuit}
@@ -912,14 +1310,16 @@ export function GeneralSettings() {
                 setConfirmBeforeQuit(next);
                 void window.desktopBridge?.setConfirmBeforeQuit?.(next);
               }}
-              aria-label="Confirm before quitting"
+              aria-label={t("Confirm before quitting")}
             />
           }
         />
         {window.desktopBridge?.setQuitKeyMode ? (
           <SettingsRow
-            title="Quit shortcut"
-            description="What Cmd/Ctrl+Q does. Hold needs the key held for a moment, so a stray tap cannot close Tabs. If your system handles the shortcut first, the confirmation dialog appears instead."
+            title={t("Quit shortcut")}
+            description={t(
+              "What Cmd/Ctrl+Q does. Hold needs the key held for a moment, so a stray tap cannot close Tabs. If your system handles the shortcut first, the confirmation dialog appears instead.",
+            )}
             control={
               <Select
                 value={quitKeyMode}
@@ -930,24 +1330,24 @@ export function GeneralSettings() {
                   void window.desktopBridge?.setQuitKeyMode?.(next);
                 }}
               >
-                <SelectTrigger className="w-44" aria-label="Quit shortcut">
+                <SelectTrigger className="w-44" aria-label={t("Quit shortcut")}>
                   <SelectValue>
                     {quitKeyMode === "hold"
-                      ? "Hold to quit"
+                      ? t("Hold to quit")
                       : quitKeyMode === "double-click"
-                        ? "Press twice"
-                        : "Ask first"}
+                        ? t("Press twice")
+                        : t("Ask first")}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem hideIndicator value="dialog">
-                    Ask first
+                    {t("Ask first")}
                   </SelectItem>
                   <SelectItem hideIndicator value="hold">
-                    Hold to quit
+                    {t("Hold to quit")}
                   </SelectItem>
                   <SelectItem hideIndicator value="double-click">
-                    Press twice
+                    {t("Press twice")}
                   </SelectItem>
                 </SelectPopup>
               </Select>
@@ -955,8 +1355,10 @@ export function GeneralSettings() {
           />
         ) : null}
         <SettingsRow
-          title="System notifications"
-          description="Show OS-level notifications for errors and warnings, so you're alerted even when Tabs is in the background. Excludes transient watchdog alerts."
+          title={t("System notifications")}
+          description={t(
+            "Show OS-level notifications for errors and warnings, so you're alerted even when Tabs is in the background. Excludes transient watchdog alerts.",
+          )}
           control={<OsNotificationsToggle />}
         />
       </SettingsSection>
@@ -969,11 +1371,26 @@ export function GeneralSettings() {
 
       <ThreadFlowSettings />
 
-      <SettingsSection title="Troubleshooting & Recovery">
+      <SettingsSection title={t("Workflows")}>
+        <SettingsRow
+          title={t("Durable workflows")}
+          description={t("Manage workflow scripts and track runs that can pause and resume.")}
+          control={
+            <Button size="sm" variant="outline" onClick={() => openWorkflows()}>
+              {t("Open workflows")}
+            </Button>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection title={t("Troubleshooting & Recovery")}>
+        <EnvironmentTriageButton />
         <DataRecoverySettings />
         <SettingsRow
-          title="Reload Embedded Code OSS"
-          description="If the embedded editor visual state becomes corrupted, click reload to recreate the editor view without restarting Tabs."
+          title={t("Reload Embedded Code OSS")}
+          description={t(
+            "If the embedded editor visual state becomes corrupted, click reload to recreate the editor view without restarting Tabs.",
+          )}
           control={
             <Button
               size="xs"
@@ -991,14 +1408,14 @@ export function GeneralSettings() {
                     });
                     toastManager.add({
                       type: "success",
-                      title: "Code OSS reloaded",
-                      description: "Re-created the Code OSS BrowserView successfully.",
+                      title: t("Code OSS reloaded"),
+                      description: t("Re-created the Code OSS BrowserView successfully."),
                     });
                   }
                 } catch (e) {
                   toastManager.add({
                     type: "error",
-                    title: "Reload failed",
+                    title: t("Reload failed"),
                     description: String(e),
                   });
                 } finally {
@@ -1009,14 +1426,16 @@ export function GeneralSettings() {
               {isReloadingCode ? (
                 <LoaderCircleIcon className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
               ) : null}
-              {isReloadingCode ? "Reloading Code OSS…" : "Reload Code OSS"}
+              {isReloadingCode ? t("Reloading Code OSS…") : t("Reload Code OSS")}
             </Button>
           }
         />
 
         <SettingsRow
-          title="Reload Embedded Browser Previews"
-          description="If browser previews or custom embeds fail to synchronize, click reload to recreate the browser preview view."
+          title={t("Reload Embedded Browser Previews")}
+          description={t(
+            "If browser previews or custom embeds fail to synchronize, click reload to recreate the browser preview view.",
+          )}
           control={
             <Button
               size="xs"
@@ -1034,14 +1453,14 @@ export function GeneralSettings() {
                     });
                     toastManager.add({
                       type: "success",
-                      title: "Browser Preview reloaded",
-                      description: "Re-created the Browser Preview BrowserView successfully.",
+                      title: t("Browser Preview reloaded"),
+                      description: t("Re-created the Browser Preview BrowserView successfully."),
                     });
                   }
                 } catch (e) {
                   toastManager.add({
                     type: "error",
-                    title: "Reload failed",
+                    title: t("Reload failed"),
                     description: String(e),
                   });
                 } finally {
@@ -1052,14 +1471,16 @@ export function GeneralSettings() {
               {isReloadingBrowser ? (
                 <LoaderCircleIcon className="mr-1 size-3.5 animate-spin" aria-hidden="true" />
               ) : null}
-              {isReloadingBrowser ? "Reloading browser…" : "Reload Browser Preview"}
+              {isReloadingBrowser ? t("Reloading browser…") : t("Reload Browser Preview")}
             </Button>
           }
         />
 
         <SettingsRow
-          title="Workspace Tour"
-          description="Learn how to add Browser and Terminal tabs and move between your project tools."
+          title={t("Workspace Tour")}
+          description={t(
+            "Learn how to add Browser and Terminal tabs and move between your project tools.",
+          )}
           control={
             <Button
               size="xs"
@@ -1069,13 +1490,15 @@ export function GeneralSettings() {
                 void navigate({ to: "/" });
               }}
             >
-              Start tour
+              {t("Start tour")}
             </Button>
           }
         />
         <SettingsRow
-          title="First-Run Setup Wizard"
-          description="Revisit the welcome wizard to review Tabs' core architecture (Code, Agents, Server, Git, Browser, Testing), check AI provider configuration, and setup workspaces."
+          title={t("First-Run Setup Wizard")}
+          description={t(
+            "Revisit the welcome wizard to review Tabs' core architecture (Code, Agents, Server, Git, Browser, Testing), check AI provider configuration, and setup workspaces.",
+          )}
           control={
             <Button
               size="xs"
@@ -1084,7 +1507,7 @@ export function GeneralSettings() {
                 void resetOnboarding();
               }}
             >
-              Re-run Setup Wizard
+              {t("Re-run Setup Wizard")}
             </Button>
           }
         />

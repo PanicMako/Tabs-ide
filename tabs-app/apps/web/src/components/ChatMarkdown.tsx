@@ -1,14 +1,32 @@
+import {
+  FILESYSTEM_METADATA_BATCH_LIMIT,
+  FILESYSTEM_PATH_MAX_LENGTH,
+  THREAD_TITLE_LOOKUP_LIMIT,
+  type ThreadId,
+  type FilesystemEntryMetadata,
+  type ServerProviderSkill,
+} from "@tabs/contracts";
 import { DiffsHighlighter, getSharedHighlighter, SupportedLanguages } from "@pierre/diffs";
 import {
   CheckIcon,
+  CodeIcon,
   CopyIcon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ImageIcon,
   InfoIcon,
   LightbulbIcon,
+  MailIcon,
   Maximize2Icon,
+  MessageSquareIcon,
   MessageSquareWarningIcon,
   OctagonAlertIcon,
+  PresentationIcon,
   TriangleAlertIcon,
+  WorkflowIcon,
   WrapTextIcon,
+  type LucideIcon,
 } from "lucide-react";
 import React, {
   Children,
@@ -21,14 +39,13 @@ import React, {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
 import type { Components, Options } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { MermaidPreview } from "./agents/companion/MermaidPreview";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -42,15 +59,35 @@ import {
   highlightCodeToHast,
 } from "../lib/incrementalHighlighting";
 import { LRUCache } from "../lib/lruCache";
+import { useAtomValue } from "@effect/atom-react";
+import { clientSettingsAtom } from "../state/settings";
 import { useTheme } from "../hooks/useTheme";
 import { remarkGithubAlerts } from "../markdown-github-alerts";
 import { createIncrementalMarkdownPlugin } from "../markdown-incremental";
-import { resolveMarkdownFileLinkTarget } from "../markdown-links";
+import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-math";
+import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
+import { splitFilePathPosition } from "../filePathDisplay";
+import { collectMarkdownFileChips, type MarkdownFileChip } from "@tabs/shared/markdownFileLinks";
+import {
+  codexArtifactTemplatePresentationLabel,
+  type CodexArtifactTemplate,
+  type CodexArtifactTemplateKind,
+} from "@tabs/client-runtime/codex-artifact-templates";
+import {
+  artifactTemplateFromHastProperties,
+  remarkCodexDirectives,
+} from "@tabs/client-runtime/codex-markdown-directives";
 import { readNativeApi } from "../nativeApi";
+import {
+  parseMarkdownConversationLink,
+  type MarkdownConversationLink,
+} from "@tabs/shared/threadReference";
+import type { LinkedThreadOpenTarget } from "../connection/peerLinks";
+import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
-import { basenameOfPath } from "~/vscode-icons";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
+import { renderMarkdownSkillChildren } from "./chat/SkillInlineText";
 
 class CodeHighlightErrorBoundary extends React.Component<
   { fallback: ReactNode; children: ReactNode },
@@ -76,7 +113,13 @@ class CodeHighlightErrorBoundary extends React.Component<
 interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
+  environmentId?: string | undefined;
+  linkedThreadSource?: Pick<LinkedThreadOpenTarget, "viaEnvironmentId"> | undefined;
   isStreaming?: boolean;
+  skills?: readonly ServerProviderSkill[] | undefined;
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
+  renderImage?: boolean;
+  assistantFileChips?: boolean;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
    * show a card on hover. Return the link itself, or a wrapper around it; null leaves it alone.
@@ -101,32 +144,32 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
   note: {
     label: "Note",
     Icon: InfoIcon,
-    borderClassName: "border-blue-500/70",
-    titleClassName: "text-blue-600 dark:text-blue-400",
+    borderClassName: "border-info/30 bg-info/8",
+    titleClassName: "text-info",
   },
   tip: {
     label: "Tip",
     Icon: LightbulbIcon,
-    borderClassName: "border-emerald-500/70",
-    titleClassName: "text-emerald-600 dark:text-emerald-400",
+    borderClassName: "border-success/30 bg-success/8",
+    titleClassName: "text-success",
   },
   important: {
     label: "Important",
     Icon: MessageSquareWarningIcon,
-    borderClassName: "border-purple-500/70",
-    titleClassName: "text-purple-600 dark:text-purple-400",
+    borderClassName: "border-primary/30 bg-primary/8",
+    titleClassName: "text-primary",
   },
   warning: {
     label: "Warning",
     Icon: TriangleAlertIcon,
-    borderClassName: "border-amber-500/70",
-    titleClassName: "text-amber-600 dark:text-amber-500",
+    borderClassName: "border-warning/30 bg-warning/8",
+    titleClassName: "text-warning",
   },
   caution: {
     label: "Caution",
     Icon: OctagonAlertIcon,
-    borderClassName: "border-red-500/70",
-    titleClassName: "text-red-600 dark:text-red-400",
+    borderClassName: "border-destructive/30 bg-destructive/8",
+    titleClassName: "text-destructive",
   },
 };
 
@@ -204,10 +247,12 @@ function getHighlighterPromise(language: string): Promise<DiffsHighlighter> {
 function MarkdownCodeBlock({
   code,
   language,
+  viewToggle,
   children,
 }: {
   code: string;
   language?: string;
+  viewToggle?: ReactNode;
   children: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -256,11 +301,12 @@ function MarkdownCodeBlock({
         data-language={displayLanguage || undefined}
         data-wrap={wrapped ? "true" : "false"}
       >
-        <div className="chat-markdown-codeblock-header select-none">
+        <div data-chat-find-ignore className="chat-markdown-codeblock-header select-none">
           <span className="chat-markdown-codeblock-title">
             {displayLanguage && <span>{displayLanguage}</span>}
           </span>
           <div className="flex items-center gap-1" role="toolbar" aria-label="Code block actions">
+            {viewToggle}
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -350,7 +396,7 @@ function MarkdownCodeBlock({
           </DialogHeader>
           <div
             data-wrap={wrapped ? "true" : "false"}
-            className="chat-markdown-codeblock flex-1 overflow-auto rounded-md border border-border/70 bg-background/50 p-3"
+            className="chat-markdown-codeblock flex-1 overflow-auto rounded-control border border-border/70 bg-background/50 p-3"
           >
             {children}
           </div>
@@ -466,11 +512,390 @@ function SuspenseShikiCodeBlock({
   );
 }
 
-function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMarkdownProps) {
+function markdownFileApi(environmentId: string | undefined) {
+  return isPrimaryEnvironment(environmentId) ? readNativeApi() : environmentApi(environmentId);
+}
+
+type ResolveMetadata = (entry: FilesystemEntryMetadata | null) => void;
+const pendingMetadata = new Map<string | undefined, Map<string, ResolveMetadata[]>>();
+
+async function flushMarkdownMetadata(
+  environmentId: string | undefined,
+  requests: Map<string, ResolveMetadata[]>,
+) {
+  pendingMetadata.delete(environmentId);
+  const paths = [...requests.keys()];
+  const api = await Promise.resolve()
+    .then(() => markdownFileApi(environmentId))
+    .catch(() => undefined);
+
+  for (let offset = 0; offset < paths.length; offset += FILESYSTEM_METADATA_BATCH_LIMIT) {
+    const batch = paths.slice(offset, offset + FILESYSTEM_METADATA_BATCH_LIMIT);
+    const result = await Promise.resolve()
+      .then(() => api?.filesystem?.getMetadata?.({ paths: batch }))
+      .catch(() => undefined);
+    for (const [index, path] of batch.entries()) {
+      for (const resolve of requests.get(path) ?? []) {
+        resolve(result?.entries[index] ?? null);
+      }
+    }
+  }
+}
+
+function requestMarkdownMetadata(environmentId: string | undefined, path: string) {
+  return new Promise<FilesystemEntryMetadata | null>((resolve) => {
+    let requests = pendingMetadata.get(environmentId);
+    if (!requests) {
+      const pending = new Map<string, ResolveMetadata[]>();
+      pendingMetadata.set(environmentId, pending);
+      queueMicrotask(() => void flushMarkdownMetadata(environmentId, pending));
+      requests = pending;
+    }
+    const resolvers = requests.get(path);
+    if (resolvers) resolvers.push(resolve);
+    else requests.set(path, [resolve]);
+  });
+}
+
+function MarkdownFileLink({
+  targetPath,
+  environmentId,
+  label,
+  theme,
+  ...props
+}: Omit<React.ComponentProps<"a">, "children"> & {
+  targetPath: string;
+  environmentId: string | undefined;
+  label: string;
+  theme: "light" | "dark";
+}) {
+  const { path } = splitFilePathPosition(targetPath);
+  const [metadata, setMetadata] = useState<{
+    path: string;
+    environmentId: string | undefined;
+    entry: FilesystemEntryMetadata | null;
+  }>();
+  useEffect(() => {
+    if (path.length === 0 || path.length > FILESYSTEM_PATH_MAX_LENGTH) return;
+    let active = true;
+    void requestMarkdownMetadata(environmentId, path).then((entry) => {
+      if (active) setMetadata({ path, environmentId, entry });
+    });
+    return () => {
+      active = false;
+    };
+  }, [environmentId, path]);
+  const entry =
+    metadata?.path === path && metadata.environmentId === environmentId ? metadata.entry : null;
+  const kind = entry?.kind === "other" ? undefined : entry?.kind;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <a
+            {...props}
+            className={cn(
+              CHAT_FILE_TAG_CHIP_CLASS_NAME,
+              "cursor-pointer no-underline select-text inline-flex focus-visible:ring-2 focus-visible:ring-ring",
+              props.className,
+            )}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void (async () => {
+                const api = await markdownFileApi(environmentId);
+                if (api) await openInPreferredEditor(api, targetPath);
+              })().catch((error) => console.warn("Unable to open file in editor.", error));
+            }}
+          >
+            <FileTagChipContent
+              path={path.replaceAll("\\", "/")}
+              label={label}
+              theme={theme}
+              kind={kind}
+              selectable
+            />
+          </a>
+        }
+      />
+      <TooltipPopup
+        side="top"
+        className="max-w-[min(40rem,calc(100vw-2rem))] font-mono text-[11px] leading-tight"
+      >
+        <div className="overflow-x-auto whitespace-nowrap [scrollbar-color:color-mix(in_srgb,var(--contrast-border)_78%,transparent)_transparent] [scrollbar-width:thin]">
+          {targetPath}
+        </div>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function MarkdownMermaidCodeBlock({
+  code,
+  dark,
+  fallback,
+}: {
+  code: string;
+  dark: boolean;
+  fallback: ReactNode;
+}) {
+  const [showCode, setShowCode] = useState(false);
+  const sourceRevealRef = useCallback((element: HTMLPreElement | null) => {
+    if (!element) return;
+    const onBeforeMatch = () => setShowCode(true);
+    element.addEventListener("beforematch", onBeforeMatch);
+    return () => element.removeEventListener("beforematch", onBeforeMatch);
+  }, []);
+  const toggleLabel = showCode ? "Show diagram" : "Show code";
+
+  return (
+    <MarkdownCodeBlock
+      code={code}
+      language="mermaid"
+      viewToggle={
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="chat-markdown-chrome-action"
+                aria-pressed={showCode}
+                onClick={() => setShowCode((value) => !value)}
+                aria-label={toggleLabel}
+              />
+            }
+          >
+            {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{toggleLabel}</TooltipPopup>
+        </Tooltip>
+      }
+    >
+      {showCode ? (
+        fallback
+      ) : (
+        <>
+          <MermaidPreview text={code} dark={dark} fallback={fallback} />
+          <pre ref={sourceRevealRef} hidden data-chat-find-fold>
+            {code}
+          </pre>
+        </>
+      )}
+    </MarkdownCodeBlock>
+  );
+}
+
+const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
+  document: FileTextIcon,
+  presentation: PresentationIcon,
+  spreadsheet: FileSpreadsheetIcon,
+  site: GlobeIcon,
+  "google-docs": FileTextIcon,
+  "google-slides": PresentationIcon,
+  "google-sheets": FileSpreadsheetIcon,
+  image: ImageIcon,
+  email: MailIcon,
+  slack: MessageSquareIcon,
+} satisfies Record<CodexArtifactTemplateKind, LucideIcon>;
+
+function CodexArtifactTemplateCard({
+  template,
+  onUse,
+}: {
+  template: CodexArtifactTemplate;
+  onUse: ChatMarkdownProps["onUseArtifactTemplate"];
+}) {
+  const { artifactKind, displayName, skillName } = template;
+  const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[artifactKind];
+  const presentationLabel = codexArtifactTemplatePresentationLabel(artifactKind);
+  return (
+    <div
+      role="group"
+      aria-label={`${displayName} template`}
+      data-chat-markdown-artifact-template
+      data-artifact-kind={artifactKind}
+      data-skill-name={skillName}
+      className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-surface border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-control border border-border/70 bg-background text-muted-foreground shadow-xs">
+          <Icon aria-hidden className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
+          <div className="text-xs text-muted-foreground">{presentationLabel}</div>
+        </div>
+      </div>
+      {onUse && (
+        <Button
+          data-chat-find-ignore
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => onUse(template)}
+        >
+          Use template
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// React Markdown passes the same HAST element to the component after sanitizing its URL.
+const markdownFileChips = new WeakMap<object, MarkdownFileChip & { copyMarkdown?: string }>();
+const markdownConversationLinks = new WeakMap<
+  object,
+  {
+    link: MarkdownConversationLink;
+    label: string;
+    sourceMarkdown: string | undefined;
+    lookupIds: ReadonlySet<ThreadId> | undefined;
+  }
+>();
+
+function rehypeConversationLinks(
+  environmentId: string | undefined,
+): ReturnType<typeof rehypeChatMath> {
+  return (tree, file) => {
+    const source = String(file);
+    if (!source.includes("t3-thread://v") && !source.includes("#conversation")) return;
+    const lookups = new Map<string, Set<ThreadId>>();
+    let lookupCount = 0;
+    const visit = (node: typeof tree | (typeof tree.children)[number]) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "a" &&
+        typeof node.properties.href === "string"
+      ) {
+        const href = node.properties.href;
+        const link = parseMarkdownConversationLink(href);
+        if (!link) return;
+
+        const owner = link.environmentId ?? environmentId;
+        let lookupIds = owner ? lookups.get(owner) : undefined;
+        if (owner && !lookupIds) {
+          lookupIds = new Set<ThreadId>();
+          lookups.set(owner, lookupIds);
+        }
+        if (lookupIds) {
+          for (const id of link.threadIds) {
+            if (lookupCount >= THREAD_TITLE_LOOKUP_LIMIT) break;
+            if (lookupIds.has(id)) continue;
+            lookupIds.add(id);
+            lookupCount += 1;
+          }
+        }
+
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        const sourceMarkdown =
+          start !== undefined && end !== undefined ? source.slice(start, end) : undefined;
+        const autolink = sourceMarkdown?.startsWith("<") === true;
+        const label = autolink ? "" : node.children.map(markdownNodeText).join("").trim();
+        markdownConversationLinks.set(node, { link, label, sourceMarkdown, lookupIds });
+        return;
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
+function markdownNodeText(
+  node: Parameters<ReturnType<typeof rehypeChatMath>>[0]["children"][number],
+): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element") {
+    if (node.tagName === "img" && typeof node.properties.alt === "string")
+      return node.properties.alt;
+    return node.children.map(markdownNodeText).join("");
+  }
+  return "";
+}
+
+function copyConversationLinkSelection(event: ClipboardEvent<HTMLDivElement>) {
+  const root = event.currentTarget;
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+
+  const matches: Array<{ contents: Range; markdown: string }> = [];
+  for (const link of root.querySelectorAll<HTMLElement>(
+    "[data-conversation-link][data-markdown-copy]",
+  )) {
+    const contents = root.ownerDocument.createRange();
+    contents.selectNodeContents(link);
+    if (
+      range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 &&
+      range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0
+    ) {
+      const markdown = link.dataset.markdownCopy;
+      if (markdown) matches.push({ contents, markdown });
+    }
+  }
+  if (matches.length === 0) return;
+
+  const remainder = range.cloneRange();
+  const parts: string[] = [];
+  for (const { contents, markdown } of matches) {
+    const before = remainder.cloneRange();
+    before.setEnd(contents.startContainer, contents.startOffset);
+    parts.push(before.toString(), markdown);
+    remainder.setStart(contents.endContainer, contents.endOffset);
+  }
+  parts.push(remainder.toString());
+  event.clipboardData.setData("text/plain", parts.join(""));
+  event.preventDefault();
+}
+
+function ChatMarkdown({
+  text,
+  cwd,
+  environmentId,
+  linkedThreadSource,
+  isStreaming = false,
+  renderImage = true,
+  assistantFileChips = false,
+  skills,
+  onUseArtifactTemplate,
+  decorateLink,
+}: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const markdownComponents = useMemo<Components>(
     () => ({
+      ...(!renderImage
+        ? {
+            img: ({ alt }: { alt?: string | undefined }) => (alt ? <span>{alt}</span> : null),
+          }
+        : {}),
+      ...(skills?.length
+        ? ({
+            p({ node: _node, children, ...props }) {
+              return (
+                <p {...props}>{renderMarkdownSkillChildren(children, { skills, environmentId })}</p>
+              );
+            },
+            li({ node: _node, children, ...props }) {
+              return (
+                <li {...props}>
+                  {renderMarkdownSkillChildren(children, { skills, environmentId })}
+                </li>
+              );
+            },
+          } satisfies Components)
+        : {}),
+      div({ node, children, ...props }) {
+        const template = artifactTemplateFromHastProperties(node?.properties);
+        if (template)
+          return <CodexArtifactTemplateCard template={template} onUse={onUseArtifactTemplate} />;
+        return <div {...props}>{children}</div>;
+      },
       blockquote({ node: _node, children, ...props }) {
         const alertType = String(
           (props as Record<string, unknown>)["data-alert"] ??
@@ -485,7 +910,7 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
           <div
             role="note"
             className={cn(
-              "my-2 rounded-r-md border-l-2 pl-3 py-1.5 bg-muted/30 text-foreground/90",
+              "my-2 rounded-surface border px-3 py-2 text-foreground/90",
               alert.borderClassName,
             )}
           >
@@ -502,9 +927,21 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
           </div>
         );
       },
-      a({ node: _node, href, children, ...props }) {
-        const targetPath = resolveMarkdownFileLinkTarget(href, cwd);
-        if (!targetPath) {
+      a({ node, href, children, ...props }) {
+        const conversation = node && markdownConversationLinks.get(node);
+        if (conversation) {
+          return (
+            <MarkdownThreadLink
+              {...conversation}
+              sourceEnvironmentId={environmentId}
+              linkedThreadSource={linkedThreadSource}
+            >
+              {children}
+            </MarkdownThreadLink>
+          );
+        }
+        const chip = node ? markdownFileChips.get(node) : undefined;
+        if (!chip) {
           const link = (
             <a
               {...props}
@@ -524,48 +961,16 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
           return (href ? decorateLink?.(href, link) : null) ?? link;
         }
 
-        const label =
-          typeof children === "string" && children.trim().length > 0
-            ? children.trim()
-            : basenameOfPath(targetPath);
-        const theme = resolvedTheme === "light" ? "light" : "dark";
-
         return (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <a
-                  {...props}
-                  href={href}
-                  className={cn(
-                    CHAT_FILE_TAG_CHIP_CLASS_NAME,
-                    "cursor-pointer no-underline select-text inline-flex",
-                    props.className,
-                  )}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const api = readNativeApi();
-                    if (api) {
-                      void openInPreferredEditor(api, targetPath);
-                    } else {
-                      console.warn("Native API not found. Unable to open file in editor.");
-                    }
-                  }}
-                >
-                  <FileTagChipContent path={targetPath} label={label} theme={theme} selectable />
-                </a>
-              }
-            />
-            <TooltipPopup
-              side="top"
-              className="max-w-[min(40rem,calc(100vw-2rem))] font-mono text-[11px] leading-tight"
-            >
-              <div className="overflow-x-auto whitespace-nowrap [scrollbar-color:color-mix(in_srgb,var(--contrast-border)_78%,transparent)_transparent] [scrollbar-width:thin]">
-                {targetPath}
-              </div>
-            </TooltipPopup>
-          </Tooltip>
+          <MarkdownFileLink
+            {...props}
+            href={href || "#"}
+            targetPath={chip.targetPath}
+            environmentId={environmentId}
+            label={chip.label}
+            data-markdown-copy={chip.copyMarkdown}
+            theme={resolvedTheme === "light" ? "light" : "dark"}
+          />
         );
       },
       pre({ node: _node, children, ...props }) {
@@ -591,13 +996,11 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
         );
         if (language === "mermaid" && !isStreaming) {
           return (
-            <MarkdownCodeBlock code={codeBlock.code} language={language}>
-              <MermaidPreview
-                text={codeBlock.code}
-                dark={resolvedTheme === "dark"}
-                fallback={highlighted}
-              />
-            </MarkdownCodeBlock>
+            <MarkdownMermaidCodeBlock
+              code={codeBlock.code}
+              dark={resolvedTheme === "dark"}
+              fallback={highlighted}
+            />
           );
         }
 
@@ -617,34 +1020,88 @@ function ChatMarkdown({ text, cwd, isStreaming = false, decorateLink }: ChatMark
         );
       },
     }),
-    [cwd, decorateLink, diffThemeName, isStreaming, resolvedTheme],
+    [
+      decorateLink,
+      diffThemeName,
+      environmentId,
+      isStreaming,
+      linkedThreadSource,
+      onUseArtifactTemplate,
+      renderImage,
+      resolvedTheme,
+      skills,
+    ],
   );
 
   const incrementalParsing = isStreaming === true && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
 
-  // Only the $$ form counts as math. A single dollar sign is far more often a price or a shell
-  // variable in agent output ("costs $5 and $10", "$HOME"), so it is left alone.
-  const hasMath = text.includes("$$");
+  const mathRenderingEnabled = useAtomValue(
+    clientSettingsAtom,
+    (settings) => settings.mathRenderingEnabled,
+  );
+  const hasMath = mathRenderingEnabled && mayContainChatMath(text);
   useEffect(() => {
     if (hasMath) void import("katex/dist/katex.min.css");
   }, [hasMath]);
 
-  const remarkPlugins = useMemo(
+  const skillNames = useMemo(() => new Set(skills?.map(({ name }) => name)), [skills]);
+  const mathSkillSource = hasMath && skillNames.size > 0 && text.includes("$") ? text : undefined;
+  const remarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
     () => [
       remarkGfm,
       remarkGithubAlerts,
-      ...(hasMath ? [[remarkMath, { singleDollarTextMath: false }] as const] : []),
-      ...(incrementalParsing ? [createIncrementalMarkdownPlugin()] : []),
+      remarkCodexDirectives,
+      ...(hasMath
+        ? mathSkillSource !== undefined
+          ? [[remarkChatMath, { source: mathSkillSource, skillNames }] as const]
+          : [remarkChatMath]
+        : []),
+      // Skill-aware math uses source offsets. The incremental parser can pass a rebased suffix.
+      ...(incrementalParsing && mathSkillSource === undefined
+        ? [createIncrementalMarkdownPlugin()]
+        : []),
     ],
-    [hasMath, incrementalParsing],
+    [hasMath, incrementalParsing, mathSkillSource, skillNames],
   );
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-    () => (hasMath ? [[rehypeKatex, { strict: "ignore", throwOnError: false }]] : []),
-    [hasMath],
+    () => [
+      () => rehypeConversationLinks(environmentId),
+      function rehypeFileChips(): ReturnType<typeof rehypeChatMath> {
+        return (tree, file) => {
+          const source = assistantFileChips ? String(file) : "";
+          for (const [node, chip] of collectMarkdownFileChips(
+            tree,
+            cwd,
+            assistantFileChips,
+            renderImage,
+          )) {
+            if (markdownConversationLinks.has(node)) continue;
+            if (node.tagName !== "a") {
+              // Keep the normal code and image renderers for all other nodes.
+              node.tagName = "a";
+              node.properties = { href: "#" };
+              node.children = [];
+            }
+            const start = node.position?.start.offset;
+            const end = node.position?.end.offset;
+            const copyMarkdown =
+              assistantFileChips && start !== undefined && end !== undefined
+                ? source.slice(start, end)
+                : undefined;
+            markdownFileChips.set(node, { ...chip, ...(copyMarkdown ? { copyMarkdown } : {}) });
+          }
+        };
+      },
+      ...(hasMath ? [rehypeChatMath] : []),
+    ],
+    [assistantFileChips, cwd, environmentId, hasMath, renderImage],
   );
 
   return (
-    <div className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/80">
+    <div
+      className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/80"
+      onCopy={copyConversationLinkSelection}
+    >
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}

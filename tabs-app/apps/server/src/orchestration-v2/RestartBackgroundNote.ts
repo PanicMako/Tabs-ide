@@ -1,5 +1,7 @@
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RestartCancelledBackgroundWork,
   OrchestrationV2Run,
@@ -7,9 +9,52 @@ import type {
   OrchestrationV2TurnItem,
 } from "@tabs/contracts";
 import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+
+export function awaitsRestartCancelledWork(work: Pick<Work, "kind" | "awaited">): boolean {
+  return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
+}
+
+/** Native subagents may execute in a child provider thread while their launching run awaits them. */
+export function awaitingProviderThreadId(
+  item: OrchestrationV2TurnItem,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "providerThreadId">>,
+): OrchestrationV2ProviderThread["id"] | null | undefined {
+  const launchProviderThreadId = runs.find((run) => run.id === item.runId)?.providerThreadId;
+  return item.type === "subagent" && item.origin === "provider_native"
+    ? (launchProviderThreadId ?? item.providerThreadId)
+    : (item.providerThreadId ?? launchProviderThreadId);
+}
+
+/** Check the thread's current lifecycle before offering or admitting an automatic restart. */
+export function restartContinuationThreadBlocked(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil"
+  >,
+  now: DateTime.Utc,
+): boolean {
+  return (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled" ||
+    (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
+  );
+}
+
+/** A queued run cancelled before execution does not supersede work the server interrupted. */
+export function cancelledBeforeStart(
+  run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
+): boolean {
+  return (
+    run.status === "cancelled" &&
+    run.startedAt === null &&
+    run.restartContinuationOfRunId === undefined
+  );
+}
 
 const MAX_LABEL_LENGTH = 160;
 
@@ -78,6 +123,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
+    ...(task.awaited === true ? { awaited: true } : {}),
   };
 }
 
@@ -121,6 +167,15 @@ export function isRestartNoteSource(
       (turn) => turn.runAttemptId === source.activeAttemptId && turn.status === "cancelled",
     )
   );
+}
+
+export function isRestartContinuationSource(
+  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+): boolean {
+  return isRestartNoteSource(source, providerTurns)
+    ? (source.restartCancelledBackgroundWork ?? []).some(awaitsRestartCancelledWork)
+    : source.status === "cancelled";
 }
 
 /**

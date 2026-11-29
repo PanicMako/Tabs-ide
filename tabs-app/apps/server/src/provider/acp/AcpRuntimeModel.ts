@@ -116,7 +116,7 @@ function trailingIncompleteUtf8Start(bytes: Uint8Array): number {
   return bytes.length - leadIndex < expectedLength ? leadIndex : bytes.length;
 }
 
-function decodeTerminalOutputChunk(
+export function decodeTerminalOutputChunk(
   pending: Uint8Array | undefined,
   encoded: string,
 ): { readonly text: string; readonly pendingOutputBytes?: Uint8Array } | undefined {

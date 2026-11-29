@@ -20,7 +20,7 @@
   padding: 9px 16px;
   min-height: 40px;
   border: 1px solid var(--border);
-  border-radius: 24px;
+  border-radius: var(--radius-shell);
   cursor: pointer;
   color: var(--foreground);
 }
@@ -69,7 +69,7 @@
 .font-reel-choice:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
 }
 .font-reel-paging {
   display: flex;
@@ -86,7 +86,7 @@
 .font-reel-paging button {
   padding: 10px;
   cursor: pointer;
-  border-radius: 24px;
+  border-radius: var(--radius-shell);
 }
 .font-reel-paging button:disabled {
   opacity: 0.25;
@@ -125,7 +125,7 @@
   font-size: var(--reel-ui-size);
   background: var(--background);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-surface);
   overflow: hidden;
   min-width: 0;
   transform-origin: center;
@@ -141,7 +141,7 @@
 }
 .font-reel-app-tabs span {
   padding: 8px 12px;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
 }
 .font-reel-app-tabs span:nth-child(2) {
   background: var(--background);
@@ -169,7 +169,7 @@
 .font-reel-app-nav span {
   padding: 8px 6px;
   color: var(--muted-foreground);
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   overflow-wrap: anywhere;
 }
 .font-reel-app-nav .selected {
@@ -212,7 +212,7 @@
   white-space: pre-wrap;
   background: var(--card);
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -228,7 +228,7 @@
   margin-top: auto;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
@@ -471,7 +471,7 @@
   font: 16px/1 var(--reel-ui);
   color: var(--foreground);
   background: var(--muted);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   width: 24px;
   height: 24px;
   flex: none;
@@ -672,7 +672,7 @@
   min-height: 36px;
   padding: 8px 14px;
   border: 1px solid var(--border);
-  border-radius: 24px;
+  border-radius: var(--radius-shell);
   color: var(--foreground);
   cursor: pointer;
 }

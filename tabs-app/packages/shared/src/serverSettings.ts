@@ -1,18 +1,25 @@
+import type { ModelPreferences, ProviderModelPreferencePatch } from "@tabs/contracts/settings";
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  withIdleCompaction,
   isProviderDriverKind,
   isProviderAvailable,
   resolveProviderInstanceEnabled,
   isProviderTextGenerationCapable,
+  normalizeSourceControlHost,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   type ProviderDriverKind,
   ProviderInstanceId,
+  RuntimeMode,
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  SOURCE_CONTROL_HOST_PROVIDERS,
+  textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,6 +32,18 @@ import {
   normalizeServerBackgroundActivitySettings,
   resolveBackgroundActivitySettings,
 } from "./backgroundActivitySettings.ts";
+
+/** RuntimeMode literals are ordered from Supervised to Full access. */
+export function runtimeModeExceeds(mode: RuntimeMode, ceiling: RuntimeMode | undefined): boolean {
+  return (
+    ceiling !== undefined &&
+    RuntimeMode.literals.indexOf(mode) > RuntimeMode.literals.indexOf(ceiling)
+  );
+}
+
+export function capRuntimeMode(mode: RuntimeMode, ceiling: RuntimeMode | undefined): RuntimeMode {
+  return ceiling !== undefined && runtimeModeExceeds(mode, ceiling) ? ceiling : mode;
+}
 
 const ServerSettingsJson = fromLenientJson(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownOption(ServerSettingsJson);
@@ -76,6 +95,10 @@ export function isModelSelectionProviderEnabled(
   if (!selection || !selection.instanceId) {
     return false;
   }
+  const generator = textGeneratorForSelection(settings, selection.instanceId);
+  if (generator !== undefined) {
+    return generator.enabled;
+  }
   const instanceConfig = settings.providerInstances[selection.instanceId];
   if (instanceConfig !== undefined) {
     return resolveProviderInstanceEnabled(instanceConfig);
@@ -85,6 +108,26 @@ export function isModelSelectionProviderEnabled(
     isProviderDriverKind(selection.instanceId) &&
     getLegacyProviderSettings(settings, selection.instanceId)?.enabled === true
   );
+}
+
+/** Transcript cleanup follows the text generation model unless a usable dedicated model is set. */
+export function resolveSpeechPostProcessingModelSelection(
+  settings: ServerSettings,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection | null {
+  const selection = settings.speechPostProcessingModelSelection;
+  if (!selection || !isModelSelectionProviderEnabled(settings, selection)) {
+    return settings.textGenerationModelSelection;
+  }
+  if (providers === undefined || textGeneratorForSelection(settings, selection.instanceId)) {
+    return selection;
+  }
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  return provider?.enabled === true &&
+    isProviderAvailable(provider) &&
+    isProviderTextGenerationCapable(provider)
+    ? selection
+    : settings.textGenerationModelSelection;
 }
 
 export function resolveSourceControlWriterModelSelection(
@@ -182,6 +225,48 @@ function mergeSettingsEntries<Value>(
     }
   }
   return Object.fromEntries(next);
+}
+
+function mergeSourceControlHosts(
+  current: ServerSettings["sourceControlHosts"],
+  patch: NonNullable<ServerSettingsPatch["sourceControlHosts"]>,
+): ServerSettings["sourceControlHosts"] {
+  const next = { ...current };
+  for (const provider of SOURCE_CONTROL_HOST_PROVIDERS) {
+    const providerPatch = patch[provider];
+    if (providerPatch === undefined) continue;
+    const hosts = { ...current[provider].hosts };
+    const tokens = { ...current[provider].tokens };
+
+    for (const [key, patch] of Object.entries(providerPatch.hosts ?? {})) {
+      const host = normalizeSourceControlHost(key);
+      if (host === null) continue;
+      if (patch === null) {
+        delete hosts[host];
+        continue;
+      }
+      const entry = { ...hosts[host] };
+      if (patch.enabled === null) delete entry.enabled;
+      else if (patch.enabled !== undefined) entry.enabled = patch.enabled;
+      if (patch.account !== undefined) {
+        const account = patch.account?.trim();
+        if (account) entry.account = account;
+        else delete entry.account;
+      }
+      hosts[host] = entry;
+    }
+
+    for (const [key, value] of Object.entries(providerPatch.tokens ?? {})) {
+      const host = normalizeSourceControlHost(key);
+      if (host === null) continue;
+      const token = value?.trim();
+      if (token) tokens[host] = token;
+      else delete tokens[host];
+    }
+
+    next[provider] = { hosts, tokens };
+  }
+  return next;
 }
 
 /**
@@ -284,9 +369,12 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
+    textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
+    sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    usageModelFilter: usageModelFilterPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     // Replaced whole, so a reset or a removed color does not survive a merge.
@@ -295,12 +383,19 @@ export function applyServerSettingsPatch(
     subagentModels: subagentModelsPatch,
     // Replaced whole: a deleted or reordered command must not survive a merge.
     terminalQuickCommands: terminalQuickCommandsPatch,
+    hiddenThreadTags: hiddenThreadTagsPatch,
+    favorites,
+    providerModelPreferences,
+    updateProviderModelPreference,
+    migrateModelPreferences,
     // Already translated into `projectSettingsOverrides` above; the legacy
     // maps are derived views and must never be merged directly.
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     // Handle defaultThreadEnvMode explicitly to prevent null leaking into deepMerge
     defaultThreadEnvMode: defaultThreadEnvModePatch,
+    idleCompaction,
+    compactIdleThreads,
     ...patchForMerge
   } = patch;
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
@@ -339,13 +434,27 @@ export function applyServerSettingsPatch(
           }
         : undefined;
   const next = deepMerge(current, patchForMerge);
+  const initialModelPreferences =
+    providerModelPreferences ??
+    current.providerModelPreferences ??
+    migrateModelPreferences?.providerModelPreferences ??
+    null;
   const nextWithReplacementsBase = {
     ...next,
+    ...(patch.offeredSourceControlProviders &&
+    Object.keys(patch.offeredSourceControlProviders).length === 0
+      ? { offeredSourceControlProviders: {} }
+      : {}),
+    favorites: favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null,
+    providerModelPreferences: updateProviderModelPreference
+      ? applyProviderModelPreferencePatch(initialModelPreferences, updateProviderModelPreference)
+      : initialModelPreferences,
     ...(userThemePatch !== undefined ? { userTheme: userThemePatch } : {}),
     ...(subagentModelsPatch !== undefined ? { subagentModels: subagentModelsPatch } : {}),
     ...(terminalQuickCommandsPatch !== undefined
       ? { terminalQuickCommands: terminalQuickCommandsPatch }
       : {}),
+    ...(hiddenThreadTagsPatch !== undefined ? { hiddenThreadTags: hiddenThreadTagsPatch } : {}),
     ...(defaultThreadEnvModePatch !== undefined
       ? { defaultThreadEnvMode: defaultThreadEnvModePatch ?? "local" }
       : {}),
@@ -417,12 +526,25 @@ export function applyServerSettingsPatch(
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
       : {}),
+    ...(sourceControlHostsPatch !== undefined
+      ? {
+          sourceControlHosts: mergeSourceControlHosts(
+            current.sourceControlHosts,
+            sourceControlHostsPatch,
+          ),
+        }
+      : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {
           usageLimitSources: mergeSettingsEntries(
             current.usageLimitSources,
             usageLimitSourcesPatch,
           ),
+        }
+      : {}),
+    ...(textGeneratorsPatch !== undefined
+      ? {
+          textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch),
         }
       : {}),
     ...(usagePriceOverridesPatch !== undefined
@@ -441,12 +563,26 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
+    ...(usageModelFilterPatch !== undefined ? { usageModelFilter: usageModelFilterPatch } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
+      : {}),
+    ...(patch.speechPostProcessingModelSelection !== undefined
+      ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };
+  const currentCompaction = globalIdleCompaction(current);
+  const nextCompaction =
+    idleCompaction ??
+    (typeof compactIdleThreads === "string"
+      ? compactIdleThreads
+      : compactIdleThreads === true
+        ? "beforeCacheExpires"
+        : compactIdleThreads === false && currentCompaction === "beforeCacheExpires"
+          ? "onReturn"
+          : undefined);
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
   );
@@ -454,7 +590,9 @@ export function applyServerSettingsPatch(
     normalizedBackgroundActivity,
   );
   const nextWithReplacements = {
-    ...nextWithReplacementsBase,
+    ...(nextCompaction === undefined
+      ? nextWithReplacementsBase
+      : withIdleCompaction(nextWithReplacementsBase, nextCompaction)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,
@@ -484,4 +622,76 @@ export function applyServerSettingsPatch(
     ...nextWithReplacements,
     textGenerationModelSelection: createModelSelection(instanceId, model, options),
   };
+}
+
+export function resolveModelPreferences(
+  settings: Pick<ServerSettings, keyof ModelPreferences> | null,
+  legacy: ModelPreferences,
+): ModelPreferences {
+  return {
+    favorites: settings?.favorites ?? legacy.favorites,
+    providerModelPreferences: settings?.providerModelPreferences ?? legacy.providerModelPreferences,
+  };
+}
+
+export function modelPreferencesMigrationPatch(
+  settings: Pick<ServerSettings, keyof ModelPreferences>,
+  legacy: ModelPreferences,
+): ServerSettingsPatch["migrateModelPreferences"] {
+  const favorites =
+    settings.favorites == null && legacy.favorites.length > 0 ? legacy.favorites : undefined;
+  const providerModelPreferences =
+    settings.providerModelPreferences == null &&
+    Object.keys(legacy.providerModelPreferences).length > 0
+      ? legacy.providerModelPreferences
+      : undefined;
+  return favorites === undefined && providerModelPreferences === undefined
+    ? undefined
+    : {
+        ...(favorites === undefined ? {} : { favorites }),
+        ...(providerModelPreferences === undefined ? {} : { providerModelPreferences }),
+      };
+}
+
+export function applyProviderModelPreferencePatch(
+  preferences: ModelPreferences["providerModelPreferences"] | null,
+  patch: ProviderModelPreferencePatch,
+): ModelPreferences["providerModelPreferences"] {
+  const { provider, hiddenModels, modelOrder, favoritesFirst, setModelHidden, setModelFavorite } =
+    patch;
+  const { [provider]: current, ...otherProviders } = preferences ?? {};
+  const currentHidden = hiddenModels ?? current?.hiddenModels ?? [];
+  const currentFavorites = current?.favoriteModels;
+  const nextHidden = setModelHidden
+    ? updateModelList(currentHidden, setModelHidden.model, setModelHidden.hidden)
+    : currentHidden;
+  const nextFavorites = setModelFavorite
+    ? updateModelList(currentFavorites ?? [], setModelFavorite.model, setModelFavorite.favorite)
+    : currentFavorites;
+  const nextOrder = modelOrder ?? current?.modelOrder ?? [];
+  const nextFavoritesFirst =
+    favoritesFirst === false ? undefined : (favoritesFirst ?? current?.favoritesFirst);
+  if (
+    nextHidden.length === 0 &&
+    nextOrder.length === 0 &&
+    (nextFavorites?.length ?? 0) === 0 &&
+    nextFavoritesFirst !== true
+  )
+    return otherProviders;
+  return {
+    ...otherProviders,
+    [provider]: {
+      hiddenModels: nextHidden,
+      modelOrder: nextOrder,
+      ...(nextFavoritesFirst === undefined ? {} : { favoritesFirst: nextFavoritesFirst }),
+      ...(nextFavorites === undefined || (setModelFavorite && nextFavorites.length === 0)
+        ? {}
+        : { favoriteModels: nextFavorites }),
+    },
+  };
+}
+
+function updateModelList(models: ReadonlyArray<string>, model: string, include: boolean) {
+  if (!include) return models.filter((item) => item !== model);
+  return models.includes(model) ? models : [...models, model];
 }

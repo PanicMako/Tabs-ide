@@ -1,6 +1,14 @@
+import { useServerConfig } from "~/state/settings";
+import { policyForLockedSetting } from "~/state/managedPolicy";
 import { useEffect, useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_MODEL, type ManagedWorktree, type StorageInventory } from "@tabs/contracts";
+import {
+  DEFAULT_MODEL,
+  IDLE_COMPACTION_MODES,
+  globalIdleCompaction,
+  type ManagedWorktree,
+  type StorageInventory,
+} from "@tabs/contracts";
 import { projectsAtom } from "~/state/threads";
 import { useWorkspaceActiveProjectId, workspaceShellActions } from "~/state/workspaceShell";
 import { getPrimaryEnvironmentId } from "~/connection/environmentApiRegistry";
@@ -13,10 +21,13 @@ import { newCommandId, newProjectId } from "~/lib/utils";
 import { makeAppModelSelection } from "~/modelSelection";
 import { Button } from "../ui/button";
 import { RefreshCwIcon } from "lucide-react";
-import { SettingsSectionHeader } from "./SettingsLayout";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SettingsRow, SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 import { NewWorktreeSettings } from "./NewWorktreeSettings";
 import { ArchivedThreadsSettings } from "./ArchivedThreadsSettings";
 import { WorkspaceCleanupSection } from "./WorkspaceCleanupSection";
+import { DatabaseStorageSettings } from "./DatabaseStorageSettings";
+import { StorageCleanupSettings } from "./StorageCleanupSettings";
 import { WorkspaceMaintenanceView, maintenanceBytes } from "./WorkspaceMaintenanceView";
 
 export default function WorkspaceMaintenanceSettings() {
@@ -37,6 +48,12 @@ export default function WorkspaceMaintenanceSettings() {
   const { handleNewThread } = useHandleNewThread();
   const navigate = useNavigate();
   const cleanup = useSettings((s) => s.storageCleanup);
+  const idleCompaction = useSettings(globalIdleCompaction);
+  const policy = useServerConfig()?.managedPolicy;
+  const retentionPolicy = policyForLockedSetting(policy, "storageCleanup.logsAfterDays");
+  const compactionPolicy =
+    policyForLockedSetting(policy, "idleCompaction") ??
+    policyForLockedSetting(policy, "compactIdleThreads");
   const { updateSettings: update } = useUpdateSettings();
   const generation = useRef(0);
   const operationGeneration = useRef(0);
@@ -102,7 +119,7 @@ export default function WorkspaceMaintenanceSettings() {
     <div className="workspace-maintenance space-y-6" aria-busy={busy}>
       <SettingsSectionHeader
         title="Worktrees & Storage"
-        description="Manage isolated checkouts and reclaim old application logs on this computer."
+        description="Manage isolated checkouts and application storage."
         actions={
           <Button
             variant="outline"
@@ -127,6 +144,40 @@ export default function WorkspaceMaintenanceSettings() {
         </div>
       )}
       <NewWorktreeSettings />
+      <SettingsSection title="Conversations">
+        <SettingsRow
+          title="Compact idle Claude threads"
+          description="Reduce the context Claude re-reads in long conversations. Conversation history stays available. Individual Claude providers can override this setting."
+          managedPolicy={compactionPolicy}
+          control={
+            <Select
+              disabled={Boolean(compactionPolicy)}
+              value={idleCompaction}
+              onValueChange={(value) => {
+                const mode = IDLE_COMPACTION_MODES.find((entry) => entry.value === value);
+                if (mode) void update({ idleCompaction: mode.value });
+              }}
+            >
+              <SelectTrigger
+                aria-label="Compact idle Claude threads"
+                size="sm"
+                className="w-full sm:w-56"
+              >
+                <SelectValue>
+                  {IDLE_COMPACTION_MODES.find((entry) => entry.value === idleCompaction)?.label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {IDLE_COMPACTION_MODES.map((mode) => (
+                  <SelectItem key={mode.value} value={mode.value}>
+                    {mode.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      </SettingsSection>
       <ArchivedThreadsSettings />
       <WorkspaceCleanupSection cwd={project?.cwd ?? null} />
       <WorkspaceMaintenanceView
@@ -203,8 +254,11 @@ export default function WorkspaceMaintenanceSettings() {
           })
         }
         retentionDays={cleanup.logsAfterDays}
+        retentionPolicy={retentionPolicy}
         onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
       />
+      <StorageCleanupSettings onComplete={() => void perform(async () => {})} />
+      <DatabaseStorageSettings />
       {confirmDialog}
     </div>
   );

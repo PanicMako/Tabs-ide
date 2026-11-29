@@ -486,7 +486,7 @@ export function AgentsSplitWorkspace({
                 type="button"
                 onClick={() => activatePane(secondaryThread.id)}
                 aria-label={`Switch to ${secondaryThread.title}`}
-                className="flex min-w-0 items-center gap-1 rounded-md border border-border/60 bg-accent/40 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                className="flex min-w-0 items-center gap-1 rounded-control border border-border/60 bg-accent/40 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
               >
                 <span className="shrink-0">Switch to</span>
                 <span className="truncate">{secondaryThread.title}</span>
@@ -495,7 +495,7 @@ export function AgentsSplitWorkspace({
             <button
               type="button"
               onClick={() => handleClosePane(secondaryPaneId ?? activePaneId)}
-              className="rounded-md p-1 text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-colors"
+              className="rounded-control p-1 text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-colors"
               aria-label="Unsplit workspace"
             >
               <XIcon className="size-3.5" />

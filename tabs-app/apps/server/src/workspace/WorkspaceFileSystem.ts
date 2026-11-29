@@ -13,6 +13,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -26,6 +29,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { isNetworkPath } from "@tabs/shared/path";
+import { openMediaFile, readMediaFileHeader } from "../assets/MediaFile.ts";
+import { expandHomePathWith } from "../pathExpansion.ts";
+import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
@@ -108,12 +114,17 @@ export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
+    readonly getMetadata: (
+      input: FilesystemGetMetadataInput,
+      serverStateDir: string,
+    ) => Effect.Effect<FilesystemGetMetadataResult>;
     /**
      * Read a UTF-8 text file relative to the workspace root, or any host file by
      * absolute path.
      */
     readonly readFile: (
       input: ProjectReadFileInput,
+      options?: { readonly transferBinary?: boolean },
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -126,6 +137,7 @@ export class WorkspaceFileSystem extends Context.Service<
      */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      options?: { readonly transferBinary?: boolean },
     ) => Effect.Effect<
       ProjectWriteFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -139,6 +151,62 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+
+  const isWithinPath = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+
+  const getMetadata: WorkspaceFileSystem["Service"]["getMetadata"] = Effect.fn(
+    "WorkspaceFileSystem.getMetadata",
+  )(function* (input, serverStateDir) {
+    const realStateDir = yield* fileSystem
+      .realPath(serverStateDir)
+      .pipe(Effect.orElseSucceed(() => path.resolve(serverStateDir)));
+    const metadataForPath = Effect.fnUntraced(function* (
+      requestedPath: string,
+    ): Effect.fn.Return<FilesystemEntryMetadata | null> {
+      const absolutePath = expandHomePathWith(requestedPath, path);
+      // Chat links are agent-authored. Windows can authenticate to a network
+      // share as soon as a filesystem operation touches its path.
+      if (!path.isAbsolute(absolutePath) || isNetworkPath(absolutePath)) return null;
+      const resolved = yield* fileSystem.realPath(absolutePath).pipe(Effect.option);
+      if (resolved._tag === "None") return null;
+      const realPath = resolved.value;
+      if (
+        isNetworkPath(realPath) ||
+        isWithinPath(realStateDir, realPath) ||
+        isWithinPath("/dev/fd", realPath)
+      ) {
+        return null;
+      }
+
+      const stat = yield* fileSystem.stat(realPath).pipe(Effect.option);
+      if (stat._tag === "None") return null;
+      if (stat.value.type === "Directory") return { kind: "directory" };
+      if (stat.value.type !== "File") return { kind: "other" };
+
+      const byteLength = Number(stat.value.size);
+      if (path.extname(absolutePath) !== "" || byteLength === 0) {
+        return { kind: "file", byteLength };
+      }
+
+      const mimeType = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* openMediaFile(realPath);
+          if (file === null) return undefined;
+          const header = yield* readMediaFileHeader(realPath, file, 512);
+          return fileHeaderMimeType(header);
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      return { kind: "file", byteLength, ...(mimeType === undefined ? {} : { mimeType }) };
+    });
+
+    const paths = [...new Set(input.paths)];
+    const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
+    const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
+    return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
+  });
 
   /**
    * Resolves the file a read targets. Workspace-relative paths must stay inside the
@@ -229,9 +297,19 @@ export const make = Effect.gen(function* () {
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
-  )(function* (input) {
+  )(function* (input, options) {
     const target = yield* resolveReadTarget(input);
     const { realTargetPath, realWorkspaceRoot } = target;
+    if (
+      options?.transferBinary &&
+      (!realWorkspaceRoot ||
+        realTargetPath !== path.resolve(realWorkspaceRoot, target.relativePath))
+    ) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
 
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
@@ -321,7 +399,22 @@ export const make = Effect.gen(function* () {
           const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
           const buffer = Buffer.alloc(bytesToRead);
           const { bytesRead } = yield* Effect.tryPromise({
-            try: () => handle.read(buffer, 0, bytesToRead, 0),
+            try: async () => {
+              if (!options?.transferBinary) return handle.read(buffer, 0, bytesToRead, 0);
+              let bytesRead = 0;
+              while (bytesRead < bytesToRead) {
+                const chunk = await handle.read(
+                  buffer,
+                  bytesRead,
+                  bytesToRead - bytesRead,
+                  bytesRead,
+                );
+                if (chunk.bytesRead === 0)
+                  throw new Error("The selected file changed while reading.");
+                bytesRead += chunk.bytesRead;
+              }
+              return { bytesRead };
+            },
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
@@ -333,7 +426,7 @@ export const make = Effect.gen(function* () {
               }),
           });
           const fileBytes = buffer.subarray(0, bytesRead);
-          if (fileBytes.includes(0)) {
+          if (!options?.transferBinary && fileBytes.includes(0)) {
             return yield* new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
               relativePath: input.relativePath,
@@ -343,7 +436,9 @@ export const make = Effect.gen(function* () {
 
           return {
             relativePath: target.relativePath,
-            contents: new TextDecoder("utf-8").decode(fileBytes),
+            contents: options?.transferBinary
+              ? fileBytes.toString("base64")
+              : new TextDecoder("utf-8").decode(fileBytes),
             byteLength: stat.size,
             truncated: stat.size > PROJECT_READ_FILE_MAX_BYTES,
           };
@@ -366,7 +461,7 @@ export const make = Effect.gen(function* () {
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
+  )(function* (input, options) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -397,7 +492,9 @@ export const make = Effect.gen(function* () {
             if (
               relative === ".." ||
               relative.startsWith(`..${path.sep}`) ||
-              path.isAbsolute(relative)
+              path.isAbsolute(relative) ||
+              (options?.transferBinary &&
+                candidate !== path.resolve(realWorkspaceRoot, target.relativePath))
             ) {
               throw new WorkspaceFilePathEscapeError({
                 workspaceRoot: input.cwd,
@@ -449,6 +546,17 @@ export const make = Effect.gen(function* () {
     );
 
     const openFileSafely = async () => {
+      if (options?.transferBinary) {
+        const handle = await NodeFSP.open(
+          absolutePath,
+          NodeFS.constants.O_WRONLY |
+            NodeFS.constants.O_CREAT |
+            NodeFS.constants.O_EXCL |
+            (NodeFS.constants.O_NOFOLLOW ?? 0),
+          0o600,
+        );
+        return { handle, created: true };
+      }
       try {
         const handle = await NodeFSP.open(
           absolutePath,
@@ -565,7 +673,7 @@ export const make = Effect.gen(function* () {
               if (!created) {
                 await handle.truncate(0);
               }
-              await handle.writeFile(input.contents, "utf-8");
+              await handle.writeFile(input.contents, options?.transferBinary ? "base64" : "utf-8");
             },
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -576,7 +684,18 @@ export const make = Effect.gen(function* () {
                 operation: "write-file",
                 cause,
               }),
-          });
+          }).pipe(
+            Effect.tapError(() =>
+              options?.transferBinary
+                ? Effect.tryPromise(async () => {
+                    const current = await NodeFSP.lstat(absolutePath);
+                    if (current.dev === stat.dev && current.ino === stat.ino) {
+                      await NodeFSP.unlink(absolutePath);
+                    }
+                  }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
         }),
       ({ handle }) =>
         Effect.tryPromise({
@@ -596,7 +715,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

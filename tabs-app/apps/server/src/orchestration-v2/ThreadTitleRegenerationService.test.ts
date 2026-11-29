@@ -44,6 +44,7 @@ const adapter = {
 
 function makeHarness(
   options: {
+    readonly threadTitleInstructions?: string;
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
   } = {},
 ) {
@@ -73,6 +74,7 @@ function makeHarness(
               faviconPath: null,
               projectIcon: null,
               scripts: [],
+              trackedFolders: [],
               createdAt: "2026-06-20T00:00:00.000Z",
               updatedAt: "2026-06-20T00:00:00.000Z",
               deletedAt: null,
@@ -86,7 +88,15 @@ function makeHarness(
         layerThreadManagement,
         layerProjectedProjects,
         Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
-        ServerSettings.layerTest({}),
+        ServerSettings.layerTest({
+          ...(options.threadTitleInstructions
+            ? {
+                projectSettingsOverrides: {
+                  [projectId]: { threadTitleInstructions: options.threadTitleInstructions },
+                },
+              }
+            : {}),
+        }),
       ),
     ),
   );
@@ -300,6 +310,7 @@ describe("ThreadTitleRegenerationService", () => {
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () => Effect.succeed({ title: "Fresh title" }),
+        threadTitleInstructions: "Use title case.",
       });
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -319,6 +330,7 @@ describe("ThreadTitleRegenerationService", () => {
 
         const call = harness.generateThreadTitle.mock.calls[0]?.[0];
         assert.equal(call?.previousTitle, "Seed title");
+        assert.equal(call?.policy?.threadTitleInstructions, "Use title case.");
         assert.equal(call?.cwd, "/repo");
         assert.include(call?.message, "USER:\nInvestigate the flaky login test");
         const projection = yield* threads.getThreadProjection(threadId);

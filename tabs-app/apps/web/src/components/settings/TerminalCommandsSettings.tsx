@@ -80,7 +80,7 @@ function CommandRow(props: {
         ref={setActivatorNodeRef}
         disabled={!props.canDrag}
         aria-label={`Reorder ${quickCommandTitle(command)}`}
-        className="flex size-6 shrink-0 cursor-grab items-center justify-center rounded-[var(--radius-control)] text-muted-foreground hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:cursor-default disabled:opacity-30"
+        className="flex size-6 shrink-0 cursor-grab items-center justify-center rounded-small text-muted-foreground hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:cursor-default disabled:opacity-30"
         {...attributes}
         {...listeners}
       >

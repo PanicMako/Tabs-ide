@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import type { ChatAttachment } from "@tabs/contracts";
 import { htmlRenderFromToolItem } from "@tabs/shared/toolOutput";
+import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
 
 import {
   normalizeAttachmentRelativePath,
@@ -116,17 +117,18 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
 }
 
 /**
- * Attachments a thread's `html_render` tool calls published. Only ids minted
+ * Attachments published by HTML render tools or MCP Apps. Only ids minted
  * for this thread count, so deleting a fork never removes its source's pages.
  */
-export function threadHtmlRenderAttachmentIds(
+export function threadToolDocumentAttachmentIds(
   threadId: string,
   items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
 ) {
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
-    const attachmentId = htmlRenderFromToolItem(item)?.attachmentId;
+    const attachmentId =
+      htmlRenderFromToolItem(item)?.attachmentId ?? mcpAppFromToolOutput(item.output)?.attachmentId;
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]

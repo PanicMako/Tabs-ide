@@ -61,6 +61,8 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
   disabled?: boolean;
   triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
   triggerClassName?: string;
+  triggerAriaLabel?: string;
+  triggerLabel?: string;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -73,7 +75,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
     props.instanceEntries.find((e) => e.instanceId === props.activeInstanceId) ?? null;
   const activeModels = props.modelOptionsByInstance.get(props.activeInstanceId) ?? [];
   const selectedModel = activeModels.find((m) => m.slug === props.model) ?? activeModels[0];
-  const triggerModelName = selectedModel?.name ?? props.model;
+  const triggerModelName = props.triggerLabel ?? selectedModel?.name ?? props.model;
   const triggerProviderName = activeEntry
     ? driverDisplayName(activeEntry.driverKind)
     : props.activeInstanceId;
@@ -117,11 +119,12 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
               props.triggerClassName,
             )}
             disabled={props.disabled}
+            aria-label={props.triggerAriaLabel}
           />
         }
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          {activeEntry
+          {activeEntry && props.triggerLabel === undefined
             ? (() => {
                 const DriverIcon = DRIVER_ICON[activeEntry.driverKind];
                 return DriverIcon ? (
@@ -141,7 +144,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
               {triggerModelName}
             </TooltipTrigger>
             <TooltipPopup side="top">
-              {triggerProviderName} — {triggerModelName}
+              {props.triggerLabel ?? `${triggerProviderName} — ${triggerModelName}`}
             </TooltipPopup>
           </Tooltip>
         </span>
@@ -175,20 +178,28 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                   </div>
                   {models.map((m) => {
                     const isActive =
-                      entry.instanceId === props.activeInstanceId && m.slug === props.model;
+                      props.triggerLabel === undefined &&
+                      entry.instanceId === props.activeInstanceId &&
+                      m.slug === props.model;
                     const isPinned = isPinnedModel(pinnedModels, entry.instanceId, m.slug);
                     return (
                       <div
                         key={`${entry.instanceId}:${m.slug}`}
                         className={cn(
-                          "group/row flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                          "group/row flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
                           isActive
                             ? "bg-accent text-accent-foreground font-medium"
                             : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
                         )}
-                        onClick={() => handleSelect(entry.instanceId, m.slug)}
                       >
-                        <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isActive}
+                          className="min-w-0 flex-1 truncate rounded-control text-left focus-visible:outline focus-visible:outline-ring"
+                          onClick={() => handleSelect(entry.instanceId, m.slug)}
+                        >
+                          {m.name}
+                        </button>
                         <button
                           type="button"
                           aria-label={isPinned ? `Unpin ${m.name}` : `Pin ${m.name}`}
@@ -196,7 +207,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                             "size-5 p-0.5 rounded-full flex items-center justify-center transition",
                             isPinned
                               ? "text-amber-500 hover:text-amber-600"
-                              : "text-muted-foreground/30 opacity-0 group-hover/row:opacity-100 hover:text-foreground",
+                              : "text-muted-foreground/30 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground",
                           )}
                           onClick={(e) => handleTogglePin(e, entry.instanceId, m.slug)}
                         >

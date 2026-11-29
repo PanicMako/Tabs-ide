@@ -18,7 +18,8 @@ import { OverviewPanel } from "./OverviewPanel";
 import { TagsPanel } from "./TagsPanel";
 import { PRsPanel } from "./PRsPanel";
 
-vi.mock("../../connection/environmentApiRegistry", () => ({
+vi.mock("../../connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connection/environmentApiRegistry")>()),
   environmentApi: vi.fn(),
 }));
 

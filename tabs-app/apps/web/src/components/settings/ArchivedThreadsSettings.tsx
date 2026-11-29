@@ -4,14 +4,15 @@ import type { ThreadId } from "@tabs/contracts";
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { archivedAgoLabel, archivedThreadRows } from "~/lib/archivedThreads";
 import { newCommandId } from "~/lib/utils";
-import { projectsAtom, threadsAtom } from "~/state/threads";
+import { projectsAtom } from "~/state/threads";
+import { tagVisibleThreadsAtom } from "~/state/threadVisibility";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
 /** Threads you archived, with a way back. Archiving is quiet, so this is where they wait. */
 export function ArchivedThreadsSettings() {
-  const threads = useAtomValue(threadsAtom);
+  const threads = useAtomValue(tagVisibleThreadsAtom);
   const projects = useAtomValue(projectsAtom);
   const rows = useMemo(() => archivedThreadRows(threads, projects), [threads, projects]);
   const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set());

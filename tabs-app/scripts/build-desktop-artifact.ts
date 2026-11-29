@@ -2,6 +2,7 @@
 import { CODE_OSS_EXTENSION_MEDIA, verifyCodeOssExtensionMedia } from "./lib/code-oss-media.ts";
 
 import { spawnSync } from "node:child_process";
+import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
 import { createHash } from "node:crypto";
 import { cpSync, createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ import {
   createWorkspaceMemberModulesFilter,
   readCodeOssWorkspaceMembers,
 } from "./lib/code-oss-workspace.ts";
+import { resolveServerRuntimeDependencies } from "./lib/server-runtime-dependencies.ts";
 import { resolveNativeDependencyTarget } from "./lib/native-dependency-target.ts";
 import { splitTargets, validateBuildTarget } from "./lib/desktop-targets.ts";
 import { createAppxBuildConfig, resolveAppxIdentity } from "./lib/windows-appx.ts";
@@ -596,6 +598,7 @@ function getRequiredMacArtifactPaths(productName: string, thin = false): readonl
       "Electron Framework",
     ),
     join(appRoot, "Contents", "Resources", "app.asar"),
+    join(appRoot, "Contents", "Resources", "apple-speech", "tabs-apple-speech"),
   ];
   // Thin builds don't bundle the VS Code runtime (it's downloaded on first run).
   if (thin) {
@@ -943,10 +946,14 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     appId: "com.tabs.app",
+    protocols: [{ name: "Tabs links", schemes: [PROMPT_LINK_SCHEME] }],
     productName,
     artifactName: "Tabs-${version}-${arch}.${ext}",
     detectUpdateChannel: false,
-    extraResources: [{ from: "build/notices", to: "notices" }],
+    extraResources: [
+      { from: "build/notices", to: "notices" },
+      ...(platform === "mac" ? [{ from: "build/apple-speech", to: "apple-speech" }] : []),
+    ],
     directories: {
       buildResources: "apps/desktop/resources",
     },
@@ -1005,6 +1012,7 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? ["zip"] : [target],
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
+      protocols: [{ name: "Web site URL", schemes: ["http", "https"] }],
       // Hardened Runtime ONLY when we can actually sign + notarize with a
       // Developer ID. electron-builder defaults it to `true`, but our unsigned
       // CI build is only AD-HOC signed (no Developer ID, no notarization).
@@ -1022,8 +1030,18 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           }
         : {}),
       extendInfo: {
+        CFBundleDocumentTypes: [
+          {
+            CFBundleTypeName: "Web page",
+            CFBundleTypeRole: "Viewer",
+            LSHandlerRank: "Alternate",
+            LSItemContentTypes: ["public.html", "public.xhtml"],
+          },
+        ],
         NSMicrophoneUsageDescription:
           "Tabs uses the microphone for voice input, and commands run by terminals and coding agents may use it too.",
+        NSSpeechRecognitionUsageDescription:
+          "Tabs transcribes your dictation on this Mac when you use Apple Speech.",
       },
       // Don't run Gatekeeper assessment during the build (the ad-hoc bundle
       // would fail it); the signed/notarized release passes it at runtime.
@@ -1445,6 +1463,33 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   return true;
 });
 
+const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageAppleSpeechDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-apple-speech.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageAppleSpeechDir, "tabs-apple-speech"),
+      ],
+      {
+        cwd: input.repoRoot,
+        ...commandOutputOptions(input.verbose),
+      },
+    ),
+  );
+});
+
 const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(function* (
   platform: typeof BuildPlatform.Type,
   stageResourcesDir: string,
@@ -1546,25 +1591,9 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     });
   }
 
-  // Drop bundled server dependencies: workspace packages (effect-acp,
-  // effect-codex-app-server) and packages bundled into the server output by
-  // tsdown (e.g. @pierre/diffs). They must not appear in the staged
-  // package.json — the staged install has no workspace and would fail to resolve them.
-  const externalServerDependencies = Object.fromEntries(
-    Object.entries(serverDependencies).filter(
-      ([name, spec]) =>
-        name !== "@pierre/diffs" &&
-        name !== "@muse-code/sdk" &&
-        (typeof spec !== "string" || !spec.startsWith("workspace:")),
-    ),
-  );
   const resolvedServerDependencies = yield* Effect.try({
     try: () =>
-      resolveCatalogDependencies(
-        externalServerDependencies,
-        rootPackageJson.workspaces.catalog,
-        "apps/server",
-      ),
+      resolveServerRuntimeDependencies(serverDependencies, rootPackageJson.workspaces.catalog),
     catch: (cause) =>
       new BuildScriptError({
         message: "Could not resolve production dependencies from apps/server/package.json.",
@@ -1642,6 +1671,14 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     options.platform,
     options.thin,
   );
+  yield* stageAppleSpeech({
+    repoRoot,
+    stageAppleSpeechDir: path.join(stageAppDir, "build", "apple-speech"),
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+
   yield* assertPlatformBuildResources(
     options.platform,
     stageResourcesDir,

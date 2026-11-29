@@ -148,6 +148,21 @@ describe("buildBranchNamePrompt", () => {
 });
 
 describe("buildThreadTitlePrompt", () => {
+  it("uses custom thread title instructions for initial and regenerated titles", () => {
+    for (const previousTitle of [undefined, "Older title"]) {
+      const result = buildThreadTitlePrompt({
+        message: "Fix reconnect",
+        previousTitle,
+        policy: {
+          kind: "custom",
+          inferRepositoryConventions: false,
+          threadTitleInstructions: "Use a short title in German.",
+        },
+      });
+      expect(result.prompt).toContain("Use a short title in German.");
+    }
+  });
+
   it("includes the user message in the prompt", () => {
     const result = buildThreadTitlePrompt({
       message: "Investigate reconnect regressions after session restore",

@@ -1,12 +1,17 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
+  ServerSettingsPatch,
   UsageLimitSourceId,
+  normalizeSourceControlHost,
   type ServerProvider,
 } from "@tabs/contracts";
 import * as Duration from "effect/Duration";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
@@ -14,6 +19,8 @@ import { resolveProjectScripts, projectScriptsInheritDefaults } from "./projectS
 import {
   applyServerSettingsPatch,
   isModelSelectionProviderEnabled,
+  modelPreferencesMigrationPatch,
+  resolveModelPreferences,
   parsePersistedServerObservabilitySettings,
   resolveSourceControlWriterModelSelection,
   resolveProjectAgentBrowserAccess,
@@ -22,6 +29,155 @@ import {
 
 /** Settings after the server has folded legacy per-project fields into `projectSettingsOverrides`. */
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+
+describe("source control host settings", () => {
+  it("defaults older files and canonicalizes host keys in persisted settings and patches", () => {
+    const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+    const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+    expect(decodeSettings({}).sourceControlHosts).toEqual({
+      github: { hosts: {}, tokens: {} },
+      "tanstack-source": { hosts: {}, tokens: {} },
+    });
+    const github = {
+      hosts: { " Git.Example.:08443 ": { enabled: false } },
+      tokens: { "Git.Example:8443": "token" },
+    };
+    for (const parse of [decodeSettings, decodePatch, Schema.encodeSync(ServerSettingsPatch)]) {
+      expect(parse({ sourceControlHosts: { github } }).sourceControlHosts?.github).toEqual({
+        hosts: { "git.example:8443": { enabled: false } },
+        tokens: { "git.example:8443": "token" },
+      });
+    }
+  });
+
+  it("accepts bounded DNS names and explicit ports and rejects ambiguous endpoint spellings", () => {
+    const label = "a".repeat(63);
+    const longest = `${label}.${label}.${label}.${"a".repeat(61)}`;
+    expect(normalizeSourceControlHost(`${longest}.:65535`)).toBe(`${longest}:65535`);
+    expect(normalizeSourceControlHost("127.0.0.1:443")).toBe("127.0.0.1:443");
+    for (const host of [
+      `${longest}a`,
+      `${label}a.example`,
+      "https://git.example",
+      "git.example/path",
+      "git.example:0",
+      "git.example:65536",
+      "user@git.example",
+      "127.1",
+      "-git.example",
+      "git..example",
+      "__proto__",
+      "constructor",
+    ]) {
+      expect(normalizeSourceControlHost(host)).toBeNull();
+      expect(() =>
+        Schema.decodeUnknownSync(ServerSettingsPatch)({
+          sourceControlHosts: { github: { tokens: { [host]: "token" } } },
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("merges host fields and clears named entries while preserving siblings", () => {
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sourceControlHosts: {
+        github: {
+          hosts: { "git.example": { enabled: true, account: "work" }, "other.example": {} },
+          tokens: { "git.example": "work-token", "other.example": "other-token" },
+        },
+        "tanstack-source": { tokens: { "git.example": "source-token" } },
+      },
+    });
+    const disabled = applyServerSettingsPatch(settings, {
+      sourceControlHosts: { github: { hosts: { " Git.Example. ": { enabled: false } } } },
+    });
+    expect(disabled.sourceControlHosts.github.hosts["git.example"]).toEqual({
+      enabled: false,
+      account: "work",
+    });
+    const removed = applyServerSettingsPatch(disabled, {
+      sourceControlHosts: {
+        github: {
+          hosts: { "git.example": { account: null }, "other.example": null },
+          tokens: { "git.example": null },
+        },
+        "tanstack-source": { hosts: {}, tokens: {} },
+      },
+    });
+    expect(removed.sourceControlHosts).toEqual({
+      github: {
+        hosts: { "git.example": { enabled: false } },
+        tokens: { "other.example": "other-token" },
+      },
+      "tanstack-source": { hosts: {}, tokens: { "git.example": "source-token" } },
+    });
+  });
+});
+
+describe("model preference settings", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const legacy = {
+    favorites: [{ provider: codex, model: "starred" }],
+    providerModelPreferences: {
+      [codex]: {
+        modelOrder: ["a", "b"],
+        hiddenModels: ["b"],
+        favoriteModels: ["a", "b"],
+        favoritesFirst: true,
+      },
+      [claude]: { modelOrder: ["c"], hiddenModels: [] },
+    },
+  };
+
+  it("fills each unset setting independently and honors explicit clears", () => {
+    expect(resolveModelPreferences(DEFAULT_SERVER_SETTINGS, legacy)).toEqual(legacy);
+    expect(
+      modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, {
+        favorites: [],
+        providerModelPreferences: {},
+      }),
+    ).toBeUndefined();
+    const migration = modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, legacy);
+    const cleared = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { favorites: [] });
+    const saved = applyServerSettingsPatch(cleared, { migrateModelPreferences: migration! });
+    expect(resolveModelPreferences(saved, legacy)).toEqual({ ...legacy, favorites: [] });
+    const fullyCleared = applyServerSettingsPatch(saved, { providerModelPreferences: {} });
+    expect(modelPreferencesMigrationPatch(fullyCleared, legacy)).toBeUndefined();
+    expect(
+      resolveModelPreferences(
+        applyServerSettingsPatch(fullyCleared, { migrateModelPreferences: legacy }),
+        legacy,
+      ),
+    ).toEqual({ favorites: [], providerModelPreferences: {} });
+  });
+
+  it("applies single-control edits to migrated data and preserves sibling providers and fields", () => {
+    const migratedAndEdited = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      migrateModelPreferences: legacy,
+      updateProviderModelPreference: {
+        provider: codex,
+        setModelHidden: { model: "b", hidden: false },
+      },
+    });
+    const removeFavorite = {
+      updateProviderModelPreference: {
+        provider: codex,
+        setModelFavorite: { model: "a", favorite: false },
+      },
+    };
+    const updated = applyServerSettingsPatch(migratedAndEdited, removeFavorite);
+    const reset = applyServerSettingsPatch(updated, {
+      updateProviderModelPreference: { provider: codex, modelOrder: [], favoritesFirst: false },
+    });
+    expect(reset.favorites).toEqual(legacy.favorites);
+    expect(reset.providerModelPreferences).toEqual({
+      [codex]: { modelOrder: [], hiddenModels: [], favoriteModels: ["b"] },
+      [claude]: legacy.providerModelPreferences[claude],
+    });
+    expect(applyServerSettingsPatch(updated, removeFavorite)).toEqual(updated);
+  });
+});
 
 describe("serverSettings helpers", () => {
   it("replaces saved terminal commands whole so deletions stick", () => {
@@ -825,4 +981,21 @@ describe("worktreesDirectory", () => {
     const back = applyServerSettingsPatch(reset, { worktreesDirectory: "/a" });
     expect(back.previousWorktreesDirectories).toEqual(["/b"]);
   });
+});
+
+it("keeps legacy idle compaction writes compatible with the environment mode", () => {
+  const warm = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { compactIdleThreads: true });
+  expect(warm.compactIdleThreads).toBe(true);
+  expect(globalIdleCompaction(warm)).toBe("beforeCacheExpires");
+  const onReturn = applyServerSettingsPatch(warm, { compactIdleThreads: false });
+  expect(globalIdleCompaction(onReturn)).toBe("onReturn");
+  const off = applyServerSettingsPatch(onReturn, {
+    compactIdleThreads: true,
+    idleCompaction: "off",
+  });
+  expect(off.compactIdleThreads).toBe(false);
+  expect(globalIdleCompaction(off)).toBe("off");
+  expect(globalIdleCompaction(applyServerSettingsPatch(off, { compactIdleThreads: false }))).toBe(
+    "off",
+  );
 });

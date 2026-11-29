@@ -47,7 +47,7 @@ export function TypographyMixer({
       className={
         embedded
           ? "space-y-3"
-          : "mx-4 my-2 rounded-xl border border-primary/40 bg-primary/5 p-4 space-y-3"
+          : "mx-4 my-2 rounded-surface border border-primary/40 bg-primary/5 p-4 space-y-3"
       }
     >
       {!embedded && (
@@ -71,7 +71,7 @@ export function TypographyMixer({
           <div
             data-shape="preview"
             key={key}
-            className="space-y-2 rounded-lg border border-border/60 bg-card/60 p-3"
+            className="space-y-2 rounded-control border border-border/60 bg-card/60 p-3"
           >
             <label htmlFor={`typography-${key}`} className="block text-xs font-semibold">
               {label}
@@ -89,7 +89,7 @@ export function TypographyMixer({
               <SelectTrigger
                 id={`typography-${key}`}
                 aria-label={label}
-                className="w-full text-xs rounded-lg bg-background"
+                className="w-full text-xs rounded-control bg-background"
               >
                 <SelectValue />
               </SelectTrigger>

@@ -12,7 +12,10 @@ export default function DataRecoveryScreen({ error }: { error: string }) {
             paused before your saved data is opened.
           </p>
         </header>
-        <section aria-labelledby="recovery-cause" className="space-y-2 rounded-xl bg-muted/50 p-5">
+        <section
+          aria-labelledby="recovery-cause"
+          className="space-y-2 rounded-surface bg-muted/50 p-5"
+        >
           <h2 id="recovery-cause" className="text-sm font-medium">
             What stopped startup
           </h2>

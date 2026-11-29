@@ -103,6 +103,28 @@ async function renderBrowserWorkflowTimeline(
 }
 
 describe("MessagesTimeline", { timeout: 30000 }, () => {
+  it("renders the same skill label in user prose alongside terminal context", async () => {
+    const { UserMessageBody } = await import("./MessagesTimeline");
+    const skills = [{ name: "code-review", path: "/skills/review/SKILL.md", enabled: true }];
+    const text = "Run $code-review and keep `echo $code-review now` literal.";
+    const prompt = renderToStaticMarkup(
+      <UserMessageBody text={text} terminalContexts={[]} skills={skills} />,
+    );
+    const withTerminal = renderToStaticMarkup(
+      <UserMessageBody
+        text={`${text} See @terminal-1:1-5`}
+        terminalContexts={[{ header: "Terminal 1 lines 1-5", body: "Terminal output" }]}
+        skills={skills}
+      />,
+    );
+    for (const markup of [prompt, withTerminal]) {
+      expect(markup.match(/data-inline-skill="code-review"/g)).toHaveLength(1);
+      expect(markup).toContain('aria-label="Skill Code Review"');
+      expect(markup).toContain("echo $code-review now");
+    }
+    expect(withTerminal).toContain("Terminal 1 lines 1-5");
+  });
+
   it("renders inline terminal labels with the composer chip UI", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const markup = renderToStaticMarkup(
@@ -156,6 +178,7 @@ describe("MessagesTimeline", { timeout: 30000 }, () => {
     expect(markup).toContain("Terminal 1 lines 1-5");
     expect(markup).toContain("lucide-terminal");
     expect(markup).toContain("yoo what&#x27;s ");
+    expect(markup).toContain('aria-label="Copy prompt link"');
   });
 
   it("renders context compaction entries in the normal work log", async () => {

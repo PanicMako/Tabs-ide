@@ -9,6 +9,13 @@ import {
   useSettingsStudyAppearance,
 } from "./SettingsEditorialFrame";
 import { SettingsSection, SettingsRow, SettingsSectionHeader } from "./SettingsLayout";
+import {
+  refreshTheme,
+  setThemePreference,
+  THEME_APPEARANCE_MODE_STORAGE_KEY,
+  THEME_HALVES_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "../../hooks/useTheme";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import LabsSettings from "./LabsSettings";
 import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
@@ -51,8 +58,8 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
     const frame = heading.closest("[data-settings-design]")!;
     expect(getComputedStyle(frame).backgroundColor).toBe("rgb(32, 32, 32)");
     const workspaceCard = page.getByTestId("workspace-study-card").element();
-    expect(getComputedStyle(workspaceCard).borderTopLeftRadius).toBe("36px");
-    expect(getComputedStyle(workspaceCard).borderBottomLeftRadius).toBe("36px");
+    expect(getComputedStyle(workspaceCard).borderTopLeftRadius).toBe("14px");
+    expect(getComputedStyle(workspaceCard).borderBottomLeftRadius).toBe("14px");
     expect(getComputedStyle(workspaceCard).marginLeft).toBe("0px");
     await expect.element(page.getByText("Make Tabs work your way.")).toBeVisible();
     await page.getByRole("button", { name: "Light", exact: true }).click();
@@ -73,7 +80,7 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
       .element()
       .closest("section")!
       .querySelector('[data-slot="settings-section-panel"]')!;
-    expect(getComputedStyle(panel).borderRadius).toBe("36px");
+    expect(getComputedStyle(panel).borderRadius).toBe("14px");
     const section = panel.closest("section")!;
     expect(getComputedStyle(section).display).toBe("grid");
     expect(getComputedStyle(section).gridTemplateColumns.split(" ")).toHaveLength(2);
@@ -100,9 +107,12 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
 });
 
 it("limits the study to Settings while preserving the workspace appearance", async () => {
-  const savedTheme = localStorage.getItem("tabs:theme");
-  localStorage.setItem("tabs:theme", "true-black");
-  window.dispatchEvent(new StorageEvent("storage", { key: "tabs:theme" }));
+  const savedThemeStorage = [
+    THEME_STORAGE_KEY,
+    THEME_APPEARANCE_MODE_STORAGE_KEY,
+    THEME_HALVES_STORAGE_KEY,
+  ].map((key) => [key, localStorage.getItem(key)] as const);
+  setThemePreference("true-black");
   const store = useSettingsLabsStore.getState();
   store.setEditorialSettings(false);
   store.setEditorialSettingsOnly(false);
@@ -140,9 +150,9 @@ it("limits the study to Settings while preserving the workspace appearance", asy
     expect(getComputedStyle(frame).backgroundColor).toBe("rgb(32, 32, 32)");
     expect(frame.getAttribute("data-settings-scope")).toBe("settings");
     expect(frame.getAttribute("data-settings-appearance")).toBe("dark");
-    expect(getComputedStyle(frame).borderRadius).toBe("36px");
+    expect(getComputedStyle(frame).borderRadius).toBe("14px");
     const option = frame.querySelector('[data-slot="settings-study-scope"]')!;
-    expect(getComputedStyle(option).borderRadius).toBe("36px");
+    expect(getComputedStyle(option).borderRadius).toBe("14px");
     expect(option.classList.contains("border-l")).toBe(false);
     await page.getByRole("button", { name: "Open settings overlay", exact: true }).click();
     await expect.element(page.getByTestId("settings-overlay")).toBeVisible();
@@ -172,15 +182,14 @@ it("limits the study to Settings while preserving the workspace appearance", asy
       .not.toBeInTheDocument();
     expect(frame.getAttribute("data-settings-design")).toBe("classic");
   } finally {
-    if (savedTheme !== null) {
-      localStorage.setItem("tabs:theme", savedTheme);
-    } else {
-      localStorage.removeItem("tabs:theme");
+    for (const [key, value] of savedThemeStorage) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
     }
-    window.dispatchEvent(new StorageEvent("storage", { key: "tabs:theme" }));
     store.setEditorialSettings(false);
     store.setEditorialSettingsOnly(false);
     store.setEditorialAppearance("dark");
+    refreshTheme();
     await view.unmount();
   }
 });

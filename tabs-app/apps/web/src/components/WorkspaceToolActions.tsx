@@ -32,7 +32,7 @@ export function WorkspaceToolActions({
             render={
               <button
                 type="button"
-                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="inline-flex size-6 items-center justify-center rounded-small text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 aria-label={`Keep ${tool.label} in workspace`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -51,7 +51,7 @@ export function WorkspaceToolActions({
           render={
             <button
               type="button"
-              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex size-6 items-center justify-center rounded-small text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               aria-label={`Close ${tool.label}`}
               onClick={(event) => {
                 event.stopPropagation();

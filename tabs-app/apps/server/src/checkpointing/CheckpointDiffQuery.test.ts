@@ -110,6 +110,51 @@ it.effect("preserves the typed missing-thread error contract", () => {
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("collects a task diff from each original repository after checkout cleanup", () => {
+  const projection = makeProjection();
+  const previousRef = CheckpointRef.make("refs/t3/test/tasks/baseline");
+  const childRef = CheckpointRef.make("refs/t3/test/tasks/child");
+  const repositories = [
+    {
+      checkoutPath: "/worktrees/task",
+      repositoryPath: "/repo",
+      pathPrefix: "",
+      ref: secondRef,
+      previousRef,
+    },
+    {
+      checkoutPath: "/worktrees/task/api",
+      repositoryPath: "/api",
+      pathPrefix: "api",
+      ref: childRef,
+      previousRef,
+    },
+  ];
+  const diffCheckpoints = vi.fn((input: CheckpointStore.DiffCheckpointsInput) =>
+    Effect.succeed(`patch ${input.cwd} ${input.pathPrefix || "."}`),
+  );
+  const layer = layerFor({
+    projection: Effect.succeed({
+      ...projection,
+      checkpoints: [{ ...projection.checkpoints[0]!, ordinalWithinScope: 2, repositories }],
+    }),
+    diffCheckpoints,
+  });
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.strictEqual(result.diff, "patch /repo .\npatch /api api");
+    assert.deepEqual(result.repositories, [
+      { name: "repo", pathPrefix: "", checkoutPath: "/worktrees/task" },
+      { name: "api", pathPrefix: "api", checkoutPath: "/worktrees/task/api" },
+    ]);
+    assert.deepEqual(
+      diffCheckpoints.mock.calls.map(([input]) => input.fromCheckpointRef),
+      [previousRef, previousRef],
+    );
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("preserves the typed unavailable-range error contract", () => {
   const layer = layerFor({ projection: Effect.succeed(makeProjection()) });
 

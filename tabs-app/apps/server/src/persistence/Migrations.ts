@@ -77,6 +77,18 @@ import Migration0059 from "./Migrations/059_OrchestrationV2CancellationIntents.t
 import Migration0060 from "./Migrations/060_PullRequestReviewGuides.ts";
 import Migration0061 from "./Migrations/061_Teammates.ts";
 import Migration0062 from "./Migrations/062_RelayNotebook.ts";
+import Migration0063 from "./Migrations/063_DurableWorkflows.ts";
+import Migration0064 from "./Migrations/064_ProjectionProjectsTrackedFolders.ts";
+import Migration0065 from "./Migrations/065_TaskFolders.ts";
+import Migration0066 from "./Migrations/066_LayoutCommandApprovals.ts";
+import Migration0067 from "./Migrations/067_PeerThreadOwnership.ts";
+import Migration0068 from "./Migrations/068_PeerWorkflowTurns.ts";
+import Migration0069 from "./Migrations/069_PeerThreadReaders.ts";
+import Migration0070 from "./Migrations/070_McpAppModelContext.ts";
+import Migration0071 from "./Migrations/071_IdleCompactionCandidateIndex.ts";
+import Migration0072 from "./Migrations/072_IssueTrackerAccounts.ts";
+import Migration0073 from "./Migrations/073_IssueTrackerAdditionalScopes.ts";
+import Migration0074 from "./Migrations/074_AutomaticAgentFeedbackClaims.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -151,6 +163,18 @@ export const migrationEntries = [
   [60, "PullRequestReviewGuides", Migration0060],
   [61, "Teammates", Migration0061],
   [62, "RelayNotebook", Migration0062],
+  [63, "DurableWorkflows", Migration0063],
+  [64, "ProjectionProjectsTrackedFolders", Migration0064],
+  [65, "TaskFolders", Migration0065],
+  [66, "LayoutCommandApprovals", Migration0066],
+  [67, "PeerThreadOwnership", Migration0067],
+  [68, "PeerWorkflowTurns", Migration0068],
+  [69, "PeerThreadReaders", Migration0069],
+  [70, "McpAppModelContext", Migration0070],
+  [71, "IdleCompactionCandidateIndex", Migration0071],
+  [72, "IssueTrackerAccounts", Migration0072],
+  [73, "IssueTrackerAdditionalScopes", Migration0073],
+  [74, "AutomaticAgentFeedbackClaims", Migration0074],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -15,6 +15,7 @@ it("lists what threads do on their own", async () => {
       "Resume after a usage limit",
       "Snooze until the limit resets",
       "Carry on after Tabs updates",
+      "Keep awake while agents work",
       "Mark done when merged",
       "Mark done when quiet",
     ]) {

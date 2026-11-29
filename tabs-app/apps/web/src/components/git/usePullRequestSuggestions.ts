@@ -10,14 +10,13 @@ interface Target {
 }
 
 /**
- * Names the host offers for the reviewer, label and author fields. Each list is read the first
+ * Names the host offers for the reviewer and label fields. Each list is read the first
  * time its field asks and again only when the pull request or query changes, and a failure leaves
  * the field a plain text box, since typing a name is never limited to what was offered.
  */
 export function usePullRequestSuggestions(target: Target, number: number | null) {
   const [reviewers, setReviewers] = useState<ReadonlyArray<string>>([]);
   const [labels, setLabels] = useState<ReadonlyArray<string>>([]);
-  const [authors, setAuthors] = useState<ReadonlyArray<string>>([]);
   const asked = useRef(new Set<string>());
   const key = `${target.repository}#${number ?? ""}`;
 
@@ -71,21 +70,5 @@ export function usePullRequestSuggestions(target: Target, number: number | null)
       .catch(() => asked.current.delete("labels"));
   }, [ref]);
 
-  const requestAuthors = useCallback(
-    (query: string) => {
-      if (!target.api || !target.projectId || !target.repository) return;
-      void target.api.pullRequests
-        .authorCandidates({
-          projectId: target.projectId,
-          repository: target.repository,
-          ...(target.host ? { host: target.host } : {}),
-          query,
-        })
-        .then((list) => setAuthors(list.candidates.map((candidate) => candidate.login)))
-        .catch(() => setAuthors([]));
-    },
-    [target.api, target.projectId, target.repository, target.host],
-  );
-
-  return { reviewers, labels, authors, requestReviewers, requestLabels, requestAuthors };
+  return { reviewers, labels, requestReviewers, requestLabels };
 }

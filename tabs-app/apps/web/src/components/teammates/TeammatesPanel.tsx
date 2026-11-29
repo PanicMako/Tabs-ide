@@ -79,7 +79,7 @@ export function TeammatesPanel() {
         showCloseButton={false}
         bottomStickOnMobile={false}
         backdropClassName="no-drag"
-        className="tm-space no-drag h-[min(760px,calc(100dvh-112px))] w-[min(1080px,calc(100vw-48px))] max-w-none overflow-hidden rounded-(--radius-preview) max-sm:h-[calc(100dvh-72px)]"
+        className="tm-space no-drag h-[min(760px,calc(100dvh-112px))] w-[min(1080px,calc(100vw-48px))] max-w-none overflow-hidden rounded-surface max-sm:h-[calc(100dvh-72px)]"
       >
         <DialogTitle className="sr-only">Teammates</DialogTitle>
         <DialogDescription className="sr-only">

@@ -17,11 +17,13 @@ import * as VcsProcess from "./VcsProcess.ts";
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
 }
 
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
   readonly fallbackToHead?: boolean;
 }
 
@@ -32,6 +34,7 @@ export interface VcsDiffCheckpointsInput {
   readonly fallbackFromToHead?: boolean;
   readonly ignoreWhitespace: boolean;
   readonly format?: "patch" | "numstat";
+  readonly pathPrefix?: string;
 }
 
 export interface VcsDeleteCheckpointRefsInput {

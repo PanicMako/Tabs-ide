@@ -4,6 +4,9 @@ import {
   ServerConfig,
   EnvironmentId,
   type OrchestrationReadModel,
+  OrchestrationV2RuntimeRequestJson,
+  OrchestrationV2TurnItemJson,
+  type RunId,
 } from "@tabs/contracts";
 import { Schema } from "effect";
 import { createModelCapabilities } from "@tabs/shared/model";
@@ -52,7 +55,10 @@ export function withBrowserEnvironment(config: ServerConfig) {
       platform: { os: "linux", arch: "x64" },
       serverVersion: "2.0.0",
       orchestrationProtocolVersion: 2,
-      capabilities: { repositoryIdentity: false },
+      capabilities: {
+        freshContext: true,
+        ...(config.environment?.capabilities ?? { repositoryIdentity: false }),
+      },
     },
     auth: {
       policy: "loopback-browser",
@@ -69,7 +75,7 @@ export function withBrowserEnvironment(config: ServerConfig) {
   });
 }
 
-function threadShell(thread: OrchestrationReadModel["threads"][number]) {
+function threadShell(thread: OrchestrationReadModel["threads"][number] & { activeRunId?: RunId }) {
   return {
     ...thread,
     createdBy: "user",
@@ -78,8 +84,8 @@ function threadShell(thread: OrchestrationReadModel["threads"][number]) {
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread.id },
     forkedFrom: null,
     activeProviderThreadId: null,
-    latestRunId: null,
-    activeRunId: null,
+    latestRunId: thread.activeRunId ?? null,
+    activeRunId: thread.activeRunId ?? null,
     status: thread.session?.status === "running" ? "running" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
@@ -101,30 +107,71 @@ function shellSnapshot(snapshot: OrchestrationReadModel) {
   };
 }
 
-function projection(snapshot: OrchestrationReadModel, threadId: unknown) {
+type FixturePendingRequests = {
+  runtimeRequests: readonly (typeof OrchestrationV2RuntimeRequestJson.Encoded)[];
+  turnItems: readonly (typeof OrchestrationV2TurnItemJson.Encoded)[];
+};
+type BrowserFixture = {
+  snapshot: OrchestrationReadModel;
+  serverConfig: ServerConfig;
+  pendingRequests?: { threadId: string; records: FixturePendingRequests };
+};
+
+function projection({ snapshot, pendingRequests }: BrowserFixture, threadId: unknown) {
   const thread = snapshot.threads.find((thread) => thread.id === threadId);
   if (!thread) throw new Error(`Unknown fixture thread: ${String(threadId)}`);
+  const shell = threadShell(thread);
+  const userMessage = thread.messages.findLast((message) => message.role === "user");
+  const pending = pendingRequests?.threadId === threadId ? pendingRequests?.records : undefined;
   return {
-    thread: threadShell(thread),
-    runs: [],
+    thread: shell,
+    runs:
+      shell.activeRunId && userMessage
+        ? [
+            {
+              id: shell.activeRunId,
+              threadId: shell.id,
+              ordinal: 1,
+              providerInstanceId: shell.providerInstanceId,
+              modelSelection: shell.modelSelection,
+              providerThreadId: null,
+              userMessageId: userMessage.id,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: userMessage.createdAt,
+              startedAt: userMessage.createdAt,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ]
+        : [],
     attempts: [],
     nodes: [],
     subagents: [],
     providerSessions: [],
     providerThreads: [],
     providerTurns: [],
-    runtimeRequests: [],
+    runtimeRequests: pending?.runtimeRequests ?? [],
     plans: thread.proposedPlans.map((plan) => ({
       ...plan,
       kind: "proposed_plan",
       markdown: plan.planMarkdown,
     })),
-    turnItems: [],
+    turnItems: pending?.turnItems ?? [],
     checkpointScopes: [],
     checkpoints: [],
     contextHandoffs: [],
     contextTransfers: [],
-    visibleTurnItems: [],
+    visibleTurnItems:
+      pending?.turnItems.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: item.threadId,
+        sourceItemId: item.id,
+        item,
+      })) ?? [],
     messages: thread.messages.map((message) => ({
       ...message,
       threadId: thread.id,
@@ -146,7 +193,7 @@ export interface BrowserRpcClient {
 /** Real RPC envelopes around existing content fixtures, including stream subscriptions. */
 export function attachBrowserRpcFixture(
   client: BrowserRpcClient,
-  fixture: () => { snapshot: OrchestrationReadModel; serverConfig: ServerConfig },
+  fixture: () => BrowserFixture,
   resolve: (body: { _tag: string; [key: string]: unknown }) => unknown,
   onRequest?: (body: { _tag: string; [key: string]: unknown }) => void,
 ) {
@@ -180,7 +227,7 @@ export function attachBrowserRpcFixture(
       chunk(request.id, {
         kind: "snapshot",
         snapshotSequence: current.snapshot.snapshotSequence,
-        projection: projection(current.snapshot, body.threadId),
+        projection: projection(current, body.threadId),
       });
       return;
     }
@@ -193,7 +240,7 @@ export function attachBrowserRpcFixture(
       request.tag === WS_METHODS.serverGetConfig
         ? withBrowserEnvironment(current.serverConfig)
         : request.tag === ORCHESTRATION_V2_WS_METHODS.getThreadProjection
-          ? projection(current.snapshot, body.threadId)
+          ? projection(current, body.threadId)
           : request.tag === WS_METHODS.serverRefreshProviders
             ? { providers: current.serverConfig.providers }
             : request.tag === WS_METHODS.scheduledTasksList
@@ -207,10 +254,10 @@ export function attachBrowserRpcFixture(
     updateThread(threadId: string) {
       const id = threadSubscriptions.get(threadId);
       if (!id) throw new Error(`Thread stream is not subscribed: ${threadId}`);
-      const current = fixture().snapshot;
+      const current = fixture();
       chunk(id, {
         kind: "snapshot",
-        snapshotSequence: current.snapshotSequence,
+        snapshotSequence: current.snapshot.snapshotSequence,
         projection: projection(current, threadId),
       });
     },

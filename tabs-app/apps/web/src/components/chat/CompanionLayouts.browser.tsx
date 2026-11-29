@@ -68,6 +68,7 @@ function queue(overrides: Partial<MessageQueueController> = {}): MessageQueueCon
     sendOrRetry: vi.fn(async () => undefined),
     updateSchedule: vi.fn(async () => undefined),
     reorder: vi.fn(async () => undefined),
+    canSendNow: vi.fn(() => false),
     ...overrides,
   };
 }

@@ -818,7 +818,9 @@ it.effect("reads only the repositories it was asked to carry on with", () =>
     // is here to avoid. The host summaries stay over the workspace, because the switcher they
     // fill is about the workspace rather than about this slice.
     assert.deepStrictEqual(listed, ["acme/web"]);
-    assert.deepStrictEqual(cursors, [{ updatedBefore: "2026-07-02T00:00:00Z", delivered: 99 }]);
+    assert.deepStrictEqual(cursors, [
+      { updatedBefore: "2026-07-02T00:00:00Z", delivered: 99, seenAt: [7] },
+    ]);
     assert.strictEqual(result.providers.length, 1);
   }),
 );
@@ -4246,7 +4248,13 @@ it.effect("carries a slice on without sending the rows it already sent", () =>
 
     // The boundary instant is asked for inclusively, so the row already sent at it comes back and
     // is dropped here — and stays named in the next cursor, which has not moved off that instant.
-    assert.deepStrictEqual(cursors, [{ updatedBefore: "2026-07-02T00:00:00Z", delivered: 1 }]);
+    assert.deepStrictEqual(cursors, [
+      {
+        updatedBefore: "2026-07-02T00:00:00Z",
+        delivered: 1,
+        seenAcross: [{ repository: "acme/web", number: 3 }],
+      },
+    ]);
     assert.deepStrictEqual(
       result.entries.map((entry) => entry.number),
       [4],
@@ -4285,6 +4293,7 @@ it.effect("carries a host's resume position from one page's cursor into the next
     assert.deepStrictEqual(cursors[1], {
       updatedBefore: "2026-07-02T00:00:00Z",
       delivered: 1,
+      seenAt: [1],
       resumeAfter: "2026-07-02T00:00:00Z~1",
     });
   }),
@@ -4848,6 +4857,38 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
       }
       assert.strictEqual(calls, 3);
     }
+  }),
+);
+
+it.effect("reads GitHub checks again after the workspace credential changes", () =>
+  Effect.gen(function* () {
+    let canRead = true;
+    let calls = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakeProvider("github", {
+          withChecksCredential: (_input, use) =>
+            Effect.suspend(() => use(canRead ? "broad" : "restricted")),
+          getChangeRequestChecks: () =>
+            Effect.suspend(() => {
+              calls++;
+              return canRead
+                ? Effect.succeed(hostedChangeRequest("private checks"))
+                : Effect.fail(requestFailed);
+            }),
+        }),
+      ],
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = service.checks(reference);
+    const results = yield* Effect.all([check, check], { concurrency: 2 });
+    assert.isTrue(results.every((value) => value !== null));
+    assert.strictEqual(calls, 1);
+    canRead = false;
+    const rejected = yield* Effect.flip(check);
+    assert.instanceOf(rejected, PullRequestOperationError);
+    assert.strictEqual(calls, 2);
   }),
 );
 

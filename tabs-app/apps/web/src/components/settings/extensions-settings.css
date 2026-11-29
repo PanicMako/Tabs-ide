@@ -1,26 +1,5 @@
-/* Extensions use compact surfaces rather than inheriting the application's pill shapes.
-   Repeat the local tokens on portalled extension dialogs and filters. */
-.extensions-settings,
-.market-filter-popover,
-.extension-install-dialog {
-  --radius-surface: 12px;
-  --radius-control: 8px;
-  --radius-preview: 14px;
-  --radius-thumbnail: 8px;
-  --radius-tile: 6px;
-  --radius-joined: 8px;
-}
-
-/* Rounded action controls remain distinct from the straight navigation indicators. */
-.extensions-settings :is(.extension-search, .market-detail-action, .extension-dev-actions) {
-  --radius-surface: 999px;
-  --radius-control: 999px;
-}
-.extensions-settings .extension-dev-panel {
-  --radius-surface: 24px;
-}
 .extensions-settings .market-browser {
-  border-radius: 20px;
+  border-radius: var(--radius-shell);
 }
 
 /* Straight tab underlines and list selection rails must override global control radii. */
@@ -91,7 +70,7 @@
 .extensions-settings .extension-view-tabs span {
   font-size: 10px;
   padding: 1px 5px;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-small);
   background: var(--muted);
   color: var(--muted-foreground);
 }
@@ -1176,7 +1155,7 @@
 .extensions-settings .extension-installed-card > .installed-manage-hero {
   padding: clamp(16px, 3vw, 24px);
   border: 1px solid var(--border);
-  border-radius: 20px;
+  border-radius: var(--radius-shell);
   background: var(--card);
 }
 .installed-identity-row {
@@ -1233,7 +1212,7 @@
 .installed-project-workspace .installed-projects-section {
   min-width: 0;
   padding: clamp(14px, 2vw, 20px);
-  border-radius: 18px;
+  border-radius: var(--radius-shell);
   background: var(--card);
   gap: 14px;
 }
@@ -1309,7 +1288,7 @@
 .installed-project-summary {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: var(--radius-shell);
   padding: 18px;
   background: var(--card);
 }
@@ -1341,7 +1320,7 @@
 }
 .installed-accounts-workspace .installed-control-section,
 .installed-advanced-workspace .installed-control-section {
-  border-radius: 18px;
+  border-radius: var(--radius-shell);
   background: var(--card);
 }
 .installed-advanced-workspace {

@@ -116,11 +116,11 @@ export function ProviderQuotaCard({
     (stat30d && stat30d.tokens > 0);
 
   return (
-    <div className="flex flex-col gap-3 rounded-3xl border border-border bg-card p-4 min-w-0">
+    <div className="flex flex-col gap-3 rounded-shell border border-border bg-card p-4 min-w-0">
       {/* Header: Icon + Name + Plan Badge + Account Info */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/60 shadow-xs">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-control border border-border/60 bg-muted/60 shadow-xs">
             <IconComp className="size-5" />
           </div>
           <div className="min-w-0 space-y-0.5">
@@ -129,7 +129,7 @@ export function ProviderQuotaCard({
                 {accountLabel ?? displayName}
               </span>
               {snapshot.planName ? (
-                <span className="rounded-full bg-primary/10 border border-primary/20 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                <span className="rounded-small bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
                   {snapshot.planName}
                 </span>
               ) : null}
@@ -146,32 +146,32 @@ export function ProviderQuotaCard({
         {/* Status Pill */}
         <div>
           {status === "needs-auth" ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            <span className="inline-flex items-center gap-1 rounded-small bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
               <AlertCircleIcon className="size-3" />
               Not signed in
             </span>
           ) : status === "quota-unavailable" ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            <span className="inline-flex items-center gap-1 rounded-small border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
               <AlertCircleIcon className="size-3" />
               Signed in · quota unavailable
             </span>
           ) : status === "error" ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 border border-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+            <span className="inline-flex items-center gap-1 rounded-small bg-rose-500/10 border border-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
               <AlertCircleIcon className="size-3" />
               Unavailable
             </span>
           ) : status === "unsupported" ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1 rounded-small border border-border/70 bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               <AlertCircleIcon className="size-3" />
               Provider-managed
             </span>
           ) : isEnabled ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="inline-flex items-center gap-1 rounded-small bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
               <CheckCircle2Icon className="size-3" />
               Reported
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1 rounded-small bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               Disabled
             </span>
           )}
@@ -279,7 +279,7 @@ export function ProviderQuotaCard({
           <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             Recent Activity
           </span>
-          <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-2.5 text-center text-xs">
+          <div className="mt-2 grid grid-cols-3 gap-2 rounded-control bg-muted/40 p-2.5 text-center text-xs">
             <div className="min-w-0 space-y-0.5">
               <span className="text-[10px] text-muted-foreground">Past 24h</span>
               <div className="font-semibold text-foreground tabular-nums">

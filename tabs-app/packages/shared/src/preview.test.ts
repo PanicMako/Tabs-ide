@@ -4,6 +4,7 @@ import {
   isLoopbackHost,
   isPreviewableUrl,
   newPreviewTabId,
+  resolveSearchUrlTemplate,
   normalizePreviewUrl,
   PreviewUrlNormalizationError,
 } from "./preview.ts";
@@ -106,6 +107,27 @@ describe("normalizePreviewUrl", () => {
       expect((error as PreviewUrlNormalizationError).message).not.toMatch(
         /user|password|access_token|secret|fragment/,
       );
+    }
+  });
+});
+
+describe("resolveSearchUrlTemplate", () => {
+  it("uses a valid custom template and falls back to DuckDuckGo for an unusable one", () => {
+    expect(
+      resolveSearchUrlTemplate({
+        browserSearchEngine: "custom",
+        browserCustomSearchUrl: " https://search.example/?q=%s ",
+      }),
+    ).toBe("https://search.example/?q=%s");
+    for (const browserCustomSearchUrl of [
+      "https://search.example/?q=",
+      "javascript:alert('%s')",
+      "https://%s.example.com/",
+      "https://%s@search.example/?q=%s",
+    ]) {
+      expect(
+        resolveSearchUrlTemplate({ browserSearchEngine: "custom", browserCustomSearchUrl }),
+      ).toBe("https://duckduckgo.com/?q=%s");
     }
   });
 });

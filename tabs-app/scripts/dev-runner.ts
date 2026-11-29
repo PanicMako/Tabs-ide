@@ -2,6 +2,7 @@
 
 import { homedir } from "node:os";
 import { execSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -397,6 +398,27 @@ const resolveOptionalBooleanOverride = (
   return envValue;
 };
 
+/**
+ * Files `apps/desktop/scripts/dev-electron.mjs` waits for before it starts Electron.
+ * A full `build:desktop` leaves them behind, so the wait would pass at once; the
+ * watchers then clean `dist` to rebuild, and Electron finds no server entry and
+ * backs off on the loading screen. Removing them first makes Electron wait for
+ * the watchers' fresh first build instead.
+ */
+export const DESKTOP_DEV_ENTRY_FILES = [
+  "apps/server/dist/index.mjs",
+  "apps/desktop/dist-electron/main.js",
+  "apps/desktop/dist-electron/preload.js",
+  "apps/desktop/dist-electron/browserAnnotationPreload.js",
+] as const;
+
+export function clearStaleDesktopDevEntries(
+  root: string,
+  remove: (path: string) => void = (path) => rmSync(path, { force: true }),
+): void {
+  for (const file of DESKTOP_DEV_ENTRY_FILES) remove(join(root, file));
+}
+
 export function matchesLocalProviderServerCommand(command: string): boolean {
   return (
     /(?:^|\s)(?:\S*\/)?opencode serve --hostname 127\.0\.0\.1 --port \d+(?:\s|$)/u.test(command) ||
@@ -690,6 +712,10 @@ export function runDevRunnerWithInput(input: DevRunnerCliInput) {
       if (terminated > 0) {
         yield* Effect.sleep("1500 millis");
       }
+    }
+
+    if (input.mode === "dev:desktop") {
+      clearStaleDesktopDevEntries(join(import.meta.dirname, ".."));
     }
 
     const child = yield* ChildProcess.make(

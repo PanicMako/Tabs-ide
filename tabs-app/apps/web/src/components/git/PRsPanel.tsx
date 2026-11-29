@@ -1,3 +1,6 @@
+import { isTestChangedFile } from "@tabs/shared/changedFileKind";
+import { useHideTestFilesStore } from "~/stores/hideTestFilesStore";
+import { HideTestFilesToggle } from "../HideTestFilesToggle";
 import { OrbitGroup } from "../ui/orbit-group";
 import { openLink } from "../../browserLinkTarget";
 import { cn } from "../../lib/utils";
@@ -34,6 +37,7 @@ import type {
   GitPullRequestStackMembership,
   GitPullRequestStackHead,
   GitPullRequestStack,
+  ProjectId,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestRef,
@@ -48,7 +52,7 @@ import {
 import { PullRequestEditDialog } from "./PullRequestEditDialog";
 import { PullRequestThreadIntegration } from "./PullRequestThreadIntegration";
 import { PullRequestStackView } from "./PullRequestStackView";
-import { environmentApi } from "../../connection/environmentApiRegistry";
+import { environmentApi, environmentConfig } from "../../connection/environmentApiRegistry";
 import { newCommandId } from "../../lib/utils";
 
 import {
@@ -61,7 +65,6 @@ import { toGitUserFacingErrorMessage } from "../../lib/gitErrorMessages";
 import { GitCheckingState } from "./GitCheckingState";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { SuggestInput } from "../ui/suggest-input";
 import { toastManager } from "../ui/toast";
 import { SegmentedControl } from "../ui/segmented-control";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
@@ -82,19 +85,35 @@ import { useGitApi, useGitScopeKey } from "./gitApiContext";
 import ChatMarkdown from "../ChatMarkdown";
 import { parseUnifiedDiff } from "./unifiedDiff";
 import { useAtomValue } from "@effect/atom-react";
+import { serverConfigAtom } from "../../state/settings";
 import { useNavigate } from "@tanstack/react-router";
-import { projectsAtom, threadsAtom } from "../../state/threads";
+import { projectsAtom } from "../../state/threads";
+import { tagVisibleThreadsAtom, threadTagVisibilityAtom } from "../../state/threadVisibility";
 import { usePullRequestSuggestions } from "./usePullRequestSuggestions";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
 import { HostPullRequestsPanel, isHostPullRequestProvider } from "./HostPullRequestsPanel";
 import { PullRequestFilterBar } from "./PullRequestFilterBar";
+import {
+  parsePullRequestFilterSearch,
+  PullRequestFilterSearch,
+  pullRequestFilterScope,
+  type PullRequestFilterScope,
+} from "./PullRequestFilterSearch";
 import { PullRequestReactionBar } from "./PullRequestReactionBar";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
+import {
+  PullRequestChangeBreakdownStat,
+  PullRequestChangeBreakdownTooltip,
+  PullRequestDiffStat,
+} from "./PullRequestChangeBreakdown";
+import { resolvePullRequestLineCounts, type ChangeBreakdown } from "./changeBreakdownCounts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { useReviewGuide } from "./useReviewGuide";
-import { pullRequestLinkTarget } from "./pullRequestLinkTarget";
+import { pullRequestLinkTarget, pullRequestRefFromUrl } from "./pullRequestLinkTarget";
 import { groupPullRequestRows } from "./pullRequestListGroups";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
+import { useLinkedThreadRefresh } from "../../hooks/useLinkedThreadRefresh";
 import { countViewed } from "./pullRequestFilesViewed.logic";
 import { Checkbox } from "../ui/checkbox";
 import { findThreadsForPullRequest } from "@tabs/shared/threadPullRequests";
@@ -113,6 +132,7 @@ interface PullRequestRow {
     | "bitbucket"
     | "forgejo"
     | "gitcafe"
+    | "tanstack-source"
     | "cursor-origin"
     | "unknown";
   isDraft: boolean;
@@ -124,6 +144,7 @@ interface PullRequestRow {
   additions?: number;
   deletions?: number;
   changedFiles?: number;
+  reference?: PullRequestRef;
   autoMergeEnabled?: boolean;
   autoMergeMethod?: "merge" | "squash" | "rebase";
   stackMembership?: GitPullRequestStackMembership;
@@ -210,6 +231,8 @@ function formatProviderName(provider: PullRequestRow["provider"]): string {
       return "Bitbucket";
     case "forgejo":
       return "Forgejo";
+    case "tanstack-source":
+      return "TanStack Source";
     case "gitcafe":
       return "GitCafe";
     case "cursor-origin":
@@ -269,12 +292,16 @@ function SecondaryActions({
 function GitPRsPanel({
   cwd,
   environmentId,
+  projectId,
+  filterScope,
   branchName,
   onOpenCreatePR,
   compact = false,
 }: {
   cwd: string;
   environmentId?: string | undefined;
+  projectId?: ProjectId | undefined;
+  filterScope: PullRequestFilterScope | null;
   branchName: string;
   onOpenCreatePR: () => void;
   compact?: boolean;
@@ -282,7 +309,14 @@ function GitPRsPanel({
   const api = useGitApi();
   // The redesigned side panel lists pull requests as quiet single rows with a compact header.
   const redesigned = compact;
-  const threads = useAtomValue(threadsAtom);
+  const threads = useAtomValue(tagVisibleThreadsAtom);
+  const visibility = useAtomValue(threadTagVisibilityAtom);
+  const primaryConfig = useAtomValue(serverConfigAtom);
+  const selectedEnvironmentConfig =
+    environmentId && environmentId !== primaryConfig?.environment.environmentId
+      ? environmentConfig(environmentId)
+      : primaryConfig;
+  const reviewGuidesEnabled = selectedEnvironmentConfig?.settings.reviewGuidesEnabled === true;
   const navigate = useNavigate();
   const [gitState, setGitState] = useProjectGitState(useGitScopeKey());
   const viewMode = gitState.prViewMode;
@@ -335,6 +369,10 @@ function GitPRsPanel({
   const [detailTab, setDetailTab] = useState<
     "summary" | "code" | "guide" | "checks" | "commits" | "activity"
   >("summary");
+  useEffect(() => {
+    if (!reviewGuidesEnabled && detailTab === "guide") setDetailTab("summary");
+  }, [detailTab, reviewGuidesEnabled]);
+  const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [actionBody, setActionBody] = useState("");
   const [reviewerInput, setReviewerInput] = useState("");
@@ -345,9 +383,40 @@ function GitPRsPanel({
   const [replyThreadId, setReplyThreadId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const reviewSpeech = useTextFieldSpeech({
+    scope: JSON.stringify([environmentId, projectId, cwd, expandedPrNumber]),
+    label: "pull request review feedback",
+    text: actionBody,
+    onTextChange: setActionBody,
+    disabled: pendingAction !== null,
+    maxLength: 100_000,
+  });
+  const inlineSpeech = useTextFieldSpeech({
+    scope: JSON.stringify([
+      environmentId,
+      projectId,
+      cwd,
+      expandedPrNumber,
+      selectedFilePath,
+      inlineLine,
+      inlineSide,
+    ]),
+    label: "inline review comment",
+    text: inlineBody,
+    onTextChange: setInlineBody,
+    disabled: pendingAction !== null,
+    maxLength: 100_000,
+  });
   const [listLimit, setListLimit] = useState(PULL_REQUEST_FIRST_PAGE);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const submitSearch = (value: string) => {
+    setListLimit(PULL_REQUEST_FIRST_PAGE);
+    setSearchQuery(value.trim());
+  };
+  const parsedSearch = parsePullRequestFilterSearch(searchQuery);
+  const exactSearchNumber = viewMode === "all" ? parsedSearch.reference : undefined;
+  const searchText = parsedSearch.filters && !projectId ? searchQuery : (parsedSearch.text ?? "");
   const [fileSearchQuery, setFileSearchQuery] = useState("");
   const [fileSortMode, setFileSortMode] = useState<"path" | "additions" | "deletions" | "status">(
     "path",
@@ -364,7 +433,14 @@ function GitPRsPanel({
 
   // Query 2: Repository PRs query (supports state filter for past merged/closed PRs)
   const allPrsQuery = useQuery(
-    gitAllPullRequestsQueryOptions(cwd || null, filterState, environmentId, listLimit, searchQuery),
+    gitAllPullRequestsQueryOptions(cwd || null, filterState, environmentId, listLimit, searchText),
+  );
+  const exactSearchQuery = useQuery(
+    gitResolvePullRequestQueryOptions({
+      cwd: cwd || null,
+      reference: exactSearchNumber === undefined ? null : String(exactSearchNumber),
+      environmentId,
+    }),
   );
   const detailQuery = useQuery(
     gitResolvePullRequestQueryOptions({
@@ -374,15 +450,8 @@ function GitPRsPanel({
     }),
   );
 
-  // The host-side suggestion reads address a project and a repository, which this panel derives
-  // from the checkout it shows and from the open pull request's own URL.
-  const projects = useAtomValue(projectsAtom);
-  const panelProjectId =
-    projects.find(
-      (project) =>
-        project.cwd === cwd &&
-        (environmentId === undefined || project.environmentId === environmentId),
-    )?.id ?? null;
+  // Host reads are scoped to the owning project, including when the panel shows a worktree.
+  const panelProjectId = projectId ?? null;
 
   // T3's list filters: who the pull request involves, and a few facets of its review state. The
   // host reads these as a search, so they are answered by the pull request service's own list
@@ -391,7 +460,12 @@ function GitPRsPanel({
   const [involvement, setInvolvement] = useState<PullRequestInvolvement>("all");
   const [facetFilters, setFacetFilters] = useState<PullRequestListFilters>({});
   const filtersActive = involvement !== "all" || Object.keys(facetFilters).length > 0;
-  const serviceListActive = viewMode === "all" && filtersActive && panelProjectId !== null;
+  const activeFilters = { ...facetFilters, ...parsedSearch.filters };
+  const serviceListActive =
+    viewMode === "all" &&
+    exactSearchNumber === undefined &&
+    (filtersActive || parsedSearch.filters !== undefined) &&
+    panelProjectId !== null;
   const serviceListQuery = useQuery({
     queryKey: [
       "git",
@@ -400,25 +474,67 @@ function GitPRsPanel({
       panelProjectId,
       filterState,
       involvement,
-      facetFilters,
+      activeFilters,
       listLimit,
-      searchQuery,
+      searchText,
     ],
     enabled: serviceListActive && api !== null,
     queryFn: () =>
       api!.pullRequests.list({
         state: filterState,
         involvement,
-        ...(Object.keys(facetFilters).length > 0 ? { filters: facetFilters } : {}),
+        ...(Object.keys(activeFilters).length > 0 ? { filters: activeFilters } : {}),
         projectId: panelProjectId!,
         limit: Math.min(listLimit, 100),
-        ...(searchQuery ? { query: searchQuery } : {}),
+        ...(searchText ? { query: searchText } : {}),
       }),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
   const openPullRequestUrl = detailQuery.data?.pullRequest?.url ?? null;
+  const linkedThreadReference = useMemo(() => {
+    if (expandedPrNumber === null || openPullRequestUrl === null) return null;
+    const listed = serviceListQuery.data?.entries.find((entry) => entry.url === openPullRequestUrl);
+    return listed
+      ? {
+          projectId: listed.projectId,
+          host: listed.host,
+          repository: listed.repository,
+          number: listed.number,
+        }
+      : pullRequestRefFromUrl(panelProjectId, openPullRequestUrl, expandedPrNumber);
+  }, [expandedPrNumber, openPullRequestUrl, panelProjectId, serviceListQuery.data]);
+  const linkedThreadsEnabled =
+    api !== null && linkedThreadReference !== null && detailTab === "summary";
+  const linkedThreads = useQuery({
+    queryKey: [
+      "environment",
+      environmentId ?? "primary",
+      "git",
+      "pull-request-linked-threads",
+      linkedThreadReference,
+    ],
+    queryFn: () => api!.pullRequests.linkedThreads(linkedThreadReference!),
+    enabled: linkedThreadsEnabled,
+    retry: false,
+  });
+  useLinkedThreadRefresh(api, linkedThreadsEnabled, linkedThreads.refetch);
+  const loadedState = detailQuery.isPlaceholderData
+    ? undefined
+    : detailQuery.data?.pullRequest?.state;
+  const loadedDraft = detailQuery.data?.pullRequest?.isDraft;
+  useEffect(() => {
+    if (!api || !linkedThreadReference || !loadedState) return;
+    // The hosted sync worker rechecks the state against the forge before updating any threads.
+    void api.pullRequests
+      .reportState?.({
+        reference: linkedThreadReference,
+        state: loadedState,
+        ...(loadedDraft === undefined ? {} : { isDraft: loadedDraft }),
+      })
+      .catch(() => undefined);
+  }, [api, linkedThreadReference, loadedState, loadedDraft]);
   const suggestionTarget = (() => {
     try {
       if (openPullRequestUrl === null) return { host: undefined, repository: "" };
@@ -458,15 +574,17 @@ function GitPRsPanel({
         repository: suggestionTarget.repository,
         ...(suggestionTarget.host ? { host: suggestionTarget.host } : {}),
       });
-      return target === null ? null : <PullRequestLinkPreview link={link} reference={target} />;
+      return target === null ? null : (
+        <PullRequestLinkPreview link={link} reference={target} environmentId={environmentId} />
+      );
     },
-    [panelProjectId, suggestionTarget.repository, suggestionTarget.host],
+    [panelProjectId, suggestionTarget.repository, suggestionTarget.host, environmentId],
   );
   // The review guide is read only while its tab is open.
   const reviewGuide = useReviewGuide({
     api,
     reference: reactionRef,
-    enabled: detailTab === "guide",
+    enabled: reviewGuidesEnabled && detailTab === "guide",
   });
   // "Viewed" ticks live with the host, per pull request, so they follow the reader across
   // devices; only the open pull request's Code tab asks for them.
@@ -520,19 +638,15 @@ function GitPRsPanel({
   );
 
   const activeQuery =
-    viewMode === "branch" ? branchPrQuery : serviceListActive ? serviceListQuery : allPrsQuery;
+    viewMode === "branch"
+      ? branchPrQuery
+      : exactSearchNumber !== undefined
+        ? exactSearchQuery
+        : serviceListActive
+          ? serviceListQuery
+          : allPrsQuery;
   // Only the plain queries know what a host supports; the filtered list is an answer, not a host.
   const capabilities = (viewMode === "branch" ? branchPrQuery : allPrsQuery).data?.capabilities;
-
-  const authorMatch = /^author:(\S*)$/iu.exec(searchInput.trim());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads author suggestions while an author: filter is typed
-  useEffect(() => {
-    if (authorMatch === null || !capabilities?.search) return;
-    const query = authorMatch[1] ?? "";
-    const timer = window.setTimeout(() => suggestions.requestAuthors(query), 200);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authorMatch?.[1], capabilities?.search]);
 
   const supportsAction = useCallback(
     (action: GitPullRequestAction) =>
@@ -540,7 +654,7 @@ function GitPRsPanel({
     [capabilities],
   );
   const branchHasNoPullRequest =
-    viewMode === "branch" &&
+    (viewMode === "branch" || exactSearchNumber !== undefined) &&
     activeQuery.error instanceof Error &&
     /pull request not found|no pull requests? found|no pull request associated/i.test(
       activeQuery.error.message,
@@ -548,8 +662,8 @@ function GitPRsPanel({
   const loading = activeQuery.isLoading;
 
   const prs = useMemo<PullRequestRow[]>(() => {
-    if (viewMode === "branch") {
-      const pr = branchPrQuery.data?.pullRequest;
+    if (viewMode === "branch" || exactSearchNumber !== undefined) {
+      const pr = (viewMode === "branch" ? branchPrQuery : exactSearchQuery).data?.pullRequest;
       if (!pr) return [];
       return [
         {
@@ -583,6 +697,12 @@ function GitPRsPanel({
             branch: `${entry.headBranch} → ${entry.baseBranch}`,
             url: entry.url,
             provider: entry.provider,
+            reference: {
+              projectId: entry.projectId,
+              repository: entry.repository,
+              host: entry.host,
+              number: entry.number,
+            },
             isDraft: entry.isDraft,
             author: entry.author?.login ?? null,
             labels: entry.labels.map((label) => ({
@@ -627,8 +747,8 @@ function GitPRsPanel({
         ...(pr.stackMembership ? { stackMembership: pr.stackMembership } : {}),
         ...(pr.stack ? { stack: pr.stack } : {}),
       }));
-      if (!searchQuery.trim()) return mapped;
-      const q = searchQuery.trim().toLowerCase();
+      if (!searchText) return mapped;
+      const q = searchText.toLowerCase();
       return mapped.filter((pr) => {
         if (
           pr.title.toLowerCase().includes(q) ||
@@ -647,11 +767,13 @@ function GitPRsPanel({
   }, [
     viewMode,
     branchPrQuery.data,
+    exactSearchNumber,
+    exactSearchQuery.data,
     allPrsQuery.data,
     serviceListActive,
     serviceListQuery.data,
     branchName,
-    searchQuery,
+    searchText,
     threads,
   ]);
 
@@ -751,6 +873,32 @@ function GitPRsPanel({
     }
   };
 
+  const submitReviewFeedback = async (
+    number: number,
+    action: "comment" | "approve" | "request_changes",
+  ) => {
+    const text = (await reviewSpeech.finish())?.trim();
+    if (text === undefined || (!text && action !== "approve")) return;
+    if (await mutatePullRequest(number, action, text)) setActionBody("");
+  };
+
+  const submitInlineReviewComment = async (number: number, path: string) => {
+    const line = Number(inlineLine);
+    if (!Number.isSafeInteger(line) || line <= 0) return;
+    const body = (await inlineSpeech.finish())?.trim();
+    if (!body) return;
+    if (
+      await mutatePullRequest(number, "inline_comment", body, undefined, {
+        path,
+        line,
+        side: inlineSide,
+      })
+    ) {
+      setInlineBody("");
+      setInlineLine("");
+    }
+  };
+
   const handleConfirmMerge = async () => {
     if (!mergePr) return;
     const action = mergeIntent === "auto_merge" ? "enable_auto_merge" : "merge";
@@ -839,7 +987,7 @@ function GitPRsPanel({
               ) : null}
             </div>
           </div>
-          {viewMode === "all" && capabilities?.search ? (
+          {viewMode === "all" && (capabilities?.search || filterScope) ? (
             <div className="pr-head-row">
               <form
                 role="search"
@@ -847,22 +995,18 @@ function GitPRsPanel({
                 className="sl-search pr-search"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  setListLimit(PULL_REQUEST_FIRST_PAGE);
-                  setSearchQuery(searchInput.trim());
+                  submitSearch(searchInput);
                 }}
               >
                 <Search size={14} aria-hidden="true" />
-                <SuggestInput
-                  type="search"
-                  aria-label="Search pull requests"
+                <PullRequestFilterSearch
+                  api={api}
+                  environmentId={environmentId}
+                  scope={filterScope}
                   value={searchInput}
                   onValueChange={setSearchInput}
-                  placeholder="Search titles, branches or author:name"
-                  suggestions={
-                    authorMatch !== null
-                      ? suggestions.authors.map((login) => `author:${login}`)
-                      : []
-                  }
+                  onSelect={submitSearch}
+                  placeholder="Search title, author:, label:, or #number"
                 />
                 {searchQuery ? (
                   <button
@@ -886,7 +1030,7 @@ function GitPRsPanel({
             className={
               compact
                 ? "companion-pr-controls"
-                : "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-xl border border-border/60"
+                : "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-surface border border-border/60"
             }
           >
             {/* Segmented Scope Control */}
@@ -930,29 +1074,24 @@ function GitPRsPanel({
                   }}
                 />
               ) : null}
-              {viewMode === "all" && capabilities?.search ? (
+              {viewMode === "all" && (capabilities?.search || filterScope) ? (
                 <form
                   role="search"
                   aria-label="Search pull requests"
                   className={compact ? "companion-pr-search" : "flex min-w-56 items-center gap-1"}
                   onSubmit={(event) => {
                     event.preventDefault();
-                    setListLimit(PULL_REQUEST_FIRST_PAGE);
-                    setSearchQuery(searchInput.trim());
+                    submitSearch(searchInput);
                   }}
                 >
-                  <SuggestInput
-                    aria-label="Search pull requests"
-                    type="search"
+                  <PullRequestFilterSearch
+                    api={api}
+                    environmentId={environmentId}
+                    scope={filterScope}
                     value={searchInput}
                     onValueChange={setSearchInput}
-                    placeholder="Search pull requests"
-                    suggestions={
-                      authorMatch !== null
-                        ? suggestions.authors.map((login) => `author:${login}`)
-                        : []
-                    }
-                    className="min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus-blur-glow"
+                    onSelect={submitSearch}
+                    placeholder="Search title, author:, label:, or #number"
                   />
                   <Button type="submit" size="sm">
                     Search
@@ -1002,7 +1141,7 @@ function GitPRsPanel({
                       <Summary className="cursor-pointer text-[11px] text-muted-foreground/75 hover:text-foreground">
                         Technical details
                       </Summary>
-                      <pre className="mt-1 max-h-32 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[10px] text-muted-foreground whitespace-pre-wrap break-all">
+                      <pre className="mt-1 max-h-32 overflow-auto rounded-control bg-muted/50 p-2 font-mono text-[10px] text-muted-foreground whitespace-pre-wrap break-all">
                         {formatted.details}
                       </pre>
                     </Details>
@@ -1035,7 +1174,9 @@ function GitPRsPanel({
           <p className="text-sm font-medium text-foreground mb-1">
             {viewMode === "branch"
               ? `No pull requests for ${branchName}`
-              : `No ${filterState === "all" ? "" : filterState + " "}pull requests in this repository`}
+              : exactSearchNumber !== undefined
+                ? `Pull request #${exactSearchNumber} was not found`
+                : `No ${filterState === "all" ? "" : filterState + " "}pull requests in this repository`}
           </p>
           <p className="text-xs text-muted-foreground/70 mb-4 max-w-sm mx-auto">
             {viewMode === "branch"
@@ -1058,6 +1199,19 @@ function GitPRsPanel({
                 </div>
               ) : null}
               {group.rows.map((pr) => {
+                const resolved = expandedPrNumber === pr.n ? detailQuery.data?.pullRequest : null;
+                const breakdownReference =
+                  pr.reference ??
+                  pullRequestRefFromUrl(panelProjectId, resolved?.url || pr.url, pr.n);
+                const changedFiles = resolved?.changedFiles ?? pr.changedFiles;
+                const { additions, deletions, breakdown } = resolvePullRequestLineCounts(
+                  resolved?.files,
+                  changedFiles,
+                  {
+                    additions: resolved?.additions ?? pr.additions,
+                    deletions: resolved?.deletions ?? pr.deletions,
+                  },
+                );
                 const actions = (
                   <div className={compact ? "companion-pr-actions" : "flex items-center gap-2"}>
                     {(() => {
@@ -1197,7 +1351,7 @@ function GitPRsPanel({
                         variant="ghost"
                         size="sm"
                         onClick={() => {
-                          void openLink(pr.url).catch((error) => {
+                          void openLink(pr.url, { force: "system" }).catch((error) => {
                             toastManager.add({
                               type: "error",
                               title: "Unable to open pull request",
@@ -1220,7 +1374,7 @@ function GitPRsPanel({
                       ) : detailQuery.isError ? (
                         <div
                           role="alert"
-                          className="rounded-lg border border-destructive/40 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                          className="rounded-control border border-destructive/40 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-xs text-destructive break-words [overflow-wrap:anywhere]">
@@ -1259,7 +1413,8 @@ function GitPRsPanel({
                                   (id !== "code" ||
                                     detailQuery.data?.capabilities?.diff !== false) &&
                                   // A guide is written from a project's host-backed diff.
-                                  (id !== "guide" || reactionRef !== null),
+                                  (id !== "guide" || reactionRef !== null) &&
+                                  (id !== "guide" || reviewGuidesEnabled),
                               )
                               .map(([id, label, Icon]) => (
                                 <button
@@ -1271,7 +1426,7 @@ function GitPRsPanel({
                                   aria-selected={detailTab === id}
                                   tabIndex={detailTab === id ? 0 : -1}
                                   className={cn(
-                                    "h-7 px-3 text-xs font-medium rounded-full transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
+                                    "h-7 px-3 text-xs font-medium rounded-control transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
                                     detailTab === id
                                       ? "text-foreground font-semibold"
                                       : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
@@ -1288,7 +1443,7 @@ function GitPRsPanel({
                             role="tabpanel"
                             aria-labelledby={`pr-${pr.n}-${detailTab}-tab`}
                             tabIndex={0}
-                            className="rounded-lg bg-muted/20 p-3 text-xs"
+                            className="rounded-control bg-muted/20 p-3 text-xs"
                           >
                             {detailTab === "summary" ? (
                               <div className="space-y-3">
@@ -1367,6 +1522,9 @@ function GitPRsPanel({
                                   }}
                                   reviewThreads={detailQuery.data.pullRequest.reviewThreads ?? []}
                                   threads={threads}
+                                  linked={linkedThreads.data?.threads.filter((thread) =>
+                                    visibility.allowsLinkedRow(thread.id, environmentId),
+                                  )}
                                   environmentId={environmentId}
                                   onOpenThread={(target) => {
                                     if (target.environmentId) {
@@ -1502,9 +1660,27 @@ function GitPRsPanel({
                                 const reviewThreads =
                                   detailQuery.data.pullRequest.reviewThreads ?? [];
 
+                                const testFiles = new Set(
+                                  allFiles
+                                    .filter((file) => isTestChangedFile(file.path))
+                                    .map((file) => file.path),
+                                );
+                                const shownFiles = hideTestFiles
+                                  ? allFiles.filter(
+                                      (file) =>
+                                        file.path === selectedFilePath || !testFiles.has(file.path),
+                                    )
+                                  : allFiles;
+                                const hideTestFilesToggle = (
+                                  <HideTestFilesToggle
+                                    testFileCount={testFiles.size}
+                                    hiddenFileCount={allFiles.length - shownFiles.length}
+                                  />
+                                );
+
                                 // Filter and sort changed files
                                 const filteredAndSortedFiles = (() => {
-                                  let result = allFiles;
+                                  let result = shownFiles;
                                   if (fileSearchQuery.trim()) {
                                     const q = fileSearchQuery.toLowerCase();
                                     result = result.filter((f) => f.path.toLowerCase().includes(q));
@@ -1524,9 +1700,9 @@ function GitPRsPanel({
                                   filteredAndSortedFiles.find(
                                     (file) => file.path === selectedFilePath,
                                   ) ??
-                                  allFiles.find((file) => file.path === selectedFilePath) ??
+                                  shownFiles.find((file) => file.path === selectedFilePath) ??
                                   filteredAndSortedFiles[0] ??
-                                  allFiles[0];
+                                  shownFiles[0];
 
                                 const selectedThreads = reviewThreads.filter(
                                   (thread) => thread.path === selectedFile?.path,
@@ -1538,9 +1714,14 @@ function GitPRsPanel({
 
                                 if (!selectedFile) {
                                   return (
-                                    <p className="text-muted-foreground">
-                                      This provider did not report any changed files.
-                                    </p>
+                                    <div className="flex items-center gap-2">
+                                      {hideTestFilesToggle}
+                                      <p className="text-muted-foreground">
+                                        {allFiles.length > 0
+                                          ? "All changed files are hidden."
+                                          : "This provider did not report any changed files."}
+                                      </p>
+                                    </div>
                                   );
                                 }
 
@@ -1551,7 +1732,7 @@ function GitPRsPanel({
                                   <div className="grid min-h-72 gap-3 md:grid-cols-[minmax(13rem,0.32fr)_minmax(0,1fr)]">
                                     {/* Changed Files Sidebar with Search & Sort */}
                                     <div
-                                      className="flex max-h-[32rem] flex-col overflow-hidden rounded-md border border-border/70 bg-background"
+                                      className="flex max-h-[32rem] flex-col overflow-hidden rounded-control border border-border/70 bg-background"
                                       aria-label="Changed files"
                                     >
                                       {/* Filter & Sort Bar */}
@@ -1564,7 +1745,7 @@ function GitPRsPanel({
                                             onChange={(e) => setFileSearchQuery(e.target.value)}
                                             placeholder="Filter files…"
                                             aria-label="Filter changed files"
-                                            className="h-7 w-full rounded border border-border/70 bg-background pl-7 pr-2 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                            className="h-7 w-full rounded-small border border-border/70 bg-background pl-7 pr-2 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                                           />
                                         </div>
                                         <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
@@ -1572,10 +1753,12 @@ function GitPRsPanel({
                                             <ArrowUpDown className="size-3" />
                                             <span>Sort:</span>
                                           </div>
+                                          {hideTestFilesToggle}
                                           <Select
+                                            aria-label="Sort changed files"
                                             value={fileSortMode}
                                             onChange={(e) => setFileSortMode(e.target.value as any)}
-                                            className="h-6 rounded border-border/60 bg-background px-2 text-[10px]"
+                                            className="h-6 rounded-small border-border/60 bg-background px-2 text-[10px]"
                                           >
                                             <option value="path">Path (A-Z)</option>
                                             <option value="additions">Most additions</option>
@@ -1671,11 +1854,7 @@ function GitPRsPanel({
                                                       </Badge>
                                                       {fileThreads.length > 0 ? (
                                                         <span
-                                                          className={`flex items-center gap-0.5 rounded px-1 text-[9px] font-medium ${
-                                                            unresolvedThreads.length > 0
-                                                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                                              : "bg-muted text-muted-foreground"
-                                                          }`}
+                                                          className="flex items-center gap-0.5 text-[10px] text-muted-foreground"
                                                           title={`${fileThreads.length} discussion${fileThreads.length === 1 ? "" : "s"} (${unresolvedThreads.length} unresolved)`}
                                                         >
                                                           <AssistantBubbleIcon className="size-2.5" />
@@ -1701,7 +1880,7 @@ function GitPRsPanel({
                                     </div>
 
                                     {/* Diff and In-place Annotations View */}
-                                    <div className="min-w-0 overflow-hidden rounded-md border border-border/70 bg-background">
+                                    <div className="min-w-0 overflow-hidden rounded-control border border-border/70 bg-background">
                                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-2">
                                         <div className="flex items-center gap-2 min-w-0">
                                           <span className="break-all font-mono text-[11px] font-semibold">
@@ -1774,7 +1953,7 @@ function GitPRsPanel({
                                                       : line.kind === "deletion"
                                                         ? "bg-diff-deletion-line"
                                                         : line.kind === "header"
-                                                          ? "bg-blue-500/10 text-blue-700 dark:text-blue-300 font-bold"
+                                                          ? "bg-muted text-foreground font-semibold"
                                                           : ""
                                                   }`}
                                                 >
@@ -1824,29 +2003,10 @@ function GitPRsPanel({
                                                       className="space-y-2"
                                                       onSubmit={(e) => {
                                                         e.preventDefault();
-                                                        const lineNum = Number(inlineLine);
-                                                        if (
-                                                          !Number.isSafeInteger(lineNum) ||
-                                                          lineNum <= 0 ||
-                                                          !inlineBody.trim()
-                                                        )
-                                                          return;
-                                                        void mutatePullRequest(
+                                                        void submitInlineReviewComment(
                                                           pr.n,
-                                                          "inline_comment",
-                                                          inlineBody.trim(),
-                                                          undefined,
-                                                          {
-                                                            path: selectedFile.path,
-                                                            line: lineNum,
-                                                            side: inlineSide,
-                                                          },
-                                                        ).then((ok) => {
-                                                          if (ok) {
-                                                            setInlineBody("");
-                                                            setInlineLine("");
-                                                          }
-                                                        });
+                                                          selectedFile.path,
+                                                        );
                                                       }}
                                                     >
                                                       <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
@@ -1871,9 +2031,12 @@ function GitPRsPanel({
                                                         </Button>
                                                       </div>
                                                       <textarea
+                                                        ref={inlineSpeech.fieldRef}
                                                         autoFocus
-                                                        required
                                                         value={inlineBody}
+                                                        readOnly={inlineSpeech.readOnly}
+                                                        disabled={pendingAction !== null}
+                                                        maxLength={100_000}
                                                         onChange={(e) =>
                                                           setInlineBody(e.target.value)
                                                         }
@@ -1887,45 +2050,26 @@ function GitPRsPanel({
                                                             e.key === "Enter"
                                                           ) {
                                                             e.preventDefault();
-                                                            const lineNum = Number(inlineLine);
-                                                            if (
-                                                              Number.isSafeInteger(lineNum) &&
-                                                              lineNum > 0 &&
-                                                              inlineBody.trim()
-                                                            ) {
-                                                              void mutatePullRequest(
-                                                                pr.n,
-                                                                "inline_comment",
-                                                                inlineBody.trim(),
-                                                                undefined,
-                                                                {
-                                                                  path: selectedFile.path,
-                                                                  line: lineNum,
-                                                                  side: inlineSide,
-                                                                },
-                                                              ).then((ok) => {
-                                                                if (ok) {
-                                                                  setInlineBody("");
-                                                                  setInlineLine("");
-                                                                }
-                                                              });
-                                                            }
+                                                            e.currentTarget.form?.requestSubmit();
                                                           }
                                                         }}
                                                         placeholder="Write your review comment… (⌘+Enter to submit, Esc to cancel)"
-                                                        className="min-h-16 w-full rounded-md border border-border bg-background p-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                        className="min-h-16 w-full rounded-control border border-border bg-background p-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                                                       />
                                                       <div className="flex items-center justify-between gap-2">
                                                         <span className="text-[10px] text-muted-foreground">
                                                           ⌘+Enter to submit
                                                         </span>
+                                                        {inlineSpeech.controls}
                                                         <Button
                                                           type="submit"
                                                           size="sm"
                                                           className="h-7 text-xs"
                                                           disabled={
-                                                            !inlineBody.trim() ||
-                                                            pendingAction !== null
+                                                            pendingAction !== null ||
+                                                            inlineSpeech.preparing ||
+                                                            (!inlineBody.trim() &&
+                                                              !inlineSpeech.readOnly)
                                                           }
                                                         >
                                                           Comment
@@ -1969,7 +2113,7 @@ function GitPRsPanel({
                                       {selectedFile.patchTruncated ? (
                                         <p
                                           role="status"
-                                          className="border-t border-border/60 px-3 py-2 text-amber-700 dark:text-amber-400 text-xs"
+                                          className="border-t border-border/60 px-3 py-2 text-muted-foreground text-xs"
                                         >
                                           This patch was truncated to keep the review responsive.
                                           Open the pull request on the provider for the complete
@@ -2112,9 +2256,13 @@ function GitPRsPanel({
                                     </label>
                                     <PullRequestComposerTextarea
                                       id={`pr-action-${pr.n}`}
+                                      textareaRef={reviewSpeech.fieldRef}
                                       value={actionBody}
                                       onValueChange={setActionBody}
-                                      className="min-h-20 w-full rounded-lg border border-border bg-background p-2 text-xs"
+                                      readOnly={reviewSpeech.readOnly}
+                                      maxLength={100_000}
+                                      disabled={pendingAction !== null}
+                                      className="min-h-20 w-full rounded-control border border-border bg-background p-2 text-xs"
                                       placeholder="Write a comment or review…"
                                       support={{
                                         mentions: capabilities?.mentions === true,
@@ -2152,23 +2300,18 @@ function GitPRsPanel({
                                           : undefined
                                       }
                                     />
-                                    <div className="flex flex-wrap gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {reviewSpeech.controls}
                                       {supportsAction("comment") ? (
                                         <Button
                                           size="sm"
                                           variant="outline"
-                                          disabled={!actionBody.trim() || pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "comment",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null ||
+                                            reviewSpeech.preparing ||
+                                            (!actionBody.trim() && !reviewSpeech.readOnly)
+                                          }
+                                          onClick={() => void submitReviewFeedback(pr.n, "comment")}
                                         >
                                           Comment
                                         </Button>
@@ -2176,18 +2319,10 @@ function GitPRsPanel({
                                       {supportsAction("approve") ? (
                                         <Button
                                           size="sm"
-                                          disabled={pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "approve",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null || reviewSpeech.preparing
+                                          }
+                                          onClick={() => void submitReviewFeedback(pr.n, "approve")}
                                         >
                                           Approve
                                         </Button>
@@ -2196,18 +2331,14 @@ function GitPRsPanel({
                                         <Button
                                           size="sm"
                                           variant="destructive"
-                                          disabled={!actionBody.trim() || pendingAction !== null}
-                                          onClick={async () => {
-                                            if (
-                                              await mutatePullRequest(
-                                                pr.n,
-                                                "request_changes",
-                                                actionBody.trim(),
-                                              )
-                                            ) {
-                                              setActionBody("");
-                                            }
-                                          }}
+                                          disabled={
+                                            pendingAction !== null ||
+                                            reviewSpeech.preparing ||
+                                            (!actionBody.trim() && !reviewSpeech.readOnly)
+                                          }
+                                          onClick={() =>
+                                            void submitReviewFeedback(pr.n, "request_changes")
+                                          }
                                         >
                                           Request changes
                                         </Button>
@@ -2253,9 +2384,13 @@ function GitPRsPanel({
                           head={detailQuery.data?.pullRequest?.headBranch}
                           branchFallback={pr.branch}
                           updatedAt={detailQuery.data?.pullRequest?.updatedAt}
-                          additions={pr.additions}
-                          deletions={pr.deletions}
-                          changedFiles={pr.changedFiles}
+                          additions={additions}
+                          deletions={deletions}
+                          changedFiles={changedFiles}
+                          breakdown={breakdown}
+                          api={api}
+                          environmentId={environmentId}
+                          breakdownReference={breakdownReference}
                           checksState={pr.checksState}
                           reviewDecision={pr.reviewDecision}
                           conflicting={pr.mergeability === "conflicting"}
@@ -2278,58 +2413,69 @@ function GitPRsPanel({
                       onFocusCapture={() => prefetchOnIntent(pr.n)}
                     >
                       <div className="pr-row-main">
-                        <button
-                          type="button"
-                          className="pr-row-hit"
-                          aria-expanded={expanded}
-                          aria-label={`#${pr.n} ${pr.title}, ${stateLabel}`}
-                          onClick={() => {
-                            setExpandedPrNumber((current) => (current === pr.n ? null : pr.n));
-                            setDetailTab("summary");
-                            setSelectedFilePath(null);
-                          }}
+                        <PullRequestChangeBreakdownTooltip
+                          api={api}
+                          environmentId={environmentId}
+                          reference={additions || deletions ? breakdownReference : null}
+                          totals={
+                            additions === undefined || deletions === undefined
+                              ? undefined
+                              : { additions, deletions }
+                          }
+                          breakdown={breakdown}
                         >
-                          <span
-                            className="pr-state"
-                            data-state={pr.isDraft ? "draft" : pr.state}
-                            title={stateLabel}
-                          />
-                          <span className="pr-row-text">
-                            <span className="pr-row-title">{pr.title}</span>
-                            <span className="pr-row-meta">
-                              <span className="pr-num">#{pr.n}</span>
-                              <span className="pr-branch">{pr.branch}</span>
-                              {pr.author ? <span>@{pr.author}</span> : null}
-                              {pr.checksState ? (
-                                <span className="pr-checks" data-checks={pr.checksState}>
-                                  {pr.checksState === "passing"
-                                    ? "Checks pass"
-                                    : pr.checksState === "failing"
-                                      ? "Checks fail"
-                                      : "Checks running"}
-                                </span>
-                              ) : null}
-                              {pr.reviewDecision ? (
-                                <span>{pr.reviewDecision.replaceAll("_", " ")}</span>
-                              ) : null}
-                              {pr.mergeability === "conflicting" ? (
-                                <span className="pr-conflict">Conflicts</span>
-                              ) : null}
-                              {pr.stackMembership ? (
-                                <span title={`Stack #${pr.stackMembership.number}`}>
-                                  Stack {pr.stackMembership.position}/{pr.stackMembership.size}
-                                </span>
-                              ) : null}
+                          <button
+                            type="button"
+                            className="pr-row-hit"
+                            aria-expanded={expanded}
+                            aria-label={`#${pr.n} ${pr.title}, ${stateLabel}`}
+                            onClick={() => {
+                              setExpandedPrNumber((current) => (current === pr.n ? null : pr.n));
+                              setDetailTab("summary");
+                              setSelectedFilePath(null);
+                            }}
+                          >
+                            <span
+                              className="pr-state"
+                              data-state={pr.isDraft ? "draft" : pr.state}
+                              title={stateLabel}
+                            />
+                            <span className="pr-row-text">
+                              <span className="pr-row-title">{pr.title}</span>
+                              <span className="pr-row-meta">
+                                <span className="pr-num">#{pr.n}</span>
+                                <span className="pr-branch">{pr.branch}</span>
+                                {pr.author ? <span>@{pr.author}</span> : null}
+                                {pr.checksState ? (
+                                  <span className="pr-checks" data-checks={pr.checksState}>
+                                    {pr.checksState === "passing"
+                                      ? "Checks pass"
+                                      : pr.checksState === "failing"
+                                        ? "Checks fail"
+                                        : "Checks running"}
+                                  </span>
+                                ) : null}
+                                {pr.reviewDecision ? (
+                                  <span>{pr.reviewDecision.replaceAll("_", " ")}</span>
+                                ) : null}
+                                {pr.mergeability === "conflicting" ? (
+                                  <span className="pr-conflict">Conflicts</span>
+                                ) : null}
+                                {pr.stackMembership ? (
+                                  <span title={`Stack #${pr.stackMembership.number}`}>
+                                    Stack {pr.stackMembership.position}/{pr.stackMembership.size}
+                                  </span>
+                                ) : null}
+                              </span>
                             </span>
-                          </span>
-                          {pr.additions !== undefined || pr.deletions !== undefined ? (
-                            <span className="pr-row-stat">
-                              <span className="cd-diff-add">+{pr.additions ?? 0}</span>
-                              <span className="cd-diff-del">−{pr.deletions ?? 0}</span>
-                            </span>
-                          ) : null}
-                          <ChevronRight aria-hidden="true" className="pr-row-chevron" />
-                        </button>
+                            <PullRequestDiffStat
+                              className="pr-row-stat text-[11px]"
+                              additions={additions}
+                              deletions={deletions}
+                            />
+                            <ChevronRight aria-hidden="true" className="pr-row-chevron" />
+                          </button>
+                        </PullRequestChangeBreakdownTooltip>
                         {actions}
                       </div>
                       {details ? <div className="pr-row-details">{details}</div> : null}
@@ -2345,29 +2491,19 @@ function GitPRsPanel({
                   >
                     <Card
                       className={
-                        compact ? "companion-pr-card" : "p-3.5 hover:bg-muted/20 transition-colors"
+                        compact ? "companion-pr-card" : "border-border/50 px-3 py-3 shadow-none"
                       }
                     >
                       <div className={compact ? "companion-pr-summary" : "flex items-center gap-3"}>
-                        <Badge
-                          variant={
-                            pr.state === "open"
-                              ? "success"
-                              : pr.state === "merged"
-                                ? "secondary"
-                                : pr.state === "closed"
-                                  ? "destructive"
-                                  : "outline"
-                          }
-                        >
-                          #{pr.n} {pr.state}
-                        </Badge>
+                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+                          #{pr.n} <span className="capitalize">{pr.state}</span>
+                        </span>
                         <div className="min-w-0 flex-1">
                           <div
                             className={
                               compact
                                 ? "companion-pr-title"
-                                : "text-xs font-semibold text-foreground/90 truncate"
+                                : "truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]"
                             }
                           >
                             {pr.title}{" "}
@@ -2375,33 +2511,21 @@ function GitPRsPanel({
                               <span className="text-muted-foreground">(draft)</span>
                             ) : null}
                           </div>
-                          <div className="text-[10px] font-mono text-muted-foreground/70 truncate">
+                          <div className="truncate text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                             {pr.branch}
                           </div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                             {pr.author ? <span>by @{pr.author}</span> : null}
                             {pr.checksState ? (
-                              <Badge
-                                variant={
-                                  pr.checksState === "passing"
-                                    ? "success"
-                                    : pr.checksState === "failing"
-                                      ? "destructive"
-                                      : "outline"
-                                }
-                              >
-                                Checks {pr.checksState}
-                              </Badge>
+                              <span>Checks {pr.checksState}</span>
                             ) : null}
                             {pr.reviewDecision ? (
-                              <Badge variant="outline">
-                                {pr.reviewDecision.replaceAll("_", " ")}
-                              </Badge>
+                              <span>{pr.reviewDecision.replaceAll("_", " ")}</span>
                             ) : null}
                             {pr.stackMembership ? (
-                              <Badge
-                                variant="outline"
-                                className="gap-1 text-[11px] font-normal cursor-pointer hover:bg-muted/60"
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 hover:text-foreground"
                                 title={`Stack #${pr.stackMembership.number} · Layer ${pr.stackMembership.position} of ${pr.stackMembership.size}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -2411,28 +2535,25 @@ function GitPRsPanel({
                               >
                                 <Layers className="size-3 text-foreground" aria-hidden="true" />
                                 {pr.stackMembership.position}/{pr.stackMembership.size}
-                              </Badge>
+                              </button>
                             ) : null}
                             {pr.mergeability === "conflicting" ? (
-                              <Badge variant="destructive">Conflicts</Badge>
+                              <span className="text-destructive-foreground">Conflicts</span>
                             ) : null}
                             {pr.changedFiles !== undefined ? (
                               <span>{pr.changedFiles} files</span>
                             ) : null}
-                            {pr.additions !== undefined ? (
-                              <span className="text-diff-addition font-medium">
-                                +{pr.additions}
-                              </span>
-                            ) : null}
-                            {pr.deletions !== undefined ? (
-                              <span className="text-diff-deletion font-medium">
-                                −{pr.deletions}
-                              </span>
-                            ) : null}
+                            <PullRequestChangeBreakdownStat
+                              api={api}
+                              environmentId={environmentId}
+                              reference={breakdownReference}
+                              additions={additions}
+                              deletions={deletions}
+                              breakdown={breakdown}
+                              eager={expandedPrNumber === pr.n}
+                            />
                             {pr.labels.slice(0, 3).map((label) => (
-                              <Badge key={label.name} variant="secondary">
-                                {label.name}
-                              </Badge>
+                              <span key={label.name}>{label.name}</span>
                             ))}
                           </div>
                         </div>
@@ -2446,6 +2567,7 @@ function GitPRsPanel({
             </Fragment>
           ))}
           {viewMode === "all" &&
+          exactSearchNumber === undefined &&
           !detailPage &&
           (serviceListActive
             ? serviceListQuery.data?.truncated === true && listLimit < 100
@@ -2516,7 +2638,7 @@ function GitPRsPanel({
               </div>
 
               {mergeIntent === "merge" ? (
-                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-border/60 bg-muted/20 mt-2">
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-control border border-border/60 bg-muted/20 mt-2">
                   <span className="text-xs text-foreground/90 font-medium">
                     Delete head branch after merging
                   </span>
@@ -2576,6 +2698,8 @@ function GitPRsPanel({
  */
 export function PRsPanel(props: {
   cwd: string;
+  separateRepository?: boolean;
+  projectId?: ProjectId | undefined;
   environmentId?: string | undefined;
   branchName: string;
   onOpenCreatePR: () => void;
@@ -2585,10 +2709,16 @@ export function PRsPanel(props: {
   const projects = useAtomValue(projectsAtom);
   const project = projects.find(
     (candidate) =>
-      candidate.cwd === props.cwd &&
+      (props.projectId === undefined
+        ? candidate.cwd === props.cwd
+        : candidate.id === props.projectId) &&
       (props.environmentId === undefined || candidate.environmentId === props.environmentId),
   );
-  const provider = project?.repositoryIdentity?.provider;
+  const identity = props.separateRepository ? null : project?.repositoryIdentity;
+  const provider = identity?.provider;
+  const filterScope = props.separateRepository
+    ? null
+    : pullRequestFilterScope(project?.id ?? props.projectId, identity);
   if (project && isHostPullRequestProvider(provider)) {
     return (
       <HostPullRequestsPanel
@@ -2596,10 +2726,14 @@ export function PRsPanel(props: {
         projectId={project.id}
         provider={provider!}
         branchName={props.branchName}
+        environmentId={props.environmentId}
+        filterScope={filterScope}
       />
     );
   }
-  return <GitPRsPanel {...props} />;
+  return (
+    <GitPRsPanel {...props} projectId={project?.id ?? props.projectId} filterScope={filterScope} />
+  );
 }
 
 /**
@@ -2621,6 +2755,10 @@ function PullRequestPageHead(props: {
   additions?: number | undefined;
   deletions?: number | undefined;
   changedFiles?: number | undefined;
+  api: ReturnType<typeof useGitApi>;
+  environmentId?: string | undefined;
+  breakdownReference: PullRequestRef | null;
+  breakdown?: ChangeBreakdown | undefined;
   checksState?: "passing" | "failing" | "pending" | undefined;
   reviewDecision?: "approved" | "changes_requested" | "review_required" | undefined;
   conflicting: boolean;
@@ -2654,7 +2792,7 @@ function PullRequestPageHead(props: {
           className="pr-page-link"
           title="Open this pull request in your browser"
           onClick={() => {
-            void openLink(props.url).catch(() => undefined);
+            void openLink(props.url, { force: "system" }).catch(() => undefined);
           }}
         >
           #{props.number}
@@ -2681,11 +2819,24 @@ function PullRequestPageHead(props: {
         )}
       </div>
       <div className="pr-page-facts">
-        {props.changedFiles !== undefined ? (
+        {props.changedFiles !== undefined ||
+        props.additions !== undefined ||
+        props.deletions !== undefined ? (
           <span className="pr-page-fact">
-            {props.changedFiles} {props.changedFiles === 1 ? "file" : "files"}
-            <span className="cd-diff-add">+{props.additions ?? 0}</span>
-            <span className="cd-diff-del">−{props.deletions ?? 0}</span>
+            {props.changedFiles === undefined ? null : (
+              <span>
+                {props.changedFiles} {props.changedFiles === 1 ? "file" : "files"}
+              </span>
+            )}
+            <PullRequestChangeBreakdownStat
+              api={props.api}
+              environmentId={props.environmentId}
+              reference={props.breakdownReference}
+              additions={props.additions}
+              deletions={props.deletions}
+              breakdown={props.breakdown}
+              eager
+            />
           </span>
         ) : null}
         {checks ? (

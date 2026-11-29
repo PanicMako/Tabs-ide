@@ -8,10 +8,12 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2Command,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type UserInputAttachments,
@@ -28,6 +30,7 @@ import {
   OrchestratorDispatchError,
 } from "./Orchestrator.ts";
 import * as CancellationIntentStore from "./CancellationIntentStore.ts";
+import type { ProjectionRecords } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   dispatchCommand,
@@ -39,19 +42,41 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-question-intake-",
 }).pipe(Layer.provideMerge(NodeServices.layer));
 
-const layerFailingDispatch = (captured: OrchestrationV2ServerCommand[]) =>
-  Layer.mock(ThreadManagementService.ThreadManagementService)({
-    dispatch: (command) => {
-      captured.push(command);
-      return Effect.fail(
-        new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Stop after intake",
-        }),
-      );
+const mockThreadManagement = Layer.mock(ThreadManagementService.ThreadManagementService);
+const layerThreadManagement = (
+  overrides: Parameters<typeof mockThreadManagement>[0],
+  runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [],
+) =>
+  mockThreadManagement({
+    getThreadRecords: (_threadId, fields, filter) => {
+      expect(fields).toEqual(["runtimeRequests"]);
+      expect(filter).toEqual({ runtimeRequestStatuses: ["pending"] });
+      return Effect.succeed({ runtimeRequests } as unknown as ProjectionRecords<
+        (typeof fields)[number]
+      >);
     },
+    ...overrides,
   });
+
+const layerFailingDispatch = (
+  captured: OrchestrationV2ServerCommand[],
+  runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+) =>
+  layerThreadManagement(
+    {
+      dispatch: (command) => {
+        captured.push(command);
+        return Effect.fail(
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Stop after intake",
+          }),
+        );
+      },
+    },
+    runtimeRequests,
+  );
 
 const NOW = DateTime.makeUnsafe("2026-09-13T00:00:00.000Z");
 
@@ -167,6 +192,49 @@ it.effect("claims question uploads and passes readable paths through the V2 requ
     expect(command.answers?.q).toEqual([
       "Selected option",
       `Attached image "screen.png": "${path}"`,
+    ]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("keeps uploaded images separate from answers for message-backed requests", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const id = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(NodePath.join(config.attachmentsDir, `${id}.png`), new Uint8Array([1]));
+    const requestId = RuntimeRequestId.make("message-request");
+    const captured: OrchestrationV2ServerCommand[] = [];
+    yield* dispatchCommand({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("message-answer"),
+      threadId: ThreadId.make("message-thread"),
+      requestId,
+      answers: { q: ["Selected option"] },
+      attachmentsByQuestionId: {
+        q: [{ type: "image", id, name: "screen.png", mimeType: "image/png", sizeBytes: 1 }],
+      },
+    }).pipe(
+      Effect.provide(
+        layerFailingDispatch(captured, [
+          {
+            id: requestId,
+            nodeId: NodeId.make("message-node"),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: NOW,
+            resolvedAt: null,
+          },
+        ]),
+      ),
+      Effect.result,
+    );
+    expect(captured).toEqual([
+      expect.objectContaining({
+        answers: { q: ["Selected option"] },
+        attachmentsByQuestionId: { q: [expect.objectContaining({ name: "screen.png" })] },
+      }),
     ]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
@@ -358,7 +426,7 @@ it.effect("releases claimed copies when the command was already rejected", () =>
       },
     }).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           dispatch: (command) =>
             Effect.fail(
               new OrchestratorCommandPreviouslyRejectedError({
@@ -428,7 +496,7 @@ it.effect("releases claimed copies when dispatch replays an earlier accepted res
       },
     }).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           dispatch: () => Effect.succeed({ sequence: 1, storedEvents }),
         }),
       ),
@@ -484,7 +552,7 @@ it.effect("releases claimed copies when the recorded answer has no attachments",
       },
     }).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           dispatch: () => Effect.succeed({ sequence: 1, storedEvents }),
         }),
       ),
@@ -535,7 +603,7 @@ it.effect("releases claimed copies when the recorded answer was text-only", () =
       },
     }).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           dispatch: () => Effect.succeed({ sequence: 1, storedEvents }),
         }),
       ),
@@ -593,7 +661,7 @@ it.effect("retains claimed copies referenced by a fresh recorded answer", () =>
       },
     }).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           // A fresh commit records exactly the attachments this attempt claimed.
           dispatch: (command) =>
             Effect.succeed({
@@ -715,7 +783,7 @@ it.effect("a retried response re-claims the preserved pending uploads", () =>
     );
     const retry = yield* dispatchCommand(command).pipe(
       Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        layerThreadManagement({
           dispatch: (dispatched) => {
             captured.push(dispatched);
             return Effect.succeed({ sequence: 1, storedEvents: [] });

@@ -218,7 +218,11 @@ export function snapshotSession(
   };
 }
 
-export function registerSessionEvents(this: BrowserHostManager, session: BrowserSession): void {
+export function registerSessionEvents(
+  this: BrowserHostManager,
+  session: BrowserSession,
+  onHumanKeyInput: (event: Electron.Event, input: Electron.Input) => void,
+): void {
   const contents = session.view.webContents;
   const installSelectionDrag = () => {
     session.selectionDrag = undefined;
@@ -257,9 +261,9 @@ export function registerSessionEvents(this: BrowserHostManager, session: Browser
       movementY?: number;
     },
   ) => {
-    if (session.dispatchingAgentInput || session.inputGuard?.consume(input)) return;
+    if (session.dispatchingAgentInput || session.inputGuard?.consume(input)) return false;
     // Chromium emits stationary hover updates when native surfaces move or attach.
-    if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0) return;
+    if (input?.type === "mouseMove" && input.movementX === 0 && input.movementY === 0) return false;
     session.quickAction?.revoke();
     session.controlEpoch = (session.controlEpoch ?? 0) + 1;
     this.revokeScreenshotAttempts(session, undefined, true);
@@ -268,15 +272,18 @@ export function registerSessionEvents(this: BrowserHostManager, session: Browser
     session.userRetained = true;
     if (session.humanControlTimer) clearTimeout(session.humanControlTimer);
     this.emitState(session);
-    if (session.humanControlLocked) return;
+    if (session.humanControlLocked) return true;
     session.humanControlTimer = setTimeout(() => {
       session.humanControlTimer = null;
       if (session.controller !== "human") return;
       session.controller = "none";
       this.emitState(session);
     }, 750);
+    return true;
   };
-  contents.on("before-input-event", markHumanControl);
+  contents.on("before-input-event", (event, input) => {
+    if (markHumanControl(event, input)) onHumanKeyInput(event, input);
+  });
   contents.on("before-mouse-event", markHumanControl);
   const blockScopedNavigation = (event: { preventDefault(): void }, url: string) => {
     if (session.controller === "human") return false;

@@ -17,7 +17,7 @@ it("groups secondary actions and keeps the address usable at desktop and narrow 
     return (
       <div data-testid="toolbar-preview" style={{ width: 1100, maxWidth: "100%", padding: 12 }}>
         {expanded ? (
-          <div className="rounded-xl border bg-card p-2">
+          <div className="rounded-surface border bg-card p-2">
             <BrowserToolbar
               title="chatgpt"
               canGoBack
@@ -29,7 +29,7 @@ it("groups secondary actions and keeps the address usable at desktop and narrow 
               onCollapse={() => setExpanded(false)}
               address={
                 <form
-                  className="flex h-9 min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-2"
+                  className="flex h-9 min-w-0 items-center gap-2 rounded-control border bg-muted/40 px-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     submit(url);
@@ -91,7 +91,7 @@ it("groups secondary actions and keeps the address usable at desktop and narrow 
         ) : (
           <Button onClick={() => setExpanded(true)}>Show chatgpt controls</Button>
         )}
-        <div className="mt-2 flex h-40 items-center justify-center rounded-xl border bg-muted/20 text-sm text-muted-foreground">
+        <div className="mt-2 flex h-40 items-center justify-center rounded-surface border bg-muted/20 text-sm text-muted-foreground">
           Page content
         </div>
       </div>

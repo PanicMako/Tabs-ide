@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 62 }, (_, index) => index + 1),
+        Array.from({ length: migrationEntries.length }, (_, index) => index + 1),
       );
     }),
   );
@@ -34,6 +34,18 @@ layer("055_OrchestrationV2", (it) => {
         [60, "PullRequestReviewGuides"],
         [61, "Teammates"],
         [62, "RelayNotebook"],
+        [63, "DurableWorkflows"],
+        [64, "ProjectionProjectsTrackedFolders"],
+        [65, "TaskFolders"],
+        [66, "LayoutCommandApprovals"],
+        [67, "PeerThreadOwnership"],
+        [68, "PeerWorkflowTurns"],
+        [69, "PeerThreadReaders"],
+        [70, "McpAppModelContext"],
+        [71, "IdleCompactionCandidateIndex"],
+        [72, "IssueTrackerAccounts"],
+        [73, "IssueTrackerAdditionalScopes"],
+        [74, "AutomaticAgentFeedbackClaims"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

@@ -1,8 +1,10 @@
 import { SettingsPageTitle } from "./SettingsLayout";
-import { isSecretReference, settingsSecretLiteral } from "@tabs/contracts";
+import { isSecretReference, ProviderInstanceId, settingsSecretLiteral } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
+import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
 import { ProviderFocusBar, type ProviderView } from "./ProviderFocusBar";
+import { CodexSavedSignIns } from "./CodexSavedSignIns";
 import { AntigravityAccount } from "./AntigravityAccount";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
 import { ProviderDirectory } from "./ProviderDirectory";
@@ -65,6 +67,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { toastManager } from "~/components/ui/toast";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import {
+  useEnvironmentModelPreferences,
+  useUpdateEnvironmentModelPreferences,
+} from "~/hooks/useEnvironmentModelPreferences";
 import { useServerConfig } from "~/state/settings";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -76,24 +82,24 @@ import {
   applyCustomModelOrdering,
   isAllBuiltInModelsHidden,
   nextHiddenModelsForBulkToggle,
-  resetModelOrder,
-  toggleHiddenModel,
-  updateHiddenModels,
-  updateModelOrder,
 } from "~/modelOrdering";
-import { getFavoriteModels, isFavoritesFirst, setFavoritesFirst } from "~/modelFavorites";
+import { getFavoriteModels, isFavoritesFirst } from "~/modelFavorites";
 import { getDefaultServerModel, getProviderModels } from "~/providerModels";
 import { MAX_CUSTOM_MODEL_LENGTH, resolveAppModelSelectionState } from "~/modelSelection";
 import { normalizeModelSlug } from "@tabs/shared/model";
 import {
   DEFAULT_UNIFIED_SETTINGS,
-  ProviderInstanceId,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
   type ServerProviderModel,
 } from "@tabs/contracts";
 
-import { PROVIDER_SETTINGS_KEYS, type ProviderSettingsKey } from "./providerSettings.shared";
+import {
+  managedProviderFields,
+  managedProviderFieldLabels,
+  PROVIDER_SETTINGS_KEYS,
+  type ProviderSettingsKey,
+} from "./providerSettings.shared";
 
 export type { ProviderSettingsKey } from "./providerSettings.shared";
 
@@ -383,6 +389,7 @@ function getProviderUpdatePrompt(
 }
 
 export interface ProvidersSettingsProps {
+  environmentId?: string | undefined;
   serverProviders?: ReadonlyArray<ServerProvider>;
   refreshProviders: () => void | Promise<unknown>;
   isRefreshingProviders: boolean;
@@ -408,7 +415,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   >({});
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
+  const updateModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
   const serverConfig = useServerConfig();
+  const policy = serverConfig?.managedPolicy;
+  const allowedDrivers = policy?.limits?.providers?.allowedDrivers;
   const serverProviders =
     props.serverProviders ?? serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>();
@@ -488,21 +499,22 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const codexHomePath = settings.providers.codex.homePath;
 
   const handleSaveModelOrder = useCallback(
-    (provider: ProviderSettingsKey) => {
+    async (provider: ProviderSettingsKey) => {
       const pendingOrder = draftModelOrders[provider];
-      if (pendingOrder) {
-        const nextPrefs = updateModelOrder(settings.providerModelPreferences, provider, [
-          ...pendingOrder,
-        ]);
-        updateSettings({ providerModelPreferences: nextPrefs as any });
-        setDraftModelOrders((existing) => {
-          const next = { ...existing };
-          delete next[provider];
-          return next;
-        });
-      }
+      if (!pendingOrder) return;
+      const saved = await updateModelPreferences(() => ({
+        provider: ProviderInstanceId.make(provider),
+        modelOrder: [...new Set(pendingOrder.filter((model) => model.trim().length > 0))],
+      }));
+      if (!saved) return;
+      setDraftModelOrders((existing) => {
+        if (existing[provider] !== pendingOrder) return existing;
+        const next = { ...existing };
+        delete next[provider];
+        return next;
+      });
     },
-    [draftModelOrders, setDraftModelOrders, settings.providerModelPreferences, updateSettings],
+    [draftModelOrders, setDraftModelOrders, updateModelPreferences],
   );
 
   const addCustomModel = useCallback(
@@ -614,7 +626,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   );
 
   const providerCards = useMemo(() => {
-    return PROVIDER_SETTINGS.map((providerSettings) => {
+    return PROVIDER_SETTINGS.filter(
+      ({ provider }) => allowedDrivers?.some((driver) => driver === provider) ?? true,
+    ).map((providerSettings) => {
       const liveProvider = serverProviders.find(
         (candidate: ServerProvider) => candidate.instanceId === providerSettings.provider,
       );
@@ -648,15 +662,16 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       }
       const customOrder =
         draftModelOrders[providerSettings.provider] ??
-        settings.providerModelPreferences?.[providerSettings.provider as any]?.modelOrder;
+        providerModelPreferences?.[providerSettings.provider as any]?.modelOrder;
       const models = applyCustomModelOrdering(mergedModels, customOrder, providerSettings.provider);
       const hasPendingOrderChanges = Boolean(
         draftModelOrders[providerSettings.provider] &&
         !Equal.equals(
           draftModelOrders[providerSettings.provider],
-          settings.providerModelPreferences?.[providerSettings.provider as any]?.modelOrder ?? [],
+          providerModelPreferences?.[providerSettings.provider as any]?.modelOrder ?? [],
         ),
       );
+      const managedFields = managedProviderFields(policy, providerSettings.provider);
       const binaryPathValue = "binaryPath" in providerConfig ? providerConfig.binaryPath : "";
       const isDirty = !Equal.equals(providerConfig, defaultProviderConfig);
       const instanceConfig = liveProvider
@@ -681,6 +696,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         homePlaceholder: providerSettings.homePlaceholder,
         homeDescription: providerSettings.homeDescription,
         binaryPathValue,
+        managedFields,
         isDirty,
         hasPendingOrderChanges,
         liveProvider,
@@ -717,10 +733,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       };
     });
   }, [
+    allowedDrivers,
+    policy,
     draftModelOrders,
     serverProviders,
     settings.providerInstances,
-    settings.providerModelPreferences,
+    providerModelPreferences,
     settings.providers,
   ]);
 
@@ -743,7 +761,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const selectedProvider =
     orderedProviderCards.find((card) => openProviderDetails[card.provider])?.provider ??
     orderedProviderCards.find((card) => card.providerConfig.enabled)?.provider ??
-    orderedProviderCards[0]!.provider;
+    orderedProviderCards[0]?.provider;
 
   const selectedCards = providerCards.filter((card) => card.provider === selectedProvider);
 
@@ -753,6 +771,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         <div className="flex items-start justify-between">
           <div className="space-y-1.5">
             <SettingsPageTitle className="mb-2">Providers</SettingsPageTitle>
+            {allowedDrivers !== undefined ? (
+              <p className="text-sm text-muted-foreground">
+                {policy?.organization} limits which providers this environment can use.
+              </p>
+            ) : null}
             <p className="text-sm text-muted-foreground">
               Connect your agents. Choose a provider to manage access and models.
             </p>
@@ -774,20 +797,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             </Button>
           </div>
         </div>
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-          style={{
-            background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)",
-          }}
-        />
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-          style={{
-            background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)",
-          }}
-        />
+        <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/55" />
       </div>
 
       <PinnedModelsPanel
@@ -904,7 +914,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
               modelCount: card.models.length,
             };
           })}
-          selectedId={selectedProvider}
+          selectedId={selectedProvider ?? ""}
           onSelect={(id) => setOpenProviderDetails(() => ({ [id]: true }))}
           onReorder={(orderedIds) => updateSettings({ providerDirectoryOrder: orderedIds })}
           isCustomOrder={providerOrderIsCustom}
@@ -1011,7 +1021,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 <button
                                   type="button"
                                   aria-label={`${providerDisplayName} update available`}
-                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
+                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
                                   onClick={() =>
                                     providerCard.updatePrompt?.command &&
                                     copyToClipboard(providerCard.updatePrompt.command, {
@@ -1028,7 +1038,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </TooltipPopup>
                           </Tooltip>
                         ) : null}
-                        {providerCard.isDirty ? (
+                        {providerCard.isDirty &&
+                        !providerCard.managedFields.some((field) => field.startsWith("config.")) ? (
                           <Tooltip>
                             <TooltipTrigger
                               render={
@@ -1045,7 +1056,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                       },
                                     });
                                   }}
-                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/65 hover:text-foreground"
+                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-muted-foreground/65 hover:text-foreground"
                                   aria-label={`Reset ${providerDisplayName} to default settings`}
                                 >
                                   <Undo2Icon className="size-3.5" />
@@ -1070,7 +1081,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             : null}
                         </span>
                         {providerCard.badgeLabel ? (
-                          <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+                          <span className="rounded-small bg-accent px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
                             {providerCard.badgeLabel}
                           </span>
                         ) : null}
@@ -1262,6 +1273,14 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 aria-label="DeepSeek Harness executable"
                                 className="mt-1.5"
                                 value={settings.providers.openrouter.deepseekBinaryPath}
+                                readOnly={providerCard.managedFields.includes(
+                                  "config.deepseekBinaryPath",
+                                )}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.deepseekBinaryPath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(deepseekBinaryPath) =>
                                   updateSettings({
                                     providers: {
@@ -1283,6 +1302,15 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </label>
                           </div>
                         ) : null}
+                        {providerCard.managedFields.length > 0 ? (
+                          <p
+                            id={`provider-policy-${providerCard.provider}`}
+                            className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5"
+                          >
+                            Managed by {policy?.organization}.{" "}
+                            {managedProviderFieldLabels(providerCard.managedFields)}.
+                          </p>
+                        ) : null}
                         {/* Binary path */}
                         {providerCard.hasBinaryPath && providerCard.provider !== "openrouter" ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5">
@@ -1297,6 +1325,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 id={`provider-install-${providerCard.provider}-binary-path`}
                                 className="mt-1.5"
                                 value={providerCard.binaryPathValue}
+                                readOnly={providerCard.managedFields.includes("config.binaryPath")}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.binaryPath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(val) => {
                                   return updateSettings({
                                     providers: {
@@ -1385,6 +1419,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 id={`provider-install-${providerCard.homePathKey}`}
                                 className="mt-1.5"
                                 value={codexHomePath}
+                                readOnly={providerCard.managedFields.includes("config.homePath")}
+                                aria-describedby={
+                                  providerCard.managedFields.includes("config.homePath")
+                                    ? `provider-policy-${providerCard.provider}`
+                                    : undefined
+                                }
                                 onPersist={(val) =>
                                   updateSettings({
                                     providers: {
@@ -1474,6 +1514,14 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             onComplete={refreshProviders}
                           />
                         ) : null}
+
+                        {providerCard.provider === "codex" &&
+                        providerCard.liveProvider?.setup?.canAuthenticate ? (
+                          <CodexSavedSignIns
+                            key={providerCard.liveProvider.instanceId}
+                            instanceId={providerCard.liveProvider.instanceId}
+                          />
+                        ) : null}
                       </div>
                       {providerCard.provider === "antigravity" && providerCard.liveProvider ? (
                         <ProviderInstallProgress
@@ -1487,7 +1535,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         aria-label={`${providerDisplayName} model settings`}
                       >
                         {(() => {
-                          const prefs = settings.providerModelPreferences;
+                          const prefs = providerModelPreferences;
                           const favoritesOn = isFavoritesFirst(prefs, providerCard.provider);
                           const favoriteCount = getFavoriteModels(
                             prefs,
@@ -1513,13 +1561,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 aria-label={`Favorites first for ${providerDisplayName}`}
                                 checked={favoritesOn}
                                 onCheckedChange={(checked) =>
-                                  updateSettings({
-                                    providerModelPreferences: setFavoritesFirst(
-                                      prefs,
-                                      providerCard.provider,
-                                      checked,
-                                    ) as any,
-                                  })
+                                  void updateModelPreferences(() => ({
+                                    provider: ProviderInstanceId.make(providerCard.provider),
+                                    favoritesFirst: checked,
+                                  }))
                                 }
                               />
                             </div>
@@ -1527,7 +1572,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         })()}
                         {/* Models Section */}
                         <div className="border-t border-border/60 px-4 py-4 sm:px-5">
-                          <div className="rounded-xl border border-border/50 bg-muted/10 overflow-hidden shadow-2xs">
+                          <div className="rounded-surface border border-border/50 bg-muted/10 overflow-hidden shadow-2xs">
                             {(() => {
                               const filterValue = modelFilters[providerCard.provider] ?? "";
                               const isFiltering = filterValue.trim().length > 0;
@@ -1541,7 +1586,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 : providerCard.models;
 
                               const hiddenModelsList =
-                                settings.providerModelPreferences?.[providerCard.provider as any]
+                                providerModelPreferences?.[providerCard.provider as any]
                                   ?.hiddenModels ?? [];
                               const hiddenSet = new Set(hiddenModelsList);
                               const hiddenCount = providerCard.models.filter(
@@ -1650,19 +1695,17 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                           variant="ghost"
                                           className="h-6 gap-1 text-[11px] text-muted-foreground hover:text-foreground font-medium cursor-pointer border border-border/40"
                                           onClick={() => {
-                                            const nextHidden = nextHiddenModelsForBulkToggle(
-                                              filteredModels,
-                                              hiddenModelsList,
-                                              { preserveSlugs },
-                                            );
-                                            const nextPrefs = updateHiddenModels(
-                                              settings.providerModelPreferences,
+                                            const provider = ProviderInstanceId.make(
                                               providerCard.provider,
-                                              nextHidden,
                                             );
-                                            updateSettings({
-                                              providerModelPreferences: nextPrefs as any,
-                                            });
+                                            void updateModelPreferences((preferences) => ({
+                                              provider,
+                                              hiddenModels: nextHiddenModelsForBulkToggle(
+                                                filteredModels,
+                                                preferences[provider]?.hiddenModels,
+                                                { preserveSlugs },
+                                              ),
+                                            }));
                                           }}
                                           title={
                                             allTargetHidden
@@ -1702,9 +1745,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                           Save Order
                                         </Button>
                                       ) : null}
-                                      {settings.providerModelPreferences?.[
-                                        providerCard.provider as any
-                                      ]?.modelOrder?.length ? (
+                                      {providerModelPreferences?.[providerCard.provider as any]
+                                        ?.modelOrder?.length ? (
                                         <Button
                                           size="xs"
                                           variant="ghost"
@@ -1717,13 +1759,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                               delete next[providerCard.provider];
                                               return next;
                                             });
-                                            const nextPrefs = resetModelOrder(
-                                              settings.providerModelPreferences,
-                                              providerCard.provider,
-                                            );
-                                            updateSettings({
-                                              providerModelPreferences: nextPrefs as any,
-                                            });
+                                            void updateModelPreferences(() => ({
+                                              provider: ProviderInstanceId.make(
+                                                providerCard.provider,
+                                              ),
+                                              modelOrder: [],
+                                            }));
                                           }}
                                           title="Restore default model order"
                                         >
@@ -1814,7 +1855,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                               {(handle) => (
                                                 <div
                                                   className={cn(
-                                                    "group/modelrow flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-accent/40 transition-all",
+                                                    "group/modelrow flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-control hover:bg-accent/40 transition-all",
                                                     isHidden && "opacity-60 bg-muted/20",
                                                   )}
                                                 >
@@ -1822,7 +1863,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                     {!isFiltering ? (
                                                       <button
                                                         type="button"
-                                                        className="cursor-grab active:cursor-grabbing text-muted-foreground/30 group-hover/modelrow:opacity-100 opacity-0 hover:text-foreground transition-all p-0.5 rounded"
+                                                        className="cursor-grab active:cursor-grabbing text-muted-foreground/30 group-hover/modelrow:opacity-100 opacity-0 hover:text-foreground transition-all p-0.5 rounded-small"
                                                         aria-label={`Reorder ${model.name}`}
                                                         {...handle.attributes}
                                                         {...handle.listeners}
@@ -1843,7 +1884,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                     {capLabels.map((label) => (
                                                       <span
                                                         key={label}
-                                                        className="text-[9px] font-mono px-1.2 py-0.2 rounded bg-muted/60 text-muted-foreground border border-border/30 shrink-0"
+                                                        className="text-[9px] font-mono px-1.2 py-0.2 rounded-small bg-muted/60 text-muted-foreground border border-border/30 shrink-0"
                                                       >
                                                         {label}
                                                       </span>
@@ -1859,7 +1900,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                           : `Pin ${model.name}`
                                                       }
                                                       className={cn(
-                                                        "size-6 p-1 rounded-md flex items-center justify-center transition cursor-pointer",
+                                                        "size-6 p-1 rounded-small flex items-center justify-center transition cursor-pointer",
                                                         isPinned
                                                           ? "text-amber-500 hover:text-amber-600 bg-amber-500/10"
                                                           : "text-muted-foreground/40 opacity-0 group-hover/modelrow:opacity-100 hover:text-foreground hover:bg-muted",
@@ -1884,7 +1925,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                           render={
                                                             <button
                                                               type="button"
-                                                              className="size-6 p-1 rounded-md flex items-center justify-center text-muted-foreground/40 transition-colors hover:text-muted-foreground hover:bg-muted cursor-pointer"
+                                                              className="size-6 p-1 rounded-small flex items-center justify-center text-muted-foreground/40 transition-colors hover:text-muted-foreground hover:bg-muted cursor-pointer"
                                                               aria-label={`Details for ${model.name}`}
                                                             >
                                                               <InfoIcon className="size-3.5" />
@@ -1932,17 +1973,18 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                               <Switch
                                                                 checked={!isHidden}
                                                                 onCheckedChange={(checked) => {
-                                                                  const nextPrefs =
-                                                                    toggleHiddenModel(
-                                                                      settings.providerModelPreferences,
-                                                                      providerCard.provider,
-                                                                      model.slug,
-                                                                      !checked,
-                                                                    );
-                                                                  updateSettings({
-                                                                    providerModelPreferences:
-                                                                      nextPrefs as any,
-                                                                  });
+                                                                  void updateModelPreferences(
+                                                                    () => ({
+                                                                      provider:
+                                                                        ProviderInstanceId.make(
+                                                                          providerCard.provider,
+                                                                        ),
+                                                                      setModelHidden: {
+                                                                        model: model.slug,
+                                                                        hidden: !checked,
+                                                                      },
+                                                                    }),
+                                                                  );
                                                                 }}
                                                                 aria-label={`${!isHidden ? "Hide" : "Show"} ${model.name} in model picker`}
                                                                 className="scale-75 origin-right cursor-pointer"
@@ -2015,7 +2057,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
 
                             {/* Save Order Footer Bar */}
                             {providerCard.hasPendingOrderChanges ? (
-                              <div className="flex items-center justify-between p-2.5 bg-primary/10 border-t border-primary/20">
+                              <div className="flex items-center justify-between p-2.5 bg-muted/50 border-t border-border/55">
                                 <span className="text-xs text-foreground font-medium">
                                   Model preference order changed.
                                 </span>
@@ -2042,10 +2084,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         })()}
       </div>
       <CustomAgentProviders
+        managedPolicy={policy}
         instances={settings.providerInstances ?? {}}
         serverProviders={serverProviders}
         startProviderAction={startProviderAction}
       />
+      {allowedDrivers === undefined ? <TextGeneratorsSettings providers={serverProviders} /> : null}
       <SecretProvidersSettings />
     </div>
   );

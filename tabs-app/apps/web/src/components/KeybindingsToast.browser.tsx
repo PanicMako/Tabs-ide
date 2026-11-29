@@ -224,15 +224,6 @@ async function waitForToast(title: string, count = 1): Promise<void> {
   );
 }
 
-async function waitForNoToast(title: string): Promise<void> {
-  await vi.waitFor(
-    () => {
-      expect(queryToastTitles().filter((t) => t === title)).toHaveLength(0);
-    },
-    { timeout: 10_000, interval: 50 },
-  );
-}
-
 async function mountApp(): Promise<{ cleanup: () => Promise<void> }> {
   const host = document.createElement("div");
   host.style.position = "fixed";
@@ -354,31 +345,30 @@ describe("Keybindings update toast", () => {
   });
 
   it("does not show a toast from the replayed cached value on subscribe", async () => {
-    const mounted = await mountApp();
+    let mounted = await mountApp();
+    const addToast = vi.spyOn(toastManager, "add");
+    const successToasts = () =>
+      addToast.mock.calls.filter(([toast]) => toast.title === "Keybindings updated");
 
     try {
       sendServerConfigUpdatedPush([]);
-      await waitForToast("Keybindings updated");
-      await waitForNoToast("Keybindings updated");
+      // Observe enqueue calls so deduplication across app mounts cannot hide a replay.
+      await vi.waitFor(() => expect(successToasts()).toHaveLength(1));
 
       // Remount the app — onServerConfigUpdated replays the cached value
       // synchronously on subscribe. This should NOT produce a toast.
       await mounted.cleanup();
-      const remounted = await mountApp();
+      mounted = await mountApp();
 
       // Give it a moment to process the replayed value
       await new Promise((resolve) => setTimeout(resolve, 500));
-
-      const titles = queryToastTitles();
       expect(
-        titles.filter((t) => t === "Keybindings updated").length,
-        "Replayed cached value should not produce a toast",
-      ).toBe(0);
-
-      await remounted.cleanup();
-    } catch (error) {
-      await mounted.cleanup().catch(() => {});
-      throw error;
+        successToasts(),
+        "Replayed cached value should not enqueue another toast",
+      ).toHaveLength(1);
+    } finally {
+      addToast.mockRestore();
+      await mounted.cleanup();
     }
   });
 });

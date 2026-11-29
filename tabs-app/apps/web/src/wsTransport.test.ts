@@ -149,6 +149,88 @@ describe("WsTransport", () => {
     }
   });
 
+  it("preserves publish recovery details from an encoded repository error", async () => {
+    const transport = new WsTransport("ws://localhost:4050/ws");
+    try {
+      const socket = getSocket();
+      socket.open();
+      const result = transport.request("sourceControl.publishRepository", {});
+      const request = JSON.parse(socket.sent[0]!);
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: {
+            _tag: "Failure",
+            cause: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "SourceControlRepositoryError",
+                  provider: "github",
+                  operation: "publishRepository.push",
+                  detail: "Repository created. Use Push to retry.",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await expect(result).rejects.toMatchObject({
+        message: "Repository created. Use Push to retry.",
+        operation: "publishRepository.push",
+      });
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("keeps a request pinned to the verified socket after a reconnect", async () => {
+    vi.useFakeTimers();
+    const transport = new WsTransport("ws://localhost:4050/ws");
+    try {
+      const first = getSocket();
+      first.open();
+      const generation = transport.getOpenConnectionGeneration();
+      expect(generation).not.toBeNull();
+      const sent = transport.request(
+        "projects.transferWriteFile",
+        { base64: "AA==" },
+        {
+          connectionGeneration: generation!,
+        },
+      );
+      const request = JSON.parse(first.sent[0]!);
+      expect(request.payload).toEqual({ base64: "AA==" });
+      first.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: { _tag: "Success", value: {} },
+        }),
+      );
+      await sent;
+      first.close();
+      vi.advanceTimersByTime(500);
+      const replacement = getSocket();
+      replacement.open();
+      expect(replacement).not.toBe(first);
+      await expect(
+        transport.request(
+          "projects.transferWriteFile",
+          { base64: "AA==" },
+          {
+            connectionGeneration: generation!,
+          },
+        ),
+      ).rejects.toThrow(/verified connection was interrupted/);
+      expect(replacement.sent).toEqual([]);
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("renews device media tickets on the selected environment without forwarding the session URL", async () => {
     const refreshUrl = vi
       .fn()

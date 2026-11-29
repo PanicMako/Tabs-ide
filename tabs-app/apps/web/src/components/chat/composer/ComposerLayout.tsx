@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 
+import { useT } from "~/i18n/I18nProvider";
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { usePanelAnimationSettings } from "../../../panelAnimations";
@@ -58,7 +59,7 @@ export interface ComposerLayoutProps {
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
   /** Opens the file picker (images and files). */
-  readonly onAttach: () => void;
+  readonly onAttach?: (() => void) | undefined;
   /** Opens the send-later picker; undefined while there is nothing to send. */
   readonly onSchedule?: (() => void) | undefined;
 }
@@ -68,6 +69,7 @@ function ModeWord(props: {
   readonly interactionMode: "default" | "plan";
   readonly onToggle: () => void;
 }) {
+  const t = useT();
   const plan = props.interactionMode === "plan";
   return (
     <button
@@ -75,19 +77,22 @@ function ModeWord(props: {
       onClick={props.onToggle}
       className="composer-word"
       title={
-        plan ? "Plans first — click to build directly" : "Builds directly — click to plan first"
+        plan
+          ? t("Plans first — click to build directly")
+          : t("Builds directly — click to plan first")
       }
-      aria-label={plan ? "Plan mode, switch to build" : "Build mode, switch to plan"}
+      aria-label={plan ? t("Plan mode, switch to build") : t("Build mode, switch to plan")}
     >
-      {plan ? "plans" : "builds"}
+      {plan ? t("plans") : t("builds")}
     </button>
   );
 }
 
 /** Speak or send: dictation and send as one joined control, always in the same corner. */
 function SpeakOrSend(props: { readonly slots: ComposerSlots }) {
+  const t = useT();
   return (
-    <div className="composer-send" role="group" aria-label="Speak or send">
+    <div className="composer-send" role="group" aria-label={t("Speak or send")}>
       <span className="composer-send-mic">{props.slots.dictation}</span>
       {props.slots.primaryAction}
     </div>
@@ -96,6 +101,7 @@ function SpeakOrSend(props: { readonly slots: ComposerSlots }) {
 
 /** "+": attach and send later stay folded until asked for. Pressing anything else folds them. */
 function FoldedTools(props: { readonly children: ReactNode; readonly reducedMotion: boolean }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLDivElement | null>(null);
@@ -151,7 +157,7 @@ function FoldedTools(props: { readonly children: ReactNode; readonly reducedMoti
     return () => {
       timeline.progress(1).kill();
     };
-  }, [open, props.reducedMotion]);
+  }, [open, props.reducedMotion, t]);
 
   return (
     <div ref={rootRef} className="flex items-center">
@@ -164,8 +170,8 @@ function FoldedTools(props: { readonly children: ReactNode; readonly reducedMoti
         type="button"
         className="composer-icon-button"
         aria-expanded={open}
-        aria-label={open ? "Hide tools" : "More: attach, send later"}
-        title={open ? "Hide tools" : "Attach or send later"}
+        aria-label={open ? t("Hide tools") : t("More: attach, send later")}
+        title={open ? t("Hide tools") : t("Attach or send later")}
         onClick={() => setOpen((value) => !value)}
       >
         <PlusIcon ref={iconRef} className="size-4" aria-hidden="true" />
@@ -176,9 +182,10 @@ function FoldedTools(props: { readonly children: ReactNode; readonly reducedMoti
 
 /** Where the agent works (branch, checkout or worktree), as a labelled row inside the card. */
 function WorkspaceRow(props: { readonly slots: ComposerSlots }) {
+  const t = useT();
   return (
     <div className="composer-workspace" data-composer-stagger>
-      <span className="composer-eyebrow">Runs in</span>
+      <span className="composer-eyebrow">{t("Runs in")}</span>
       <div className="min-w-0 flex-1">{props.slots.workspace}</div>
     </div>
   );
@@ -190,6 +197,7 @@ function WorkspaceRow(props: { readonly slots: ComposerSlots }) {
  * beside it, and where the agent runs underneath. Everything lives in one card.
  */
 export function ComposerLayout(props: ComposerLayoutProps) {
+  const t = useT();
   const { slots } = props;
   const { reducedMotion } = usePanelAnimationSettings();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -224,17 +232,17 @@ export function ComposerLayout(props: ComposerLayoutProps) {
   }, [reducedMotion]);
 
   // Attach takes any file, not only images.
-  const attachButton = (
+  const attachButton = props.onAttach ? (
     <button
       type="button"
       className="composer-icon-button"
       onClick={props.onAttach}
-      aria-label="Attach files"
-      title="Attach files or images — or drop them on the composer"
+      aria-label={t("Attach files")}
+      title={t("Attach files or images — or drop them on the composer")}
     >
       <PaperclipIcon className="size-4" aria-hidden="true" />
     </button>
-  );
+  ) : null;
   // Send later stays hoverable while it can't be used, so the tooltip can say why, instead of
   // a dead disabled button that gives no feedback at all.
   const canSendLater = props.onSchedule !== undefined;
@@ -246,7 +254,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
             type="button"
             className="composer-textlink"
             aria-disabled={!canSendLater}
-            aria-label={canSendLater ? "Send later" : "Send later — write a message first"}
+            aria-label={canSendLater ? t("Send later") : t("Send later — write a message first")}
             onClick={() => {
               if (canSendLater) props.onSchedule?.();
             }}
@@ -254,12 +262,12 @@ export function ComposerLayout(props: ComposerLayoutProps) {
         }
       >
         <CalendarClockIcon className="size-3.5" aria-hidden="true" />
-        Send later
+        {t("Send later")}
       </TooltipTrigger>
       <TooltipPopup side="top">
         {canSendLater
-          ? "Pick when this message sends. It waits in the queue until then."
-          : "Write a message first, then choose when it sends."}
+          ? t("Pick when this message sends. It waits in the queue until then.")
+          : t("Write a message first, then choose when it sends.")}
       </TooltipPopup>
     </Tooltip>
   );
@@ -314,7 +322,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
                   />
                 </span>
                 <span className="composer-joiner" data-composer-stagger>
-                  with
+                  {t("with")}
                 </span>
                 <span data-composer-stagger>{slots.runtime}</span>
               </>

@@ -199,6 +199,7 @@ export function applyOrchestrationV2ProjectionEvent(
     // Visited tracking is read state, not activity: skip the updatedAt bump.
     case "thread.visited":
     case "thread.marked-unread":
+    case "thread.tags-updated":
       return { ...projection, thread: event.payload };
     case "run.created":
     case "run.updated": {
@@ -249,7 +250,17 @@ export function applyOrchestrationV2ProjectionEvent(
         ),
       };
     case "provider-thread.updated":
-      return { ...base, providerThreads: upsertEntity(base.providerThreads, event.payload) };
+      return {
+        ...base,
+        thread:
+          base.thread.contextStartRunId !== undefined &&
+          event.payload.contextStartRunId === base.thread.contextStartRunId &&
+          event.payload.appThreadId === base.thread.id &&
+          event.payload.firstRunOrdinal !== null
+            ? { ...base.thread, activeProviderThreadId: event.payload.id }
+            : base.thread,
+        providerThreads: upsertEntity(base.providerThreads, event.payload),
+      };
     case "provider-turn.updated":
       return {
         ...base,

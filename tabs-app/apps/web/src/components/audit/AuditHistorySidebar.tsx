@@ -48,7 +48,7 @@ export function AuditHistorySidebar({
         <button
           onClick={onNewAudit}
           title="New Code Review"
-          className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          className="p-1 rounded-control text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
         >
           <Plus size={14} />
         </button>
@@ -58,7 +58,7 @@ export function AuditHistorySidebar({
       <div className="flex-1 overflow-y-auto py-1">
         {/* Active Scan Running Indicator */}
         {isRunning && (
-          <div className="px-3 py-2.5 mx-2 my-1 rounded-lg bg-primary/8 border border-primary/20">
+          <div className="px-3 py-2.5 mx-2 my-1 rounded-control bg-primary/8 border border-primary/20">
             <div className="flex items-center gap-2">
               <Loader2 size={12} className="animate-spin text-foreground shrink-0" />
               <span className="text-xs font-medium text-foreground font-sans truncate">
@@ -110,7 +110,7 @@ export function AuditHistorySidebar({
               {/* Status dot */}
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isPassed ? "bg-emerald-500" : "bg-amber-500"
+                  isPassed ? "bg-success" : "bg-warning"
                 }`}
               />
 

@@ -20,16 +20,23 @@ import {
   EyeIcon,
   EyeOffIcon,
   ListIcon,
+  MoreHorizontalIcon,
 } from "lucide-react";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { newCommandId } from "../../lib/utils";
 import type { WorkspaceAgentContext } from "./WorkspaceAgents";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { SimpleSelect } from "../ui/simple-select";
 import { Switch } from "../ui/switch";
 import { TimeField } from "../ui/TimeField";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { WorkspaceStatusGlyph } from "./WorkspaceStatusGlyph";
+import "./workspace-actions.css";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useWorkspaceActionExpansion } from "./workspaceActionsState";
+import { openWorkflows } from "../workflows/workflowsStore";
 import {
   Dialog,
   DialogPopup,
@@ -293,14 +300,14 @@ function ScopedWorkspaceAutomations({
       <section aria-label="Thread automations" className="mt-2 border-t border-border/60 pt-2">
         <button
           type="button"
-          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-xs hover:bg-muted"
+          className="ws-row"
           aria-expanded={expanded}
           aria-controls={`workspace-automations-${context.thread.id}`}
           onClick={() => setExpanded(!expanded)}
         >
           <CalendarClockIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          <span className="flex-1 text-left font-medium">Automations</span>
-          {loaded && <span className="text-[11px] text-muted-foreground">{tasks.length}</span>}
+          <span className="ws-heading flex-1 p-0 text-left">Automations</span>
+          {loaded && <span className="ws-row-meta">{tasks.length}</span>}
           <ChevronDownIcon
             aria-hidden="true"
             className={`size-3 transition-transform ${expanded ? "rotate-180" : ""}`}
@@ -309,6 +316,9 @@ function ScopedWorkspaceAutomations({
 
         {expanded && (
           <div id={`workspace-automations-${context.thread.id}`} className="space-y-2 px-1 pt-1">
+            <Button size="xs" variant="outline" onClick={() => openWorkflows(environmentId)}>
+              Open workflows
+            </Button>
             {!loaded && !error && (
               <p role="status" className="px-1 text-[11px] text-muted-foreground">
                 Loading automations…
@@ -319,21 +329,38 @@ function ScopedWorkspaceAutomations({
                 Schedule recurring work in this conversation.
               </p>
             )}
-            <div className="max-h-80 space-y-2 overflow-y-auto">
+            <div className="flex max-h-80 flex-col gap-px overflow-y-auto">
               {tasks.map((task) => {
                 const isWebhook = task.schedule.type === "webhook";
                 const isRevealed = revealedTaskId === task.id;
                 const webhookUrl = task.webhook?.url ?? task.webhook?.path ?? "";
 
                 return (
-                  <div key={task.id} className="rounded-lg border border-border/50 p-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="min-w-0 flex-1 truncate text-xs font-medium"
-                        title={task.title}
-                      >
-                        {task.title}
+                  <div key={task.id} className="ws-agent-row">
+                    <div className="flex items-start gap-2">
+                      <span className="ws-agent-glyph">
+                        <WorkspaceStatusGlyph
+                          status={task.enabled ? task.lastRunStatus : "disabled"}
+                        />
                       </span>
+                      <div className="min-w-0 flex-1">
+                        <span className="ws-agent-title truncate" title={task.title}>
+                          {task.title}
+                        </span>
+                        <p className="ws-agent-meta">
+                          {summary(task)} · {task.lastRunStatus}
+                        </p>
+                        {task.nextRunAt && task.enabled && (
+                          <p className="ws-agent-meta">
+                            Next: {new Date(task.nextRunAt).toLocaleString()}
+                          </p>
+                        )}
+                        {task.lastRunError && (
+                          <p className="ws-agent-meta line-clamp-2 text-destructive">
+                            {task.lastRunError}
+                          </p>
+                        )}
+                      </div>
                       <Switch
                         aria-label={`Enable ${task.title}`}
                         checked={task.enabled}
@@ -346,65 +373,50 @@ function ScopedWorkspaceAutomations({
                         }
                       />
                     </div>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
-                      {summary(task)} · {task.lastRunStatus}
-                    </p>
-                    {task.nextRunAt && task.enabled && (
-                      <p className="mt-1 text-[10px] text-muted-foreground">
-                        Next: {new Date(task.nextRunAt).toLocaleString()}
-                      </p>
-                    )}
-                    {task.lastRunError && (
-                      <p className="mt-1 line-clamp-2 text-[10px] text-destructive">
-                        {task.lastRunError}
-                      </p>
-                    )}
 
                     {/* Webhook endpoint controls */}
                     {isWebhook && task.webhook && (
-                      <div className="mt-2 rounded border border-border/40 bg-muted/30 p-1.5 text-[10px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[9px] text-muted-foreground">
-                            {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              className="rounded p-1 hover:bg-muted"
-                              title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
-                              aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
-                              onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
-                            >
-                              {isRevealed ? (
-                                <EyeOffIcon className="size-3" />
-                              ) : (
-                                <EyeIcon className="size-3" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded p-1 hover:bg-muted"
-                              title="Copy webhook URL"
-                              aria-label="Copy webhook URL"
-                              onClick={() => void handleCopyWebhookUrl(task)}
-                            >
-                              {copiedTaskId === task.id ? (
-                                <CheckIcon className="size-3 text-emerald-500" />
-                              ) : (
-                                <CopyIcon className="size-3" />
-                              )}
-                            </button>
-                          </div>
+                      <div className="mt-1.5 ml-[22px] flex items-center justify-between gap-2 rounded-small bg-muted/40 px-2 py-1">
+                        <span className="ws-agent-meta min-w-0 truncate [font-family:var(--font-mono)]">
+                          {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            className="ws-row-action size-6"
+                            title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
+                            aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
+                            onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
+                          >
+                            {isRevealed ? (
+                              <EyeOffIcon className="size-3" />
+                            ) : (
+                              <EyeIcon className="size-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="ws-row-action size-6"
+                            title="Copy webhook URL"
+                            aria-label="Copy webhook URL"
+                            onClick={() => void handleCopyWebhookUrl(task)}
+                          >
+                            {copiedTaskId === task.id ? (
+                              <CheckIcon className="size-3 text-foreground" />
+                            ) : (
+                              <CopyIcon className="size-3" />
+                            )}
+                          </button>
                         </div>
                       </div>
                     )}
 
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <div className="mt-1 ml-[22px] flex items-center gap-1">
                       {!isWebhook && (
                         <button
                           type="button"
                           disabled={readonly || busy !== null || task.lastRunStatus === "running"}
-                          className="flex min-h-7 items-center gap-1 text-[11px] disabled:opacity-50"
+                          className="ws-text-action inline-flex items-center gap-1"
                           onClick={() =>
                             void perform(task.id, async () => {
                               const api = await environmentApi(environmentId);
@@ -416,53 +428,56 @@ function ScopedWorkspaceAutomations({
                           Run now
                         </button>
                       )}
-
-                      {!readonly && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          className="flex min-h-7 items-center gap-1 text-[11px] disabled:opacity-50"
-                          onClick={() => openEditor(task)}
-                        >
-                          <PencilIcon aria-hidden="true" className="size-3" />
-                          Edit
-                        </button>
-                      )}
-
-                      {isWebhook && !readonly && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          className="flex min-h-7 items-center gap-1 text-[11px] disabled:opacity-50"
-                          onClick={() => void handleRotateWebhookToken(task)}
-                        >
-                          <KeyRoundIcon aria-hidden="true" className="size-3" />
-                          Rotate token
-                        </button>
-                      )}
-
-                      {isWebhook && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          className="flex min-h-7 items-center gap-1 text-[11px] disabled:opacity-50"
-                          onClick={() => void handleOpenDeliveries(task)}
-                        >
-                          <ListIcon aria-hidden="true" className="size-3" />
-                          Deliveries
-                        </button>
-                      )}
-
-                      {!readonly && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          className="flex min-h-7 items-center gap-1 text-[11px] text-destructive disabled:opacity-50"
-                          onClick={() => void handleDelete(task)}
-                        >
-                          <Trash2Icon aria-hidden="true" className="size-3" />
-                          Delete
-                        </button>
+                      {(isWebhook || !readonly) && (
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <button
+                                type="button"
+                                className="ws-row-action ml-auto size-6"
+                                aria-label={`More actions for ${task.title}`}
+                              />
+                            }
+                          >
+                            <MoreHorizontalIcon aria-hidden="true" className="size-4" />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            {!readonly && (
+                              <MenuItem disabled={busy !== null} onClick={() => openEditor(task)}>
+                                <PencilIcon aria-hidden="true" className="size-3.5" />
+                                Edit
+                              </MenuItem>
+                            )}
+                            {isWebhook && !readonly && (
+                              <MenuItem
+                                disabled={busy !== null}
+                                onClick={() => void handleRotateWebhookToken(task)}
+                              >
+                                <KeyRoundIcon aria-hidden="true" className="size-3.5" />
+                                Rotate token
+                              </MenuItem>
+                            )}
+                            {isWebhook && (
+                              <MenuItem
+                                disabled={busy !== null}
+                                onClick={() => void handleOpenDeliveries(task)}
+                              >
+                                <ListIcon aria-hidden="true" className="size-3.5" />
+                                Deliveries
+                              </MenuItem>
+                            )}
+                            {!readonly && (
+                              <MenuItem
+                                variant="destructive"
+                                disabled={busy !== null}
+                                onClick={() => void handleDelete(task)}
+                              >
+                                <Trash2Icon aria-hidden="true" className="size-3.5" />
+                                Delete
+                              </MenuItem>
+                            )}
+                          </MenuPopup>
+                        </Menu>
                       )}
                     </div>
                   </div>
@@ -473,7 +488,7 @@ function ScopedWorkspaceAutomations({
             {!readonly && (
               <button
                 type="button"
-                className="flex min-h-9 w-full items-center gap-2 rounded-lg px-1 text-xs hover:bg-muted"
+                className="ws-row"
                 onClick={() => openEditor(null)}
               >
                 <PlusIcon aria-hidden="true" className="size-3.5" />
@@ -508,18 +523,18 @@ function ScopedWorkspaceAutomations({
               <div className="space-y-3 px-6 pb-3">
                 <label className="block text-xs font-medium">
                   Name
-                  <input
+                  <Input
                     aria-label="Name"
-                    className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
+                    className="mt-1"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                   />
                 </label>
                 <label className="block text-xs font-medium">
                   Prompt
-                  <textarea
+                  <Textarea
                     aria-label="Prompt"
-                    className="mt-1 min-h-24 w-full rounded-lg border border-border bg-background p-2 text-sm"
+                    className="mt-1 min-h-24"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                   />
@@ -543,12 +558,12 @@ function ScopedWorkspaceAutomations({
                   <div>
                     <label className="block text-xs font-medium">
                       Minutes (minimum 1)
-                      <input
+                      <Input
                         type="number"
                         min={1}
                         step={1}
                         aria-label="Minutes"
-                        className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
+                        className="mt-1"
                         value={minutes}
                         onChange={(e) => setMinutes(e.target.valueAsNumber)}
                       />
@@ -581,9 +596,9 @@ function ScopedWorkspaceAutomations({
                               type="button"
                               aria-pressed={active}
                               onClick={() => toggleWeekday(idx)}
-                              className={`rounded px-2 py-1 text-xs border transition-colors ${
+                              className={`rounded-small px-2 py-1 text-xs border transition-colors ${
                                 active
-                                  ? "bg-primary text-primary-foreground border-primary"
+                                  ? "bg-foreground/10 text-foreground border-foreground/30"
                                   : "bg-muted text-muted-foreground border-border hover:bg-muted/80"
                               }`}
                             >
@@ -597,7 +612,7 @@ function ScopedWorkspaceAutomations({
                 )}
 
                 {kind === "webhook" && (
-                  <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <div className="space-y-3 rounded-control border border-border/60 bg-muted/20 p-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium">Require HMAC-SHA256 signature</span>
                       <Switch
@@ -611,19 +626,19 @@ function ScopedWorkspaceAutomations({
                       <div className="grid gap-2 sm:grid-cols-2">
                         <label className="block text-xs">
                           Header
-                          <input
+                          <Input
                             aria-label="Signature header"
-                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
+                            className="mt-1"
                             value={signatureHeader}
                             onChange={(e) => setSignatureHeader(e.target.value)}
                           />
                         </label>
                         <label className="block text-xs">
                           Prefix
-                          <input
+                          <Input
                             aria-label="Signature prefix"
                             placeholder="e.g. sha256="
-                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
+                            className="mt-1"
                             value={signaturePrefix}
                             onChange={(e) => setSignaturePrefix(e.target.value)}
                           />
@@ -643,7 +658,7 @@ function ScopedWorkspaceAutomations({
                         </label>
                         <label className="block text-xs">
                           Secret
-                          <input
+                          <Input
                             type="password"
                             autoComplete="off"
                             aria-label="Signature secret"
@@ -652,7 +667,7 @@ function ScopedWorkspaceAutomations({
                                 ? "Leave empty to keep unchanged"
                                 : "Shared signing secret"
                             }
-                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
+                            className="mt-1"
                             value={signatureSecret}
                             onChange={(e) => setSignatureSecret(e.target.value)}
                           />
@@ -662,13 +677,13 @@ function ScopedWorkspaceAutomations({
 
                     <label className="block text-xs">
                       Max delivery age (minutes, optional)
-                      <input
+                      <Input
                         type="number"
                         min={1}
                         max={1440}
                         aria-label="Max delivery age"
                         placeholder="Default: accepts all held requests"
-                        className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
+                        className="mt-1"
                         value={maxDeliveryAgeMinutes}
                         onChange={(e) =>
                           setMaxDeliveryAgeMinutes(
@@ -800,32 +815,32 @@ function ScopedWorkspaceAutomations({
                     <button
                       type="button"
                       key={d.id}
-                      className="w-full rounded border border-border/50 p-2 text-left text-xs hover:bg-muted"
+                      className="w-full rounded-small border border-border/50 p-2 text-left text-xs hover:bg-muted"
                       onClick={() => void handleViewDeliveryDetail(d.id)}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-semibold">{d.method}</span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                          className={`rounded-small px-1.5 py-0.5 text-[11px] ${
                             d.outcome === "accepted"
-                              ? "bg-emerald-500/10 text-emerald-500"
+                              ? "bg-muted text-muted-foreground"
                               : "bg-destructive/10 text-destructive"
                           }`}
                         >
                           {d.outcome}
                         </span>
                       </div>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
                         {new Date(d.receivedAt).toLocaleString()} · {d.bodyBytes} bytes
                         {d.signatureVerified ? " · Verified" : ""}
                       </p>
-                      {d.error && <p className="text-[10px] text-destructive">{d.error}</p>}
+                      {d.error && <p className="text-[11px] text-destructive">{d.error}</p>}
                     </button>
                   ))}
                 </div>
 
                 {selectedDelivery && (
-                  <div className="mt-3 rounded border border-border bg-muted/40 p-3 text-xs space-y-2">
+                  <div className="mt-3 rounded-small border border-border bg-muted/40 p-3 text-xs space-y-2">
                     <div className="font-semibold">Delivery detail: {selectedDelivery.id}</div>
                     <div>
                       <span className="text-muted-foreground">Query: </span>
@@ -833,14 +848,14 @@ function ScopedWorkspaceAutomations({
                     </div>
                     <div>
                       <span className="text-muted-foreground">Body: </span>
-                      <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[11px]">
+                      <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded-small bg-background p-1.5 text-[11px]">
                         {selectedDelivery.body || "<empty>"}
                       </pre>
                     </div>
                     {selectedDelivery.renderedPrompt && (
                       <div>
                         <span className="text-muted-foreground">Rendered prompt: </span>
-                        <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[11px]">
+                        <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded-small bg-background p-1.5 text-[11px]">
                           {selectedDelivery.renderedPrompt}
                         </pre>
                       </div>

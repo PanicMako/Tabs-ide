@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CLI_RELEASE_CHECKSUMS_FILE,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
@@ -14,9 +15,9 @@ import {
 describe("cliRelease", () => {
   it("names archives by version and platform, zip only on Windows", () => {
     expect(cliArchiveFileName("1.2.3-preview.20260911.4", "linux-x64")).toBe(
-      "t3-1.2.3-preview.20260911.4-linux-x64.tar.gz",
+      "tabs-server-1.2.3-preview.20260911.4-linux-x64.tar.gz",
     );
-    expect(cliArchiveFileName("1.2.3", "win32-x64")).toBe("t3-1.2.3-win32-x64.zip");
+    expect(cliArchiveFileName("1.2.3", "win32-x64")).toBe("tabs-server-1.2.3-win32-x64.zip");
   });
 
   it("only maps platforms and architectures that have a release archive", () => {
@@ -33,7 +34,7 @@ describe("cliRelease", () => {
 
   it("resolves download URLs under the tagged release, honoring a mirror", () => {
     expect(cliReleaseDownloadBaseUrl("1.2.3")).toBe(
-      "https://github.com/pingdotgg/t3code/releases/download/v1.2.3",
+      "https://github.com/PanicMako/Tabs-ide/releases/download/v1.2.3",
     );
     expect(cliReleaseDownloadBaseUrl("1.2.3", "https://mirror.example/t3/")).toBe(
       "https://mirror.example/t3/v1.2.3",
@@ -43,14 +44,14 @@ describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
-        `${"a".repeat(64)}  t3-1.2.3-linux-x64.tar.gz`,
-        `${"B".repeat(64)} *t3-1.2.3-win32-x64.zip`,
+        `${"a".repeat(64)}  tabs-server-1.2.3-linux-x64.tar.gz`,
+        `${"B".repeat(64)} *tabs-server-1.2.3-win32-x64.zip`,
         "not a checksum line",
         "",
       ].join("\n"),
     );
-    expect(checksums.get("t3-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
-    expect(checksums.get("t3-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
+    expect(checksums.get("tabs-server-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
+    expect(checksums.get("tabs-server-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
     expect(checksums.size).toBe(2);
   });
 
@@ -72,22 +73,37 @@ describe("cliRelease", () => {
 
   it("picks the newest non-draft release on the requested channel", () => {
     const releases = [
+      { tag_name: "v1.2.4-preview.20260912.10" },
       { tag_name: "v1.2.4-preview.20260912.9", draft: true },
       { tag_name: "v1.2.4-preview.20260912.8" },
       { tag_name: "v1.2.4-nightly.20260912.7" },
       { tag_name: "desktop-preview" },
       { tag_name: "v1.2.3" },
       { tag_name: "v1.2.3-nightly.20260911.2" },
-    ];
-    expect(newestCliReleaseVersion(releases, "preview")).toBe("1.2.4-preview.20260912.8");
-    expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
-    expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
-    expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+    ].map((release) => ({
+      ...release,
+      assets: [
+        { name: CLI_RELEASE_CHECKSUMS_FILE },
+        ...(release.tag_name.endsWith(".10")
+          ? []
+          : [{ name: cliArchiveFileName(release.tag_name.slice(1), "linux-x64") }]),
+      ],
+    }));
+    expect(newestCliReleaseVersion(releases, "preview", "linux-x64")).toBe(
+      "1.2.4-preview.20260912.8",
+    );
+    expect(newestCliReleaseVersion(releases, "nightly", "linux-x64")).toBe(
+      "1.2.4-nightly.20260912.7",
+    );
+    expect(newestCliReleaseVersion(releases, "stable", "linux-x64")).toBe("1.2.3");
+    expect(
+      newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview", "linux-x64"),
+    ).toBeUndefined();
   });
 
   it("pages through the release index at the largest page GitHub allows", () => {
     expect(cliReleaseIndexPageUrl(1)).toBe(
-      "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1",
+      "https://api.github.com/repos/PanicMako/Tabs-ide/releases?per_page=100&page=1",
     );
     expect(cliReleaseIndexPageUrl(3)).toContain("page=3");
   });

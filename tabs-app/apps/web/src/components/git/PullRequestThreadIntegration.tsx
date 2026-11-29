@@ -1,5 +1,10 @@
 import { useState, useMemo } from "react";
-import type { EnvironmentId, GitPullRequestReviewThread, ThreadId } from "@tabs/contracts";
+import type {
+  EnvironmentId,
+  GitPullRequestReviewThread,
+  PullRequestLinkedThreadsResult,
+  ThreadId,
+} from "@tabs/contracts";
 import type { Thread } from "../../types";
 import { Bot, ExternalLink, Link2, Unlink, Wrench } from "lucide-react";
 import { Button } from "../ui/button";
@@ -31,10 +36,13 @@ export function formatReviewFixPrompt(
   return prompt;
 }
 
+type LinkedThread = Pick<Thread, "id" | "title" | "branch" | "environmentId" | "archivedAt">;
+
 export function PullRequestThreadIntegration({
   pr,
   reviewThreads = [],
   threads,
+  linked,
   environmentId,
   onOpenThread,
   onLinkThread,
@@ -50,8 +58,9 @@ export function PullRequestThreadIntegration({
   };
   reviewThreads?: ReadonlyArray<GitPullRequestReviewThread> | undefined;
   threads: ReadonlyArray<Thread>;
+  linked?: PullRequestLinkedThreadsResult["threads"] | undefined;
   environmentId?: EnvironmentId | string | null | undefined;
-  onOpenThread: (thread: Thread) => void;
+  onOpenThread: (thread: LinkedThread) => void;
   onLinkThread: (
     threadId: ThreadId,
     threadEnvId?: EnvironmentId | null | undefined,
@@ -66,12 +75,28 @@ export function PullRequestThreadIntegration({
   const [selectedThreadToLink, setSelectedThreadToLink] = useState<string>("");
 
   const linkedThreads = useMemo(() => {
-    return findThreadsForPullRequest(threads, {
+    const local = findThreadsForPullRequest(threads, {
       number: pr.number,
       url: pr.url,
       repository: pr.repository,
-    }).filter((t) => !environmentId || t.environmentId === environmentId);
-  }, [threads, pr, environmentId]);
+    }).filter((thread) => !environmentId || thread.environmentId === environmentId);
+    if (linked === undefined) return local;
+    const localById = new Map(local.map((thread) => [thread.id, thread]));
+    const confirmed = new Set(linked.map((thread) => thread.id));
+    return [
+      ...linked.map(
+        (thread): LinkedThread => ({
+          id: thread.id,
+          title: thread.title,
+          archivedAt: thread.archivedAt,
+          branch: localById.get(thread.id)?.branch ?? null,
+          environmentId:
+            localById.get(thread.id)?.environmentId ?? (environmentId as EnvironmentId | undefined),
+        }),
+      ),
+      ...local.filter((thread) => !confirmed.has(thread.id)),
+    ];
+  }, [threads, linked, pr, environmentId]);
 
   const unlinkedThreads = useMemo(() => {
     const linkedIds = new Set(linkedThreads.map((t) => t.id));
@@ -100,7 +125,7 @@ export function PullRequestThreadIntegration({
   };
 
   return (
-    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-3">
+    <div className="rounded-control border border-primary/25 bg-primary/5 p-3 space-y-3">
       {/* Header with counts and shortcut action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
@@ -130,10 +155,13 @@ export function PullRequestThreadIntegration({
           {linkedThreads.map((thread) => (
             <div
               key={thread.id}
-              className="flex items-center justify-between gap-2 p-2 rounded-md bg-card border border-border/60 hover:border-primary/40 transition text-xs"
+              className="flex items-center justify-between gap-2 p-2 rounded-control bg-card border border-border/60 hover:border-primary/40 transition text-xs"
             >
               <div className="min-w-0 flex-1 truncate">
                 <span className="font-medium text-foreground">{thread.title}</span>
+                {thread.archivedAt ? (
+                  <span className="ml-2 text-[10px] text-muted-foreground">Archived</span>
+                ) : null}
                 {thread.branch && (
                   <span className="ml-2 font-mono text-[10px] text-muted-foreground">
                     #{thread.branch}
@@ -177,7 +205,7 @@ export function PullRequestThreadIntegration({
               value={selectedThreadToLink}
               onChange={(e) => setSelectedThreadToLink(e.target.value)}
               disabled={isLinking}
-              className="h-7 w-full rounded-md border-border bg-background px-2.5 py-1 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="h-7 w-full rounded-control border-border bg-background px-2.5 py-1 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="">Link another agent thread…</option>
               {unlinkedThreads.map((t) => (

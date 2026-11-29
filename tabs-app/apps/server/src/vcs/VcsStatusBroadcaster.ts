@@ -1,3 +1,6 @@
+import { watch, type FSWatcher } from "node:fs";
+import { dirname } from "node:path";
+
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -7,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -14,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
   GitManagerServiceError,
+  VcsBranchStatus,
   VcsStatusInput,
   VcsStatusLocalResult,
   VcsStatusRemoteResult,
@@ -200,6 +205,12 @@ export class VcsStatusBroadcaster extends Context.Service<
     readonly refreshPullRequestStatus: (
       cwd: string,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
+    readonly refreshBranchStatus: (
+      input: VcsStatusInput,
+    ) => Effect.Effect<void, GitManagerServiceError>;
+    readonly streamBranchStatus: (
+      input: VcsStatusInput,
+    ) => Stream.Stream<VcsBranchStatus, GitManagerServiceError>;
     readonly streamStatus: (
       input: VcsStatusInput,
       options?: StreamStatusOptions,
@@ -231,6 +242,23 @@ export const make = Effect.gen(function* () {
     Scope.close(scope, Exit.void),
   );
   const cacheRef = yield* Ref.make(new Map<string, CachedVcsStatus>());
+  const branchChanges = yield* Effect.acquireRelease(
+    PubSub.sliding<{ cwd: string; value: VcsBranchStatus; revision: number }>(256),
+    (pubsub) => PubSub.shutdown(pubsub),
+  );
+  const branchLocks = yield* KeyedLock.make<string>();
+  let branchRevision = 0;
+  const headWatchers = yield* SynchronizedRef.make(
+    new Map<
+      string,
+      {
+        readonly native: FSWatcher;
+        readonly worker: Fiber.Fiber<void, never>;
+        readonly count: number;
+      }
+    >(),
+  );
+  const detailedSubscribers = new Map<string, number>();
   // One permit per cwd for remote reads that write the cache. Without it a
   // periodic poll that started before `gh pr create` can finish after the
   // turn-end refresh and overwrite the fresh PR with its stale `pr: null`.
@@ -700,10 +728,176 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const readBranch = Effect.fn("VcsStatusBroadcaster.readBranch")(function* (cwd: string) {
+    const exists = yield* fs.exists(cwd).pipe(Effect.orElseSucceed(() => true));
+    const value: VcsBranchStatus = exists
+      ? yield* workflow.branchStatus(cwd)
+      : { refName: null, isRepo: false };
+    const revision = ++branchRevision;
+    yield* PubSub.publish(branchChanges, { cwd, value, revision });
+    return { value, revision };
+  });
+
+  const refreshBranch = (cwd: string) =>
+    branchLocks.withLock(
+      cwd,
+      readBranch(cwd).pipe(
+        Effect.tap(({ value }) =>
+          detailedSubscribers.has(cwd)
+            ? Effect.void
+            : workflow.invalidateLocalStatus(cwd).pipe(
+                Effect.andThen(
+                  Ref.update(cacheRef, (cache) => {
+                    const previous = cache.get(cwd);
+                    if (!previous) return cache;
+                    const changed =
+                      previous.local?.value.refName !== value.refName ||
+                      previous.local?.value.isRepo !== value.isRepo;
+                    return new Map(cache).set(cwd, {
+                      local: null,
+                      remote: changed ? null : previous.remote,
+                    });
+                  }),
+                ),
+              ),
+        ),
+      ),
+    );
+
+  const reconcileStatusAfterHeadChange = Effect.fn(
+    "VcsStatusBroadcaster.reconcileStatusAfterHeadChange",
+  )(function* (cwd: string, value: VcsBranchStatus) {
+    if (!detailedSubscribers.has(cwd)) return;
+    yield* withRemoteWriteLock(
+      cwd,
+      Effect.gen(function* () {
+        const cached = yield* getCachedStatus(cwd);
+        const branchChanged =
+          cached?.local?.value.refName !== value.refName ||
+          cached?.local?.value.isRepo !== value.isRepo;
+        if (!branchChanged) {
+          yield* refreshLocalStatusCore(cwd);
+          return;
+        }
+        yield* workflow.invalidateStatus(cwd);
+        const local = yield* workflow.localStatus({ cwd });
+        const remote =
+          local.isRepo && cached?.remote !== null && cached?.remote !== undefined
+            ? yield* workflow.remoteStatus({ cwd }, { refreshUpstream: false })
+            : null;
+        yield* updateCachedStatus(cwd, local, remote, { publish: true });
+      }),
+    );
+  });
+
+  const retainHeadWatcher = (cwd: string) =>
+    SynchronizedRef.modifyEffect(headWatchers, (active) =>
+      Effect.gen(function* () {
+        const existing = active.get(cwd);
+        if (existing) {
+          return [
+            true,
+            new Map(active).set(cwd, { ...existing, count: existing.count + 1 }),
+          ] as const;
+        }
+        const headPath = yield* workflow.headPath(cwd);
+        if (headPath === null) return [false, active] as const;
+        const queue = yield* Queue.sliding<void>(1);
+        // Git writes HEAD by renaming a lock file. Watch its directory so the watcher survives it.
+        const native = yield* Effect.try({
+          try: () =>
+            watch(dirname(headPath), { persistent: false }, (_, file) => {
+              if (file === null || file === "HEAD" || file === "index")
+                Queue.offerUnsafe(queue, undefined);
+            }).on("error", () => {
+              Queue.offerUnsafe(queue, undefined);
+            }),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (native === null) return [false, active] as const;
+        const worker = yield* Stream.fromQueue(queue).pipe(
+          Stream.debounce("60 millis"),
+          Stream.runForEach(() =>
+            refreshBranch(cwd).pipe(
+              Effect.flatMap(({ value }) => reconcileStatusAfterHeadChange(cwd, value)),
+              Effect.ignore,
+            ),
+          ),
+          Effect.forkIn(broadcasterScope),
+        );
+        return [true, new Map(active).set(cwd, { native, worker, count: 1 })] as const;
+      }),
+    );
+
+  const releaseHeadWatcher = (cwd: string, retained: boolean) => {
+    if (!retained) return Effect.void;
+    return SynchronizedRef.modify(headWatchers, (active) => {
+      const existing = active.get(cwd);
+      if (!existing) return [null, active] as const;
+      const next = new Map(active);
+      if (existing.count > 1) {
+        next.set(cwd, { ...existing, count: existing.count - 1 });
+        return [null, next] as const;
+      }
+      next.delete(cwd);
+      return [existing, next] as const;
+    }).pipe(
+      Effect.flatMap((watcher) => {
+        if (!watcher) return Effect.void;
+        return Effect.sync(() => watcher.native.close()).pipe(
+          Effect.andThen(Fiber.interrupt(watcher.worker)),
+        );
+      }),
+    );
+  };
+
+  const refreshBranchStatus: VcsStatusBroadcaster["Service"]["refreshBranchStatus"] = (input) =>
+    withFileSystem(normalizeCwd(input.cwd)).pipe(
+      Effect.flatMap((cwd) =>
+        refreshBranch(cwd).pipe(
+          Effect.tap(({ value }) =>
+            reconcileStatusAfterHeadChange(cwd, value).pipe(
+              Effect.ignore,
+              Effect.forkIn(broadcasterScope),
+            ),
+          ),
+        ),
+      ),
+      Effect.asVoid,
+    );
+
+  const streamBranchStatus: VcsStatusBroadcaster["Service"]["streamBranchStatus"] = (input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+        const subscription = yield* PubSub.subscribe(branchChanges);
+        yield* Effect.acquireRelease(retainHeadWatcher(cwd), (retained) =>
+          releaseHeadWatcher(cwd, retained),
+        );
+        const initial = yield* refreshBranch(cwd);
+        return Stream.concat(
+          Stream.make(initial.value),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter((event) => event.cwd === cwd && event.revision > initial.revision),
+            Stream.map((event) => event.value),
+          ),
+        ).pipe(Stream.changesWith((a, b) => a.refName === b.refName && a.isRepo === b.isRepo));
+      }),
+    );
+
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input, options) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+        yield* Effect.acquireRelease(
+          Effect.sync(() => detailedSubscribers.set(cwd, (detailedSubscribers.get(cwd) ?? 0) + 1)),
+          () =>
+            Effect.sync(() => {
+              const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
+              if (remaining === 0) detailedSubscribers.delete(cwd);
+              else detailedSubscribers.set(cwd, remaining);
+            }),
+        );
         const subscription = yield* PubSub.subscribe(changesPubSub);
         const initialLocal = yield* getOrLoadLocalStatus(cwd);
         const cachedStatus = yield* getCachedStatus(cwd);
@@ -737,6 +931,8 @@ export const make = Effect.gen(function* () {
     refreshLocalStatus,
     refreshStatus,
     refreshPullRequestStatus,
+    refreshBranchStatus,
+    streamBranchStatus,
     streamStatus,
   });
 });

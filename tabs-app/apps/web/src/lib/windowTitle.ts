@@ -1,7 +1,13 @@
 import { useEffect } from "react";
 import { APP_DISPLAY_NAME } from "~/branding";
 
-export type WindowTitleStatus = "working" | "needs-input" | null;
+export type WindowTitleStatus = "working" | "needs-input" | "needs-approval" | null;
+
+export const threadActivityStatusLabels = {
+  working: "Working",
+  "needs-input": "Needs your input",
+  "needs-approval": "Needs approval",
+} satisfies Record<NonNullable<WindowTitleStatus>, string>;
 
 const MAX_THREAD_TITLE = 60;
 
@@ -11,20 +17,16 @@ const MAX_THREAD_TITLE = 60;
  */
 export function windowTitleFor(input: {
   readonly threadTitle?: string | null | undefined;
+  readonly projectTitle?: string | null | undefined;
   readonly status?: WindowTitleStatus | undefined;
   readonly appName?: string | undefined;
 }): string {
   const app = input.appName ?? APP_DISPLAY_NAME;
   const raw = input.threadTitle?.trim() ?? "";
-  if (raw.length === 0 && !input.status) return app;
+  if (raw.length === 0 && !input.status && !input.projectTitle?.trim()) return app;
   const title = raw.length > MAX_THREAD_TITLE ? `${raw.slice(0, MAX_THREAD_TITLE - 1)}…` : raw;
-  const status =
-    input.status === "needs-input"
-      ? "Needs your input"
-      : input.status === "working"
-        ? "Working"
-        : "";
-  const lead = [status, title].filter((part) => part.length > 0).join(" · ");
+  const status = input.status ? threadActivityStatusLabels[input.status] : "";
+  const lead = [status, title, input.projectTitle?.trim() ?? ""].filter(Boolean).join(" · ");
   return `${lead} — ${app}`;
 }
 

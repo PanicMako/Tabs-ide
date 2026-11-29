@@ -11,6 +11,7 @@ import { withRelayClientTracing } from "@tabs/shared/relayTracing";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
 import * as Metrics from "../observability/Metrics.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
@@ -28,6 +29,7 @@ export const layer = HttpApiBuilder.group(
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const workflows = yield* Effect.serviceOption(Workflows.Workflows);
     const relayDeliveryProof = yield* RelayDeliveryProof.RelayDeliveryProof;
     /**
      * Handles `/api/hooks/:hookId/:token` for every accepted method. The endpoint
@@ -73,11 +75,48 @@ export const layer = HttpApiBuilder.group(
           if (typeof value === "string") headers[name.toLowerCase()] = value;
         }
         const queryIndex = request.url.indexOf("?");
+        // Only the relay's signed proof can vouch for a delivery id.
+        const relay = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
+        const relayDeliveryId = Option.isSome(relay) ? relay.value.deliveryId : undefined;
+        if (params.hookId.startsWith(Workflows.HOOK_PREFIX) && Option.isSome(workflows)) {
+          return yield* workflows.value
+            .deliver({
+              hookId: params.hookId,
+              token: params.token,
+              ...(relayDeliveryId === undefined ? {} : { deliveryId: relayDeliveryId }),
+              request: {
+                method: request.method,
+                headers,
+                query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
+                body: new TextDecoder().decode(body.value),
+              },
+            })
+            .pipe(
+              Effect.map(
+                Option.match({
+                  onNone: () => json(404, { error: "hook_not_found" }, "not_found"),
+                  onSome: ({ runId }) => json(202, { runId }, "accepted"),
+                }),
+              ),
+              Effect.catchTags({
+                WorkflowHookBusyError: () =>
+                  Effect.succeed(json(429, { error: "rate_limited" }, "rate_limited")),
+                WorkflowInputError: () =>
+                  Effect.succeed(json(400, { error: "invalid_payload" }, "invalid_payload")),
+                WorkflowNotRegisteredError: () =>
+                  Effect.succeed(json(404, { error: "hook_not_found" }, "not_found")),
+                WorkflowRunNotFoundError: () =>
+                  Effect.succeed(json(404, { error: "hook_not_found" }, "not_found")),
+              }),
+              Effect.catchCause(() =>
+                Effect.succeed(json(500, { error: "internal_error" }, "error")),
+              ),
+            );
+        }
+
         // The relay's delivery id and receive time count only with its signed
         // proof; the URL can also be called directly. The receive time matters
         // for requests the relay held while we were offline.
-        const relay = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
-        const relayDeliveryId = Option.isSome(relay) ? relay.value.deliveryId : undefined;
         const relayReceivedAt = Option.isSome(relay) ? relay.value.receivedAt : undefined;
 
         // A relay delivery joins the relay's trace, and goes to the Tabs Connect

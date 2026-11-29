@@ -1,3 +1,8 @@
+import { createBrowserVoiceInputPlatform } from "../speech/browserVoiceInput";
+import {
+  cancelComposerDictation,
+  useComposerDictationSession,
+} from "../speech/composerDictationSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
 import { BROWSER_SELECTION_DRAG_MIME } from "@tabs/shared/preview";
 import { previewTheme, snapshotThemeState, restoreThemeSnapshot } from "../hooks/useTheme";
@@ -10,14 +15,22 @@ import { rememberThreadScrollTop } from "./ChatView.logic";
 import {
   type DesktopBrowserAutomationInput,
   EventId,
+  ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_WS_METHODS,
   type MessageId,
   type NativeComputerState,
   type OrchestrationReadModel,
   type ProjectId,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  RunId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type ServerConfig,
   type TerminalSummary,
+  type TaskFolder,
   type ThreadId,
+  type WorkspaceListFoldersResult,
   type WsWelcomePayload,
   WS_METHODS,
   OrchestrationSessionStatus,
@@ -70,6 +83,8 @@ import {
 import { scopedComposerThreadId } from "../state/composerDrafts";
 import { terminalActions } from "../state/terminal";
 
+vi.mock("../speech/browserVoiceInput", { spy: true });
+
 const THREAD_ID = "thread-browser-test" as ThreadId;
 const SCOPED_THREAD_ID = scopedComposerThreadId(BROWSER_ENVIRONMENT_ID, THREAD_ID);
 const UUID_ROUTE_RE =
@@ -93,6 +108,15 @@ interface TestFixture {
   welcome: WsWelcomePayload;
   terminalMetadata?: readonly TerminalSummary[];
   nativeComputer?: (input: WsRequestEnvelope["body"]) => NativeComputerState;
+  pullRequests?: PullRequestListResult;
+  lookupPullRequest?: Pick<PullRequestListEntry, "number" | "title" | "url" | "state">;
+  threadFind?: (body: WsRequestEnvelope["body"]) => unknown;
+  workspaceFolders?: WorkspaceListFoldersResult;
+  taskFolder?: TaskFolder;
+  invalidateFirstTaskFolderReply?: boolean;
+  pendingRequests?: NonNullable<
+    ReturnType<Parameters<typeof attachBrowserRpcFixture>[1]>["pendingRequests"]
+  >;
 }
 
 let fixture: TestFixture;
@@ -458,6 +482,73 @@ function createEmptyThreadSnapshot(options?: {
   };
 }
 
+const ANSWER_REQUEST_ID = "dictation-question-request";
+
+function pendingQuestions(
+  allowCustomAnswer = true,
+  twoQuestions = false,
+): NonNullable<TestFixture["pendingRequests"]> {
+  const questions = [
+    {
+      id: "first",
+      header: "Configuration",
+      question: "Which settings should I use?",
+      allowCustomAnswer,
+      options: [{ label: "Default settings", description: "Use the defaults", value: "default" }],
+    },
+    ...(twoQuestions
+      ? [
+          {
+            id: "second",
+            header: "Validation",
+            question: "Which tests should I run?",
+            options: [],
+            allowCustomAnswer: true,
+          },
+        ]
+      : []),
+  ];
+  return {
+    threadId: THREAD_ID,
+    records: {
+      runtimeRequests: [
+        {
+          id: ANSWER_REQUEST_ID,
+          nodeId: "question-node",
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: NOW_ISO,
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [
+        {
+          type: "user_input_request",
+          id: "dictation-question-item",
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: "Agent asked a question",
+          startedAt: NOW_ISO,
+          completedAt: null,
+          updatedAt: NOW_ISO,
+          requestId: ANSWER_REQUEST_ID,
+          questions,
+        },
+      ],
+    },
+  };
+}
+
 function withProjectScripts(
   snapshot: OrchestrationReadModel,
   scripts: OrchestrationReadModel["projects"][number]["scripts"],
@@ -529,6 +620,17 @@ function createSnapshotWithLongProposedPlan(): OrchestrationReadModel {
 
 function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   const tag = body._tag;
+  if (tag === ORCHESTRATION_V2_WS_METHODS.forceStopThread) {
+    return { outcome: "shared", sharedWithThreadIds: ["another-thread"] };
+  }
+  if (
+    tag === ORCHESTRATION_V2_WS_METHODS.searchThread ||
+    tag === ORCHESTRATION_V2_WS_METHODS.getThreadFindContext
+  )
+    return fixture.threadFind?.(body);
+  if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && body.freshContext === true) {
+    return { sequence: fixture.snapshot.snapshotSequence + 1 };
+  }
   if (tag === ORCHESTRATION_WS_METHODS.getSnapshot) {
     return fixture.snapshot;
   }
@@ -537,6 +639,59 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   }
   if (tag === WS_METHODS.serverNativeComputer) {
     return fixture.nativeComputer?.(body) ?? { grant: null };
+  }
+  if (tag === WS_METHODS.projectsCreateFromThread) return { projectId: "promoted-project" };
+  if (tag === WS_METHODS.workspaceListFolders) return fixture.workspaceFolders ?? { folders: [] };
+  if (tag === WS_METHODS.workspaceTaskFolder) return fixture.taskFolder ?? null;
+  if (tag === WS_METHODS.workspaceCreateTaskFolder && fixture.workspaceFolders) {
+    if (fixture.taskFolder) return fixture.taskFolder;
+    const projectPath = "/worktrees/task/project";
+    const repositoryPaths = body.repositoryPaths as ReadonlyArray<string>;
+    const taskFolder: TaskFolder = {
+      root: "/worktrees/task",
+      anchor: "/repo",
+      projectId: body.projectId as ProjectId,
+      threadId: body.threadId as ThreadId,
+      projectRoot: "/repo/project",
+      projectPath,
+      projectIsWorktree: fixture.workspaceFolders.projectIsRepository ?? true,
+      branch: body.branch as string,
+      repositories: repositoryPaths.map((repositoryPath) => {
+        const name = repositoryPath.split("/").at(-1) ?? repositoryPath;
+        return {
+          repositoryPath,
+          name,
+          worktreePath: `${projectPath}/${name}`,
+          baseRef: (body.baseRef as string | undefined) ?? "main",
+        };
+      }),
+    };
+    fixture.taskFolder = taskFolder;
+    return fixture.invalidateFirstTaskFolderReply ? null : taskFolder;
+  }
+  if (tag === WS_METHODS.gitCreateWorktree) {
+    return { worktree: { branch: body.newBranch, path: "/worktrees/single" } };
+  }
+  if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && fixture.workspaceFolders) {
+    if (
+      body.type === "thread.create" &&
+      !fixture.snapshot.threads.some(({ id }) => id === body.threadId)
+    ) {
+      const template = createEmptyThreadSnapshot().threads[0]!;
+      fixture.snapshot = {
+        ...fixture.snapshot,
+        threads: [
+          {
+            ...template,
+            id: body.threadId as ThreadId,
+            branch: body.branch as string,
+            worktreePath: body.worktreePath as string,
+            session: null,
+          },
+        ],
+      };
+    }
+    return { sequence: fixture.snapshot.snapshotSequence + 1 };
   }
   if (tag === WS_METHODS.gitListBranches) {
     return {
@@ -566,6 +721,21 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
       behindCount: 0,
       pr: null,
     };
+  }
+  if (tag === WS_METHODS.pullRequestsList) {
+    return (
+      fixture.pullRequests ?? {
+        viewers: {},
+        providers: [],
+        entries: [],
+        errors: [],
+        truncated: false,
+        nextCursors: {},
+      }
+    );
+  }
+  if (tag === WS_METHODS.pullRequestsDetail && body.number === fixture.lookupPullRequest?.number) {
+    return fixture.lookupPullRequest;
   }
   if (tag === WS_METHODS.projectsSearchEntries) {
     return {
@@ -887,6 +1057,43 @@ async function mountChatView(options: {
   };
 }
 
+function mockDictationTranscription() {
+  worker.use(
+    http.get("*/api/voice/status", () =>
+      HttpResponse.json({
+        supported: true,
+        state: "ready",
+        modelId: "whisper-base",
+        model: "Whisper",
+        size: 1,
+        supportsStreaming: false,
+        supportsTranslation: false,
+        acceleration: "cpu",
+        modelUnloadTimeout: "min_15",
+        gpuDevices: [],
+      }),
+    ),
+  );
+
+  let finish!: (text: string) => void;
+  const transcription = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  const transcribe = vi.fn(() => transcription);
+  vi.mocked(createBrowserVoiceInputPlatform).mockReturnValue({
+    recorder: {
+      uri: "blob:test-dictation",
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    transcriber: { prepare: async () => ({ locale: "en-US", transcribe }) },
+    cancelRecording: () => {},
+    deleteRecording: () => {},
+  });
+  return { finish, transcribe };
+}
+
 describe("ChatView browser behavior (full app)", () => {
   beforeAll(async () => {
     initializeComposerDraftsState();
@@ -947,6 +1154,9 @@ describe("ChatView browser behavior (full app)", () => {
   });
 
   afterEach(() => {
+    cancelComposerDictation();
+    vi.mocked(createBrowserVoiceInputPlatform).mockRestore();
+    worker.resetHandlers();
     document.body.innerHTML = "";
   });
 
@@ -1015,7 +1225,8 @@ describe("ChatView browser behavior (full app)", () => {
           : "{Control>}{Alt>}k{/Alt}{/Control}",
       );
       await page.getByRole("button", { name: "More actions" }).click();
-      const useThis = page.getByRole("button", { name: "Use this in thread", exact: true });
+      await page.getByRole("button", { name: "Add to conversation", exact: true }).click();
+      const useThis = page.getByRole("button", { name: "Use this here", exact: true });
       await expect.element(useThis).toBeVisible();
       (useThis.element() as HTMLElement).focus();
       await userEvent.keyboard("{Enter}");
@@ -1367,6 +1578,1066 @@ describe("ChatView browser behavior (full app)", () => {
       else delete window.desktopBridge;
       useCompanionSurfaceStore.setState({ workspaces: previousWorkspaces });
     }
+  });
+
+  it("finishes dictation before sending the transcript and sends only once", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    await waitForComposerEditor();
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    const send = page.getByRole("button", { name: "Send message", exact: true });
+    await expect.element(send).toBeEnabled();
+    await send.click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await send.click();
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    recording.finish("a dictated request");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({ threadId: THREAD_ID, text: "a dictated request" });
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(1);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("keeps a requested dictation send attached to its original conversation after navigation", async () => {
+    const otherThreadId = "other-dictation-thread" as ThreadId;
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: addThreadToSnapshot(createEmptyThreadSnapshot(), otherThreadId),
+    });
+    await waitForComposerEditor();
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    // A frozen editor can leave focus on the document during dictation.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await mounted.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: otherThreadId },
+    });
+    await expect
+      .element(page.getByRole("group", { name: "Dictation in another conversation" }))
+      .toBeVisible();
+    const nextEditor = await waitForComposerEditor();
+    await userEvent.click(nextEditor);
+    await userEvent.keyboard("an unrelated draft");
+    recording.finish("the original conversation");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({ threadId: THREAD_ID, text: "the original conversation" });
+    expect(mounted.router.state.location.pathname).toContain(otherThreadId);
+    expect(nextEditor.textContent).toContain("an unrelated draft");
+  });
+
+  it("cancels a requested dictation send without submitting the typed draft or late transcript", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("keep this draft");
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    recording.finish("late transcript");
+    await waitForLayout();
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    expect(editor.textContent).toContain("keep this draft");
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("waits for dictation and sends the requested custom answer to its pending question", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions();
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Run the old suite");
+    const text = editor.querySelector('[data-lexical-text="true"]')?.firstChild;
+    if (!text) throw new Error("Unable to select the custom answer.");
+    window.getSelection()?.setBaseAndExtent(text, 8, text, 11);
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+
+    const submit = page.getByRole("button", { name: "Submit answers" });
+    await submit.click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+    expect(wsRequests.filter((request) => request.type === "runtime-request.respond")).toHaveLength(
+      0,
+    );
+
+    recording.finish("new");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        requestId: ANSWER_REQUEST_ID,
+        answers: { first: "Run the new suite" },
+      });
+    expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("cancels a late custom-answer transcript when a fixed choice advances the question", async () => {
+    const recording = mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(true, true);
+      },
+    });
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    await page.getByRole("button", { name: "Next question" }).click();
+    await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+
+    await page.getByRole("button", { name: /Default settings/ }).click();
+    await expect.element(page.getByText("Which tests should I run?")).toBeVisible();
+    recording.finish("late transcript");
+    const nextEditor = await waitForComposerEditor();
+    expect(nextEditor.textContent).not.toContain("late transcript");
+    expect(wsRequests.filter((request) => request.type === "runtime-request.respond")).toHaveLength(
+      0,
+    );
+
+    await userEvent.click(nextEditor);
+    await userEvent.keyboard("Run smoke tests");
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({
+        requestId: ANSWER_REQUEST_ID,
+        answers: { first: "default", second: "Run smoke tests" },
+      });
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("releases composer dictation when a new pending question takes over the editor", async () => {
+    mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    await page.getByRole("button", { name: /^Dictate/ }).click();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
+    fixture = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, snapshotSequence: fixture.snapshot.snapshotSequence + 1 },
+      pendingRequests: pendingQuestions(),
+    };
+    rpcFixture.updateThread(THREAD_ID);
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("idle");
+    await expect.element(page.getByRole("button", { name: /^Dictate/ })).toBeEnabled();
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("offers no microphone for a choice-only question", async () => {
+    mockDictationTranscription();
+    updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(false);
+      },
+    });
+    await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Dictate/ })).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /Default settings/ }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
+      .toMatchObject({ requestId: ANSWER_REQUEST_ID, answers: { first: "default" } });
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("hides tagged conversations in the Agents sidebar while their direct routes still work", async () => {
+    const snapshot = addThreadToSnapshot(
+      createEmptyThreadSnapshot(),
+      "visible-untagged-thread" as ThreadId,
+    );
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID ? { ...thread, tags: ["private"] } : thread,
+        ),
+      },
+      configureFixture: (fixture) => {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          settings: {
+            ...fixture.serverConfig.settings,
+            hideTaggedThreads: true,
+            hiddenThreadTags: ["private"],
+          },
+        };
+      },
+    });
+    const inSidebar = (title: string) =>
+      [...mounted.host.querySelectorAll(".agents-tab button")].some((button) =>
+        button.getAttribute("aria-label")?.startsWith(title),
+      );
+    await expect.poll(() => inSidebar("New thread,")).toBe(true);
+    expect(inSidebar("Empty thread,")).toBe(false);
+    await waitForComposerEditor();
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("confirms promotion from the Scratch thread's keyboard-accessible action menu", async () => {
+    const base = createEmptyThreadSnapshot();
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: base.threads.map((thread) => ({
+          ...thread,
+          worktreePath: "/repo/project/dedicated-folder",
+        })),
+      },
+      configureFixture: (fixture) => {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          canCreateProjectFromThread: true,
+          scratchWorkspaceRoot: "/repo/project",
+        };
+      },
+    });
+    const trigger = page.getByRole("button", { name: "Thread actions for Empty thread" });
+    await expect.element(trigger).toBeInTheDocument();
+    (trigger.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const action = page.getByRole("menuitem", { name: "Create Project from Thread…" });
+    await expect.element(action).toBeVisible();
+    (action.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    const promotionRequests = () =>
+      wsRequests.filter((body) => body._tag === WS_METHODS.projectsCreateFromThread);
+    expect(promotionRequests()).toHaveLength(0);
+
+    await page.getByRole("button", { name: "Create project", exact: true }).click();
+    await expect.poll(promotionRequests).toMatchObject([{ threadId: THREAD_ID }]);
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("groups working conversations in a keyboard-accessible shelf", async () => {
+    const storageKey = "tabs:agents-working-shelf-expanded:v1";
+    localStorage.removeItem(storageKey);
+    const running = createSnapshotForTargetUser({
+      targetMessageId: "working-shelf-message" as MessageId,
+      targetText: "Check the shelf",
+      messagePairs: 1,
+      sessionStatus: "running",
+    });
+    const snapshot = addThreadToSnapshot(running, "working-shelf-idle" as ThreadId);
+    const sidebar = page.elementLocator(document.body).getByRole("button", { name: "Working 1" });
+    try {
+      await using _mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
+      (sidebar.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+      await expect.element(sidebar).toHaveFocus();
+      await expect
+        .element(
+          page.elementLocator(document.body).getByRole("button", { name: /^Browser test thread,/ }),
+        )
+        .toHaveAttribute("aria-current", "page");
+    } finally {
+      localStorage.removeItem(storageKey);
+    }
+  });
+
+  it("keeps the active thread visible when the compact project folder is collapsed", async () => {
+    updateClientSettings((settings) => ({
+      ...settings,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    }));
+    const snapshot = addThreadToSnapshot(
+      createEmptyThreadSnapshot(),
+      "compact-sidebar-second-thread" as ThreadId,
+    );
+    const sidebar = page.elementLocator(document.body).getByRole("button", {
+      name: "Project",
+      exact: true,
+    });
+    const getMultilineRows = () =>
+      document.querySelectorAll(".agents-tab [data-sidebar-folder-row='multiline']");
+    {
+      await using _mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
+      await expect.poll(() => getMultilineRows().length).toBe(2);
+      expect(getMultilineRows()[1]?.textContent).toContain("main");
+
+      (sidebar.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+      await expect.poll(() => getMultilineRows().length).toBe(1);
+      expect(getMultilineRows()[0]?.querySelector('[aria-current="page"]')).not.toBeNull();
+    }
+    await using _remounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+    await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => getMultilineRows().length).toBe(1);
+  });
+
+  it("adds an artifact template to the draft once and returns focus to the composer", async () => {
+    const base = createEmptyThreadSnapshot();
+    const message = createAssistantMessage({
+      id: "artifact-template" as MessageId,
+      text: '::artifact-template{artifact_kind="document" display_name="Project Brief" skill_directory="/skills/doc" skill_name="artifact-template-doc"}',
+      offsetSeconds: 1,
+    });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: base.threads.map((thread) => ({ ...thread, messages: [message] })),
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this draft.");
+    const action = page.getByRole("button", { name: "Use template" });
+    await expect.element(action).toBeVisible();
+    expect(action.element().hasAttribute("data-chat-find-ignore")).toBe(true);
+    for (let count = 0; count < 2; count += 1) {
+      (action.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => document.activeElement).toBe(editor);
+    }
+    expect(useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt).toBe(
+      "Keep this draft. Create a document using this $artifact-template-doc about…",
+    );
+  });
+
+  it("starts a chat in the chosen repositories of a plain workspace", async () => {
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [
+            { name: "API", path: "/repo/project/api", state: "git" },
+            { name: "Web", path: "/repo/project/web", state: "git" },
+            { name: "Docs", path: "/repo/project/docs", state: "plain" },
+            { name: "Vendor", path: "/repo/project/vendor", state: "git", worktreeEligible: false },
+          ],
+        };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    const repositories = page.getByRole("button", { name: /Repositories in the new worktree/ });
+    await expect.element(repositories).toHaveTextContent("2 repositories");
+    await repositories.click();
+    const api = page.getByRole("checkbox", { name: /^API/ });
+    const web = page.getByRole("checkbox", { name: /^Web/ });
+    await expect.element(api).toBeChecked();
+    await expect.element(web).toBeChecked();
+    expect(page.getByRole("checkbox", { name: /Docs|Vendor/ }).query()).toBeNull();
+    await api.click();
+    await page.getByRole("textbox", { name: "Base branch" }).fill("release");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(repositories).toHaveTextContent("1 repository");
+
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Update the frontend");
+    await userEvent.click(await waitForSendButton());
+    const taskRequest = () =>
+      wsRequests.find((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder);
+    await expect.poll(taskRequest).toMatchObject({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      repositoryPaths: ["/repo/project/web"],
+      baseRef: "release",
+    });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/task/project",
+        branch: taskRequest()?.branch,
+      });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        text: "Update the frontend",
+      });
+  });
+
+  it("keeps the message in a plain-workspace draft with no selected repository", async () => {
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [{ name: "Web", path: "/repo/project/web", state: "git" }],
+        };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    await page.getByRole("button", { name: /Repositories in the new worktree/ }).click();
+    await page.getByRole("checkbox", { name: /^Web/ }).click();
+    await userEvent.keyboard("{Escape}");
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this prompt");
+    await userEvent.click(await waitForSendButton());
+
+    await expect.element(page.getByText(/Select at least one Git repository/)).toBeVisible();
+    expect(editor.textContent).toBe("Keep this prompt");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === WS_METHODS.workspaceCreateTaskFolder || request.type === "thread.create",
+      ),
+    ).toBe(false);
+  });
+
+  it("retries task-folder creation with the same branch when the first reply is unusable", async () => {
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(PROJECT_ID, THREAD_ID, { envMode: "worktree" });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        const repositoryPath = "/repo/project/web";
+        current.workspaceFolders = {
+          projectIsRepository: false,
+          folders: [{ name: "Web", path: repositoryPath, state: "git" }],
+        };
+        current.invalidateFirstTaskFolderReply = true;
+      },
+    });
+
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Resume the first send");
+    await userEvent.click(await waitForSendButton());
+
+    const createRequests = () =>
+      wsRequests.filter((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder);
+    await expect.poll(createRequests).toHaveLength(1);
+    await expect.element(page.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+    await userEvent.click(await waitForSendButton());
+
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/task/project",
+        branch: createRequests()[0]?.branch,
+      });
+    expect(createRequests()).toEqual([createRequests()[0], createRequests()[0]]);
+  });
+
+  it("uses the existing worktree action for the project repository alone", async () => {
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(PROJECT_ID, THREAD_ID, { branch: "main" });
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+      configureFixture(current) {
+        current.workspaceFolders = { projectIsRepository: true, folders: [] };
+      },
+    });
+
+    await page.getByRole("radio", { name: /New worktree/ }).click();
+    await userEvent.click(await waitForComposerEditor());
+    await userEvent.keyboard("Update the project");
+    await userEvent.click(await waitForSendButton());
+
+    await expect
+      .poll(() => wsRequests.find((request) => request._tag === WS_METHODS.gitCreateWorktree))
+      .toMatchObject({
+        cwd: "/repo/project",
+        branch: "main",
+      });
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.create"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        worktreePath: "/worktrees/single",
+      });
+    expect(
+      wsRequests.some((request) => request._tag === WS_METHODS.workspaceCreateTaskFolder),
+    ).toBe(false);
+  });
+
+  it("opens current-provider usage limits without sending an agent message", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: fixture.serverConfig.providers.map((provider) =>
+            provider.driver === "codex"
+              ? {
+                  ...provider,
+                  usageLimits: {
+                    checkedAt: NOW_ISO,
+                    windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+                  },
+                }
+              : provider,
+          ),
+        };
+      },
+    });
+    const locator = page.getByTestId("composer-editor");
+    await expect.element(locator, { timeout: 20_000 }).toBeVisible();
+    const editor = locator.element();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/usage-l");
+    await expect
+      .poll(() =>
+        mounted.host.querySelector(
+          '[data-composer-item-id="provider-slash-command:codex:usage-limits"]',
+        ),
+      )
+      .not.toBeNull();
+    await userEvent.keyboard("{Enter}");
+    const limits = page.getByRole("dialog", { name: "Usage limits" });
+    await expect.element(limits).toBeVisible();
+    await expect.element(limits.getByText("75% left")).toBeVisible();
+    expect(editor.textContent?.trim()).toBe("");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === "orchestration.dispatchCommand" &&
+          JSON.stringify(request).includes("message.dispatch"),
+      ),
+    ).toBe(false);
+  });
+
+  it("opens the surface launcher with modifier T only for an open right panel outside the terminal", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    const editor = await waitForComposerEditor();
+    const allSurfaces = page.getByRole("tab", { name: "All surfaces" });
+    const isMac = isMacPlatform(navigator.platform);
+    const pressModifierT = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "t",
+          code: "KeyT",
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+    editor.focus();
+    expect(pressModifierT(editor)).toBe(true);
+    expect(useRightPanelStore.getState().isOpen).toBe(false);
+
+    useRightPanelStore.getState().openPanel("diff");
+    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "false");
+
+    const terminalInput = document.createElement("textarea");
+    terminalInput.className = "xterm-helper-textarea";
+    mounted.host.append(terminalInput);
+    terminalInput.focus();
+    expect(pressModifierT(terminalInput)).toBe(true);
+    expect(useRightPanelStore.getState().choosingSurface).toBe(false);
+    terminalInput.remove();
+
+    editor.focus();
+    expect(pressModifierT(editor)).toBe(false);
+    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("finds older conversation messages beyond the loaded transcript", async () => {
+    const match = {
+      sourceThreadId: THREAD_ID,
+      sourceItemId: "older-item",
+      messageId: "older-message",
+      role: "assistant",
+      snippet: "Earlier response about the solar logger. A second Solar LOGGER!",
+      occurrenceCount: 2,
+    };
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+        };
+        fixture.threadFind = (body) =>
+          body._tag === ORCHESTRATION_V2_WS_METHODS.searchThread
+            ? { matches: body.query === "solar logger" ? [match] : [], truncated: false }
+            : {
+                items: [
+                  {
+                    sourceThreadId: match.sourceThreadId,
+                    sourceItemId: match.sourceItemId,
+                    visibility: "local",
+                    position: 1,
+                    item: {
+                      id: match.sourceItemId,
+                      messageId: match.messageId,
+                      threadId: match.sourceThreadId,
+                      type: "assistant_message",
+                      text: "Earlier response about the **solar logger**. A second Solar **LOGGER**!",
+                    },
+                  },
+                ],
+              };
+      },
+    });
+    await waitForServerConfigToApply();
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+    );
+    await page.getByRole("searchbox", { name: "Find in conversation" }).fill("solar logger");
+    const earlier = page.getByRole("region", { name: "Earlier conversation messages" });
+    await expect.element(earlier).toHaveTextContent(match.snippet);
+    const currentMatch = () => [...(CSS.highlights.get("chat-find-current") ?? [])][0]?.toString();
+    await expect.poll(currentMatch).toBe("solar logger");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(currentMatch).toBe("Solar LOGGER");
+    expect(
+      wsRequests.filter(
+        (request) => request._tag === ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+      ),
+    ).toHaveLength(1);
+    expect(mounted.host.querySelector('[data-message-id="older-message"]')).toBeNull();
+    expect(wsRequests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.searchThread,
+          threadId: THREAD_ID,
+          query: "solar logger",
+        }),
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+          threadId: THREAD_ID,
+          sourceItemId: "older-item",
+        }),
+      ]),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(earlier).not.toBeInTheDocument();
+  });
+
+  it("offers the Codex goal command while typing and inserts it on selection", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: fixture.serverConfig.providers.map((provider) =>
+            provider.driver === "codex"
+              ? {
+                  ...provider,
+                  slashCommands: [
+                    {
+                      name: "goal",
+                      description: "Set a goal Codex keeps working toward until it is done",
+                    },
+                  ],
+                }
+              : provider,
+          ),
+        };
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/goa");
+    const goal = mounted.host.querySelector.bind(
+      mounted.host,
+      '[data-composer-item-id="provider-slash-command:codex:goal"]',
+    );
+    await expect.poll(() => goal()?.textContent).toContain("Set a goal Codex keeps working toward");
+    expect(editor.getAttribute("aria-activedescendant")).toBe(goal()?.id);
+    expect(goal()?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe("/goal");
+    expect(goal()).toBeNull();
+  });
+
+  it.each([
+    { preference: "enter", shift: false },
+    { preference: "mod-enter", shift: true },
+  ] as const)(
+    "dispatches the alternate follow-up from the composer with $preference",
+    async ({ preference, shift }) => {
+      updateClientSettings((settings) => ({
+        ...settings,
+        sendShortcut: preference,
+        followUpBehavior: "queue",
+      }));
+      await using mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
+        configureFixture(nextFixture) {
+          nextFixture.serverConfig = {
+            ...nextFixture.serverConfig,
+            keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+          };
+        },
+      });
+      await waitForServerConfigToApply();
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      await userEvent.keyboard("Follow up from the keyboard");
+      const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+      const dispatched = () =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "message.dispatch" &&
+            typeof request.text === "string" &&
+            request.text.includes("Follow up from the keyboard"),
+        );
+      if (preference === "mod-enter") {
+        await userEvent.keyboard("{Enter}on another line");
+        expect(dispatched()).toBeUndefined();
+        await expect.poll(() => editor.textContent).toContain("on another line");
+      }
+      await userEvent.keyboard(
+        `{${modifier}>}${shift ? "{Shift>}" : ""}{Enter}${shift ? "{/Shift}" : ""}{/${modifier}}`,
+      );
+      await expect.poll(dispatched).toMatchObject({ deliveryIntent: "steer" });
+      expect(mounted.host.querySelector('[data-chat-composer-form="true"]')).not.toBeNull();
+    },
+  );
+
+  it.each([
+    { provider: "Codex", version: null, explicitQueue: false, controlsGoal: true },
+    { provider: "Codex", version: null, explicitQueue: true, controlsGoal: false },
+    { provider: "OpenCode", version: "2.2.5", explicitQueue: false, controlsGoal: true },
+    { provider: "OpenCode", version: "2.2.5", explicitQueue: true, controlsGoal: false },
+    { provider: "OpenCode", version: "2.0.18", explicitQueue: false, controlsGoal: false },
+    { provider: "Claude", version: null, explicitQueue: false, controlsGoal: true },
+  ])(
+    "routes a busy $provider goal ($version, explicit Queue $explicitQueue)",
+    async ({ provider, version, explicitQueue, controlsGoal }) => {
+      updateClientSettings((settings) => ({ ...settings, followUpBehavior: "queue" }));
+      await using mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
+        configureFixture(fixture) {
+          if (provider === "Codex") return;
+          const codex = fixture.serverConfig.providers.find(
+            (entry) => entry.instanceId === "codex",
+          );
+          const decoy = codex
+            ? [{ ...codex, instanceId: ProviderInstanceId.make("other-codex") }]
+            : [];
+          fixture.serverConfig = {
+            ...fixture.serverConfig,
+            providers: [
+              ...decoy,
+              ...fixture.serverConfig.providers.map((entry) =>
+                entry.instanceId === "codex"
+                  ? {
+                      ...entry,
+                      driver: ProviderDriverKind.make(
+                        provider === "Claude" ? "claudeAgent" : "opencode",
+                      ),
+                      version,
+                    }
+                  : entry,
+              ),
+            ],
+          };
+        },
+      });
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      const text = "/goal improve the branch review";
+      await userEvent.keyboard(text);
+      if (explicitQueue) {
+        await page.getByRole("button", { name: "Queue", exact: true }).click();
+      } else {
+        await userEvent.keyboard("{Enter}");
+      }
+      const dispatched = () =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "message.dispatch" &&
+            request.text === text,
+        );
+      await expect.poll(dispatched).toBeDefined();
+      if (controlsGoal) expect(dispatched()).toHaveProperty("deliveryIntent", "steer");
+      else expect(dispatched()).not.toHaveProperty("deliveryIntent");
+      expect(mounted.host.querySelector('[data-chat-composer-form="true"]')).not.toBeNull();
+    },
+  );
+
+  it.each([
+    { viewport: DEFAULT_VIEWPORT, command: "/mo", draft: "", compact: false },
+    {
+      viewport: { name: "narrow", width: 570, height: 1_100 },
+      command: "/model",
+      draft: "Keep this draft ",
+      compact: true,
+    },
+  ])("opens the model picker with $command in the $viewport.name composer", async (testCase) => {
+    await using mounted = await mountChatView({
+      viewport: testCase.viewport,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+    });
+    const editor = await waitForComposerEditor();
+    const card = () => mounted.host.querySelector('[data-chat-composer-card="true"]');
+    await expect
+      .poll(() => card()?.getAttribute("data-compact") ?? null)
+      .toBe(testCase.compact ? "true" : null);
+    await userEvent.click(editor);
+    await userEvent.keyboard(testCase.draft + testCase.command);
+    const command = () => mounted.host.querySelector('[data-composer-item-id="slash:model"]');
+    await expect.poll(() => command()?.textContent).toContain("Switch response model");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe(testCase.draft.trim());
+    const picker = () =>
+      mounted.host.querySelector(
+        '[data-chat-composer-form="true"] [data-model-picker-trigger="true"]',
+      );
+    await expect.poll(() => picker()?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && "text" in request,
+      ),
+    ).toBe(false);
+  });
+
+  it("still selects a named Codex model directly with a /model argument", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("/model gpt-5.3-co");
+    const model = () =>
+      mounted.host.querySelector('[data-composer-item-id="model:codex:gpt-5.3-codex"]');
+    await expect.poll(() => model()?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe("");
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.codex?.model).toBe(
+      "gpt-5.3-codex",
+    );
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && "text" in request,
+      ),
+    ).toBe(false);
+  });
+
+  it("completes project pull requests by title and inserts an agent-readable link", async () => {
+    const pullRequest: PullRequestListEntry = {
+      projectId: PROJECT_ID,
+      projectTitle: "Project",
+      repository: "tabs/example",
+      provider: "github",
+      host: "github.com",
+      number: 42,
+      title: "Restore keyboard focus",
+      url: "https://github.com/tabs/example/pull/42",
+      author: null,
+      headBranch: "fix/focus",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      mergeability: "unknown",
+      additions: 0,
+      deletions: 0,
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+      viewerReviewRequested: false,
+      labels: [],
+    };
+    const oldPullRequest = {
+      number: 329,
+      title: "Extract the command parser",
+      url: "https://github.com/tabs/example/pull/329",
+      state: "merged",
+    } as const;
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(fixture) {
+        fixture.pullRequests = {
+          entries: [pullRequest],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        };
+        fixture.lookupPullRequest = oldPullRequest;
+      },
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Review #focus");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) => request._tag === WS_METHODS.pullRequestsList && request.query === "focus",
+        ),
+      )
+      .toMatchObject({ projectId: PROJECT_ID });
+    const option = () => mounted.host.querySelector('[data-composer-item-id="pull-request:42"]');
+    await expect.poll(() => option()?.textContent).toContain(pullRequest.title);
+    expect(editor.getAttribute("aria-activedescendant")).toBe(option()?.id);
+    await userEvent.keyboard("{Tab}");
+    const draft = () => useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt;
+    await expect.poll(draft).toBe(`Review [#42](${pullRequest.url}) `);
+    expect(option()).toBeNull();
+
+    await userEvent.keyboard("and #329");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) => request._tag === WS_METHODS.pullRequestsDetail && request.number === 329,
+        ),
+      )
+      .toMatchObject({ projectId: PROJECT_ID, repository: "tabs/example", host: "github.com" });
+    await expect
+      .poll(
+        () => mounted.host.querySelector('[data-composer-item-id="pull-request:329"]')?.textContent,
+      )
+      .toContain(oldPullRequest.title);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(draft)
+      .toBe(`Review [#42](${pullRequest.url}) and [#329](${oldPullRequest.url}) `);
+    expect(
+      wsRequests.some(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+          request.type === "message.dispatch",
+      ),
+    ).toBe(false);
+  });
+
+  it("arms /clear without losing the draft and disables compaction until the arm is cancelled", async () => {
+    updateClientSettings((settings) => ({
+      ...settings,
+      threadDetailsItems: { ...settings.threadDetailsItems, context: true },
+    }));
+    await using mounted = await mountChatView({
+      viewport: { name: "wide", width: 1600, height: 1100 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "fresh-session-history" as MessageId,
+        targetText: "A previous conversation stays visible.",
+      }),
+      configureFixture(nextFixture) {
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          environment: {
+            environmentId: BROWSER_ENVIRONMENT_ID,
+            label: "Browser test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: 2,
+            capabilities: { repositoryIdentity: false, freshContext: true },
+          },
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    const editor = await waitForComposerEditor();
+    const oldMessage = page.getByText("A previous conversation stays visible.");
+    const banner = page.getByText("Your next message starts a fresh session.", { exact: false });
+    await expect.element(oldMessage).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("Keep this draft");
+    const toggle = page.getByRole("button", { name: "Toggle workspace actions" });
+    if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
+    await page
+      .getByRole("tablist", { name: "Workspace sections" })
+      .getByRole("tab", { name: "Agents" })
+      .click();
+    const compact = page.getByRole("button", { name: "Compact", exact: true });
+    await expect.element(compact).toBeEnabled();
+    await page.getByRole("button", { name: "Fresh session", exact: true }).click();
+    await expect.element(banner).toBeVisible();
+    await expect.element(compact).toBeDisabled();
+    expect(editor.textContent?.trim()).toBe("Keep this draft");
+    await page.getByRole("button", { name: "Keep current session" }).click();
+    await expect.element(banner).not.toBeInTheDocument();
+    await expect.element(compact).toBeEnabled();
+    expect(editor.textContent?.trim()).toBe("Keep this draft");
+
+    await toggle.click();
+    await userEvent.click(editor);
+    const selectAll = isMacPlatform(navigator.platform)
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}";
+    await userEvent.keyboard(`${selectAll}{Backspace}/clear`);
+    const clear = () => mounted.host.querySelector('[data-composer-item-id="slash:clear"]');
+    await expect.poll(() => clear()?.textContent).toContain("Start a fresh session");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(banner).toBeVisible();
+    await expect.element(oldMessage).toBeVisible();
+    await userEvent.keyboard("Fresh prompt");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.text === "Fresh prompt",
+        ),
+      )
+      .toMatchObject({ freshContext: true, threadId: THREAD_ID });
   });
 
   it("gives the composer's model picker a hook the shortcuts can open", async () => {
@@ -1982,6 +3253,56 @@ describe("ChatView browser behavior (full app)", () => {
     } finally {
       await mounted.cleanup();
     }
+  });
+
+  it("force-stops the same confirmed run on a second stop click", async () => {
+    const runId = RunId.make("force-stop-fixture-run");
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-force-stop" as MessageId,
+      targetText: "force stop target",
+      sessionStatus: "running",
+    });
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) => ({ ...thread, activeRunId: runId })),
+      },
+      configureFixture(fixture) {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          environment: {
+            environmentId: BROWSER_ENVIRONMENT_ID,
+            label: "Browser test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: 2,
+            capabilities: { repositoryIdentity: false, freshContext: true, threadForceStop: true },
+          },
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    await page.getByRole("button", { name: "Stop generation", exact: true }).click();
+    await expect
+      .poll(() =>
+        wsRequests.find(
+          (request) =>
+            request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+            request.type === "run.interrupt",
+        ),
+      )
+      .toMatchObject({ threadId: THREAD_ID, runId, holdQueue: true });
+    await page.getByRole("button", { name: "Force stop session", exact: true }).click();
+    await expect
+      .poll(() =>
+        wsRequests.find((request) => request._tag === ORCHESTRATION_V2_WS_METHODS.forceStopThread),
+      )
+      .toMatchObject({ threadId: THREAD_ID, runId });
+    await expect
+      .element(page.getByText("The shared provider remains available to other threads."))
+      .toBeVisible();
+    expect(mounted.host.querySelector('[aria-label="Force stop session"]')).toBeNull();
   });
 
   it("keeps the new thread selected after clicking the new-thread button", async () => {

@@ -18,6 +18,8 @@ import { ServerSettingsService } from "../serverSettings";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import type { TextGenerationPolicy } from "./TextGenerationPolicy.ts";
+import * as TextGenerationOperations from "./TextGenerationOperations.ts";
+import * as TextGenerators from "./TextGenerators.ts";
 
 export type TextGenerationProvider =
   | "codex"
@@ -80,6 +82,7 @@ export interface BranchNameGenerationResult {
 }
 
 export interface ThreadTitleGenerationInput {
+  policy?: TextGenerationPolicy | undefined;
   linkedContext?: string | undefined;
   cwd: string;
   message: string;
@@ -304,92 +307,170 @@ const resolveInstance = (
 
 const makeUngatedTextGenerationFromRegistry = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
-): TextGenerationShape => ({
-  generateCommitMessage: (input) =>
-    resolveInstance(registry, "generateCommitMessage", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) => textGeneration.generateCommitMessage(input)),
-    ),
-  generatePrContent: (input) =>
-    resolveInstance(registry, "generatePrContent", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) => textGeneration.generatePrContent(input)),
-    ),
-  generateBranchName: (input) =>
-    resolveInstance(registry, "generateBranchName", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) => textGeneration.generateBranchName(input)),
-    ),
-  generateThreadTitle: (input) =>
-    resolveInstance(registry, "generateThreadTitle", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) => textGeneration.generateThreadTitle(input)),
-    ),
-  generateDiffSummary: (input) =>
-    resolveInstance(registry, "generateDiffSummary", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) => textGeneration.generateDiffSummary(input)),
-    ),
-  generateTranscriptionPostProcessing: (input) =>
-    resolveInstance(
-      registry,
-      "generateTranscriptionPostProcessing",
-      input.modelSelection.instanceId,
-    ).pipe(
-      Effect.flatMap((textGeneration) =>
-        textGeneration.generateTranscriptionPostProcessing
-          ? textGeneration.generateTranscriptionPostProcessing(input)
-          : Effect.fail(
-              new TextGenerationError({
-                operation: "generateTranscriptionPostProcessing",
-                detail: "The writing model's provider cannot clean up transcripts.",
-              }),
-            ),
-      ),
-    ),
-  generateReviewGuide: (input) =>
-    resolveInstance(registry, "generateReviewGuide", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) =>
-        textGeneration.generateReviewGuide
-          ? textGeneration.generateReviewGuide(input)
-          : Effect.fail(
-              new TextGenerationError({
-                operation: "generateReviewGuide",
-                detail: "The review guide model's provider cannot write guides.",
-              }),
-            ),
-      ),
-    ),
-  generateTeammateProfile: (input) =>
-    resolveInstance(registry, "generateTeammateProfile", input.modelSelection.instanceId).pipe(
-      Effect.flatMap((textGeneration) =>
-        textGeneration.generateTeammateProfile
-          ? textGeneration.generateTeammateProfile(input)
-          : Effect.fail(
-              new TextGenerationError({
-                operation: "generateTeammateProfile",
-                detail: "The writing model's provider cannot draft teammates.",
-              }),
-            ),
-      ),
-    ),
-  generateStructuredTesting: (input) =>
-    registry.getInstance(input.modelSelection.instanceId).pipe(
-      Effect.flatMap((instance) => {
-        if (!instance)
+  textGenerators?: TextGenerators.TextGenerators["Service"],
+): TextGenerationShape => {
+  const fromTextGenerator = <A>(
+    operation: TextGenerationOp,
+    instanceId: ProviderInstanceId,
+    invoke: (service: TextGenerationShape) => Effect.Effect<A, TextGenerationError>,
+    fallback: () => Effect.Effect<A, TextGenerationError>,
+  ): Effect.Effect<A, TextGenerationError> => {
+    if (textGenerators === undefined) return fallback();
+    return textGenerators.runner(instanceId).pipe(
+      Effect.flatMap((runner) => {
+        if (runner === undefined) return fallback();
+        if (operation === "generateReviewGuide") {
           return Effect.fail(
             new TextGenerationError({
-              operation: "generateStructuredTesting",
-              detail: "Selected provider is unavailable",
+              operation,
+              detail: "The review guide model's provider cannot write guides.",
             }),
           );
-        if (input.playwrightTools && instance.capabilities?.testingMcpTools !== "supported")
-          return Effect.fail(
-            new TextGenerationError({
-              operation: "generateStructuredTesting",
-              detail:
-                "Official Playwright tool integration requires a provider with testing MCP tool support. Your selected provider was not changed. Use the standard builder or choose a supported provider explicitly.",
-            }),
-          );
-        return instance.textGeneration.generateStructuredTesting(input);
+        }
+        return invoke(TextGenerationOperations.fromRunner("TextGenerator", runner));
       }),
-    ),
-});
+    );
+  };
+
+  return {
+    generateCommitMessage: (input) =>
+      fromTextGenerator(
+        "generateCommitMessage",
+        input.modelSelection.instanceId,
+        (service) => service.generateCommitMessage(input),
+        () =>
+          resolveInstance(registry, "generateCommitMessage", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) => textGeneration.generateCommitMessage(input)),
+          ),
+      ),
+    generatePrContent: (input) =>
+      fromTextGenerator(
+        "generatePrContent",
+        input.modelSelection.instanceId,
+        (service) => service.generatePrContent(input),
+        () =>
+          resolveInstance(registry, "generatePrContent", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) => textGeneration.generatePrContent(input)),
+          ),
+      ),
+    generateBranchName: (input) =>
+      fromTextGenerator(
+        "generateBranchName",
+        input.modelSelection.instanceId,
+        (service) => service.generateBranchName(input),
+        () =>
+          resolveInstance(registry, "generateBranchName", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) => textGeneration.generateBranchName(input)),
+          ),
+      ),
+    generateThreadTitle: (input) =>
+      fromTextGenerator(
+        "generateThreadTitle",
+        input.modelSelection.instanceId,
+        (service) => service.generateThreadTitle(input),
+        () =>
+          resolveInstance(registry, "generateThreadTitle", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) => textGeneration.generateThreadTitle(input)),
+          ),
+      ),
+    generateDiffSummary: (input) =>
+      fromTextGenerator(
+        "generateDiffSummary",
+        input.modelSelection.instanceId,
+        (service) => service.generateDiffSummary(input),
+        () =>
+          resolveInstance(registry, "generateDiffSummary", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) => textGeneration.generateDiffSummary(input)),
+          ),
+      ),
+    generateTranscriptionPostProcessing: (input) =>
+      fromTextGenerator(
+        "generateTranscriptionPostProcessing",
+        input.modelSelection.instanceId,
+        (service) => service.generateTranscriptionPostProcessing!(input),
+        () =>
+          resolveInstance(
+            registry,
+            "generateTranscriptionPostProcessing",
+            input.modelSelection.instanceId,
+          ).pipe(
+            Effect.flatMap((textGeneration) =>
+              textGeneration.generateTranscriptionPostProcessing
+                ? textGeneration.generateTranscriptionPostProcessing(input)
+                : Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateTranscriptionPostProcessing",
+                      detail: "The writing model's provider cannot clean up transcripts.",
+                    }),
+                  ),
+            ),
+          ),
+      ),
+    generateReviewGuide: (input) =>
+      fromTextGenerator(
+        "generateReviewGuide",
+        input.modelSelection.instanceId,
+        (service) => service.generateReviewGuide!(input),
+        () =>
+          resolveInstance(registry, "generateReviewGuide", input.modelSelection.instanceId).pipe(
+            Effect.flatMap((textGeneration) =>
+              textGeneration.generateReviewGuide
+                ? textGeneration.generateReviewGuide(input)
+                : Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateReviewGuide",
+                      detail: "The review guide model's provider cannot write guides.",
+                    }),
+                  ),
+            ),
+          ),
+      ),
+    generateTeammateProfile: (input) =>
+      fromTextGenerator(
+        "generateTeammateProfile",
+        input.modelSelection.instanceId,
+        (service) => service.generateTeammateProfile!(input),
+        () =>
+          resolveInstance(
+            registry,
+            "generateTeammateProfile",
+            input.modelSelection.instanceId,
+          ).pipe(
+            Effect.flatMap((textGeneration) =>
+              textGeneration.generateTeammateProfile
+                ? textGeneration.generateTeammateProfile(input)
+                : Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateTeammateProfile",
+                      detail: "The writing model's provider cannot draft teammates.",
+                    }),
+                  ),
+            ),
+          ),
+      ),
+    generateStructuredTesting: (input) =>
+      registry.getInstance(input.modelSelection.instanceId).pipe(
+        Effect.flatMap((instance) => {
+          if (!instance)
+            return Effect.fail(
+              new TextGenerationError({
+                operation: "generateStructuredTesting",
+                detail: "Selected provider is unavailable",
+              }),
+            );
+          if (input.playwrightTools && instance.capabilities?.testingMcpTools !== "supported")
+            return Effect.fail(
+              new TextGenerationError({
+                operation: "generateStructuredTesting",
+                detail:
+                  "Official Playwright tool integration requires a provider with testing MCP tool support. Your selected provider was not changed. Use the standard builder or choose a supported provider explicitly.",
+              }),
+            );
+          return instance.textGeneration.generateStructuredTesting(input);
+        }),
+      ),
+  };
+};
 
 /**
  * Runs every operation through the installation gate, so a provider update
@@ -397,8 +478,9 @@ const makeUngatedTextGenerationFromRegistry = (
  */
 export const makeTextGenerationFromRegistry = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
+  textGenerators?: TextGenerators.TextGenerators["Service"],
 ): TextGenerationShape => {
-  const base = makeUngatedTextGenerationFromRegistry(registry);
+  const base = makeUngatedTextGenerationFromRegistry(registry, textGenerators);
   return {
     generateCommitMessage: (input) =>
       executeWhenGated(input.modelSelection.instanceId, base.generateCommitMessage(input)),
@@ -429,9 +511,42 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const settings = yield* ServerSettingsService;
-    return withLocalGitGeneration(
-      makeTextGenerationFromRegistry(registry),
+    const textGenerators = yield* Effect.serviceOption(TextGenerators.TextGenerators);
+    const generatorsService = textGenerators._tag === "Some" ? textGenerators.value : undefined;
+    const base = makeTextGenerationFromRegistry(registry, generatorsService);
+    const local = withLocalGitGeneration(
+      base,
       settings.getSettings.pipe(Effect.map((value) => value.commitDraftLocalModel)),
     );
+    if (generatorsService === undefined) return local;
+    const routeGit = <A>(
+      instanceId: ProviderInstanceId,
+      viaGenerator: Effect.Effect<A, TextGenerationError>,
+      viaLocal: Effect.Effect<A, TextGenerationError>,
+    ) =>
+      generatorsService
+        .runner(instanceId)
+        .pipe(Effect.flatMap((runner) => (runner !== undefined ? viaGenerator : viaLocal)));
+    return {
+      ...local,
+      generateCommitMessage: (input) =>
+        routeGit(
+          input.modelSelection.instanceId,
+          base.generateCommitMessage(input),
+          local.generateCommitMessage(input),
+        ),
+      generatePrContent: (input) =>
+        routeGit(
+          input.modelSelection.instanceId,
+          base.generatePrContent(input),
+          local.generatePrContent(input),
+        ),
+      generateDiffSummary: (input) =>
+        routeGit(
+          input.modelSelection.instanceId,
+          base.generateDiffSummary(input),
+          local.generateDiffSummary(input),
+        ),
+    };
   }),
 );

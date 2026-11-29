@@ -184,8 +184,8 @@ function StatBlock({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-3.5 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "relative overflow-hidden rounded-surface border border-border/60 bg-card/85 p-3.5 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
       )}
     >
       <div className="flex min-w-0 items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/75">
@@ -310,7 +310,7 @@ function TraceFilePathPill({ path }: { path: string }) {
   }, [path]);
 
   return (
-    <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-border/60 bg-muted/40 px-3 py-1 font-mono text-xs text-muted-foreground shadow-2xs">
+    <span className="inline-flex max-w-full items-center gap-2 rounded-small border border-border/60 bg-muted/40 px-3 py-1 font-mono text-xs text-muted-foreground shadow-2xs">
       <span className="text-muted-foreground/75 shrink-0 uppercase tracking-wider text-[9px] font-semibold font-sans">
         Log
       </span>
@@ -318,7 +318,7 @@ function TraceFilePathPill({ path }: { path: string }) {
       <button
         type="button"
         onClick={copy}
-        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+        className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-muted-foreground/70 hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
         title={copied ? "Copied!" : "Copy log file path"}
         aria-label="Copy log file path"
       >
@@ -452,7 +452,7 @@ function ProcessSignalActions({
             <button
               type="button"
               disabled={isSignaling}
-              className="cursor-pointer rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground/80 hover:border-border hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 active:scale-95 transition"
+              className="cursor-pointer rounded-small border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground/80 hover:border-border hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 active:scale-95 transition"
               onClick={() => onSignal(process.pid, "SIGINT")}
             >
               INT
@@ -467,7 +467,7 @@ function ProcessSignalActions({
             <button
               type="button"
               disabled={isSignaling}
-              className="cursor-pointer rounded border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-destructive hover:border-destructive/40 hover:bg-destructive/20 disabled:pointer-events-none disabled:opacity-50 active:scale-95 transition"
+              className="cursor-pointer rounded-small border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-destructive hover:border-destructive/40 hover:bg-destructive/20 disabled:pointer-events-none disabled:opacity-50 active:scale-95 transition"
               onClick={() => onSignal(process.pid, "SIGKILL")}
             >
               KILL
@@ -635,7 +635,7 @@ function ProcessResourceHistoryChart({
           Peak {maxCpuPercent.toFixed(1)}%
         </span>
       </div>
-      <div className="flex h-24 items-end gap-1 overflow-hidden rounded-md bg-muted/20 p-2">
+      <div className="flex h-24 items-end gap-1 overflow-hidden rounded-control bg-muted/20 p-2">
         {buckets.map((bucket, index) => {
           const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
           const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
@@ -649,11 +649,11 @@ function ProcessResourceHistoryChart({
                       aria-label={`Average CPU ${bucket.avgCpuPercent.toFixed(1)}%, peak CPU ${bucket.maxCpuPercent.toFixed(1)}%`}
                     >
                       <div
-                        className="absolute inset-x-0 bottom-0 rounded-t-xs bg-primary/20 transition-all hover:bg-primary/30"
+                        className="absolute inset-x-0 bottom-0 rounded-t-small bg-primary/20 transition-all hover:bg-primary/30"
                         style={{ height: `${peakHeight}%` }}
                       />
                       <div
-                        className="absolute inset-x-0 bottom-0 rounded-t-xs bg-primary/70 transition-all hover:bg-primary/90"
+                        className="absolute inset-x-0 bottom-0 rounded-t-small bg-primary/70 transition-all hover:bg-primary/90"
                         style={{ height: `${averageHeight}%` }}
                       />
                     </div>
@@ -1219,7 +1219,7 @@ export function DiagnosticsSettings() {
                 aria-label="Diagnostics navigation tabs"
                 orbitKind="spotlight"
                 className="diagnostics-navigation"
-                itemClassName="rounded-xl px-3.5 py-1.5 text-xs transition font-medium"
+                itemClassName="rounded-surface px-3.5 py-1.5 text-xs transition font-medium"
               />
             </div>
           </div>
@@ -1228,7 +1228,7 @@ export function DiagnosticsSettings() {
         {resourceAssessment ? (
           <div
             className={cn(
-              "rounded-xl border p-4 shadow-sm transition",
+              "rounded-surface border p-4 shadow-sm transition",
               resourceAssessment.status === "healthy"
                 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100"
                 : resourceAssessment.status === "warning"
@@ -1273,7 +1273,7 @@ export function DiagnosticsSettings() {
               <button
                 type="button"
                 onClick={() => setResourceAssessment(null)}
-                className="text-muted-foreground hover:text-foreground p-1 rounded cursor-pointer"
+                className="text-muted-foreground hover:text-foreground p-1 rounded-small cursor-pointer"
                 aria-label="Dismiss diagnosis"
               >
                 <XIcon className="size-3.5" />
@@ -1285,7 +1285,7 @@ export function DiagnosticsSettings() {
         {error ? (
           <div
             role="alert"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2"
+            className="rounded-control border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2"
           >
             <AlertTriangleIcon className="size-4 shrink-0" />
             <span>{error}</span>
@@ -1378,7 +1378,7 @@ export function DiagnosticsSettings() {
               headerAction={
                 <div className="flex items-center gap-1.5">
                   <OrbitGroup
-                    className="tabs-segmented inline-flex items-center text-xs rounded-full w-fit"
+                    className="tabs-segmented inline-flex items-center text-xs rounded-control w-fit"
                     role="group"
                     aria-label="Resource timeline window"
                   >
@@ -1389,7 +1389,7 @@ export function DiagnosticsSettings() {
                         onClick={() => setHistoryWindowIndex(idx)}
                         aria-pressed={historyWindowIndex === idx}
                         className={cn(
-                          "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                          "rounded-control px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
                           historyWindowIndex === idx
                             ? "bg-background text-foreground shadow-xs font-semibold"
                             : "text-muted-foreground hover:text-foreground",

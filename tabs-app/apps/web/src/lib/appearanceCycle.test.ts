@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextAppearancePreference } from "./appearanceCycle";
+import { nextAppearanceMode, nextAppearancePreference } from "./appearanceCycle";
 
 describe("nextAppearancePreference", () => {
   it("cycles system, light, dark and back", () => {
@@ -10,6 +10,14 @@ describe("nextAppearancePreference", () => {
 
   it("starts a custom or named theme at system", () => {
     expect(nextAppearancePreference("custom")).toBe("system");
+  });
+});
+
+describe("nextAppearanceMode", () => {
+  it("cycles system, light, dark and back", () => {
+    expect(nextAppearanceMode("system")).toBe("light");
+    expect(nextAppearanceMode("light")).toBe("dark");
+    expect(nextAppearanceMode("dark")).toBe("system");
   });
 });
 

@@ -76,7 +76,7 @@ export function InfoTooltip(props: { content: string }) {
         <HelpCircleIcon className="size-3.5" />
       </button>
       {open ? (
-        <span className="absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 w-64 rounded-xl border border-border/80 bg-popover p-2.5 text-xs font-normal leading-relaxed text-popover-foreground shadow-xl">
+        <span className="absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 w-64 rounded-surface border border-border/80 bg-popover p-2.5 text-xs font-normal leading-relaxed text-popover-foreground shadow-xl">
           {props.content}
         </span>
       ) : null}
@@ -117,12 +117,12 @@ export function NumberStepperInput(props: {
         aria-invalid={props.ariaInvalid}
         className="pr-16 font-mono text-sm"
       />
-      <div className="absolute right-1.5 flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5 border border-border/40">
+      <div className="absolute right-1.5 flex items-center gap-0.5 rounded-control bg-muted/60 p-0.5 border border-border/40">
         <button
           type="button"
           onClick={() => handleStep(-1)}
           disabled={props.disabled}
-          className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30 transition-colors"
+          className="flex size-5 items-center justify-center rounded-small text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30 transition-colors"
           aria-label="Decrease value"
         >
           <ChevronDownIcon className="size-3" />
@@ -132,7 +132,7 @@ export function NumberStepperInput(props: {
           type="button"
           onClick={() => handleStep(1)}
           disabled={props.disabled}
-          className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30 transition-colors"
+          className="flex size-5 items-center justify-center rounded-small text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30 transition-colors"
           aria-label="Increase value"
         >
           <ChevronUpIcon className="size-3" />
@@ -197,7 +197,7 @@ export const TestingCaseLocatorPicker = memo(function TestingCaseLocatorPicker(p
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-border/70 bg-muted/10 p-3">
+    <div className="space-y-3 rounded-surface border border-border/70 bg-muted/10 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-sm font-medium">{props.label}</div>
@@ -244,7 +244,7 @@ export const TestingCaseLocatorPicker = memo(function TestingCaseLocatorPicker(p
               return (
                 <div
                   key={page.id}
-                  className="rounded-lg border border-border/60 bg-background/70 p-3"
+                  className="rounded-control border border-border/60 bg-background/70 p-3"
                 >
                   <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
                     <Checkbox
@@ -262,7 +262,7 @@ export const TestingCaseLocatorPicker = memo(function TestingCaseLocatorPicker(p
                       <label
                         key={entry.id}
                         className={cn(
-                          "flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs",
+                          "flex cursor-pointer items-center gap-1.5 rounded-control border px-2 py-1 text-xs",
                           props.selectedIds.has(entry.id)
                             ? "border-primary/30 bg-primary/10 text-foreground"
                             : "border-border/60 text-muted-foreground",
@@ -438,7 +438,7 @@ export function TestingApplicationPreview(props: {
       <iframe
         title="Testing application preview"
         src={props.targetUrl}
-        className={cn("h-full min-h-0 rounded-lg border-0 bg-background", viewportClass)}
+        className={cn("h-full min-h-0 rounded-control border-0 bg-background", viewportClass)}
         referrerPolicy="no-referrer"
         sandbox="allow-forms allow-modals allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation"
       />
@@ -448,7 +448,7 @@ export function TestingApplicationPreview(props: {
     <div
       ref={hostRef}
       className={cn(
-        "relative h-full min-h-0 overflow-hidden rounded-lg bg-background",
+        "relative h-full min-h-0 overflow-hidden rounded-control bg-background",
         viewportClass,
       )}
       aria-label="Live Testing application preview"

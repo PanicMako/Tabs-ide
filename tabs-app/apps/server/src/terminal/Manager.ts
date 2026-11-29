@@ -29,6 +29,7 @@ import {
   type TerminalAgentInputReview,
   type TerminalAgentInputReviewCommand,
   type TerminalAttachInput,
+  type TerminalObserveInput,
   type TerminalAttachStreamEvent,
   type TerminalClearInput,
   type TerminalCloseInput,
@@ -187,6 +188,13 @@ export class TerminalManager extends Context.Service<
     readonly attachStream: (
       input: TerminalAttachInput,
       listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    ) => Effect.Effect<() => void, TerminalError>;
+
+    readonly observeStream: (
+      input: TerminalObserveInput,
+      listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+      registerCleanup: (stop: () => void) => void,
+      resync?: boolean,
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
@@ -1476,6 +1484,7 @@ interface TerminalManagerOptions {
     readonly threadId: string;
     readonly terminalId: string;
     readonly processIds: ReadonlyArray<number>;
+    readonly terminalPid: number;
   }) => Effect.Effect<void>;
   unregisterTerminal?: (input: {
     readonly threadId: string;
@@ -2621,6 +2630,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         threadId: session.threadId,
         terminalId: session.terminalId,
         processIds: next.processIds,
+        terminalPid,
       });
       const nextChildLabel = next.hasRunningSubprocess ? next.childCommand : null;
       const event = yield* modifyManagerState((state) => {
@@ -2951,53 +2961,87 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.map((session) => (Option.isSome(session) ? summary(session.value) : null)),
     );
 
-  const subscribe: TerminalManager["Service"]["subscribe"] = (listener) =>
+  const subscribe = (
+    listener: Parameters<TerminalManager["Service"]["subscribe"]>[0],
+    registerCleanup?: (stop: () => void) => void,
+  ) =>
     Effect.sync(() => {
       terminalEventListeners.add(listener);
-      return () => {
+      const stop = () => {
         terminalEventListeners.delete(listener);
       };
+      registerCleanup?.(stop);
+      return stop;
     });
 
-  const attachStream: TerminalManager["Service"]["attachStream"] = (input, listener) => {
+  const streamTerminal = (
+    input: TerminalObserveInput,
+    initial: Effect.Effect<TerminalSessionSnapshot | null, TerminalError>,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) => {
     let unsubscribe: (() => void) | null = null;
 
     return Effect.gen(function* () {
       const bufferedEvents: TerminalEvent[] = [];
       let deliverLive = false;
+      let snapshotFloor: number | undefined;
 
-      unsubscribe = yield* subscribe((event) => {
-        if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
-          return Effect.void;
-        }
-
-        if (!deliverLive) {
-          bufferedEvents.push(event);
-          return Effect.void;
-        }
-
+      const deliver = (event: TerminalEvent) => {
         const attachEvent = terminalEventToAttachEvent(event);
         return attachEvent ? listener(attachEvent) : Effect.void;
-      });
+      };
 
-      const initialSnapshot = yield* openOrAttachForStream(input);
+      yield* subscribe(
+        (event) => {
+          if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
+            return Effect.void;
+          }
 
-      yield* listener({
-        type: "snapshot",
-        snapshot: initialSnapshot,
-      });
+          if (!deliverLive) {
+            bufferedEvents.push(event);
+            return Effect.void;
+          }
+
+          if (registerCleanup) {
+            if (
+              event.type === "started" ||
+              event.type === "restarted" ||
+              event.type === "closed" ||
+              event.type === "error"
+            ) {
+              snapshotFloor = undefined;
+            } else if (
+              snapshotFloor !== undefined &&
+              event.sequence !== undefined &&
+              event.sequence <= snapshotFloor
+            ) {
+              return Effect.void;
+            }
+          }
+          return deliver(event);
+        },
+        (stop) => {
+          unsubscribe = stop;
+          registerCleanup?.(stop);
+        },
+      );
+
+      const initialSnapshot = yield* initial;
+      yield* listener(
+        initialSnapshot === null
+          ? { type: "closed", threadId: input.threadId, terminalId: input.terminalId }
+          : { type: "snapshot", snapshot: initialSnapshot },
+      );
 
       for (const event of bufferedEvents) {
-        if (isDuplicateAttachSnapshotEvent(event, initialSnapshot)) {
+        if (initialSnapshot !== null && isDuplicateAttachSnapshotEvent(event, initialSnapshot)) {
           continue;
         }
-
-        const attachEvent = terminalEventToAttachEvent(event);
-        if (attachEvent) {
-          yield* listener(attachEvent);
-        }
+        yield* deliver(event);
       }
-
+      bufferedEvents.length = 0;
+      snapshotFloor = initialSnapshot?.sequence;
       deliverLive = true;
       return () => {
         unsubscribe?.();
@@ -3015,6 +3059,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
   };
+
+  const attachStream: TerminalManager["Service"]["attachStream"] = (input, listener) =>
+    streamTerminal(input, openOrAttachForStream(input), listener);
+
+  const observeStream: TerminalManager["Service"]["observeStream"] = (
+    input,
+    listener,
+    registerCleanup,
+    resync,
+  ) =>
+    withThreadLock(
+      input.threadId,
+      streamTerminal(
+        input,
+        resync
+          ? getSession(input.threadId, input.terminalId).pipe(
+              Effect.map((session) => (Option.isSome(session) ? snapshot(session.value) : null)),
+            )
+          : requireSession(input.threadId, input.terminalId).pipe(Effect.map(snapshot)),
+        listener,
+        registerCleanup,
+      ),
+    );
 
   const metadataEventFromTerminalEvent = (
     event: TerminalEvent,
@@ -3553,6 +3620,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     open,
     list,
     attachStream,
+    observeStream,
     write,
     proposeAgentInput,
     getAgentInputStatus,

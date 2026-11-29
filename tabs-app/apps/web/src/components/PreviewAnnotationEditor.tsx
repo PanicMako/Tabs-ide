@@ -8,6 +8,7 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { EraserIcon, MousePointer2Icon, PencilIcon, SquareDashedIcon } from "lucide-react";
 
 import { randomUUID } from "~/lib/utils";
+import { useTextFieldSpeech } from "../speech/useTextFieldSpeech";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -34,6 +35,13 @@ export function PreviewAnnotationEditor(props: {
 }) {
   const annotation = props.annotation;
   const [comment, setComment] = useState(annotation?.comment ?? "");
+  const commentSpeech = useTextFieldSpeech({
+    scope: annotation?.id ?? "",
+    label: "browser annotation comment",
+    text: comment,
+    onTextChange: setComment,
+    disabled: !annotation,
+  });
   const [tool, setTool] = useState<EditorTool>("region");
   const [regions, setRegions] = useState(annotation?.regions ?? []);
   const [strokes, setStrokes] = useState(annotation?.strokes ?? []);
@@ -111,7 +119,7 @@ export function PreviewAnnotationEditor(props: {
               </div>
               <div className="flex items-center gap-2" aria-label="Annotation tool">
                 <OrbitGroup
-                  className="tabs-segmented inline-flex items-center rounded-full w-fit"
+                  className="tabs-segmented inline-flex items-center rounded-control w-fit"
                   role="group"
                   aria-label="Annotation tool"
                 >
@@ -148,7 +156,7 @@ export function PreviewAnnotationEditor(props: {
                 </Button>
               </div>
             </div>
-            <div className="relative overflow-hidden rounded-lg border border-border bg-muted/30">
+            <div className="relative overflow-hidden rounded-surface border border-border/60 bg-muted/30">
               {screenshot ? (
                 <svg
                   viewBox={`0 0 ${width} ${height}`}
@@ -303,7 +311,7 @@ export function PreviewAnnotationEditor(props: {
                   />
                 </svg>
               ) : (
-                <div className="p-8 text-center text-sm text-muted-foreground">
+                <div className="p-8 text-center text-sm text-muted-foreground [font-family:var(--font-supporting,var(--font-sans))]">
                   No screenshot was returned by the browser host.
                 </div>
               )}
@@ -314,17 +322,20 @@ export function PreviewAnnotationEditor(props: {
             </p>
           </div>
           <div className="space-y-4">
-            <label className="block space-y-1.5 text-sm font-medium">
+            <label className="block space-y-1.5 text-sm font-medium [font-family:var(--font-section,var(--font-display))]">
               Comment
               <textarea
+                ref={commentSpeech.fieldRef}
+                readOnly={commentSpeech.readOnly}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
-                className="min-h-28 w-full rounded-md border border-border bg-background p-2 text-sm font-normal"
+                className="min-h-28 w-full rounded-control border border-border bg-background px-2.5 py-2 text-sm font-normal [font-family:var(--font-row,var(--font-sans))]"
                 placeholder="Describe what should change…"
               />
             </label>
+            {commentSpeech.controls}
             <div className="space-y-2">
-              <p className="text-sm font-medium">Requested style changes</p>
+              <p className="text-sm font-medium [font-family:var(--font-section,var(--font-display))]">Requested style changes</p>
               <div className="grid grid-cols-2 gap-2">
                 <Input
                   value={property}
@@ -352,7 +363,7 @@ export function PreviewAnnotationEditor(props: {
                 {styleChanges.map((change) => (
                   <li
                     key={`${change.targetId}:${change.property}`}
-                    className="flex items-center justify-between gap-2 rounded border border-border/60 px-2 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-small border border-border/60 px-2 py-1.5 text-xs"
                   >
                     <span className="min-w-0 break-all font-mono">
                       {change.property}: {change.value}
@@ -373,7 +384,7 @@ export function PreviewAnnotationEditor(props: {
               </ul>
             </div>
             <div
-              className="rounded-md border border-border/60 p-3 text-xs text-muted-foreground"
+              className="rounded-surface border border-border/60 p-3 text-xs text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]"
               role="status"
             >
               <MousePointer2Icon className="mr-1 inline size-3.5" aria-hidden="true" />
@@ -389,15 +400,19 @@ export function PreviewAnnotationEditor(props: {
           </Button>
           <Button
             type="button"
-            onClick={() =>
-              props.onAttach({
-                ...annotation,
-                comment: comment.trim(),
-                regions,
-                strokes,
-                styleChanges,
-              })
-            }
+            disabled={commentSpeech.preparing}
+            onClick={async () => {
+              const text = await commentSpeech.finish();
+              if (text !== null) {
+                props.onAttach({
+                  ...annotation,
+                  comment: text.trim(),
+                  regions,
+                  strokes,
+                  styleChanges,
+                });
+              }
+            }}
           >
             Attach to chat
           </Button>

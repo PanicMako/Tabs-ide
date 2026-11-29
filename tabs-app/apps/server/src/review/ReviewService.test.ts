@@ -1,11 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -17,6 +19,7 @@ function layer(input: {
   readonly detectCalls?: Array<{ readonly cwd: string }>;
   readonly worktreesDirectory?: string;
   readonly previousWorktreesDirectories?: ReadonlyArray<string>;
+  readonly registeredProjectRoot?: string;
 }) {
   return ReviewService.layer.pipe(
     Layer.provide(
@@ -32,6 +35,31 @@ function layer(input: {
     ),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        listShells: () =>
+          Effect.succeed(
+            input.registeredProjectRoot
+              ? [
+                  {
+                    id: ProjectId.makeUnsafe("test-review-project"),
+                    title: "Registered project",
+                    workspaceRoot: input.registeredProjectRoot,
+                    repositoryIdentity: null,
+                    defaultModelSelection: null,
+                    defaultThreadEnvMode: null,
+                    autoPull: false,
+                    faviconPath: null,
+                    projectIcon: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ]
+              : [],
+          ),
+      }),
+    ),
+    Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
         worktreesDirectory: input.worktreesDirectory ?? "",
         previousWorktreesDirectories: [...(input.previousWorktreesDirectories ?? [])],
@@ -43,6 +71,41 @@ function layer(input: {
 }
 
 describe("ReviewService", () => {
+  it.effect("limits branch review to configured and registered workspace roots", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+      const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-outside-" });
+      const registeredProjectRoot = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-review-project-",
+      });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+      const detectCalls: Array<{ readonly cwd: string }> = [];
+
+      yield* Effect.gen(function* () {
+        const review = yield* ReviewService.ReviewService;
+        const error = yield* review.getBranchCommits({ cwd: outsideRoot }).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
+        assert.strictEqual(error.operation, "ReviewService.getBranchCommits");
+        assert.deepStrictEqual(detectCalls, []);
+        assert.deepStrictEqual(yield* review.getBranchCommits({ cwd: workspaceRoot }), {
+          commits: [],
+          truncated: false,
+        });
+        assert.deepStrictEqual(yield* review.getBranchCommits({ cwd: registeredProjectRoot }), {
+          commits: [],
+          truncated: false,
+        });
+        assert.deepStrictEqual(detectCalls, [
+          { cwd: workspaceRoot },
+          { cwd: registeredProjectRoot },
+        ]);
+      }).pipe(
+        Effect.provide(layer({ workspaceRoot, baseDir, detectCalls, registeredProjectRoot })),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects diff preview cwd outside the configured workspace roots", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

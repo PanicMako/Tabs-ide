@@ -1,3 +1,5 @@
+import { SecretProviderId } from "@tabs/contracts";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -545,10 +547,11 @@ function makeManager(input?: {
     PullRequestReadCacheLive.pipe(Layer.provideMerge(ServerConfigLayer)),
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
-  return makeGitManager.pipe(
-    Effect.provide(managerLayer),
-    Effect.map((manager) => ({ manager, ghCalls })),
-  );
+  return Effect.gen(function* () {
+    const manager = yield* makeGitManager;
+    const settings = yield* ServerSettingsService;
+    return { manager, ghCalls, settings };
+  }).pipe(Effect.provide(managerLayer));
 }
 
 const GitManagerTestLayer = GitCoreLive.pipe(
@@ -1503,6 +1506,64 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
         mergeMethods: ["merge", "squash", "rebase"],
       });
       expect(ghCalls.some((call) => call.startsWith("pr view 42 "))).toBe(true);
+    }),
+  );
+
+  it.effect("rechecks GitHub authorization before returning a cached pull request", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("tabs-git-manager-");
+      yield* initRepo(cwd);
+      const host = "github.com";
+      const head = "https://github.com/owner/repo/pull/42";
+      yield* runGit(cwd, ["remote", "add", "origin", "https://github.com/owner/repo.git"]);
+      const { manager, ghCalls, settings } = yield* makeManager({
+        serverSettingsOverrides: {
+          sourceControlHosts: { github: { tokens: { [host]: "mock-first-token" } } },
+        },
+        ghScenario: {
+          pullRequest: {
+            number: 42,
+            title: "Cached pull request",
+            url: head,
+            baseRefName: "main",
+            headRefName: "feature",
+            state: "open",
+          },
+        },
+      });
+      const read = manager.resolvePullRequest({ cwd, reference: head });
+      const prReads = () => ghCalls.filter((call) => call.startsWith("pr view "));
+      expect((yield* read).pullRequest.number).toBe(42);
+      expect((yield* read).pullRequest.number).toBe(42);
+      expect(prReads()).toHaveLength(1);
+
+      yield* settings.updateSettings({
+        sourceControlHosts: { github: { hosts: { [host]: { enabled: false } } } },
+      });
+      expect((yield* Effect.flip(read)).message).toContain("disabled");
+      expect(prReads()).toHaveLength(1);
+
+      yield* settings.updateSettings({
+        sourceControlHosts: {
+          github: {
+            hosts: { [host]: { enabled: true } },
+            tokens: {
+              [host]: encodeStoredReference({
+                provider: SecretProviderId.make("missing-secret-provider"),
+                reference: "op://vault/github/token",
+              }),
+            },
+          },
+        },
+      });
+      expect((yield* Effect.flip(read)).message).toContain("secret provider");
+      expect(prReads()).toHaveLength(1);
+
+      yield* settings.updateSettings({
+        sourceControlHosts: { github: { tokens: { [host]: "mock-rotated-token" } } },
+      });
+      expect((yield* read).pullRequest.number).toBe(42);
+      expect(prReads()).toHaveLength(2);
     }),
   );
 

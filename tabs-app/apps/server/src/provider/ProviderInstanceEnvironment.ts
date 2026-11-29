@@ -10,7 +10,13 @@ export function mergeProviderInstanceEnvironment(
 
   const next: NodeJS.ProcessEnv = { ...baseEnv };
   for (const variable of environment) {
-    next[variable.name] = variable.value;
+    const key = process.platform === "win32" ? variable.name.toUpperCase() : variable.name;
+    if (process.platform === "win32") {
+      for (const existing of Object.keys(next)) {
+        if (existing.toUpperCase() === key) delete next[existing];
+      }
+    }
+    next[key] = variable.value;
   }
   return next;
 }

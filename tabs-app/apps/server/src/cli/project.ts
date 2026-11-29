@@ -3,9 +3,11 @@ import {
   CommandId,
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
+  PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
+  TrimmedNonEmptyString,
 } from "@tabs/contracts";
 import * as Console from "effect/Console";
 import * as Crypto from "effect/Crypto";
@@ -26,6 +28,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import { expandHomePath } from "../os-jank.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -36,6 +39,7 @@ import {
   clearPersistedServerRuntimeState,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { defaultTrackedFolderName } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -448,6 +452,13 @@ const projectAddCommand = Command.make("add", {
     Argument.withDescription("Workspace root to add as a project."),
   ),
   title: Flag.string("title").pipe(Flag.withDescription("Optional project title."), Flag.optional),
+  track: Flag.string("track").pipe(
+    Flag.withSchema(TrimmedNonEmptyString),
+    Flag.withDescription(
+      "Track an existing folder. Relative paths use the current directory. Repeat for more folders.",
+    ),
+    Flag.atMost(PROJECT_TRACKED_FOLDERS_MAX),
+  ),
 }).pipe(
   Command.withDescription("Add a project."),
   Command.withHandler((flags) =>
@@ -475,6 +486,12 @@ const projectAddCommand = Command.make("add", {
         }
 
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
+        const path = yield* Path.Path;
+        const expanded = yield* Effect.forEach(flags.track, expandHomePath);
+        const trackedFolders = Array.from(
+          new Set(expanded.map((folder) => path.resolve(folder))),
+          (folder) => ({ path: folder, name: defaultTrackedFolderName(folder) }),
+        );
         const projectId = ProjectId.make(yield* projectCommandUuid);
         yield* dispatch({
           type: "project.create",
@@ -482,6 +499,7 @@ const projectAddCommand = Command.make("add", {
           projectId,
           title,
           workspaceRoot,
+          ...(trackedFolders.length === 0 ? {} : { trackedFolders }),
         });
         return `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
       }),

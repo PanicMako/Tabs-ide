@@ -16,6 +16,8 @@ import type {
   UsageBucket,
   UsageCategoryCost,
   UsageDay,
+  UsageModelFilter,
+  UsageModelSelector,
   UsageResolution,
   UsageTokenTotals,
 } from "@tabs/contracts";
@@ -91,6 +93,7 @@ export interface AggregateOptions {
   readonly priceOverrides?: RateTable;
   /** From {@link resolveModelAliases}. Mapped records bucket and price as their target. */
   readonly modelAliases?: ReadonlyMap<string, string>;
+  readonly modelFilter?: UsageModelFilter;
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
@@ -172,6 +175,14 @@ export class UsageAggregator {
    * that landed rather than everything the mtime prefilter happened to admit.
    */
   add(input: UsageRecord, sourcePath?: string): boolean {
+    const filter = this.#options.modelFilter;
+    if (filter !== undefined) {
+      const model = input.model.trim();
+      const matches = (selector: UsageModelSelector) =>
+        selector.model === model &&
+        (selector.provider === undefined || selector.provider === input.provider);
+      if (!(filter.include?.some(matches) ?? true) || filter.exclude?.some(matches)) return false;
+    }
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       if (this.#seen.has(record.dedupeKey)) {

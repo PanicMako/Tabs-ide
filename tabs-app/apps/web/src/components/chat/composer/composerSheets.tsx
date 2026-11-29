@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useT } from "~/i18n/I18nProvider";
 import { cn } from "../../../lib/utils";
 
 /** Saved drafts (the stash) as the composer layouts show them. */
@@ -23,7 +24,7 @@ export interface ComposerDraftsModel {
   }>;
   /** There is something in the composer worth saving. */
   readonly canSave: boolean;
-  readonly saveShortcut: string;
+  readonly saveShortcut: string | null;
   readonly onSave: () => void;
   readonly onRestore: (id: string) => void;
   readonly onDelete: (id: string) => void;
@@ -97,6 +98,7 @@ export function ComposerSheet(props: {
   readonly reducedMotion: boolean;
   readonly onClose: () => void;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   const onClose = props.onClose;
 
@@ -153,14 +155,16 @@ export function ComposerSheet(props: {
     header = (
       <>
         <BookmarkIcon className="size-3.5" aria-hidden="true" />
-        <span>Saved drafts</span>
+        <span>{t("Saved drafts")}</span>
         <span className="composer-sheet-count">{drafts.entries.length}</span>
       </>
     );
     rows =
       drafts.entries.length === 0 ? (
         <p className="composer-sheet-empty" data-sheet-row>
-          Nothing saved yet. Press {drafts.saveShortcut} while writing to keep a prompt for later.
+          {drafts.saveShortcut
+            ? `Nothing saved yet. Press ${drafts.saveShortcut} while writing to keep a prompt for later.`
+            : "Nothing saved yet."}
         </p>
       ) : (
         drafts.entries.slice(0, 8).map((entry) => (
@@ -209,7 +213,7 @@ export function ComposerSheet(props: {
         >
           <BookmarkPlusIcon className="size-3.5" aria-hidden="true" />
           Save this draft
-          <kbd>{drafts.saveShortcut}</kbd>
+          {drafts.saveShortcut ? <kbd>{drafts.saveShortcut}</kbd> : null}
         </button>
         <button
           type="button"
@@ -274,7 +278,7 @@ export function ComposerSheet(props: {
     <div
       ref={ref}
       role="dialog"
-      aria-label={props.kind === "drafts" ? "Saved drafts" : "Queued messages"}
+      aria-label={props.kind === "drafts" ? t("Saved drafts") : "Queued messages"}
       className="composer-sheet"
       data-shape="preview"
     >
@@ -358,6 +362,7 @@ export function DraftsButton(props: {
   readonly onToggle: () => void;
   readonly variant?: "icon" | "word";
 }) {
+  const t = useT();
   const count = props.drafts.entries.length;
   if (props.variant === "word") {
     return (
@@ -368,7 +373,7 @@ export function DraftsButton(props: {
         onClick={props.onToggle}
         className="composer-textlink"
       >
-        Drafts{count > 0 ? ` (${count})` : ""}
+        {count > 0 ? t("Drafts ({count})", { count }) : t("Drafts")}
       </button>
     );
   }
@@ -379,8 +384,14 @@ export function DraftsButton(props: {
       aria-expanded={props.open}
       onClick={props.onToggle}
       className="composer-icon-button"
-      aria-label={count > 0 ? `Saved drafts: ${count}` : "Saved drafts"}
-      title={`Saved drafts (${props.drafts.saveShortcut} saves the current one)`}
+      aria-label={count > 0 ? t("Saved drafts: {count}", { count }) : t("Saved drafts")}
+      title={
+        props.drafts.saveShortcut
+          ? t("Saved drafts ({shortcut} saves the current one)", {
+              shortcut: props.drafts.saveShortcut,
+            })
+          : t("Saved drafts")
+      }
     >
       <BookmarkIcon className="size-4" aria-hidden="true" />
       {count > 0 && <span className="composer-badge">{count}</span>}

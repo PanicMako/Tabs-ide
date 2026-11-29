@@ -1,3 +1,22 @@
+import type { AgentFeedbackAnswerInput } from "./agentFeedback.ts";
+import type {
+  McpAppCallToolInput,
+  McpAppCallToolResult,
+  McpAppInitialState,
+  McpAppInitialStateInput,
+  McpAppReadResourceInput,
+  McpAppReadResourceResult,
+  McpAppToolInfo,
+  McpAppToolInfoInput,
+  McpAppUpdateModelContextInput,
+} from "./mcpApps.ts";
+import { ResolvedKeybindingsConfig } from "./keybindings.ts";
+import type {
+  ProviderMcpSignInCompleteInput,
+  ProviderMcpSignInCompleteResult,
+  ProviderMcpSignInStartInput,
+  ProviderMcpSignInStartResult,
+} from "./provider.ts";
 import type {
   AcpRegistryPrepareInput,
   AcpRegistryPrepareResult,
@@ -21,6 +40,8 @@ import type {
 import type { DeviceComparisonInput, DeviceComparisonStatus } from "./deviceComparison.ts";
 import type { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import type {
+  DatabaseStorageStatus,
+  StorageCleanupReport,
   StorageInventory,
   StorageCleanResult,
   ManagedWorktree,
@@ -31,6 +52,8 @@ import type {
   WorkspaceCleanupRun,
   WorkspaceCleanupScanInput,
   WorkspaceCleanupScanResult,
+  WorkspaceCleanupThreadWorktreeInput,
+  WorkspaceCleanupThreadWorktreeResult,
 } from "./workspaceCleanup.ts";
 import type {
   PullRequestAuthorCandidateList,
@@ -48,15 +71,23 @@ import type {
   PullRequestReferenceCandidateList,
   PullRequestReferenceSearchInput,
   PullRequestFilesViewedResult,
+  PullRequestChangeBreakdown,
+  PullRequestFilterOptions,
+  PullRequestFilterOptionsInput,
   PullRequestInvalidateInput,
+  PullRequestLinkedThreadsResult,
+  PullRequestReportStateInput,
   PullRequestSetFilesViewedInput,
   PullRequestReactionInput,
+  PullRequestLabelChangeInput,
   PullRequestPreview,
   PullRequestRef,
+  PullRequestReviewerCandidateList,
+  PullRequestReviewerRequestInput,
   PullRequestSubmitReviewInput,
   PullRequestThreadReplyInput,
   PullRequestThreadResolutionInput,
-  PullRequestReviewerCandidateList,
+  PullRequestUpdateInput,
 } from "./pullRequest.ts";
 import type { SecretReference } from "./secretReference.ts";
 import type { SecretSourceCheckResult } from "./settingsSecretValue.ts";
@@ -116,6 +147,21 @@ import type {
   RelayNotebookSnapshot,
 } from "./relayNotebook.ts";
 import type {
+  WorkflowAnswerInput,
+  WorkflowDefinitionChangeResult,
+  WorkflowDefinitionDeleteInput,
+  WorkflowDefinitionFiles,
+  WorkflowDefinitionSaveInput,
+  WorkflowHook,
+  WorkflowRunCancelInput,
+  WorkflowRunDetail,
+  WorkflowRunGetInput,
+  WorkflowRunResumeInput,
+  WorkflowRunStartInput,
+  WorkflowRunStartResult,
+  WorkflowRunsUpdate,
+} from "./workflow.ts";
+import type {
   SessionSearchPreviewInput,
   SessionSearchPreviewResult,
   SessionSearchQueryInput,
@@ -166,6 +212,7 @@ import type {
   GitListWorkflowRunsInput,
   GitListWorkflowRunsResult,
   VcsStatusInput,
+  VcsBranchStatus,
   VcsStatusResult,
 } from "./git.ts";
 import type {
@@ -263,16 +310,46 @@ import type {
   GitActionProgressEvent,
 } from "./git.ts";
 import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
   ReviewProgressEvent,
 } from "./review.ts";
-import type { FilesystemBrowseInput, FilesystemBrowseResult } from "./filesystem.ts";
-import type { AssetCreateUrlInput, AssetCreateUrlResult } from "./assets.ts";
+import type {
+  FilesystemBrowseInput,
+  FilesystemBrowseResult,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
+} from "./filesystem.ts";
+import type {
+  WorkspaceListFoldersInput,
+  WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceCreateTaskFolderInput,
+  WorkspaceTaskFolderInput,
+  WorkspaceListFoldersResult,
+  WorkspaceScanFoldersInput,
+  WorkspaceScanFoldersResult,
+} from "./workspaceFolders.ts";
+import type {
+  TaskFolder,
+  WorkspaceApproveLayoutCommandsInput,
+  WorkspaceLayoutCommandsInput,
+  WorkspaceLayoutCommandsResult,
+} from "./workspaceTaskFolder.ts";
+import type {
+  AssetCreateUrlInput,
+  AssetCreateUrlResult,
+  AttachmentCreateUploadUrlInput,
+  AttachmentCreateUploadUrlResult,
+  AttachmentDeleteInput,
+} from "./assets.ts";
 import type {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
   ProjectEnsureScratchResult,
+  ProjectCreateFromThreadInput,
+  ProjectCreateFromThreadResult,
   ProjectReadFileError,
   ProjectReadFileInput,
   ProjectReadFileResult,
@@ -285,7 +362,15 @@ import type {
 } from "./project.ts";
 import type { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import type {
+  OtlpEndpointCheckInput,
+  ListTextGeneratorModelsInput,
+  OtlpEndpointCheckResult,
+  ListTextGeneratorModelsResult,
   ServerConfig,
+  ServerSelfUpdateInput,
+  ServerSelfUpdateProgressStage,
+  ServerSelfUpdateResult,
+  StandaloneServerReleaseTracks,
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
@@ -295,6 +380,7 @@ import type {
   ServerSignalProcessInput,
   ServerSignalProcessResult,
   ServerSupportBundleResult,
+  ServerPrepareTriageResult,
   ServerTraceDiagnosticsResult,
   ServerUpsertKeybindingResult,
   ServerBatchUpsertKeybindingsResult,
@@ -305,6 +391,7 @@ import type {
   TerminalAgentInputReview,
   TerminalAgentInputReviewCommand,
   TerminalAttachInput,
+  TerminalObserveInput,
   TerminalAttachStreamEvent,
   TerminalClearInput,
   TerminalCloseInput,
@@ -336,8 +423,26 @@ import type {
   ResourceTelemetryRetryResult,
 } from "./resourceTelemetry.ts";
 import * as Schema from "effect/Schema";
+
+import type {
+  ProjectCloneListEvent,
+  ProjectCloneStartInput,
+  ProjectCloneStartResult,
+} from "./projectClone.ts";
+import type {
+  ProjectIgnoredFilesInput,
+  ProjectIgnoredFilesResult,
+  ProjectTransferFile,
+  ProjectTransferReadFileInput,
+  ProjectTransferSource,
+  ProjectTransferSourceInput,
+  ProjectTransferWriteFileInput,
+} from "./projectTransfer.ts";
 import type {
   DiscoveredLocalServerList,
+  PreviewAdjustInput,
+  PreviewClearData,
+  PreviewClearProfileInput,
   PreviewCloseInput,
   PreviewEvent,
   PreviewListInput,
@@ -345,8 +450,10 @@ import type {
   PreviewNavigateInput,
   PreviewOpenInput,
   PreviewRefreshInput,
+  PreviewReportProfilesInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
+  PreviewStopLocalServerInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
@@ -381,19 +488,35 @@ import type {
 import type {
   OrchestrationV2Command,
   OrchestrationV2GetOlderSettledThreadsInput,
+  OrchestrationV2ForceStopThreadInput,
+  OrchestrationV2ForceStopThreadResult,
+  OrchestrationV2StopWorkflowInput,
+  OrchestrationV2StopSubagentInput,
   OrchestrationV2GetNativeChildWorkInput,
+  OrchestrationV2GetThreadFindContextInput,
+  OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2GetThreadFamilyInput,
+  OrchestrationV2GetThreadTitlesInput,
+  OrchestrationV2ThreadLinkMetadata,
+  OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ReconcileIntakeInput,
+  OrchestrationV2SearchThreadInput,
+  OrchestrationV2SearchThreadResult,
   OrchestrationV2ReconcileIntakeResult,
   OrchestrationV2RecordCancellationIntentInput,
   OrchestrationV2RecordCancellationIntentResult,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadTitles,
+  OrchestrationV2WorktreeThreadIds,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2PromptSuggestionUpdate,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2SubscribeCommandOutputInput,
 } from "./orchestrationV2.ts";
 import type {
   PersistChatAttachmentsInput,
@@ -405,7 +528,7 @@ import type {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
-import { EnvironmentId, ThreadId, RunId } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, RunId, type ProjectId } from "./baseSchemas.ts";
 import { AuthAccessTokenResult, AuthSessionState, AuthWebSocketTicketResult } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { EditorId } from "./editor.ts";
@@ -436,7 +559,36 @@ import type {
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryInfo,
   SourceControlRepositoryLookupInput,
+  SourceControlStarredInput,
+  SourceControlSignInInput,
+  SourceControlSignInFlowInput,
+  SourceControlSignInPrompt,
+  SourceControlAppAccess,
 } from "./sourceControl.ts";
+import type {
+  IssueCommentInput,
+  IssueCommentsInput,
+  IssueCommentsPage,
+  IssueCreateInput,
+  IssueCreateResult,
+  IssueDetail,
+  IssueLinearConnectionRequest,
+  IssueTrackerBindProjectInput,
+  IssueTrackerConnectRequest,
+  IssueTrackerConnection,
+  IssueTrackerConnectionList,
+  IssueListInput,
+  IssueListResult,
+  IssueLinkedThreadsResult,
+  IssueRef,
+  IssueResolveUrlInput,
+  IssueScopeRef,
+  IssueReactionInput,
+  IssueSetStateInput,
+  IssueTemplateList,
+  IssueCandidates,
+  IssueUpdateInput,
+} from "./issue.ts";
 
 /** Right-click on an editable field, forwarded from Electron so the renderer can draw the menu. */
 export interface DesktopEditContextMenuParams {
@@ -1282,6 +1434,93 @@ export const PreviewAnnotationPayloadSchema: Schema.Codec<PreviewAnnotationPaylo
   },
 );
 
+export const MAX_BROWSER_ANNOTATION_COMMENT_LENGTH = 20_000;
+const browserAnnotationText = Schema.String.check(
+  Schema.isMaxLength(MAX_BROWSER_ANNOTATION_COMMENT_LENGTH),
+);
+const browserAnnotationId = Schema.NonEmptyString.check(Schema.isMaxLength(128));
+const browserAnnotationLabel = Schema.String.check(Schema.isMaxLength(250));
+const browserAnnotationIndex = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(MAX_BROWSER_ANNOTATION_COMMENT_LENGTH),
+);
+
+export const DesktopBrowserAnnotationDraftSchema = Schema.Struct({
+  text: browserAnnotationText,
+  start: browserAnnotationIndex,
+  end: browserAnnotationIndex,
+});
+export type DesktopBrowserAnnotationDraft = typeof DesktopBrowserAnnotationDraftSchema.Type;
+
+export const DesktopBrowserAnnotationLabelsSchema = Schema.Struct({
+  title: browserAnnotationLabel,
+  comment: browserAnnotationLabel,
+  placeholder: browserAnnotationLabel,
+  attach: browserAnnotationLabel,
+  edit: browserAnnotationLabel,
+  cancel: browserAnnotationLabel,
+  dictate: browserAnnotationLabel,
+  stopDictation: browserAnnotationLabel,
+  cancelDictation: browserAnnotationLabel,
+  skipCleanup: browserAnnotationLabel,
+});
+
+export const DesktopBrowserAnnotationIdentitySchema = Schema.Struct({
+  projectId: Schema.NonEmptyString.check(Schema.isMaxLength(1024)),
+  sessionId: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))),
+  annotationId: browserAnnotationId,
+});
+export type DesktopBrowserAnnotationIdentity = typeof DesktopBrowserAnnotationIdentitySchema.Type;
+
+export const DesktopBrowserAnnotationOpenSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  labels: DesktopBrowserAnnotationLabelsSchema,
+  keybindings: ResolvedKeybindingsConfig,
+  controlRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
+  surfaceRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
+});
+export type DesktopBrowserAnnotationOpen = typeof DesktopBrowserAnnotationOpenSchema.Type;
+
+export const DesktopBrowserAnnotationStateSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  available: Schema.Boolean,
+  phase: Schema.Literals(["idle", "error", "preparing", "recording", "transcribing", "post-processing"]),
+  status: Schema.NullOr(browserAnnotationLabel),
+  shortcutLabel: Schema.NullOr(browserAnnotationLabel),
+  draft: Schema.optionalKey(DesktopBrowserAnnotationDraftSchema),
+});
+export type DesktopBrowserAnnotationState = typeof DesktopBrowserAnnotationStateSchema.Type;
+
+const browserAnnotationResult = Schema.Struct({
+  action: Schema.Literals(["attach", "edit"]),
+  text: browserAnnotationText,
+});
+export type DesktopBrowserAnnotationResult = typeof browserAnnotationResult.Type;
+
+export const DesktopBrowserAnnotationCompleteSchema = Schema.Struct({
+  ...DesktopBrowserAnnotationIdentitySchema.fields,
+  result: Schema.NullOr(browserAnnotationResult),
+});
+
+export const DesktopBrowserAnnotationEventSchema = Schema.Struct({
+  annotationId: browserAnnotationId,
+  draft: DesktopBrowserAnnotationDraftSchema,
+  action: Schema.Literals([
+    "focus", "blur", "start", "stop", "cancel-dictation", "skip-cleanup", "key", "attach", "edit", "cancel",
+  ]),
+  key: Schema.optionalKey(Schema.Struct({
+    type: Schema.Literals(["keydown", "keyup"]),
+    key: Schema.String.check(Schema.isMaxLength(32)),
+    code: Schema.String.check(Schema.isMaxLength(32)),
+    metaKey: Schema.Boolean,
+    ctrlKey: Schema.Boolean,
+    shiftKey: Schema.Boolean,
+    altKey: Schema.Boolean,
+    repeat: Schema.Boolean,
+  })),
+});
+export type DesktopBrowserAnnotationEvent = typeof DesktopBrowserAnnotationEventSchema.Type;
+
 export const DesktopPreviewTabInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
 });
@@ -1307,6 +1546,90 @@ export const DesktopPreviewAnnotationThemeInputSchema = Schema.Struct({
 export const DesktopPreviewArtifactInputSchema = Schema.Struct({
   path: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
 });
+
+export const APPLE_SPEECH_MAX_LOCALE_LENGTH = 64;
+export const APPLE_SPEECH_MAX_REQUEST_ID_LENGTH = 128;
+export const APPLE_SPEECH_SAMPLE_RATE = 16_000;
+export const APPLE_SPEECH_MAX_DURATION_SECONDS = 5 * 60;
+export const APPLE_SPEECH_MAX_PCM_BYTES =
+  APPLE_SPEECH_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * APPLE_SPEECH_MAX_DURATION_SECONDS;
+
+export const DesktopAppleSpeechPermissionStatusSchema = Schema.Literals([
+  "granted",
+  "denied",
+  "restricted",
+  "not-determined",
+  "unsupported",
+  "unknown",
+]);
+export type DesktopAppleSpeechPermissionStatus =
+  typeof DesktopAppleSpeechPermissionStatusSchema.Type;
+
+export const DesktopAppleSpeechReasonSchema = Schema.Literals([
+  "ready",
+  "unsupported-platform",
+  "unsupported-os-version",
+  "helper-missing",
+  "unavailable",
+]);
+export type DesktopAppleSpeechReason = typeof DesktopAppleSpeechReasonSchema.Type;
+
+export const DesktopAppleSpeechStatusSchema = Schema.Struct({
+  supported: Schema.Boolean,
+  available: Schema.Boolean,
+  reason: DesktopAppleSpeechReasonSchema,
+  platform: Schema.String,
+  macosSupported: Schema.Boolean,
+  helperPresent: Schema.Boolean,
+  microphonePermission: DesktopAppleSpeechPermissionStatusSchema,
+  locales: Schema.Array(Schema.String),
+});
+export type DesktopAppleSpeechStatus = typeof DesktopAppleSpeechStatusSchema.Type;
+
+/** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
+export const DesktopAppleSpeechResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals([
+      "unavailable",
+      "unsupported-locale",
+      "permission-denied",
+      "cancelled",
+      "failed",
+    ]),
+  }),
+]);
+export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Type;
+
+export const DesktopAppleSpeechLocaleSchema = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(APPLE_SPEECH_MAX_LOCALE_LENGTH),
+);
+
+export const DesktopAppleSpeechRequestIdSchema = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(APPLE_SPEECH_MAX_REQUEST_ID_LENGTH),
+);
+
+export const DesktopAppleSpeechPrepareInputSchema = Schema.Union([
+  DesktopAppleSpeechLocaleSchema,
+  Schema.Struct({
+    locale: DesktopAppleSpeechLocaleSchema,
+    requestId: Schema.optionalKey(DesktopAppleSpeechRequestIdSchema),
+  }),
+]);
+export type DesktopAppleSpeechPrepareInput = typeof DesktopAppleSpeechPrepareInputSchema.Type;
+
+export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
+  locale: DesktopAppleSpeechLocaleSchema,
+  // 16 kHz mono Float32 PCM, at most five minutes.
+  pcm: Schema.Uint8Array,
+  requestId: Schema.optionalKey(DesktopAppleSpeechRequestIdSchema),
+});
+export type DesktopAppleSpeechTranscribeInput = typeof DesktopAppleSpeechTranscribeInputSchema.Type;
 
 export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
@@ -1406,6 +1729,10 @@ export interface DesktopExtensionViewErrorEvent {
   readonly activationId?: string;
   readonly error: string;
 }
+
+export type DesktopBrowserLink =
+  | { readonly kind: "web"; readonly url: string }
+  | { readonly kind: "html"; readonly filePath: string };
 
 export interface DesktopBridge {
   listDataBackups?: () => Promise<{
@@ -1543,6 +1870,9 @@ export interface DesktopBridge {
   confirm: (message: string) => Promise<boolean>;
   setTheme: (theme: DesktopTheme) => Promise<void>;
   setIconTheme: (theme: DesktopIconTheme) => Promise<void>;
+  getLanguagePreference?: () => string | null;
+  setLanguagePreference?: (language: string) => Promise<void>;
+  getPreferredSystemLanguages?: () => readonly string[];
   setAiProvider?: (provider: "tabs" | "copilot") => Promise<void>;
   setZoomFactor: (factor: number) => Promise<void>;
   showContextMenu: <T extends string>(
@@ -1571,8 +1901,13 @@ export interface DesktopBridge {
     readonly height?: number;
   }) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
+  takePendingPromptLinks?: () => Promise<string[]>;
+  onPromptLinksPending?: (listener: () => void) => () => void;
+  takePendingBrowserLinks?: () => Promise<DesktopBrowserLink[]>;
+  onBrowserLinksPending?: (listener: () => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
   retryUpdateCheck?: () => Promise<DesktopUpdateState>;
+  checkForUpdates?: () => Promise<DesktopUpdateState>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   installUpdate: () => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
@@ -1601,7 +1936,15 @@ export interface DesktopBridge {
   probeBrowserReadiness: (input: {
     url: string;
     timeoutMs?: number;
+    remoteEnvironmentId?: EnvironmentId | null | undefined;
+    remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   }) => Promise<BrowserReadinessResult>;
+  supportsRemoteLoopbackPreview?: boolean;
+  onPreviewTunnelAccessRequest?: (
+    listener: (request: DesktopPreviewTunnelAccessRequest) => void,
+  ) => () => void;
+  respondPreviewTunnelAccess?: (response: DesktopPreviewTunnelAccessResponse) => Promise<void>;
+  invalidatePreviewTunnel?: (input: DesktopPreviewTunnelInvalidateInput) => Promise<void>;
   configureBrowserComparison: (input: BrowserComparisonInput) => Promise<void>;
   closeBrowserComparison: (input: { projectId: string; comparisonId: string }) => Promise<void>;
   captureBrowserComparison: (input: {
@@ -1616,6 +1959,11 @@ export interface DesktopBridge {
       workflowHostKey: string;
     }[]
   >;
+  setBrowserShortcuts?: (
+    keybindings: ResolvedKeybindingsConfig,
+    terminalOpen: boolean,
+  ) => Promise<void>;
+  onBrowserShortcut?: (listener: (event: DesktopBrowserShortcutEvent) => void) => () => void;
   getBrowserSessionState: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<DesktopBrowserSessionState>;
@@ -1666,6 +2014,12 @@ export interface DesktopBridge {
   pickBrowserElement: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<PreviewAnnotationPayload | null>;
+  browserAnnotationEditor?: {
+    open: (input: DesktopBrowserAnnotationOpen) => Promise<DesktopBrowserAnnotationResult | null>;
+    update: (input: DesktopBrowserAnnotationState) => Promise<void>;
+    complete: (input: typeof DesktopBrowserAnnotationCompleteSchema.Type) => Promise<void>;
+    onEvent: (callback: (event: DesktopBrowserAnnotationEvent) => void) => () => void;
+  };
   revealBrowserArtifact: (path: string) => Promise<void>;
   copyBrowserArtifactToClipboard: (path: string) => Promise<void>;
   setBrowserBounds: (input: DesktopBrowserHostSetBoundsInput) => Promise<void>;
@@ -1675,7 +2029,9 @@ export interface DesktopBridge {
     sessionId?: string | undefined;
     partition?: string | undefined;
   }) => Promise<void>;
-  clearBrowserSessionData: (input: DesktopBrowserHostControlInput) => Promise<void>;
+  clearBrowserSessionData: (
+    input: DesktopBrowserHostControlInput & { clear?: PreviewClearData },
+  ) => Promise<void>;
   clearBrowserProfileData: (input: { profileId: string }) => Promise<void>;
   openBrowserProfileLoginWindow: (input: { profileId: string; url?: string }) => Promise<void>;
   getBrowserProfileDomains: (input: { profileId: string }) => Promise<BrowserProfileDomainInfo[]>;
@@ -1784,6 +2140,22 @@ export interface DesktopBridge {
     listener: (action: { toastId: string; actionId: string }) => void,
   ) => () => void;
   onNotificationOverlayDismiss?: (listener: (dismiss: { toastId: string }) => void) => () => void;
+  /** On-device dictation through macOS 26 SpeechAnalyzer; absent in non-desktop builds. */
+  appleSpeech?: {
+    getStatus: () => Promise<DesktopAppleSpeechStatus>;
+    requestMicrophonePermission: () => Promise<boolean>;
+    supportedLocales: () => Promise<readonly string[]>;
+    prepare: (
+      locale: string,
+      options?: { readonly requestId?: string },
+    ) => Promise<DesktopAppleSpeechResult>;
+    transcribe: (input: {
+      readonly locale: string;
+      readonly pcm: Uint8Array;
+      readonly requestId?: string;
+    }) => Promise<DesktopAppleSpeechResult>;
+    cancel: (requestId: string) => Promise<boolean>;
+  };
 }
 
 export interface DesktopPreviewBridge {
@@ -1880,6 +2252,14 @@ export interface LocalApi {
   };
   server: {
     getConfig: () => Promise<ServerConfig>;
+    listStandaloneReleaseTracks?: (
+      environmentId: EnvironmentId,
+    ) => Promise<StandaloneServerReleaseTracks>;
+    updateStandaloneServer?: (
+      environmentId: EnvironmentId,
+      input: ServerSelfUpdateInput,
+      onProgress: (stage: ServerSelfUpdateProgressStage) => void,
+    ) => Promise<ServerSelfUpdateResult>;
     /**
      * Refresh provider snapshots. When `input.instanceId` is supplied only that
      * configured instance is probed; otherwise every configured instance is
@@ -1899,7 +2279,12 @@ export interface LocalApi {
     ) => Promise<ServerBatchRemoveKeybindingsResult>;
     removeKeybinding: (input: ServerRemoveKeybindingInput) => Promise<ServerRemoveKeybindingResult>;
     getSettings: () => Promise<ServerSettings>;
+    answerAgentFeedbackRequest: (input: AgentFeedbackAnswerInput) => Promise<void>;
     updateSettings: (patch: ServerSettingsPatch) => Promise<ServerSettings>;
+    listTextGeneratorModels: (
+      input: ListTextGeneratorModelsInput,
+    ) => Promise<ListTextGeneratorModelsResult>;
+    checkOtlpEndpoint: (input: OtlpEndpointCheckInput) => Promise<OtlpEndpointCheckResult>;
     /** Creates, replaces or removes one `providerInstances` entry atomically. */
     mutateProviderInstance: (mutation: ProviderInstanceMutation) => Promise<ServerSettings>;
     searchAcpRegistry: (input: AcpRegistrySearchInput) => Promise<AcpRegistrySearchResult>;
@@ -1909,6 +2294,7 @@ export interface LocalApi {
     /** macOS Accessibility and Screen Recording status for the computer_* agent tools. */
     computerUsePermissions: () => Promise<ComputerUsePermissionStatus>;
     nativeComputer: (command: NativeComputerCommand) => Promise<NativeComputerState>;
+    prepareTriage: () => Promise<ServerPrepareTriageResult>;
     getTraceDiagnostics: () => Promise<ServerTraceDiagnosticsResult>;
     getProcessDiagnostics: () => Promise<ServerProcessDiagnosticsResult>;
     getProcessResourceHistory: (
@@ -1948,6 +2334,17 @@ export interface LocalApi {
  * `environmentId` rather than reaching through the local desktop bridge.
  */
 export interface EnvironmentApi {
+  mcpApps?: {
+    initialState: (input: McpAppInitialStateInput) => Promise<McpAppInitialState>;
+    toolInfo: (input: McpAppToolInfoInput) => Promise<McpAppToolInfo>;
+    callTool: (input: McpAppCallToolInput) => Promise<McpAppCallToolResult>;
+    readResource: (input: McpAppReadResourceInput) => Promise<McpAppReadResourceResult>;
+    updateModelContext: (input: McpAppUpdateModelContextInput) => Promise<void>;
+  };
+  providerMcpSignIn: {
+    start: (input: ProviderMcpSignInStartInput) => Promise<ProviderMcpSignInStartResult>;
+    complete: (input: ProviderMcpSignInCompleteInput) => Promise<ProviderMcpSignInCompleteResult>;
+  };
   /** Full-text search over past Claude Code / Codex / Gemini / OpenCode sessions on the host. */
   sessionSearch: {
     query: (input: SessionSearchQueryInput) => Promise<SessionSearchQueryResult>;
@@ -1955,6 +2352,27 @@ export interface EnvironmentApi {
     reindex: (input: SessionSearchReindexInput) => Promise<SessionSearchStatus>;
     resume: (input: SessionSearchResumeInput) => Promise<SessionSearchResumeResult>;
     preview: (input: SessionSearchPreviewInput) => Promise<SessionSearchPreviewResult>;
+  };
+  workflows: {
+    subscribe: (
+      callback: (update: WorkflowRunsUpdate) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    get: (input: typeof WorkflowRunGetInput.Type) => Promise<WorkflowRunDetail>;
+    answer: (input: typeof WorkflowAnswerInput.Type) => Promise<void>;
+    resume: (input: typeof WorkflowRunResumeInput.Type) => Promise<void>;
+    cancel: (input: typeof WorkflowRunCancelInput.Type) => Promise<void>;
+    start: (
+      input: typeof WorkflowRunStartInput.Type,
+    ) => Promise<typeof WorkflowRunStartResult.Type>;
+    hooks: () => Promise<ReadonlyArray<WorkflowHook>>;
+    getDefinitions: () => Promise<WorkflowDefinitionFiles>;
+    saveDefinition: (
+      input: typeof WorkflowDefinitionSaveInput.Type,
+    ) => Promise<WorkflowDefinitionChangeResult>;
+    deleteDefinition: (
+      input: typeof WorkflowDefinitionDeleteInput.Type,
+    ) => Promise<WorkflowDefinitionChangeResult>;
   };
   scheduledTasks: {
     list: () => Promise<ScheduledTaskListResult>;
@@ -2023,6 +2441,11 @@ export interface EnvironmentApi {
         onResubscribe?: () => void;
       },
     ) => () => void;
+    observe: (
+      input: typeof TerminalObserveInput.Encoded,
+      callback: (event: TerminalAttachStreamEvent) => void,
+      options?: { onError?: (error: Error) => void },
+    ) => () => void;
     write: (input: typeof TerminalWriteInput.Encoded) => Promise<void>;
     reviewAgentInput?: (
       input: TerminalAgentInputReviewCommand,
@@ -2043,14 +2466,38 @@ export interface EnvironmentApi {
   projects: {
     listEntries: (input: ProjectListEntriesInput) => Promise<ProjectListEntriesResult>;
     readFile: (input: ProjectReadFileInput) => Promise<ProjectReadFileResult>;
+    transferSource: (input: ProjectTransferSourceInput) => Promise<ProjectTransferSource>;
+    listIgnoredFiles: (input: ProjectIgnoredFilesInput) => Promise<ProjectIgnoredFilesResult>;
+    transferReadFile: (input: ProjectTransferReadFileInput) => Promise<ProjectTransferFile>;
+    transferWriteFile: (input: ProjectTransferWriteFileInput) => Promise<ProjectWriteFileResult>;
+    startClone: (input: ProjectCloneStartInput) => Promise<ProjectCloneStartResult>;
+    onClones: (
+      callback: (event: ProjectCloneListEvent) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
     /** The shared scratch project, created on first use, for threads that belong to no folder. */
     ensureScratch: () => Promise<ProjectEnsureScratchResult>;
+    createFromThread: (
+      input: ProjectCreateFromThreadInput,
+    ) => Promise<ProjectCreateFromThreadResult>;
     searchContents: (input: ProjectSearchContentsInput) => Promise<ProjectSearchContentsResult>;
     searchEntries: (input: ProjectSearchEntriesInput) => Promise<ProjectSearchEntriesResult>;
     writeFile: (input: ProjectWriteFileInput) => Promise<ProjectWriteFileResult>;
   };
   filesystem: {
     browse: (input: FilesystemBrowseInput) => Promise<FilesystemBrowseResult>;
+    getMetadata: (input: FilesystemGetMetadataInput) => Promise<FilesystemGetMetadataResult>;
+  };
+  workspace: {
+    listFolders: (input: WorkspaceListFoldersInput) => Promise<WorkspaceListFoldersResult>;
+    scanFolders: (input: WorkspaceScanFoldersInput) => Promise<WorkspaceScanFoldersResult>;
+    createTaskFolder: (input: WorkspaceCreateTaskFolderInput) => Promise<TaskFolder>;
+    layoutCommands: (input: WorkspaceLayoutCommandsInput) => Promise<WorkspaceLayoutCommandsResult>;
+    approveLayoutCommands: (
+      input: WorkspaceApproveLayoutCommandsInput,
+    ) => Promise<WorkspaceLayoutCommandsResult>;
+    addTaskFolderRepository: (input: WorkspaceAddTaskFolderRepositoryInput) => Promise<TaskFolder>;
+    taskFolder: (input: WorkspaceTaskFolderInput) => Promise<TaskFolder | null>;
   };
   agentSessions: {
     scan: () => Promise<AgentSessionScanResult>;
@@ -2058,11 +2505,42 @@ export interface EnvironmentApi {
   };
   assets: {
     createUrl: (input: AssetCreateUrlInput) => Promise<AssetCreateUrlResult>;
+    createAttachmentUploadUrl: (
+      input: AttachmentCreateUploadUrlInput,
+    ) => Promise<AttachmentCreateUploadUrlResult>;
+    deletePendingAttachment: (input: AttachmentDeleteInput) => Promise<void>;
     persistChatAttachments: (
       input: PersistChatAttachmentsInput,
     ) => Promise<PersistChatAttachmentsResult>;
   };
+  issueTrackers: {
+    list: () => Promise<IssueTrackerConnectionList>;
+    connect: (input: IssueTrackerConnectRequest) => Promise<IssueTrackerConnection>;
+    bindProject: (input: IssueTrackerBindProjectInput) => Promise<void>;
+  };
+  issues: {
+    trackers: (input: { projectId: ProjectId }) => Promise<readonly IssueScopeRef[]>;
+    connectLinear: (input: IssueLinearConnectionRequest) => Promise<void>;
+    list: (input: IssueListInput) => Promise<IssueListResult>;
+    resolveUrl: (input: IssueResolveUrlInput) => Promise<IssueRef>;
+    detail: (input: IssueRef) => Promise<IssueDetail>;
+    linkedThreads: (input: IssueRef) => Promise<IssueLinkedThreadsResult>;
+    comments: (input: IssueCommentsInput) => Promise<IssueCommentsPage>;
+    candidates: (input: IssueScopeRef) => Promise<IssueCandidates>;
+    templates: (input: IssueScopeRef) => Promise<IssueTemplateList>;
+    create: (input: IssueCreateInput) => Promise<IssueCreateResult>;
+    update: (input: IssueUpdateInput) => Promise<void>;
+    comment: (input: IssueCommentInput) => Promise<void>;
+    setState: (input: IssueSetStateInput) => Promise<void>;
+    setReaction: (input: IssueReactionInput) => Promise<void>;
+  };
   sourceControl: {
+    starred: (input: SourceControlStarredInput) => Promise<boolean>;
+    star: (input: SourceControlStarredInput) => Promise<boolean>;
+    signInStart: (input: SourceControlSignInInput) => Promise<SourceControlSignInPrompt>;
+    signInWait: (input: SourceControlSignInFlowInput) => Promise<void>;
+    signInCancel: (input: SourceControlSignInFlowInput) => Promise<void>;
+    appAccess: (input: SourceControlStarredInput) => Promise<SourceControlAppAccess>;
     lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Promise<SourceControlRepositoryInfo>;
@@ -2082,6 +2560,12 @@ export interface EnvironmentApi {
     init: (input: VcsInitInput) => Promise<void>;
     pull: (input: VcsPullInput) => Promise<VcsPullResult>;
     refreshStatus: (input: VcsStatusInput) => Promise<VcsStatusResult>;
+    refreshBranch: (input: VcsStatusInput) => Promise<void>;
+    onBranch: (
+      input: VcsStatusInput,
+      callback: (status: VcsBranchStatus) => void,
+      onError?: (error: Error) => void,
+    ) => () => void;
     onStatus: (
       input: VcsStatusInput,
       callback: (status: VcsStatusResult) => void,
@@ -2103,15 +2587,23 @@ export interface EnvironmentApi {
     activity: (input: PullRequestRef) => Promise<PullRequestActivity>;
     diff: (input: PullRequestDiffInput) => Promise<PullRequestDiffResult>;
     runAction: (input: PullRequestActionInput) => Promise<void>;
+    update: (input: PullRequestUpdateInput) => Promise<void>;
     comment: (input: PullRequestCommentInput) => Promise<void>;
     submitReview: (input: PullRequestSubmitReviewInput) => Promise<void>;
     replyToThread: (input: PullRequestThreadReplyInput) => Promise<void>;
     setThreadResolution: (input: PullRequestThreadResolutionInput) => Promise<void>;
+    requestReviewers: (input: PullRequestReviewerRequestInput) => Promise<void>;
+    setLabels: (input: PullRequestLabelChangeInput) => Promise<void>;
     /** Rewrites one of the viewer's own conversation comments; the host refuses anyone else's. */
     updateComment: (input: PullRequestCommentUpdateInput) => Promise<void>;
     /** Drops what the server holds for pull requests, so the next read asks the host again. */
     invalidate: (input: PullRequestInvalidateInput) => Promise<void>;
+    linkedThreads: (input: PullRequestRef) => Promise<PullRequestLinkedThreadsResult>;
+    reportState: (input: PullRequestReportStateInput) => Promise<void>;
+    subscribeLinkedThreadRefreshes: (callback: () => void) => () => void;
     /** Which files of a change request the reader has cleared, as the host remembers them. */
+    filterOptions: (input: PullRequestFilterOptionsInput) => Promise<PullRequestFilterOptions>;
+    getChangeBreakdown: (input: PullRequestRef) => Promise<PullRequestChangeBreakdown>;
     filesViewed: (input: PullRequestRef) => Promise<PullRequestFilesViewedResult>;
     /** Clears files or puts them back; a burst of presses may arrive as one call. */
     setFilesViewed: (input: PullRequestSetFilesViewedInput) => Promise<void>;
@@ -2155,6 +2647,7 @@ export interface EnvironmentApi {
   };
   review: {
     getDiffPreview: (input: ReviewDiffPreviewInput) => Promise<ReviewDiffPreviewResult>;
+    getBranchCommits: (input: ReviewBranchCommitsInput) => Promise<ReviewBranchCommitsResult>;
   };
   orchestration: {
     dispatchCommand: (
@@ -2165,18 +2658,43 @@ export interface EnvironmentApi {
       input: OrchestrationGetFullThreadDiffInput,
     ) => Promise<OrchestrationGetFullThreadDiffResult>;
     getArchivedShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
+    getThreadTitles: (
+      input: OrchestrationV2GetThreadTitlesInput,
+    ) => Promise<OrchestrationV2ThreadTitles>;
+    getThreadLinkMetadata: (
+      input: OrchestrationV2GetThreadTitlesInput,
+    ) => Promise<Readonly<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>>>;
     getThreadFamily: (
       input: OrchestrationV2GetThreadFamilyInput,
     ) => Promise<OrchestrationV2ThreadFamily>;
+    forceStopThread: (
+      input: OrchestrationV2ForceStopThreadInput,
+    ) => Promise<OrchestrationV2ForceStopThreadResult>;
+    stopWorkflow: (input: OrchestrationV2StopWorkflowInput) => Promise<void>;
+    stopSubagent: (input: OrchestrationV2StopSubagentInput) => Promise<void>;
     getNativeChildWork: (
       input: OrchestrationV2GetNativeChildWorkInput,
     ) => Promise<OrchestrationV2GetNativeChildWorkResult>;
+    getWorktreeThreadIds: (
+      input: OrchestrationV2GetWorktreeThreadIdsInput,
+    ) => Promise<OrchestrationV2WorktreeThreadIds>;
     getOlderSettledThreads: (
       input: OrchestrationV2GetOlderSettledThreadsInput,
     ) => Promise<OrchestrationV2OlderSettledThreadsPage>;
     getThreadProjection: (
       input: OrchestrationV2GetThreadProjectionInput,
     ) => Promise<OrchestrationV2ThreadProjection>;
+    searchThread: (
+      input: OrchestrationV2SearchThreadInput,
+      options?: {
+        signal?: AbortSignal;
+        onProgress?: (result: OrchestrationV2SearchThreadResult) => void;
+      },
+    ) => Promise<OrchestrationV2SearchThreadResult>;
+    getThreadFindContext: (
+      input: OrchestrationV2GetThreadFindContextInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<OrchestrationV2GetThreadFindContextResult>;
     reconcileIntake: (
       input: OrchestrationV2ReconcileIntakeInput,
     ) => Promise<OrchestrationV2ReconcileIntakeResult>;
@@ -2190,6 +2708,15 @@ export interface EnvironmentApi {
         omitIdleSubagents?: boolean;
         omitOlderSettled?: boolean;
       },
+    ) => () => void;
+    subscribeCommandOutput?: (
+      input: OrchestrationV2SubscribeCommandOutputInput,
+      callback: (frame: OrchestrationV2CommandOutputFrame) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    subscribePromptSuggestion?: (
+      input: { readonly threadId: ThreadId },
+      callback: (update: OrchestrationV2PromptSuggestionUpdate) => void,
     ) => () => void;
     subscribeThread: (
       input:
@@ -2229,6 +2756,10 @@ export interface EnvironmentApi {
     open: (input: typeof PreviewOpenInput.Encoded) => Promise<PreviewSessionSnapshot>;
     navigate: (input: typeof PreviewNavigateInput.Encoded) => Promise<PreviewSessionSnapshot>;
     resize: (input: typeof PreviewResizeInput.Encoded) => Promise<PreviewSessionSnapshot>;
+    adjust: (input: typeof PreviewAdjustInput.Encoded) => Promise<PreviewSessionSnapshot>;
+    clearProfile: (input: typeof PreviewClearProfileInput.Encoded) => Promise<void>;
+    reportProfiles: (input: typeof PreviewReportProfilesInput.Encoded) => Promise<void>;
+    stopLocalServer: (input: typeof PreviewStopLocalServerInput.Encoded) => Promise<void>;
     refresh: (input: typeof PreviewRefreshInput.Encoded) => Promise<void>;
     close: (input: typeof PreviewCloseInput.Encoded) => Promise<void>;
     list: (input: typeof PreviewListInput.Encoded) => Promise<PreviewListResult>;
@@ -2276,11 +2807,24 @@ export type DesktopCloneRepositoryResult =
 export interface NativeApi extends LocalApi, EnvironmentApi {
   maintenance?: {
     inspectStorage: () => Promise<StorageInventory>;
+    subscribeStorageCleanupReport?: (
+      callback: (report: StorageCleanupReport | null) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    runStorageCleanup?: () => Promise<StorageCleanupReport>;
+    subscribeDatabaseStorage: (
+      callback: (status: DatabaseStorageStatus | null) => void,
+      onError: (error: Error) => void,
+    ) => () => void;
+    reclaimDatabaseSpace: () => Promise<void>;
     cleanStorage: (ids: readonly string[]) => Promise<StorageCleanResult>;
     inspectWorktrees: (cwd: string) => Promise<readonly ManagedWorktree[]>;
     removeWorktree: (cwd: string, path: string) => Promise<void>;
     cleanupScan: (input: WorkspaceCleanupScanInput) => Promise<WorkspaceCleanupScanResult>;
     cleanupApply: (input: WorkspaceCleanupApplyInput) => Promise<WorkspaceCleanupRun>;
+    cleanupThreadWorktree?: (
+      input: WorkspaceCleanupThreadWorktreeInput,
+    ) => Promise<WorkspaceCleanupThreadWorktreeResult>;
     cleanupHistory: (limit?: number) => Promise<WorkspaceCleanupHistoryResult>;
   };
   testing: TestingApi;
@@ -2466,6 +3010,34 @@ export interface DesktopBrowserHostState {
   reason: string | null;
 }
 
+export interface DesktopPreviewTunnelDestination {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly port: number;
+  readonly terminalId?: string | undefined;
+  /** Listener discovered when an explicit companion-port grant was created. */
+  readonly pid?: number | undefined;
+}
+
+export interface DesktopPreviewTunnelTarget extends DesktopPreviewTunnelDestination {
+  readonly companionPorts?: ReadonlyArray<{ readonly port: number; readonly pid: number }>;
+}
+
+export interface DesktopPreviewTunnelAccessRequest extends DesktopPreviewTunnelDestination {
+  readonly requestId: string;
+}
+
+export interface DesktopPreviewTunnelAccessResponse {
+  readonly requestId: string;
+  readonly endpointUrl: string | null;
+}
+
+export interface DesktopPreviewTunnelInvalidateInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
+  readonly port?: number | undefined;
+}
+
 export interface DesktopBrowserHostEnsureSessionInput {
   /** An explicitly targeted open must reuse the existing guest and its account. */
   requireExisting?: boolean | undefined;
@@ -2476,6 +3048,8 @@ export interface DesktopBrowserHostEnsureSessionInput {
   profileId?: string | undefined;
   taskId?: string | undefined;
   temporaryAgentTab?: boolean | undefined;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   /**
    * Resolve once the session exists instead of after its first page finishes
    * loading. On-screen surfaces pass false so the page can be shown while it
@@ -2493,6 +3067,23 @@ export interface DesktopBrowserHostNavigateInput {
   projectId: string;
   sessionId?: string | undefined;
   url: string;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
+}
+
+export type DesktopBrowserShortcutCommand =
+  | "preview.focusUrl"
+  | "preview.refresh"
+  | "preview.zoomIn"
+  | "preview.zoomOut"
+  | "preview.resetZoom"
+  | "preview.find"
+  | "preview.toggle";
+
+export interface DesktopBrowserShortcutEvent {
+  readonly command: DesktopBrowserShortcutCommand;
+  readonly projectId: string;
+  readonly sessionId: string;
 }
 
 export interface DesktopBrowserHostControlInput {

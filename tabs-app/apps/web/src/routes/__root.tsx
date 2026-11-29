@@ -31,6 +31,7 @@ import {
   getWsTransport,
 } from "../wsNativeApi";
 import { migrateLocalSettingsToServer, useSettings } from "../hooks/useSettings";
+import { startModelPreferencesMigration } from "../hooks/useEnvironmentModelPreferences";
 import { SplashScreen } from "../components/SplashScreen";
 import { useStartupAnimation } from "../hooks/useStartupAnimation";
 import { markStartupStage } from "../lib/startupReadiness";
@@ -39,6 +40,8 @@ import { cn, isPopoutMode, isConversationPopout } from "../lib/utils";
 import { providerQueryKeys } from "../lib/providerReactQuery";
 import { projectQueryKeys } from "../lib/projectReactQuery";
 import { collectActiveTerminalThreadIds } from "../lib/terminalStateCleanup";
+import { PromptLinkReceiver } from "../components/promptLinks/PromptLinkReceiver";
+import { DesktopBrowserLinkReceiver } from "../components/desktop/DesktopBrowserLinkReceiver";
 import { GlobalConfirmDialog } from "../components/GlobalConfirmDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -79,6 +82,7 @@ import {
   onEnvironmentApiRegistryEvent,
 } from "../connection/environmentApiRegistry";
 import { Details, Summary } from "../components/ui/disclosure";
+import { useT } from "../i18n/I18nProvider";
 
 const DiagnosticsSettings = lazy(() =>
   import("../components/settings/DiagnosticsSettings").then((module) => ({
@@ -104,13 +108,14 @@ export const Route = createRootRouteWithContext<{
  * route resets never navigate away to the full Tabs instance.
  */
 function PopoutRootView() {
+  const t = useT();
   useEffect(() => startRendererPerformanceCapture(), []);
   return (
     <ToastProvider>
       <AnchoredToastProvider>
         <CommandPalette>
           <div className="isolate flex h-screen min-h-0 min-w-0 flex-col overflow-y-auto overscroll-y-none bg-background text-foreground">
-            <Suspense fallback={<div role="status">Loading diagnostics…</div>}>
+            <Suspense fallback={<div role="status">{t("Loading diagnostics…")}</div>}>
               <DiagnosticsSettings />
             </Suspense>
           </div>
@@ -128,6 +133,7 @@ function PopoutRootView() {
  * thread/project sync, CommandPalette, etc.
  */
 function FullAppRootView() {
+  const t = useT();
   useEffect(() => {
     const syncSettings = (event: StorageEvent) => {
       if (event.key === "tabs:client-settings:v1") hydrateClientSettings(true);
@@ -224,10 +230,10 @@ function FullAppRootView() {
           />
           {backendStartupError && !bootstrapReady ? (
             <div
-              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-lg border bg-background p-5 text-sm"
+              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-control border bg-background p-5 text-sm"
               role="alert"
             >
-              <h1 className="mb-2 font-semibold">Tabs could not open your workspace</h1>
+              <h1 className="mb-2 font-semibold">{t("Tabs could not open your workspace")}</h1>
               <p className="whitespace-pre-wrap text-muted-foreground">{backendStartupError}</p>
               <DataRecoverySettings />
             </div>
@@ -236,8 +242,9 @@ function FullAppRootView() {
               className="absolute inset-x-0 bottom-8 text-center text-xs text-muted-foreground"
               role="status"
             >
-              Still connecting to your workspace. Your saved projects will appear when loading
-              finishes.
+              {t(
+                "Still connecting to your workspace. Your saved projects will appear when loading finishes.",
+              )}
             </p>
           ) : null}
         </StartupCurtain>
@@ -255,6 +262,8 @@ function FullAppRootView() {
           <RelayReminderToasts />
           <DesktopProjectBootstrap />
           <FirstRunGate enabled={!isPopoutMode()}>
+            {!isPopoutMode() && <PromptLinkReceiver ready={bootstrapReady} />}
+            {!isPopoutMode() && <DesktopBrowserLinkReceiver ready={bootstrapReady} />}
             <CommandPalette>
               <Outlet />
             </CommandPalette>
@@ -282,6 +291,7 @@ function RootRouteView() {
 }
 
 function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
+  const t = useT();
   const message = errorMessage(error);
   const details = errorDetails(error);
 
@@ -292,28 +302,28 @@ function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
         <div className="absolute inset-0 bg-[linear-gradient(145deg,color-mix(in_srgb,var(--background)_90%,var(--color-black))_0%,var(--background)_55%)]" />
       </div>
 
-      <section className="relative w-full max-w-xl rounded-2xl border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
+      <section className="relative w-full max-w-xl rounded-surface border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
         <p className="text-[11px] font-semibold tracking-[0.18em] text-muted-foreground uppercase">
           {APP_DISPLAY_NAME}
         </p>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">
-          Something went wrong.
+          {t("Something went wrong.")}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{message}</p>
 
         <div className="mt-5 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => reset()}>
-            Try again
+            {t("Try again")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
-            Reload app
+            {t("Reload app")}
           </Button>
         </div>
 
-        <Details className="group mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+        <Details className="group mt-5 overflow-hidden rounded-control border border-border/70 bg-background/55">
           <Summary className="cursor-pointer list-none px-3 py-2 text-xs font-medium text-muted-foreground">
-            <span className="group-open:hidden">Show error details</span>
-            <span className="hidden group-open:inline">Hide error details</span>
+            <span className="group-open:hidden">{t("Show error details")}</span>
+            <span className="hidden group-open:inline">{t("Hide error details")}</span>
           </Summary>
           <pre className="max-h-56 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs text-foreground/85">
             {details}
@@ -494,11 +504,14 @@ function EventRouter() {
       );
     });
 
+    let stopModelPreferencesMigration: (() => void) | undefined;
     const unsubWelcome = onServerWelcome((payload) => {
       // DS-001: Backend connection established
       markStartupStage("backend-connection-ready");
       // Migrate old localStorage settings to server on first connect
       migrateLocalSettingsToServer();
+      stopModelPreferencesMigration?.();
+      stopModelPreferencesMigration = startModelPreferencesMigration();
       void refreshServerConfig();
       void (async () => {
         markStartupStage("provider-inventory-available");
@@ -649,6 +662,7 @@ function EventRouter() {
       unsubShell();
       unsubTerminalEvent();
       unsubWelcome();
+      stopModelPreferencesMigration?.();
       unsubServerConfigUpdated();
       unsubProvidersUpdated();
     };

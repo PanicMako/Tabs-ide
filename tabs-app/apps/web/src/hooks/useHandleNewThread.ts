@@ -38,6 +38,8 @@ export function useHandleNewThread() {
         worktreePath?: string | null;
         envMode?: DraftThreadEnvMode;
         environmentId?: EnvironmentId | undefined;
+        /** Seed a separate draft so a pending project draft is preserved. */
+        initialPrompt?: string;
         // When true, create/select the draft thread WITHOUT navigating the app to
         // its `/$threadId` route. The Code-tab side chat uses this so starting a
         // new chat there stays in the Code tab instead of being thrown into the
@@ -50,17 +52,21 @@ export function useHandleNewThread() {
         projects.find((project) => project.id === projectId)?.environmentId;
       if (!projectEnvironmentId) return Promise.resolve(null);
       const {
+        clearDraftThread,
         clearProjectDraftThreadId,
         getDraftThread,
         getDraftThreadByProjectId,
         applyStickyState,
         setDraftThreadContext,
         setProjectDraftThreadId,
+        setPrompt,
       } = createScopedComposerDraftActions(projectEnvironmentId);
       const hasBranchOption = options?.branch !== undefined;
       const hasWorktreePathOption = options?.worktreePath !== undefined;
       const hasEnvModeOption = options?.envMode !== undefined;
-      const storedDraftThread = getDraftThreadByProjectId(projectId);
+      const initialPrompt = options?.initialPrompt;
+      const storedDraftThread =
+        initialPrompt === undefined ? getDraftThreadByProjectId(projectId) : null;
       const latestActiveDraftThread: DraftThreadState | null = routeThreadId
         ? getDraftThread(routeThreadId)
         : null;
@@ -91,9 +97,10 @@ export function useHandleNewThread() {
         })();
       }
 
-      clearProjectDraftThreadId(projectId);
+      if (initialPrompt === undefined) clearProjectDraftThreadId(projectId);
 
       if (
+        initialPrompt === undefined &&
         latestActiveDraftThread &&
         routeThreadId &&
         latestActiveDraftThread.projectId === projectId
@@ -111,7 +118,7 @@ export function useHandleNewThread() {
       }
 
       const threadId = newThreadId();
-      workspaceShellActions.rememberThread(projectId, threadId);
+      if (initialPrompt === undefined) workspaceShellActions.rememberThread(projectId, threadId);
       const createdAt = new Date().toISOString();
       return (async () => {
         setProjectDraftThreadId(projectId, threadId, {
@@ -120,17 +127,22 @@ export function useHandleNewThread() {
           worktreePath: options?.worktreePath ?? null,
           envMode: options?.envMode ?? "local",
           runtimeMode: defaultRuntimeMode,
+          ...(initialPrompt === undefined ? {} : { trackAsProjectDraft: false }),
         });
         applyStickyState(threadId);
+        if (initialPrompt !== undefined) setPrompt(threadId, initialPrompt);
 
         if (options?.skipNavigation) {
           return threadId;
         }
-        if (projectEnvironmentId) {
+        try {
           await navigate({
             to: "/$environmentId/$threadId",
             params: { environmentId: projectEnvironmentId, threadId },
           });
+        } catch (error) {
+          if (initialPrompt !== undefined) clearDraftThread(threadId);
+          throw error;
         }
         return threadId;
       })();

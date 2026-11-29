@@ -548,3 +548,73 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+const LOCAL_PUBLISH_STATUS = {
+  isRepo: true,
+  hasOriginRemote: false,
+  isDefaultBranch: true,
+  branch: "main",
+  upstreamRef: null,
+  hasWorkingTreeChanges: false,
+  workingTree: { files: [], insertions: 0, deletions: 0 },
+  hasUpstream: false,
+  aheadCount: 0,
+  behindCount: 0,
+  aheadOfDefaultCount: 0,
+} satisfies GitVcsDriver.GitStatusDetails;
+
+const PUBLISH_INPUT = {
+  cwd: "/workspace",
+  expectedBranch: "main",
+  provider: "github",
+  repository: "octocat/t3code",
+  visibility: "private",
+} as const;
+
+it.effect("checks the expected branch before creating a remote repository", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(service.publishRepository(PUBLISH_INPUT));
+    assert.equal(error.operation, "publishRepository.validate");
+  }).pipe(
+    Effect.provide(
+      layer({
+        provider: makeProvider({
+          createRepository: () => Effect.die("unexpected createRepository"),
+        }),
+        git: {
+          statusDetailsLocal: () => Effect.succeed({ ...LOCAL_PUBLISH_STATUS, branch: "changed" }),
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("reports partial success on push failure and omits raw Git output", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(service.publishRepository(PUBLISH_INPUT));
+    assert.equal(error.operation, "publishRepository.push");
+    assert.include(error.detail, "Created octocat/t3code and added remote origin");
+    assert.include(error.detail, "Use Push to retry.");
+    assert.notInclude(error.detail, "opaque git output");
+  }).pipe(
+    Effect.provide(
+      layer({
+        git: {
+          statusDetailsLocal: () => Effect.succeed(LOCAL_PUBLISH_STATUS),
+          pushCurrentBranch: () =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "push",
+                cwd: "/workspace",
+                command: "git push",
+                reason: "authentication_failed",
+                detail: "opaque git output",
+              }),
+            ),
+        },
+      }),
+    ),
+  ),
+);

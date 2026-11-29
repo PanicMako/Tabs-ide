@@ -1,11 +1,4 @@
-import {
-  CommandId,
-  IDLE_COMPACTION_TEXT,
-  MessageId,
-  resolveClaudeIdleCompaction,
-  type RunId,
-  type ThreadId,
-} from "@tabs/contracts";
+import { CommandId, IDLE_COMPACTION_TEXT, MessageId, type ThreadId } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,7 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { allowsWarmIdleCompaction, idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -31,56 +24,64 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
-    function* (threadId: ThreadId, completedRunId: RunId) {
-      let runId = completedRunId;
-      // Loops after the wait or a retarget: the thread may have moved on meanwhile.
+    function* (threadId: ThreadId) {
+      // Re-read the latest executed run after each wait, including when a late
+      // completion event displaced a timer for a newer run.
       while (true) {
-        const current = yield* settings.getSettings;
-        const records = yield* projections.getThreadRecords(threadId, [
-          "runs",
-          "messages",
-          "providerThreads",
-          "providerTurns",
-          "runtimeRequests",
-          "turnItems",
-          "contextTransfers",
-        ]);
+        const candidate = yield* projections.getIdleCompactionCandidate(threadId);
+        if (candidate === null) return;
         if (
-          resolveClaudeIdleCompaction(current, records.thread.providerInstanceId) !==
-          "beforeCacheExpires"
+          !allowsWarmIdleCompaction(
+            yield* settings.getSettings,
+            candidate.thread.providerInstanceId,
+          )
         ) {
           return;
         }
-        const latestRun = records.runs
-          .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
-          .reduce<(typeof records.runs)[number] | undefined>(
-            (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
-            undefined,
-          );
-        // A later run completed while this one waited, so take over its timer.
-        if (latestRun?.status === "completed" && latestRun.id !== runId) {
-          runId = latestRun.id;
-          continue;
-        }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
-        if (window?.runId !== runId) return;
+        const window = idleCompactionWindow(candidate, nowMs);
+        if (window === null) return;
         if (nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          // One compaction per completed run, even across duplicate events.
-          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
-          messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
-          threadId,
-          text: IDLE_COMPACTION_TEXT,
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "server",
-          dispatchMode: { type: "start_immediately" },
-        });
+
+        const { runId } = window;
+        yield* orchestrator.dispatchIdleCompaction(
+          {
+            type: "message.dispatch",
+            // One compaction per completed run, even across duplicate events.
+            commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
+            messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
+            threadId,
+            text: IDLE_COMPACTION_TEXT,
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            dispatchMode: { type: "start_immediately" },
+          },
+          Effect.gen(function* () {
+            const current = yield* projections.getIdleCompactionCandidate(threadId);
+            if (
+              current === null ||
+              current.run.id !== runId ||
+              current.run.activeAttemptId !== candidate.run.activeAttemptId ||
+              current.providerThread.id !== candidate.providerThread.id ||
+              current.providerThread.nativeThreadRef?.nativeId !==
+                candidate.providerThread.nativeThreadRef?.nativeId ||
+              current.providerThread.nativeConversationHeadRef?.nativeId !==
+                candidate.providerThread.nativeConversationHeadRef?.nativeId ||
+              !allowsWarmIdleCompaction(
+                yield* settings.getSettings,
+                current.thread.providerInstanceId,
+              )
+            )
+              return false;
+            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            const currentWindow = idleCompactionWindow(current, now);
+            return currentWindow !== null && now >= currentWindow.startMs;
+          }),
+        );
         return;
       }
     },
@@ -96,7 +97,7 @@ export const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload.id))
+          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId))
           : Effect.void,
       ),
     );

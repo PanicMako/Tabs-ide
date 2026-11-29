@@ -28,6 +28,33 @@ function status(overrides: Partial<GitStatusResult> = {}): GitStatusResult {
   };
 }
 
+it("offers publishing on a local branch while preserving Push and PR on configured remotes", () => {
+  const local = status({ hasUpstream: false, aheadCount: 1 });
+  assert.deepInclude(resolveQuickAction(local, false, true, false, true), {
+    kind: "open_publish",
+    label: "Publish repository",
+    disabled: false,
+  });
+  assert.deepInclude(resolveQuickAction(local, false, true, true, true), {
+    kind: "run_action",
+    label: "Push",
+    disabled: false,
+  });
+  assert.deepInclude(resolveQuickAction(local, false, false, true, true), {
+    kind: "run_action",
+    label: "Push & create PR",
+    disabled: false,
+  });
+  assert.deepInclude(
+    resolveQuickAction({ ...local, hasWorkingTreeChanges: true }, false, false, false, true),
+    {
+      kind: "run_action",
+      label: "Commit",
+      disabled: false,
+    },
+  );
+});
+
 describe("when: branch is clean and has an open PR", () => {
   it("resolveQuickAction opens the existing PR", () => {
     const quick = resolveQuickAction(

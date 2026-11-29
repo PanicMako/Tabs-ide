@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ImageIcon, MicIcon, PaletteIcon } from "lucide-react";
 import { TabsExtensionIcon } from "../Icons";
+import { useServerConfig } from "../../state/settings";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { useTheme } from "../../hooks/useTheme";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { SimpleSelect } from "../ui/simple-select";
 import { SegmentedControl } from "../ui/segmented-control";
 import { SettingsSection, SettingsRow, SettingsSectionHeader } from "./SettingsLayout";
 import { ComputerUseSettingsRow } from "./ComputerUseSettingsRow";
@@ -30,7 +33,78 @@ const WallpaperSettings = lazy(() => import("./WallpaperSettings"));
 const VoiceSettings = lazy(() => import("./VoiceSettings"));
 const AgentThemeSettings = lazy(() => import("./AgentThemeSettings"));
 
+function FastWorktreeCheckoutRow() {
+  const t = useT();
+  const supported = useServerConfig()?.environment.capabilities.fastWorktreeCheckout === true;
+  const enabled = useSettings((settings) => settings.fastWorktreeCheckout);
+  const { updateSettings } = useUpdateSettings();
+  if (!supported) return null;
+
+  const title = t("Fast worktree checkout");
+  return (
+    <SettingsRow
+      title={title}
+      description={t(
+        "Create worktrees from a cached checkout on supported Mac volumes. Tabs uses Git’s regular checkout when cloning is unavailable. Turning this off clears the cache.",
+      )}
+      control={
+        <Switch
+          aria-label={title}
+          checked={enabled}
+          onCheckedChange={(fastWorktreeCheckout) => void updateSettings({ fastWorktreeCheckout })}
+        />
+      }
+    />
+  );
+}
+
+function SidebarDensitySettings() {
+  const t = useT();
+  const enabled = useSettings((settings) => settings.boringSidebarEnabled);
+  const multiline = useSettings((settings) => settings.boringSidebarMultilineRows);
+  const { updateSettings } = useUpdateSettings();
+
+  return (
+    <>
+      <SettingsRow
+        title={t("Boring sidebar")}
+        description={t(
+          "Use compact rows in the project folder, with pinned threads above it and Snoozed and Wrapped below.",
+        )}
+        control={
+          <Switch
+            aria-label={t("Boring sidebar")}
+            checked={enabled}
+            onCheckedChange={(checked) => void updateSettings({ boringSidebarEnabled: checked })}
+          />
+        }
+      />
+      {enabled && (
+        <SettingsRow
+          title={t("Two-line folder rows")}
+          description={t(
+            "Show the branch, pull request, and agent below each thread title in the project folder.",
+          )}
+          control={
+            <Switch
+              aria-label={t("Two-line folder rows")}
+              checked={multiline}
+              onCheckedChange={(checked) =>
+                void updateSettings({ boringSidebarMultilineRows: checked })
+              }
+            />
+          }
+        />
+      )}
+    </>
+  );
+}
+
 export default function LabsSettings() {
+  const t = useT();
+  const capabilities = useServerConfig()?.environment.capabilities;
+  const supportsAgentFeedback = capabilities?.agentFeedback === true;
+  const supportsAutomaticFeedback = capabilities?.automaticAgentFeedback === true;
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
   const settingsOnly = useSettingsLabsStore((state) => state.editorialSettingsOnly);
   const setSettingsOnly = useSettingsLabsStore((state) => state.setEditorialSettingsOnly);
@@ -55,6 +129,8 @@ export default function LabsSettings() {
   >(null);
   const voiceInputEnabled = useSettings((settings) => settings.voiceInputEnabled);
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
+  const promptSuggestionsEnabled = useSettings((settings) => settings.promptSuggestionsEnabled);
+  const agentFeedback = useSettings((settings) => settings.agentFeedback);
   const teammatesEnabled = useSettings((settings) => settings.teammatesEnabled);
 
   useEffect(() => {
@@ -97,6 +173,42 @@ export default function LabsSettings() {
     <div className="space-y-8">
       <SettingsSectionHeader title="Labs" description="Try what comes next." />
       <SettingsSection title="Experiments">
+        {supportsAgentFeedback && typeof window !== "undefined" && window.desktopBridge && (
+          <SettingsRow
+            title={t("Agent feedback")}
+            description={t(
+              supportsAutomaticFeedback
+                ? "When I ask shows a report for approval. Automatic also sends the category and Tabs tool name when agents hit a problem. Conversation previews always need your approval."
+                : "Let agents prepare reports about Tabs for your approval. You choose whether to send each report and include its conversation preview.",
+            )}
+            control={
+              supportsAutomaticFeedback ? (
+                <SimpleSelect
+                  aria-label={t("Agent feedback")}
+                  value={agentFeedback}
+                  options={[
+                    { value: "off", label: t("Off") },
+                    { value: "on-request", label: t("When I ask") },
+                    { value: "auto", label: t("Automatic") },
+                  ]}
+                  onValueChange={(mode) => {
+                    if (mode === "off" || mode === "on-request" || mode === "auto") {
+                      void updateSettings({ agentFeedback: mode });
+                    }
+                  }}
+                />
+              ) : (
+                <Switch
+                  aria-label={t("Agent feedback")}
+                  checked={agentFeedback === "on-request"}
+                  onCheckedChange={(enabled) =>
+                    void updateSettings({ agentFeedback: enabled ? "on-request" : "off" })
+                  }
+                />
+              )
+            }
+          />
+        )}
         <SettingsRow
           title="Interface study"
           description={
@@ -110,7 +222,7 @@ export default function LabsSettings() {
                 (settingsOnly ? (
                   <span
                     data-slot="settings-study-theme-locked"
-                    className="inline-flex items-center text-xs font-medium text-muted-foreground bg-muted/60 border border-border/60 rounded-full px-3 py-1 capitalize"
+                    className="text-xs text-muted-foreground capitalize"
                   >
                     Matches theme ({resolvedTheme})
                   </span>
@@ -138,7 +250,7 @@ export default function LabsSettings() {
         {editorial && (
           <div
             data-slot="settings-study-scope"
-            className="mx-3 mb-3 overflow-hidden rounded-xl border border-border/60 bg-muted/25"
+            className="mx-3 mb-3 overflow-hidden rounded-surface border border-border/60 bg-muted/25"
           >
             <SettingsRow
               title="Settings page only"
@@ -160,25 +272,23 @@ export default function LabsSettings() {
         )}
       </SettingsSection>
       <SettingsSection title="Workspace experiments">
+        <FastWorktreeCheckoutRow />
+        <SidebarDensitySettings />
         <SettingsRow
           title="Agent wallpapers"
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."
           status={
             isWallpaperEnabled ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
-                Enabled
-              </span>
+              <span className="text-[11px] font-medium text-foreground">Enabled</span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">
-                Disabled
-              </span>
+              <span className="text-[11px] text-muted-foreground">Disabled</span>
             )
           }
           control={
             <div className="flex items-center gap-3">
               {isWallpaperEnabled && activeWallpaper && (
                 <div
-                  className="relative h-7 w-12 overflow-hidden rounded-md border border-border shadow-xs shrink-0 hidden sm:block"
+                  className="relative h-7 w-12 overflow-hidden rounded-control border border-border/60 shrink-0 hidden sm:block"
                   title={`Active: ${activeWallpaper.label}`}
                 >
                   <img
@@ -242,6 +352,19 @@ export default function LabsSettings() {
                 onCheckedChange={(checked) => void updateSettings({ voiceInputEnabled: checked })}
               />
             </div>
+          }
+        />
+        <SettingsRow
+          title="Suggest next prompt"
+          description="Show a predicted follow-up in the empty composer after a Claude or Codex turn. Press Tab to use it or Escape to dismiss it. Each suggestion uses an extra cached request. Requires Codex 0.165 or later. Claude applies changes when its session restarts."
+          control={
+            <Switch
+              aria-label="Suggest next prompt"
+              checked={promptSuggestionsEnabled}
+              onCheckedChange={(checked) =>
+                void updateSettings({ promptSuggestionsEnabled: checked })
+              }
+            />
           }
         />
         <SettingsRow

@@ -36,6 +36,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/unstable/http";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { unmanagedSettings } from "../policy/managedSettings.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -287,6 +289,8 @@ function unimplemented(detail: string) {
 function makeProviderAdapter(
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly driver?: ProviderDriverKind;
+    readonly supportsBackgroundWait?: boolean;
     readonly failEventStream?: boolean;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
     readonly mcpConfigs?: Ref.Ref<
@@ -300,11 +304,12 @@ function makeProviderAdapter(
     readonly hangSessionScopeClose?: boolean;
     readonly beforeUnload?: Effect.Effect<void>;
     readonly figmaMcp?: ProviderAdapterV2SessionRuntime["figmaMcp"];
+    readonly forceStoppedTurns?: Ref.Ref<ReadonlyArray<ProviderTurnId>>;
   } = {},
 ): ProviderAdapterV2Shape {
   return {
     instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    driver: options.driver ?? CODEX_DRIVER,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -349,7 +354,7 @@ function makeProviderAdapter(
 
         return {
           instanceId: ProviderInstanceId.make("codex"),
-          driver: CODEX_DRIVER,
+          driver: options.driver ?? CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
           ...(options.figmaMcp === undefined ? {} : { figmaMcp: options.figmaMcp }),
@@ -362,6 +367,9 @@ function makeProviderAdapter(
                 }),
               )
             : Stream.fromQueue(events),
+          ...(options.supportsBackgroundWait
+            ? { awaitBackgroundTasks: () => Effect.succeed({ matched: [] }) }
+            : {}),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -372,6 +380,15 @@ function makeProviderAdapter(
               resumeCount: current.resumeCount + 1,
             })).pipe(Effect.as(threadInput.providerThread)),
           startTurn: () => Effect.void,
+          ...(options.forceStoppedTurns === undefined
+            ? {}
+            : {
+                forceStopTurn: (input: { readonly providerTurnId: ProviderTurnId }) =>
+                  Ref.update(options.forceStoppedTurns!, (targets) => [
+                    ...targets,
+                    input.providerTurnId,
+                  ]).pipe(Effect.as(true)),
+              }),
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Ref.update(state, (current) => ({
@@ -401,6 +418,8 @@ function makeProviderAdapter(
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly driver?: ProviderDriverKind;
+  readonly supportsBackgroundWait?: boolean;
   readonly idleTimeoutMs: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -416,6 +435,7 @@ function layerTest(input: {
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hangSessionScopeClose?: boolean;
+  readonly forceStoppedTurns?: Ref.Ref<ReadonlyArray<ProviderTurnId>>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly figmaMcp?: ProviderAdapterV2SessionRuntime["figmaMcp"];
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
@@ -429,6 +449,10 @@ function layerTest(input: {
         : layerTestEventSink;
   const layerRegistry = ProviderAdapterRegistry.layerSingle(
     makeProviderAdapter(input.state, {
+      ...(input.driver === undefined ? {} : { driver: input.driver }),
+      ...(input.supportsBackgroundWait === undefined
+        ? {}
+        : { supportsBackgroundWait: input.supportsBackgroundWait }),
       failEventStream: input.failEventStream ?? false,
       ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
       ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
@@ -441,6 +465,9 @@ function layerTest(input: {
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
       ...(input.figmaMcp === undefined ? {} : { figmaMcp: input.figmaMcp }),
+      ...(input.forceStoppedTurns === undefined
+        ? {}
+        : { forceStoppedTurns: input.forceStoppedTurns }),
     }),
   );
   const layerProviderEventIngestorTest = ProviderEventIngestor.layer.pipe(
@@ -708,6 +735,132 @@ function makePendingRuntimeRequestEvents(input: {
   });
 }
 
+it.effect("Force stop closes only its captured runtime generation", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const events = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:force-stop-owned-runtime");
+      const now = yield* DateTime.now;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      yield* events.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const original = yield* open;
+      const plan = yield* manager.prepareForceStop({
+        threadId,
+        providerSessionId,
+        providerThread,
+        runId: RunId.make("run:force-stop-owned"),
+      });
+      if (plan.type !== "owned") return assert.fail("expected the exclusively owned scope");
+      assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+      const next = yield* open;
+      assert.notStrictEqual(original, next);
+      assert.isTrue(yield* plan.close);
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.strictEqual(Option.getOrUndefined(yield* manager.get(providerSessionId)), next);
+      const projection = yield* projections.getThreadRecords(threadId, ["providerSessions"]);
+      assert.equal(
+        projection.providerSessions.find((session) => session.id === providerSessionId)?.status,
+        "ready",
+      );
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }),
+);
+
+it.effect.each([false, true])(
+  "Force stop keeps an attached sibling with or without a native exact stop (%s)",
+  (supportsExactStop) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const forceStoppedTurns = yield* Ref.make<ReadonlyArray<ProviderTurnId>>([]);
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:force-stop-shared-a");
+        const sibling = ThreadId.make("thread:force-stop-shared-b");
+        const now = yield* DateTime.now;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* events.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const sharedRuntime = yield* manager.open({
+          threadId: sibling,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runId = RunId.make("run:force-stop-shared");
+        const turnId = ProviderTurnId.make("turn:force-stop-shared");
+        const ownSubscription = yield* sharedRuntime.subscribeEventsForRun!(runId);
+        const siblingSubscription = yield* sharedRuntime.subscribeEventsForRun!(
+          RunId.make("run:sibling"),
+        );
+        const plan = yield* manager.prepareForceStop({
+          threadId,
+          providerSessionId,
+          providerThread,
+          providerTurnId: turnId,
+          runId,
+        });
+        if (plan.type !== "shared")
+          return assert.fail("expected the shared scope to remain intact");
+        assert.deepEqual(plan.otherThreadIds, [sibling]);
+        assert.equal(yield* plan.stop, supportsExactStop);
+        assert.deepEqual(yield* Ref.get(forceStoppedTurns), supportsExactStop ? [turnId] : []);
+        if (supportsExactStop) {
+          assert.isTrue(Option.isNone(yield* Stream.runHead(ownSubscription.events)));
+          const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+          yield* Queue.offer(queue, {
+            type: "provider_session.updated",
+            driver: CODEX_DRIVER,
+            providerSession: makeProviderSession({ providerSessionId, now }),
+          });
+          assert.isTrue(Option.isSome(yield* Stream.runHead(siblingSubscription.events)));
+        }
+        yield* ownSubscription.close;
+        yield* siblingSubscription.close;
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+        assert.strictEqual(
+          Option.getOrUndefined(yield* manager.get(providerSessionId)),
+          sharedRuntime,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            ...(supportsExactStop ? { forceStoppedTurns } : {}),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -839,6 +992,122 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
       ),
     );
   }),
+);
+
+it.effect(
+  "rejects a denied driver before opening a V2 adapter without a runtime-mode ceiling",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-denied-driver");
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const failure = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.equal(failure._tag, "ProviderSessionOpenError");
+        assert.include(String("cause" in failure ? failure.cause : failure), "Example");
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000 }).pipe(
+            Layer.provide(
+              Layer.succeed(ManagedPolicy, {
+                settings: unmanagedSettings,
+                summary: {
+                  organization: "Example",
+                  lockedSettings: [],
+                  limits: {
+                    providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] },
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "managed access checks stored thread state and rejects stale runtime inputs on a live session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-managed-runtime");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const event = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        yield* eventSink.write({ events: [event] });
+        const safePolicy = { ...runtimePolicy, runtimeMode: "approval-required" as const };
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy: safePolicy };
+        assert.match(String(yield* Effect.flip(manager.open(open))), /Failed to open/);
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+
+        const thread = { ...event.payload, runtimeMode: safePolicy.runtimeMode };
+        yield* eventSink.write({
+          events: [
+            {
+              ...event,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.runtime-mode-updated",
+              payload: thread,
+            },
+          ],
+        });
+        const session = yield* manager.open(open);
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const turn = {
+          appThread: thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          message: {
+            createdBy: "system" as const,
+            creationSource: "server" as const,
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Durable message",
+            attachments: [],
+          },
+          modelSelection,
+        };
+        const blocked = yield* Effect.flip(session.startTurn({ ...turn, runtimePolicy }));
+        assert.include(blocked.message, "Example limits agent access");
+        yield* session.startTurn({ ...turn, runtimePolicy: safePolicy });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000 }).pipe(
+            Layer.provide(
+              Layer.succeed(ManagedPolicy, {
+                settings: unmanagedSettings,
+                summary: {
+                  organization: "Example",
+                  lockedSettings: [],
+                  limits: { maxRuntimeMode: "approval-required" },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 records provider session and turn metrics", () =>
@@ -1396,6 +1665,64 @@ it.effect(
             serverSettingsLayer: ServerSettings.layerTest({
               enableAgentBrowserAccess: false,
             }).pipe(Layer.orDie),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each([
+  ["opencode", false],
+  ["opencode", true],
+  ["antigravity", true],
+] as const)(
+  "matches the %s credential to runtime support for background waiting: %s",
+  ([driver, supportsBackgroundWait]) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(`thread-${driver}-background-wait`);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const initial = (yield* Ref.get(mcpConfigs))[0]!;
+        const current = McpProviderSession.readMcpProviderSession(threadId)!;
+        assert.equal(initial.capabilities?.has("background-wait"), driver === "antigravity");
+        assert.equal(current.capabilities?.has("background-wait"), supportsBackgroundWait);
+        const token = (record: McpProviderSession.McpProviderSessionConfig) =>
+          record.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.equal(
+          (yield* registry.resolve(token(initial))) === undefined,
+          driver === "opencode" && supportsBackgroundWait,
+        );
+        assert.equal(
+          (yield* registry.resolve(token(current)))?.capabilities.has("background-wait"),
+          supportsBackgroundWait,
+        );
+        yield* manager.close(providerSessionId);
+        assert.isUndefined(yield* registry.resolve(token(current)));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            driver: ProviderDriverKind.make(driver),
+            supportsBackgroundWait,
           }),
         ),
       );

@@ -1270,6 +1270,17 @@ export const make = Effect.gen(function* () {
         input.reviewers.map((reviewer) => reviewer.id),
         input.requested,
       ).pipe(explainReviewerScopes("setReviewerRequest")),
+    listRepositoryLabels: Effect.fn("GitCafePullRequestProvider.listRepositoryLabels")(
+      function* (input) {
+        const operation = "listRepositoryLabels";
+        const base = yield* repositoryPath(operation, input);
+        const labels = yield* readPages(operation, input, `${base}/labels`, Json.GitCafeLabels);
+        return {
+          items: labels.items.map(({ name, color }) => ({ name, color })),
+          truncated: labels.next !== null,
+        };
+      },
+    ),
     listLabelCandidates: Effect.fn("GitCafePullRequestProvider.listLabelCandidates")(
       function* (input) {
         const operation = "listLabelCandidates";

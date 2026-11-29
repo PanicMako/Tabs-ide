@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildSidebarThreadTree,
+  EMPTY_SIDEBAR_WORKING_THREADS,
+  updateSidebarWorkingThreads,
   pinProjectsFirst,
   togglePinnedProject,
   listSidebarDescendants,
@@ -137,6 +139,21 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Awaiting Input", pulse: false });
   });
 
+  it("labels a running goal while keeping approvals visible", () => {
+    const thread = {
+      ...baseThread,
+      goal: { status: "active" as const, objective: "Review the changes" },
+    };
+    expect(
+      resolveThreadStatusPill({ thread, hasPendingApprovals: false, hasPendingUserInput: false })
+        ?.label,
+    ).toBe("Goal");
+    expect(
+      resolveThreadStatusPill({ thread, hasPendingApprovals: true, hasPendingUserInput: false })
+        ?.label,
+    ).toBe("Pending Approval");
+  });
+
   it("falls back to working when the thread is actively running without blockers", () => {
     expect(
       resolveThreadStatusPill({
@@ -227,26 +244,30 @@ describe("resolveThreadStatusPill", () => {
 });
 
 describe("resolveThreadRowClassName", () => {
-  it("uses the darker selected palette when a thread is both selected and active", () => {
+  it("uses the strongest neutral background when a thread is both selected and active", () => {
     const className = resolveThreadRowClassName({ isActive: true, isSelected: true });
-    expect(className).toContain("bg-primary/22");
-    expect(className).toContain("hover:bg-primary/26");
-    expect(className).toContain("dark:bg-primary/30");
-    expect(className).not.toContain("bg-accent/85");
+    expect(className).toContain("bg-foreground/12");
+    expect(className).toContain("hover:bg-foreground/14");
+    expect(className).not.toContain("bg-primary");
   });
 
-  it("uses selected hover colors for selected threads", () => {
+  it("uses a neutral selected background for selected threads", () => {
     const className = resolveThreadRowClassName({ isActive: false, isSelected: true });
-    expect(className).toContain("bg-primary/15");
-    expect(className).toContain("hover:bg-primary/19");
-    expect(className).toContain("dark:bg-primary/22");
-    expect(className).not.toContain("hover:bg-accent");
+    expect(className).toContain("bg-foreground/9");
+    expect(className).toContain("hover:bg-foreground/11");
+    expect(className).not.toContain("bg-primary");
   });
 
-  it("keeps the accent palette for active-only threads", () => {
+  it("uses a quieter neutral background for active-only threads", () => {
     const className = resolveThreadRowClassName({ isActive: true, isSelected: false });
-    expect(className).toContain("bg-accent/85");
-    expect(className).toContain("hover:bg-accent");
+    expect(className).toContain("bg-foreground/7");
+    expect(className).toContain("hover:bg-foreground/9");
+  });
+
+  it("paints nothing at rest, only on hover", () => {
+    const className = resolveThreadRowClassName({ isActive: false, isSelected: false });
+    expect(className).toContain("hover:bg-foreground/6");
+    expect(className).not.toMatch(/(^|\s)bg-/);
   });
 });
 
@@ -812,4 +833,31 @@ describe("pinned projects", () => {
     expect(togglePinnedProject(["a"], "b")).toEqual(["a", "b"]);
     expect(togglePinnedProject(["a", "b"], "a")).toEqual(["b"]);
   });
+});
+
+it("holds a completed run on the Working shelf while a continuation can start", () => {
+  const live = makeThread({
+    sidebarWork: {
+      running: true,
+      needsAttention: false,
+      lastSentAt: null,
+      lastCompletedAt: null,
+    },
+  });
+  const idle = {
+    ...live,
+    sidebarWork: { ...live.sidebarWork!, running: false },
+  };
+  const now = Date.parse("2026-11-25T12:00:00Z");
+  const working = updateSidebarWorkingThreads(EMPTY_SIDEBAR_WORKING_THREADS, [live], now);
+  expect(working.get(live.id)).toBe(Infinity);
+
+  const settling = updateSidebarWorkingThreads(working, [idle], now + 10);
+  expect(settling.get(live.id)).toBe(now + 2010);
+  expect(updateSidebarWorkingThreads(settling, [idle], now + 500)).toBe(settling);
+  expect(updateSidebarWorkingThreads(settling, [live], now + 500).get(live.id)).toBe(Infinity);
+  expect(updateSidebarWorkingThreads(settling, [idle], now + 2010).size).toBe(0);
+
+  const pending = { ...idle, sidebarWork: { ...idle.sidebarWork, needsAttention: true } };
+  expect(updateSidebarWorkingThreads(working, [pending], now + 10).size).toBe(0);
 });

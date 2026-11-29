@@ -25,6 +25,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type TurnItemId,
   type OrchestrationV2ProviderThread,
 } from "@tabs/contracts";
 import { HostProcessIsExecutable, HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -45,6 +46,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -999,6 +1001,123 @@ describe("AcpAdapterV2", () => {
         ["before plan", "after plan"],
       );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "publishes decoded terminal_output_chunk deltas without publishing terminal_update snapshots",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const path = yield* Path.Path;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptGate = yield* Deferred.make<void>();
+        const published: Array<{ threadId: ThreadId; itemId: TurnItemId; chunk: string }> = [];
+        const instanceId = ProviderInstanceId.make("acp-test-v2-terminal-chunk");
+        const adapter = makeAcpAdapterV2({
+          crypto: yield* Crypto.Crypto,
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Deferred.await(promptGate).pipe(Effect.as({ stopReason: "end_turn" } as never)),
+              }),
+            }),
+          },
+          fileSystem,
+          idAllocator,
+          serverConfig,
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-v2-terminal-chunk");
+        const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-v2-terminal-chunk"),
+          modelSelection,
+          runtimePolicy,
+          publishCommandOutput: (targetThreadId, itemId, chunk) =>
+            Effect.sync(() => {
+              published.push({ threadId: targetThreadId, itemId, chunk });
+            }),
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        assert.isDefined(sessionUpdateHandler);
+
+        // Split a two-byte UTF-8 character across two terminal_output_chunk updates.
+        const encoded = Buffer.from("café\n", "utf8");
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "term-1",
+            data: encoded.subarray(0, 4).toString("base64"),
+          } as never,
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "term-1",
+            data: encoded.subarray(4).toString("base64"),
+          } as never,
+        });
+        // Snapshot terminal_update must not re-publish to publishCommandOutput.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            output: { data: encoded.toString("base64") },
+          } as never,
+        });
+        yield* Deferred.succeed(promptGate, undefined);
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+
+        assert.deepEqual(
+          published.map((entry) => entry.chunk),
+          ["caf", "é\n"],
+        );
+        assert.isTrue(published.every((entry) => entry.threadId === threadId));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>
@@ -2165,6 +2284,7 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(forkRequest.params, {
         sessionId: "mock-session-1",
         cwd: process.cwd(),
+        additionalDirectories: [],
         mcpServers: [
           {
             type: "stdio",
@@ -5035,6 +5155,250 @@ describe("AcpAdapterV2", () => {
       }
       assert.equal(terminal, "interrupted");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  const waitOutcomes = [
+    "complete",
+    "release",
+    "transport loss",
+    "transport loss before prompt settlement",
+    "expiry",
+  ] as const;
+
+  it.effect.each(waitOutcomes)(
+    "tracks an exact ACP wait and clears the provider thread roster on %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const instanceId = ProviderInstanceId.make("acp-wait-test");
+        const threadId = ThreadId.make("thread-acp-wait");
+        const providerSessionId = ProviderSessionId.make("provider-session-acp-wait");
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const setupComplete = yield* Deferred.make<void>();
+        const finishPrompt = yield* Deferred.make<void>();
+        const settledPrompt = yield* Deferred.make<void>();
+        const scheduledFinalize = yield* Deferred.make<Duration.Input>();
+        const latestRoster =
+          yield* Ref.make<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>(undefined);
+        const terminal = yield* Deferred.make<string>();
+        const item = yield* Deferred.make<TurnItemId>();
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const mockRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+        let update!: Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+        >[0];
+        let terminate!: AcpAdapterV2RuntimeInput["onTermination"];
+        let nativeThreadId = "";
+        const send = (sessionUpdate: EffectAcpSchema.SessionUpdate) =>
+          update({ sessionId: nativeThreadId, update: sessionUpdate });
+
+        const adapter = makeAcpAdapterV2({
+          crypto: yield* Crypto.Crypto,
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            awaitableBackgroundTool: (tool) =>
+              tool.kind === "execute" && tool.toolCallId !== "daemon" ? "command" : undefined,
+            subagentsIdleOnTurnCompletion: true,
+            extractSubagentUpdate: (tool) =>
+              tool.toolCallId === "child"
+                ? {
+                    nativeTaskId: "child",
+                    childSessionId: null,
+                    prompt: "Report back",
+                    title: null,
+                    model: null,
+                    status: "running",
+                    result: null,
+                  }
+                : undefined,
+            makeRuntime: (input) => {
+              terminate = input.onTermination;
+              return mockRuntime(input).pipe(
+                Effect.map((runtime) => ({
+                  ...runtime,
+                  handleSessionUpdate: (handler) => {
+                    update = handler;
+                    return runtime.handleSessionUpdate(handler);
+                  },
+                  prompt: () =>
+                    Effect.gen(function* () {
+                      for (const [toolCallId, status] of [
+                        ["command", "in_progress"],
+                        ["daemon", "in_progress"],
+                        ["queued", "pending"],
+                        ["finished", "completed"],
+                      ] as const) {
+                        yield* send({
+                          sessionUpdate: "tool_call",
+                          kind: "execute",
+                          toolCallId,
+                          title: toolCallId,
+                          status,
+                        });
+                      }
+                      yield* send({
+                        sessionUpdate: "tool_call",
+                        kind: "other",
+                        toolCallId: "child",
+                        title: "Start subagent",
+                        status: "completed",
+                      });
+                      yield* Deferred.succeed(setupComplete, undefined);
+                      yield* Deferred.await(finishPrompt);
+                      return { stopReason: "end_turn" as const };
+                    }),
+                })),
+              );
+            },
+          },
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ServerConfig.ServerConfig,
+          selfInvocation: yield* resolveSelfInvocation(),
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              Deferred.succeed(settledPrompt, undefined).pipe(Effect.asVoid),
+            onDeferredFinalizeScheduled: (delay) =>
+              Deferred.succeed(scheduledFinalize, delay).pipe(Effect.asVoid),
+          },
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.events.pipe(
+          Stream.runForEach((event) => {
+            if (event.type === "provider_thread.updated") {
+              return Ref.set(latestRoster, event.providerThread.pendingBackgroundTasks);
+            }
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "command_execution" &&
+              event.turnItem.nativeItemRef?.nativeId === "command"
+            )
+              return Deferred.succeed(item, event.turnItem.id).pipe(Effect.asVoid);
+            if (event.type === "turn.terminal")
+              return Deferred.succeed(terminal, event.status).pipe(Effect.asVoid);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        nativeThreadId = providerThread.nativeThreadRef!.nativeId!;
+        const wait = session.awaitBackgroundTasks!;
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        yield* Deferred.await(setupComplete);
+        const itemId = yield* Deferred.await(item);
+        assert.deepEqual(
+          yield* wait({
+            providerThread: { ...providerThread, appThreadId: ThreadId.make("different") },
+            taskIds: ["command"],
+            awaited: true,
+          }),
+          { matched: [] },
+        );
+        assert.deepEqual(
+          yield* wait({
+            providerThread: {
+              ...providerThread,
+              providerSessionId: ProviderSessionId.make("different"),
+            },
+            taskIds: ["command"],
+            awaited: true,
+          }),
+          { matched: [] },
+        );
+        assert.deepEqual(
+          yield* wait({
+            providerThread,
+            taskIds: [
+              "command",
+              "command",
+              itemId,
+              "daemon",
+              "queued",
+              "finished",
+              `${nativeThreadId}/task-2`,
+            ],
+            awaited: true,
+          }),
+          { matched: ["command", itemId] },
+        );
+        yield* TestClock.adjust("0 millis");
+        const roster = yield* Ref.get(latestRoster);
+        assert.deepEqual(
+          roster?.map(({ taskId, kind, awaited }) => ({ taskId, kind, awaited })),
+          [{ taskId: "command", kind: "command", awaited: true }],
+        );
+
+        const lostTransportBeforeSettlement = outcome === "transport loss before prompt settlement";
+        const loseTransport = () =>
+          terminate(
+            new EffectAcpErrors.AcpTransportError({
+              detail: "test transport closed",
+              cause: "fixture",
+            }),
+          );
+        if (lostTransportBeforeSettlement) yield* loseTransport();
+
+        yield* Deferred.succeed(finishPrompt, undefined);
+        const enteredHold = yield* Effect.raceFirst(
+          Deferred.await(settledPrompt).pipe(Effect.as(true)),
+          Deferred.await(terminal).pipe(Effect.as(false)),
+        );
+        assert.equal(enteredHold, !lostTransportBeforeSettlement);
+        if (outcome === "complete") {
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command",
+            status: "completed",
+          });
+        } else if (outcome === "release") {
+          assert.deepEqual(
+            yield* wait({ providerThread, taskIds: [itemId, "unknown"], awaited: false }),
+            {
+              matched: [itemId],
+            },
+          );
+        } else if (outcome === "transport loss") {
+          yield* loseTransport();
+        } else if (outcome === "expiry") {
+          yield* TestClock.adjust("30 minutes");
+        }
+        const lostTransport = lostTransportBeforeSettlement || outcome === "transport loss";
+        if (!lostTransport) {
+          yield* TestClock.adjust(yield* Deferred.await(scheduledFinalize));
+        }
+        assert.equal(yield* Deferred.await(terminal), lostTransport ? "failed" : "completed");
+        assert.deepEqual(yield* Ref.get(latestRoster), []);
+        assert.deepEqual(yield* wait({ providerThread, taskIds: ["command"], awaited: true }), {
+          matched: [],
+        });
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("finalizes a settled turn held open for background work when interrupted", () =>

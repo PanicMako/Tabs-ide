@@ -1,4 +1,5 @@
 import { selectWorkspaceBranch } from "./workspaceBranchSelection";
+import { refreshVcsBranch, useVcsBranch } from "../hooks/useVcsBranch";
 import type { GitBranch } from "@tabs/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -109,7 +110,10 @@ export function BranchToolbarBranchSelector({
   const deferredBranchQuery = useDeferredValue(branchQuery);
 
   const branchesQuery = useQuery(gitBranchesQueryOptions(branchCwd, environmentId));
-  const branchStatusQuery = useQuery(gitStatusQueryOptions(branchCwd, environmentId));
+  const liveBranch = useVcsBranch(branchCwd, environmentId);
+  const branchStatusQuery = useQuery(
+    gitStatusQueryOptions(liveBranch === null ? branchCwd : null, environmentId),
+  );
   const startFromRemote = activeThreadBranch?.startsWith("refs/remotes/") ?? false;
   const rawBranches = branchesQuery.data?.branches ?? [];
   const branches = useMemo(
@@ -120,13 +124,21 @@ export function BranchToolbarBranchSelector({
     [rawBranches, startFromRemote],
   );
   const currentGitBranch =
-    branchStatusQuery.data?.branch ?? branches.find((branch) => branch.current)?.name ?? null;
-  const canonicalActiveBranch = resolveBranchToolbarValue({
-    envMode: effectiveEnvMode,
-    activeWorktreePath,
-    activeThreadBranch: activeThreadBranch?.replace(/^refs\/remotes\//, "") ?? null,
-    currentGitBranch,
-  });
+    liveBranch !== null
+      ? liveBranch.refName
+      : (branchStatusQuery.data?.branch ?? branches.find((branch) => branch.current)?.name ?? null);
+  const selectingWorktreeBase = effectiveEnvMode === "worktree" && activeWorktreePath === null;
+  const unavailableWorktree = activeWorktreePath !== null && liveBranch?.isRepo === false;
+  const detachedHead = liveBranch?.isRepo === true && liveBranch.refName === null;
+  const canonicalActiveBranch =
+    (detachedHead && !selectingWorktreeBase) || unavailableWorktree
+      ? null
+      : resolveBranchToolbarValue({
+          envMode: effectiveEnvMode,
+          activeWorktreePath,
+          activeThreadBranch: activeThreadBranch?.replace(/^refs\/remotes\//, "") ?? null,
+          currentGitBranch,
+        });
   const branchNames = useMemo(() => branches.map((branch) => branch.name), [branches]);
   const branchByName = useMemo(
     () => new Map(branches.map((branch) => [branch.name, branch] as const)),
@@ -289,11 +301,12 @@ export function BranchToolbarBranchSelector({
         setBranchQuery("");
         return;
       }
+      refreshVcsBranch(branchCwd, environmentId);
       void queryClient.invalidateQueries({
         queryKey: gitQueryKeys.branches(branchCwd),
       });
     },
-    [branchCwd, queryClient],
+    [branchCwd, environmentId, queryClient],
   );
 
   const branchListScrollElementRef = useRef<HTMLDivElement | null>(null);
@@ -333,11 +346,15 @@ export function BranchToolbarBranchSelector({
     shouldVirtualizeBranchList,
   ]);
 
-  const triggerLabel = getBranchTriggerLabel({
-    activeWorktreePath,
-    effectiveEnvMode,
-    resolvedActiveBranch,
-  });
+  const triggerLabel = unavailableWorktree
+    ? "Worktree unavailable"
+    : detachedHead && !selectingWorktreeBase && resolvedActiveBranch === null
+      ? "Detached HEAD"
+      : getBranchTriggerLabel({
+          activeWorktreePath,
+          effectiveEnvMode,
+          resolvedActiveBranch,
+        });
 
   function renderPickerItem(itemValue: string, index: number, style?: CSSProperties) {
     if (checkoutPullRequestItemValue && itemValue === checkoutPullRequestItemValue) {
@@ -485,7 +502,7 @@ export function BranchToolbarBranchSelector({
             />
           )}
           <ComboboxInput
-            className="flex-1 rounded-md [&_input]:font-sans"
+            className="flex-1 rounded-control [&_input]:font-sans"
             inputClassName="ring-0"
             placeholder={studio ? "Find a branch, or type a new name" : "Search branches..."}
             showTrigger={false}

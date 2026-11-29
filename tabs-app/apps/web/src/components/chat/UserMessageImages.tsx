@@ -89,7 +89,7 @@ function AttachmentThumbnail({
   const [failedUrl, setFailedUrl] = useState<string | undefined>();
   const ready = image.previewUrl && image.previewUrl !== failedUrl;
   return (
-    <div className="overflow-hidden rounded-lg border border-border/80 bg-background/70">
+    <div className="overflow-hidden rounded-control border border-border/80 bg-background/70">
       {ready ? (
         <button
           type="button"

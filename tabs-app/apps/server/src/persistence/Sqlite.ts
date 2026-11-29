@@ -14,7 +14,7 @@ import * as ServerConfig from "../config.ts";
 // Size the -wal file is cut back to on the first commit after a WAL reset.
 export const WAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024;
 
-export const assertDatabaseCompatibility = Effect.fn("assertDatabaseCompatibility")(function* () {
+export const findIncompatibleMigration = Effect.fn("findIncompatibleMigration")(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Check before migrations: older builds must not write
   // into a database upgraded by another harness.
@@ -40,19 +40,23 @@ export const assertDatabaseCompatibility = Effect.fn("assertDatabaseCompatibilit
       [45, "ProjectionProjectsAutoPull"],
       [46, "RepairAutomaticSettlementTimestamps"],
     ]);
-    const incompatible = migrations.find(
+    return migrations.find(
       (row) =>
         !(supportedPreview && row.migration_id === 53) &&
         legacyNames.get(row.migration_id) !== row.name &&
         !migrationEntries.some(([id, name]) => id === row.migration_id && name === row.name),
     );
-    if (incompatible) {
-      const message = `This workspace database was upgraded by another Tabs version or development harness (migration ${incompatible.migration_id}: ${incompatible.name}). Your saved data has been preserved. Use the compatible version or restore a verified backup; resetting Tabs would erase your history.`;
-      yield* Effect.sync(() =>
-        console.error(`${BACKEND_STARTUP_ERROR_PREFIX}${JSON.stringify(message)}`),
-      );
-      return yield* Effect.fail(new MigrationError({ kind: "Failed", message }));
-    }
+  }
+});
+
+export const assertDatabaseCompatibility = Effect.fn("assertDatabaseCompatibility")(function* () {
+  const incompatible = yield* findIncompatibleMigration();
+  if (incompatible) {
+    const message = `This workspace database was upgraded by another Tabs version or development harness (migration ${incompatible.migration_id}: ${incompatible.name}). Your saved data has been preserved. Use the compatible version or restore a verified backup; resetting Tabs would erase your history.`;
+    yield* Effect.sync(() =>
+      console.error(`${BACKEND_STARTUP_ERROR_PREFIX}${JSON.stringify(message)}`),
+    );
+    return yield* Effect.fail(new MigrationError({ kind: "Failed", message }));
   }
 });
 
@@ -63,6 +67,11 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA busy_timeout = 5000;`;
     yield* assertDatabaseCompatibility();
     yield* sql`PRAGMA foreign_keys = ON;`;
+    const [page] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
+    if (page?.page_count === 0) {
+      // An existing SQLite file needs an offline rebuild to add the pointer map.
+      yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+    }
     yield* sql`PRAGMA journal_mode = WAL;`;
     // PASSIVE checkpoints never shrink the -wal file, so it otherwise keeps its
     // largest size until the last connection closes.

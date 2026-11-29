@@ -141,12 +141,7 @@ export function fromRunner(name: string, run: Runner): TextGeneration.TextGenera
         cwd: input.cwd,
         modelSelection: input.modelSelection,
         attachments: input.attachments,
-        ...buildThreadTitlePrompt({
-          message: input.message,
-          previousTitle: input.previousTitle,
-          linkedContext: input.linkedContext,
-          attachments: input.attachments,
-        }),
+        ...buildThreadTitlePrompt(input),
       });
       return {
         title: sanitizeThreadTitle(generated.title),

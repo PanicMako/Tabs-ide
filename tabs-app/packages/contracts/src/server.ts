@@ -22,9 +22,51 @@ import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ModelCapabilities } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
-import { ServerSettings } from "./settings.ts";
+import { ManagedPolicySummary } from "./managedPolicy.ts";
+import { ServerSettings, TextGeneratorConfig, TextGeneratorModel } from "./settings.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
+
+export const ListTextGeneratorModelsInput = Schema.Struct({
+  id: ProviderInstanceId,
+  /**
+   * Unsaved settings to check before saving, such as from the add dialog. A redacted key keeps
+   * the one saved under `id`.
+   */
+  config: Schema.optional(TextGeneratorConfig),
+  /** Skip the server's cached list and ask the API again. */
+  refresh: Schema.optional(Schema.Boolean),
+  /** Also have a model answer a tiny prompt, which proves the key, endpoint, and model. */
+  test: Schema.optional(Schema.Boolean),
+  /** With `test`, the model to try; a cheap listed one when omitted. */
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type ListTextGeneratorModelsInput = typeof ListTextGeneratorModelsInput.Type;
+
+export const ListTextGeneratorModelsResult = Schema.Struct({
+  models: Schema.Array(TextGeneratorModel),
+  /** The model that answered, when `test` was set. */
+  testedModel: Schema.optional(TrimmedNonEmptyString),
+  available: Schema.optional(Schema.Boolean),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type ListTextGeneratorModelsResult = typeof ListTextGeneratorModelsResult.Type;
+
+export const OtlpSignal = Schema.Literals(["traces", "metrics", "logs"]);
+export type OtlpSignal = typeof OtlpSignal.Type;
+
+export const OtlpEndpointCheckInput = Schema.Struct({
+  signal: OtlpSignal,
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048), Schema.isPattern(/^https?:\/\/./i)),
+});
+export type OtlpEndpointCheckInput = typeof OtlpEndpointCheckInput.Type;
+
+export const OtlpEndpointCheckResult = Schema.Union([
+  Schema.TaggedStruct("Accepted", { latencyMs: NonNegativeInt }),
+  Schema.TaggedStruct("Rejected", { status: NonNegativeInt }),
+  Schema.TaggedStruct("Unreachable", { timedOut: Schema.Boolean }),
+]);
+export type OtlpEndpointCheckResult = typeof OtlpEndpointCheckResult.Type;
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -413,6 +455,21 @@ export const ServerObservability = Schema.Struct({
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
+export const ServerPrepareTriageResult = Schema.Struct({
+  /** Composer text pointing to the playbook on the environment that prepared it. */
+  prompt: Schema.String,
+});
+export type ServerPrepareTriageResult = typeof ServerPrepareTriageResult.Type;
+
+export class ServerPrepareTriageError extends Schema.TaggedError<ServerPrepareTriageError>()(
+  "ServerPrepareTriageError",
+  {},
+) {
+  override get message(): string {
+    return "Could not prepare the triage session files.";
+  }
+}
+
 export const ServerTraceDiagnosticsErrorKind = Schema.Literals([
   "trace-file-not-found",
   "trace-file-read-failed",
@@ -680,10 +737,17 @@ export const ServerConfig = Schema.Struct({
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
   settings: ServerSettings,
+  managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   /** Whether shell subscriptions can emit an opt-in catch-up completion marker. */
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports thread families and omitted subagent shells. */
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
+  /** Whether the connected client may stop an individual native workflow. */
+  canStopClaudeWorkflow: Schema.optionalKey(Schema.Boolean),
+  /** Whether the connected client may stop individual subagents. Absent on older servers. */
+  canStopSubagent: Schema.optionalKey(Schema.Boolean),
+  /** Whether the authenticated session can prepare triage on this environment. */
+  canPrepareTriage: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports older-settled shell paging and exact counts. */
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   /** Whether shell.openInEditor honors `LaunchEditorInput.reveal` for the file-manager editor. */
@@ -698,6 +762,8 @@ export const ServerConfig = Schema.Struct({
   reasoningMessages: Schema.optionalKey(Schema.Boolean),
   /** Folder behind this environment's Scratch project. */
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Whether this connection can turn a dedicated Scratch folder into a project. */
+  canCreateProjectFromThread: Schema.optionalKey(Schema.Boolean),
   /** Folder that holds projects started from just a name. */
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
@@ -954,9 +1020,17 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
   }
 }
 
+export const StandaloneServerReleaseTrack = Schema.Struct({
+  channel: Schema.Literals(["stable", "nightly"]),
+  targetVersion: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type StandaloneServerReleaseTrack = typeof StandaloneServerReleaseTrack.Type;
+
+export const StandaloneServerReleaseTracks = Schema.Array(StandaloneServerReleaseTrack);
+export type StandaloneServerReleaseTracks = typeof StandaloneServerReleaseTracks.Type;
+
 export const ServerSelfUpdateInput = Schema.Struct({
-  /** Exact npm version of the `t3` package to install (never a dist-tag, so
-      the server and the acknowledging client agree on what was requested). */
+  /** Exact server release version used for standalone updates. */
   targetVersion: TrimmedNonEmptyString,
   /** Opt-in recovery for provider turns that are running when the server
       hands off to its replacement. Missing and false keep restart behavior

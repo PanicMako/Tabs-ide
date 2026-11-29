@@ -1,9 +1,25 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { parseStoredReference } from "@tabs/shared/secretProviders/storedReference";
 
 import { runProcess } from "../../processRunner";
+import { SecretResolver } from "../../secrets/SecretResolverCore.ts";
+import { requireSettingsSecret } from "../../secrets/settingsSecretValue.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import {
+  DEFAULT_GITHUB_HOST,
+  environmentGitHubToken,
+  hasExplicitGitHubHostSetting,
+  isGitHubHostEnabled,
+  normalizeGitHubHost,
+  pinnedGitHubAccount,
+  rawSavedGitHubToken,
+  type GitHubSourceControlSettings,
+} from "../../sourceControl/gitHubHostSettings.ts";
 import { GitHubCliError } from "../Errors.ts";
 import {
   GitHubCli,
@@ -786,15 +802,189 @@ export function pullRequestDetailNodeToRaw(raw: string): string {
   });
 }
 
-const makeGitHubCli = Effect.sync(() => {
+const makeGitHubCli = Effect.gen(function* () {
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const secretResolver = yield* Effect.serviceOption(SecretResolver);
+
+  const readSettings: Effect.Effect<GitHubSourceControlSettings> = Effect.gen(function* () {
+    if (Option.isNone(serverSettings)) return {};
+    const current = yield* serverSettings.value.getSettings.pipe(Effect.orDie);
+    const sourceControlHosts = (
+      current as { readonly sourceControlHosts?: { readonly github?: GitHubSourceControlSettings } }
+    ).sourceControlHosts;
+    return sourceControlHosts?.github ?? {};
+  });
+
+  const targetHostsForArgs = (args: ReadonlyArray<string>): Array<string> => {
+    const hosts: Array<string> = [];
+    const repoHost = (value: string | undefined) => {
+      if (value === undefined) return null;
+      if (/^https?:\/\//i.test(value)) {
+        try {
+          return normalizeGitHubHost(new URL(value).host);
+        } catch {
+          return null;
+        }
+      }
+      const parts = value.split("/");
+      return parts.length === 3 && parts[0] ? normalizeGitHubHost(parts[0]) : null;
+    };
+    if (args[0] === "repo" && args[1] === "view") {
+      const host = repoHost(args[2]);
+      if (host !== null) hosts.push(host);
+    }
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index]!;
+      let found: string | null = null;
+      if (arg === "--hostname") found = args[++index] ? normalizeGitHubHost(args[index]!) : null;
+      else if (arg.startsWith("--hostname=")) found = normalizeGitHubHost(arg.slice(11));
+      else if (arg === "--repo" || arg === "-R") found = repoHost(args[++index]);
+      else if (arg.startsWith("--repo=")) found = repoHost(arg.slice(7));
+      else if (arg.startsWith("-R")) found = repoHost(arg.slice(2));
+      else if (/^https?:\/\//i.test(arg)) found = repoHost(arg);
+      if (found !== null && found.length > 0) hosts.push(found);
+    }
+    return [...new Set(hosts)];
+  };
+
+  const resolveHostCredential = Effect.fn("git.GitHubCli.resolveHostCredential")(function* (
+    cwd: string,
+    host: string,
+    settings: GitHubSourceControlSettings,
+  ): Effect.fn.Return<{ readonly host: string; readonly token?: string }, GitHubCliError> {
+    const normalized = normalizeGitHubHost(host);
+    if (!isGitHubHostEnabled(settings, normalized)) {
+      return yield* new GitHubCliError({
+        operation: "execute",
+        detail: `GitHub integration is disabled for ${normalized} in Settings.`,
+      });
+    }
+    if (!hasExplicitGitHubHostSetting(settings, normalized)) {
+      return { host: normalized };
+    }
+    const rawToken = rawSavedGitHubToken(settings, normalized);
+    if (rawToken !== undefined) {
+      const reference = parseStoredReference(rawToken);
+      if (reference === null) {
+        return { host: normalized, token: rawToken };
+      }
+      if (Option.isNone(secretResolver)) {
+        return yield* new GitHubCliError({
+          operation: "execute",
+          detail: `Could not read the credential from the secret provider "${reference.provider}". Unlock or fix it in Settings, then try again.`,
+        });
+      }
+      const resolved = yield* requireSettingsSecret(secretResolver.value, reference).pipe(
+        Effect.mapError(
+          (error) =>
+            new GitHubCliError({ operation: "execute", detail: error.message, cause: error }),
+        ),
+      );
+      return { host: normalized, token: resolved.trim() };
+    }
+
+    const env = yield* HostProcessEnvironment;
+    const envHit = environmentGitHubToken(normalized, env);
+    if (envHit !== undefined) {
+      return { host: normalized, token: envHit.token };
+    }
+
+    const account = pinnedGitHubAccount(settings, normalized);
+    const readGhToken = (pinnedUser?: string) =>
+      Effect.tryPromise({
+        try: () =>
+          runProcess(
+            "gh",
+            [
+              "auth",
+              "token",
+              "--hostname",
+              normalized,
+              ...(pinnedUser ? ["--user", pinnedUser] : []),
+            ],
+            {
+              cwd,
+              timeoutMs: 5_000,
+              allowNonZeroExit: true,
+              env: {
+                ...globalThis.process.env,
+                GH_DEBUG: "",
+                GH_PROMPT_DISABLED: "1",
+                GH_TOKEN: "",
+                GITHUB_TOKEN: "",
+                GH_ENTERPRISE_TOKEN: "",
+                GITHUB_ENTERPRISE_TOKEN: "",
+              },
+            },
+          ),
+        catch: (error) => normalizeGitHubCliError("execute", error),
+      });
+
+    if (account !== undefined) {
+      const pinnedResult = yield* readGhToken(account);
+      const pinnedToken = pinnedResult.code === 0 ? pinnedResult.stdout.trim() : "";
+      if (pinnedToken.length > 0) return { host: normalized, token: pinnedToken };
+    }
+    const activeResult = yield* readGhToken();
+    const activeToken = activeResult.code === 0 ? activeResult.stdout.trim() : "";
+    if (activeToken.length === 0) {
+      return yield* new GitHubCliError({
+        operation: "execute",
+        detail: "GitHub CLI is not authenticated. Run `gh auth login` and retry.",
+      });
+    }
+    return { host: normalized, token: activeToken };
+  });
+
   const execute: GitHubCliShape["execute"] = (input) =>
-    Effect.tryPromise({
-      try: () =>
-        runProcess("gh", input.args, {
-          cwd: input.cwd,
-          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        }),
-      catch: (error) => normalizeGitHubCliError("execute", error),
+    Effect.gen(function* () {
+      const [settings, processEnv] = yield* Effect.all([readSettings, HostProcessEnvironment]);
+      const explicitHosts = targetHostsForArgs(input.args);
+      for (const host of explicitHosts) {
+        if (!isGitHubHostEnabled(settings, host)) {
+          return yield* new GitHubCliError({
+            operation: "execute",
+            detail: `GitHub integration is disabled for ${host} in Settings.`,
+          });
+        }
+      }
+      const hasAnySettings =
+        Object.keys(settings.hosts ?? {}).length > 0 ||
+        Object.keys(settings.tokens ?? {}).length > 0;
+      let targetHost: string | undefined;
+      if (explicitHosts.length === 1) {
+        [targetHost] = explicitHosts;
+      } else if (explicitHosts.length === 0 && hasAnySettings) {
+        const repo = yield* Effect.promise(() => resolveGitHubRepository(input.cwd));
+        const envHost = processEnv.GH_HOST?.trim();
+        targetHost = repo?.host ?? (envHost ? normalizeGitHubHost(envHost) : DEFAULT_GITHUB_HOST);
+      }
+
+      const auth =
+        targetHost !== undefined
+          ? yield* resolveHostCredential(input.cwd, targetHost, settings)
+          : undefined;
+      const env =
+        auth?.token === undefined
+          ? undefined
+          : {
+              ...globalThis.process.env,
+              GH_HOST: auth.host,
+              GH_TOKEN: auth.token,
+              GITHUB_TOKEN: auth.token,
+              GH_ENTERPRISE_TOKEN: auth.token,
+              GITHUB_ENTERPRISE_TOKEN: auth.token,
+              GH_DEBUG: "",
+            };
+      return yield* Effect.tryPromise({
+        try: () =>
+          runProcess("gh", input.args, {
+            cwd: input.cwd,
+            timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+            ...(env === undefined ? {} : { env }),
+          }),
+        catch: (error) => normalizeGitHubCliError("execute", error),
+      });
     });
 
   const cliService = {
@@ -829,41 +1019,23 @@ const makeGitHubCli = Effect.sync(() => {
       const limit = input.limit ?? 50;
       // A head selector or a page past one GraphQL page keeps gh's own handling.
       const query = buildPullRequestListQuery(input.state ?? "all");
-      const viaGraphQl = (transport: "direct" | "cli") =>
-        (transport === "direct"
-          ? Effect.tryPromise({
-              try: async () => {
-                const repository = await resolveGitHubRepository(input.cwd);
-                if (repository === null) throw new Error("No GitHub repository was found.");
-                return githubGraphql({
-                  cwd: input.cwd,
-                  host: repository.host,
-                  query,
-                  variables: {
-                    owner: repository.owner,
-                    name: repository.name,
-                    limit: Math.trunc(limit),
-                  },
-                });
-              },
-              catch: (error) => normalizeGitHubCliError("stdout", error),
-            })
-          : execute({
-              cwd: input.cwd,
-              args: [
-                "api",
-                "graphql",
-                "-F",
-                "owner={owner}",
-                "-F",
-                "name={repo}",
-                "-F",
-                `limit=${Math.trunc(limit)}`,
-                "-f",
-                `query=${query}`,
-              ],
-            }).pipe(Effect.map((result) => result.stdout))
-        ).pipe(
+      const viaGraphQl = execute({
+        cwd: input.cwd,
+        args: [
+          "api",
+          "graphql",
+          "-F",
+          "owner={owner}",
+          "-F",
+          "name={repo}",
+          "-F",
+          `limit=${Math.trunc(limit)}`,
+          "-f",
+          `query=${query}`,
+        ],
+      }).pipe(Effect.map((result) => result.stdout));
+      const decodeGraphQl = (raw: Effect.Effect<string, GitHubCliError>) =>
+        raw.pipe(
           Effect.flatMap((stdout) =>
             Effect.try({
               try: () => pullRequestListNodesToRaw(stdout),
@@ -873,11 +1045,32 @@ const makeGitHubCli = Effect.sync(() => {
           Effect.flatMap(decodeList),
         );
       // Direct HTTPS first (no process start), then the CLI's own GraphQL, then `gh pr list`.
-      const fast =
-        input.headSelector || limit > PULL_REQUEST_LIST_MAX_FAST_LIMIT || limit < 1
-          ? null
-          : viaGraphQl("direct").pipe(Effect.catch(() => viaGraphQl("cli")));
-      return (fast === null ? viaCli : fast.pipe(Effect.catch(() => viaCli))).pipe(
+      const viaGraphQlOrCli = decodeGraphQl(viaGraphQl).pipe(Effect.catch(() => viaCli));
+      const fast = Effect.gen(function* () {
+        const repository = yield* tryResolveRepository(input.cwd);
+        if (repository === null) return yield* viaGraphQlOrCli;
+        const auth = yield* prepareDirectHost(input.cwd, repository.host);
+        return yield* decodeGraphQl(
+          Effect.tryPromise({
+            try: () =>
+              githubGraphql({
+                cwd: input.cwd,
+                host: repository.host,
+                ...auth,
+                query,
+                variables: {
+                  owner: repository.owner,
+                  name: repository.name,
+                  limit: Math.trunc(limit),
+                },
+              }),
+            catch: (error) => normalizeGitHubCliError("stdout", error),
+          }),
+        ).pipe(Effect.catch(() => viaGraphQlOrCli));
+      });
+      const listing =
+        input.headSelector || limit > PULL_REQUEST_LIST_MAX_FAST_LIMIT || limit < 1 ? viaCli : fast;
+      return listing.pipe(
         Effect.map((pullRequests) => pullRequests.map(normalizePullRequestSummary)),
       );
     },
@@ -1213,171 +1406,238 @@ const makeGitHubCli = Effect.sync(() => {
   const direct = <A, E>(attempt: () => Promise<A>, fallback: Effect.Effect<A, E>) =>
     Effect.tryPromise({ try: attempt, catch: (error) => error }).pipe(Effect.catch(() => fallback));
 
+  const prepareDirectHost = (cwd: string, host: string) =>
+    Effect.gen(function* () {
+      const settings = yield* readSettings;
+      const auth = yield* resolveHostCredential(cwd, host, settings);
+      return { settings, ...(auth.token === undefined ? {} : { token: auth.token }) };
+    });
+
+  const tryResolveRepository = (cwd: string) =>
+    Effect.tryPromise(() => resolveGitHubRepository(cwd)).pipe(
+      Effect.catch(() => Effect.succeed(null)),
+    );
+
   const directFiles: GitHubCliShape["getPullRequestFiles"] = (input) =>
-    direct(async () => {
-      const repository = await resolveGitHubRepository(input.cwd);
-      if (repository === null || !/^\d+$/.test(input.reference)) throw new Error("no repository");
-      const rows: Array<Record<string, unknown>> = [];
-      for (let page = 1; page <= 10; page += 1) {
-        const body = (await githubRestGet({
-          cwd: input.cwd,
-          host: repository.host,
-          path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
-            repository.name,
-          )}/pulls/${input.reference}/files?per_page=100&page=${page}`,
-        })) as Array<Record<string, unknown>>;
-        if (!Array.isArray(body)) throw new Error("unexpected files response");
-        rows.push(...body);
-        if (body.length < 100) break;
-      }
-      // Decoded and bounded by the CLI path's own code, so both paths answer identically.
-      return rows;
-    }, Effect.succeed(null)).pipe(
-      Effect.flatMap((rows) =>
-        rows === null
-          ? cliService.getPullRequestFiles(input)
-          : Effect.gen(function* () {
-              const pages = yield* decodeGitHubJson(
-                JSON.stringify([rows]),
-                Schema.Array(Schema.Array(RawGitHubPullRequestFileSchema)),
-                "getPullRequestFiles",
-                "GitHub returned invalid pull request file JSON.",
-              );
-              return boundPullRequestFiles(pages.flat());
-            }).pipe(Effect.catch(() => cliService.getPullRequestFiles(input))),
-      ),
+    tryResolveRepository(input.cwd).pipe(
+      Effect.flatMap((repository) => {
+        if (repository === null || !/^\d+$/.test(input.reference)) {
+          return cliService.getPullRequestFiles(input);
+        }
+        return prepareDirectHost(input.cwd, repository.host).pipe(
+          Effect.flatMap(({ settings, token }) =>
+            direct(async () => {
+              const rows: Array<Record<string, unknown>> = [];
+              for (let page = 1; page <= 10; page += 1) {
+                const body = (await githubRestGet({
+                  cwd: input.cwd,
+                  host: repository.host,
+                  settings,
+                  ...(token === undefined ? {} : { token }),
+                  path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
+                    repository.name,
+                  )}/pulls/${input.reference}/files?per_page=100&page=${page}`,
+                })) as Array<Record<string, unknown>>;
+                if (!Array.isArray(body)) throw new Error("unexpected files response");
+                rows.push(...body);
+                if (body.length < 100) break;
+              }
+              return rows;
+            }, Effect.succeed(null)),
+          ),
+          Effect.flatMap((rows) =>
+            rows === null
+              ? cliService.getPullRequestFiles(input)
+              : Effect.gen(function* () {
+                  const pages = yield* decodeGitHubJson(
+                    JSON.stringify([rows]),
+                    Schema.Array(Schema.Array(RawGitHubPullRequestFileSchema)),
+                    "getPullRequestFiles",
+                    "GitHub returned invalid pull request file JSON.",
+                  );
+                  return boundPullRequestFiles(pages.flat());
+                }).pipe(Effect.catch(() => cliService.getPullRequestFiles(input))),
+          ),
+        );
+      }),
     );
 
   const directReviewThreads: GitHubCliShape["getPullRequestReviewThreads"] = (input) =>
-    direct(async () => {
-      const repository = await resolveGitHubRepository(input.cwd);
-      if (repository === null || !/^\d+$/.test(input.reference)) throw new Error("no repository");
-      const threads: ReturnType<typeof decodeGitHubReviewThreads> = [];
-      let cursor: string | null = null;
-      for (let page = 0; page < 20; page += 1) {
-        const body = JSON.parse(
-          await githubGraphql({
-            cwd: input.cwd,
-            host: repository.host,
-            query: REVIEW_THREADS_QUERY,
-            variables: {
-              owner: repository.owner,
-              name: repository.name,
-              number: Number(input.reference),
-              cursor,
-            },
-          }),
-        ) as unknown;
-        threads.push(...decodeGitHubReviewThreads(body));
-        const connection = object(
-          object(object(object(object(body)?.data)?.repository)?.pullRequest)?.reviewThreads,
+    tryResolveRepository(input.cwd).pipe(
+      Effect.flatMap((repository) => {
+        if (repository === null || !/^\d+$/.test(input.reference)) {
+          return cliService.getPullRequestReviewThreads(input);
+        }
+        return prepareDirectHost(input.cwd, repository.host).pipe(
+          Effect.flatMap(({ settings, token }) =>
+            direct(async () => {
+              const threads: ReturnType<typeof decodeGitHubReviewThreads> = [];
+              let cursor: string | null = null;
+              for (let page = 0; page < 20; page += 1) {
+                const body = JSON.parse(
+                  await githubGraphql({
+                    cwd: input.cwd,
+                    host: repository.host,
+                    settings,
+                    ...(token === undefined ? {} : { token }),
+                    query: REVIEW_THREADS_QUERY,
+                    variables: {
+                      owner: repository.owner,
+                      name: repository.name,
+                      number: Number(input.reference),
+                      cursor,
+                    },
+                  }),
+                ) as unknown;
+                threads.push(...decodeGitHubReviewThreads(body));
+                const connection = object(
+                  object(object(object(object(body)?.data)?.repository)?.pullRequest)
+                    ?.reviewThreads,
+                );
+                const pageInfo = object(connection?.pageInfo);
+                const nextCursor = nonEmptyText(pageInfo?.endCursor);
+                if (pageInfo?.hasNextPage !== true || !nextCursor) break;
+                cursor = nextCursor;
+              }
+              return threads;
+            }, cliService.getPullRequestReviewThreads(input)),
+          ),
         );
-        const pageInfo = object(connection?.pageInfo);
-        const nextCursor = nonEmptyText(pageInfo?.endCursor);
-        if (pageInfo?.hasNextPage !== true || !nextCursor) break;
-        cursor = nextCursor;
-      }
-      return threads;
-    }, cliService.getPullRequestReviewThreads(input));
+      }),
+    );
 
   const directStack: GitHubCliShape["getPullRequestStack"] = (input) =>
-    Effect.tryPromise({
-      try: async () => {
-        const repository = input.repository
-          ? (() => {
-              const [owner, name] = input.repository!.split("/");
-              return owner && name ? { host: input.host ?? "github.com", owner, name } : null;
-            })()
-          : await resolveGitHubRepository(input.cwd);
-        if (repository === null) throw new Error("no repository");
-        try {
-          const body = await githubRestGet({
-            cwd: input.cwd,
-            host: repository.host,
-            path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
-              repository.name,
-            )}/stacks?pull_request=${encodeURIComponent(input.reference)}`,
-          });
-          return decodePullRequestStacksJson(JSON.stringify(body));
-        } catch (error) {
-          // Stacks are not offered everywhere: these answers mean "none", not "try the CLI".
-          if (error instanceof Error && /responded (404|403|410|422)\./.test(error.message)) {
-            return null;
-          }
-          throw error;
-        }
-      },
-      catch: (error) => error,
-    }).pipe(Effect.catch(() => cliService.getPullRequestStack(input)));
+    Effect.tryPromise(async () => {
+      if (input.repository) {
+        const [owner, name] = input.repository.split("/");
+        return owner && name ? { host: input.host ?? "github.com", owner, name } : null;
+      }
+      return await resolveGitHubRepository(input.cwd);
+    }).pipe(
+      Effect.catch(() => Effect.succeed(null)),
+      Effect.flatMap((repository) => {
+        if (repository === null) return cliService.getPullRequestStack(input);
+        return prepareDirectHost(input.cwd, repository.host).pipe(
+          Effect.flatMap(({ settings, token }) =>
+            Effect.tryPromise({
+              try: async () => {
+                try {
+                  const body = await githubRestGet({
+                    cwd: input.cwd,
+                    host: repository.host,
+                    settings,
+                    ...(token === undefined ? {} : { token }),
+                    path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
+                      repository.name,
+                    )}/stacks?pull_request=${encodeURIComponent(input.reference)}`,
+                  });
+                  return decodePullRequestStacksJson(JSON.stringify(body));
+                } catch (error) {
+                  if (
+                    error instanceof Error &&
+                    /responded (404|403|410|422)\./.test(error.message)
+                  ) {
+                    return null;
+                  }
+                  throw error;
+                }
+              },
+              catch: (error) => error,
+            }).pipe(Effect.catch(() => cliService.getPullRequestStack(input))),
+          ),
+        );
+      }),
+    );
 
   const resolvePullRequestNumber: GitHubCliShape["resolvePullRequestNumber"] = (input) => {
     const reference = input.reference.trim();
     const numeric = /^#?(\d+)$/.exec(reference) ?? /\/pull\/(\d+)(?:[/?#].*)?$/.exec(reference);
     if (numeric?.[1]) return Effect.succeed(Number(numeric[1]));
-    return Effect.tryPromise({
-      try: async () => {
-        const repository = await resolveGitHubRepository(input.cwd);
-        if (repository === null) return null;
-        const body = JSON.parse(
-          await githubGraphql({
-            cwd: input.cwd,
-            host: repository.host,
-            query: `query($owner: String!, $name: String!, $head: String!) {
+    return tryResolveRepository(input.cwd).pipe(
+      Effect.flatMap((repository) => {
+        if (repository === null) return Effect.succeed(null);
+        return prepareDirectHost(input.cwd, repository.host).pipe(
+          Effect.flatMap(({ settings, token }) =>
+            Effect.tryPromise({
+              try: async () => {
+                const body = JSON.parse(
+                  await githubGraphql({
+                    cwd: input.cwd,
+                    host: repository.host,
+                    settings,
+                    ...(token === undefined ? {} : { token }),
+                    query: `query($owner: String!, $name: String!, $head: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $head, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes { number state }
     }
   }
 }`,
-            variables: { owner: repository.owner, name: repository.name, head: reference },
-          }),
-        ) as {
-          data?: {
-            repository?: {
-              pullRequests?: { nodes?: ReadonlyArray<{ number: number; state: string }> };
-            };
-          };
-        };
-        const nodes = body.data?.repository?.pullRequests?.nodes ?? [];
-        // What `gh pr view <branch>` prefers: an open pull request, else the latest one.
-        return (nodes.find((node) => node.state === "OPEN") ?? nodes[0])?.number ?? null;
-      },
-      catch: (error) => error,
-    }).pipe(Effect.catch(() => Effect.succeed(null)));
+                    variables: { owner: repository.owner, name: repository.name, head: reference },
+                  }),
+                ) as {
+                  data?: {
+                    repository?: {
+                      pullRequests?: { nodes?: ReadonlyArray<{ number: number; state: string }> };
+                    };
+                  };
+                };
+                const nodes = body.data?.repository?.pullRequests?.nodes ?? [];
+                return (nodes.find((node) => node.state === "OPEN") ?? nodes[0])?.number ?? null;
+              },
+              catch: (error) => error,
+            }).pipe(Effect.catch(() => Effect.succeed(null))),
+          ),
+          Effect.catch(() => Effect.succeed(null)),
+        );
+      }),
+    );
   };
 
   const directPullRequest: GitHubCliShape["getPullRequest"] = (input) =>
-    resolvePullRequestNumber(input).pipe(
-      Effect.flatMap((number) =>
-        number === null
-          ? cliService.getPullRequest(input)
-          : Effect.tryPromise({
-              try: async () => {
-                const repository = await resolveGitHubRepository(input.cwd);
-                if (repository === null) throw new Error("no repository");
-                return pullRequestDetailNodeToRaw(
-                  await githubGraphql({
-                    cwd: input.cwd,
-                    host: repository.host,
-                    query: PULL_REQUEST_DETAIL_QUERY,
-                    variables: { owner: repository.owner, name: repository.name, number },
-                  }),
-                );
-              },
-              catch: (error) => error,
-            }).pipe(
-              Effect.flatMap((raw) =>
-                decodeGitHubJson(
-                  raw,
-                  RawGitHubPullRequestSchema,
-                  "getPullRequest",
-                  "GitHub returned invalid pull request JSON.",
-                ),
+    tryResolveRepository(input.cwd).pipe(
+      Effect.flatMap((repository) => {
+        if (repository === null) return cliService.getPullRequest(input);
+        return prepareDirectHost(input.cwd, repository.host).pipe(
+          Effect.flatMap(({ settings, token }) =>
+            resolvePullRequestNumber(input).pipe(
+              Effect.flatMap((number) =>
+                number === null
+                  ? cliService.getPullRequest(input)
+                  : Effect.tryPromise({
+                      try: async () =>
+                        pullRequestDetailNodeToRaw(
+                          await githubGraphql({
+                            cwd: input.cwd,
+                            host: repository.host,
+                            settings,
+                            ...(token === undefined ? {} : { token }),
+                            query: PULL_REQUEST_DETAIL_QUERY,
+                            variables: {
+                              owner: repository.owner,
+                              name: repository.name,
+                              number,
+                            },
+                          }),
+                        ),
+                      catch: (error) => error,
+                    }).pipe(
+                      Effect.flatMap((raw) =>
+                        decodeGitHubJson(
+                          raw,
+                          RawGitHubPullRequestSchema,
+                          "getPullRequest",
+                          "GitHub returned invalid pull request JSON.",
+                        ),
+                      ),
+                      Effect.map(normalizePullRequestSummary),
+                      Effect.catch(() => cliService.getPullRequest(input)),
+                    ),
               ),
-              Effect.map(normalizePullRequestSummary),
-              Effect.catch(() => cliService.getPullRequest(input)),
             ),
-      ),
+          ),
+        );
+      }),
     );
 
   const service = {

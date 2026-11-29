@@ -3,8 +3,15 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DEFAULT_WORKSPACE_CLEANUP_RULES, type WorkspaceCleanupRules } from "@tabs/contracts";
+import {
+  DEFAULT_WORKSPACE_CLEANUP_RULES,
+  ProjectId,
+  ThreadId,
+  type TaskFolder,
+  type WorkspaceCleanupRules,
+} from "@tabs/contracts";
 import { parseWorktrees } from "../workspaceMaintenance.ts";
+import { allocateTaskRoot } from "../workspace/TaskFolderLayout.ts";
 import { runGit } from "./gitEvidence.ts";
 import { listRuns } from "./history.ts";
 import { applyCleanup, scanWorktrees, type WorkspaceCleanupDeps } from "./service.ts";
@@ -70,6 +77,57 @@ const scanInput = (cwd: string, rules: Partial<WorkspaceCleanupRules> = {}) => (
 });
 
 describe("workspace cleanup against real git", () => {
+  it("groups a task folder across repositories and keeps it when a sibling becomes dirty", async () => {
+    const project = await fixture();
+    const sibling = await fixture();
+    const root = await allocateTaskRoot(path.join(project.base, "trees"));
+    const projectPath = path.join(root, "project");
+    const worktreePath = path.join(projectPath, "api");
+    git(project.repo, "worktree", "add", "-b", "task", projectPath);
+    git(sibling.repo, "worktree", "add", "-b", "task", worktreePath);
+    const folder: TaskFolder = {
+      root,
+      anchor: project.base,
+      projectId: ProjectId.make("project"),
+      threadId: ThreadId.make("thread"),
+      projectRoot: project.repo,
+      projectPath,
+      projectIsWorktree: true,
+      branch: "task",
+      repositories: [{ name: "API", repositoryPath: sibling.repo, worktreePath, baseRef: "main" }],
+    };
+    const removed: string[][] = [];
+    const deps: WorkspaceCleanupDeps = {
+      ...project.deps(),
+      readTaskFolders: async () => [{ root, folder }],
+      removeTaskFolder: async (_folder, paths, validate) => {
+        if (!(await validate())) throw new Error("Task changed");
+        removed.push([...paths]);
+      },
+    };
+    const input = scanInput(project.repo, { keepIfDirty: false });
+    const scan = await scanWorktrees(deps, input);
+    expect(scan.items).toHaveLength(1);
+    expect(scan.items[0]).toMatchObject({
+      path: root,
+      verdict: "safe",
+      taskFolderRepositories: [projectPath, worktreePath],
+    });
+    const apply = {
+      cwd: project.repo,
+      rules: input.rules,
+      selections: [{ id: scan.items[0]!.id, path: root, confirmed: true }],
+      dryRun: false,
+    };
+    await fs.writeFile(path.join(worktreePath, "notes.txt"), "local changes");
+    expect((await applyCleanup(deps, apply)).outcomes[0]?.status).toBe("skipped");
+    expect(removed).toEqual([]);
+    await fs.unlink(path.join(worktreePath, "notes.txt"));
+    expect((await applyCleanup(deps, apply)).outcomes[0]?.status).toBe("removed");
+    expect(removed).toEqual([[projectPath, worktreePath]]);
+    expect(project.removed).toEqual([]);
+  });
+
   it("classifies merged, dirty, unpushed and unmanaged worktrees with evidence", async () => {
     const f = await fixture();
     const merged = f.addTree("merged");

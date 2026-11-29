@@ -22,7 +22,7 @@ export function ProviderAccentPicker({
             aria-pressed={selected}
             title={selected ? `${choice.label} (click to clear)` : choice.label}
             onClick={() => onChange(selected ? null : choice.value)}
-            className="size-4 border border-border [border-radius:var(--radius-control)] aria-pressed:ring-1 aria-pressed:ring-foreground aria-pressed:ring-offset-1 aria-pressed:ring-offset-background"
+            className="size-4 border border-border rounded-small aria-pressed:ring-1 aria-pressed:ring-foreground aria-pressed:ring-offset-1 aria-pressed:ring-offset-background"
             style={{ backgroundColor: choice.value }}
           />
         );

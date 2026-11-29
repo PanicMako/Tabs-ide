@@ -16,7 +16,7 @@ export function AuditReadinessDashboard({
   onRunScan,
 }: AuditReadinessProps) {
   return (
-    <div className="p-6 border border-border bg-card rounded-xl space-y-6">
+    <div className="p-6 border border-border bg-card rounded-surface space-y-6">
       {/* Welcome Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
@@ -26,7 +26,7 @@ export function AuditReadinessDashboard({
             </h2>
             <Badge
               variant="outline"
-              className="text-[10px] border-emerald-500/30 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10"
+              className="text-[10px] border-success/30 text-success bg-success/10"
             >
               System Ready
             </Badge>
@@ -39,7 +39,7 @@ export function AuditReadinessDashboard({
 
         <Button
           onClick={onRunScan}
-          className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs px-5 py-2.5 rounded-lg shadow-md transition"
+          className="text-xs"
         >
           Launch {activeMode.replace("_", " ")} Scan
         </Button>
@@ -47,9 +47,9 @@ export function AuditReadinessDashboard({
 
       {/* Subsystem Readiness Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="p-3.5 bg-muted/50 border border-border rounded-lg space-y-1.5">
+        <div className="p-3.5 bg-muted/50 border border-border rounded-control space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <Cpu size={14} className="text-blue-600 dark:text-blue-400" />
+            <Cpu size={14} className="text-info" />
             <span>AST Intelligence & Indexer</span>
           </div>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
@@ -58,9 +58,9 @@ export function AuditReadinessDashboard({
           </p>
         </div>
 
-        <div className="p-3.5 bg-muted/50 border border-border rounded-lg space-y-1.5">
+        <div className="p-3.5 bg-muted/50 border border-border rounded-control space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
+            <ShieldCheck size={14} className="text-success" />
             <span>Sandboxed Analyzers</span>
           </div>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
@@ -68,9 +68,9 @@ export function AuditReadinessDashboard({
           </p>
         </div>
 
-        <div className="p-3.5 bg-muted/50 border border-border rounded-lg space-y-1.5">
+        <div className="p-3.5 bg-muted/50 border border-border rounded-control space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <Zap size={14} className="text-purple-600 dark:text-purple-400" />
+            <Zap size={14} className="text-primary" />
             <span>Disproof Agent & FP Memory</span>
           </div>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
@@ -118,9 +118,9 @@ export function AuditReadinessDashboard({
               <div
                 key={preset.id}
                 onClick={() => onSelectMode(preset.id)}
-                className={`p-3.5 rounded-lg border text-xs cursor-pointer transition ${
+                className={`p-3.5 rounded-control border text-xs cursor-pointer transition ${
                   isSelected
-                    ? "bg-primary/10 border-primary text-foreground shadow-xs"
+                    ? "bg-muted/60 border-foreground/30 text-foreground"
                     : "bg-muted/40 border-border text-foreground hover:border-border/80 hover:bg-muted/70"
                 }`}
               >

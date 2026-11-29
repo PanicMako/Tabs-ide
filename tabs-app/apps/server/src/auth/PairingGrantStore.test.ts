@@ -151,6 +151,7 @@ it.layer(NodeServices.layer)("PairingGrantStore.layer", (it) => {
         "terminal:operate",
         "review:write",
         "relay:read",
+        "settings:write",
         "access:read",
         "access:write",
         "relay:write",

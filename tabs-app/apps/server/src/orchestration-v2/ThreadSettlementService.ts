@@ -188,12 +188,16 @@ export function resolveAutoSettlementAt(input: {
   readonly nowMs: number;
   readonly autoSettleAfterDays: number | null;
   readonly autoSettleOnMerge: boolean;
+  readonly autoSettleKeepPullRequests?: boolean;
 }): DateTime.Utc | null {
   const { thread } = input;
   let pullRequest = input.pullRequest;
   const links = visibleThreadPullRequests(thread.pullRequests ?? []);
-  if (links.some((link) => link.snapshot === null || link.snapshot.state === "open")) return null;
-  if (links.length > 0) {
+  if (links.some((link) => link.snapshot === null)) return null;
+  const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
+  if (hasOpenLink) {
+    pullRequest = null;
+  } else if (links.length > 0) {
     const terminalAt = (link: (typeof links)[number]) => {
       const snapshot = link.snapshot;
       const value = snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt;
@@ -222,6 +226,14 @@ export function resolveAutoSettlementAt(input: {
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
     return activityAtMs === null ? thread.createdAt : DateTime.makeUnsafe(activityAtMs);
   }
+  if (
+    input.autoSettleKeepPullRequests &&
+    (hasOpenLink ||
+      pullRequest !== null ||
+      thread.linkedPullRequest != null ||
+      thread.branchPullRequest != null)
+  )
+    return null;
   if (input.autoSettleAfterDays === null || activityAtMs === null) return null;
   return activityAtMs < input.nowMs - input.autoSettleAfterDays * DAY_MS
     ? DateTime.makeUnsafe(activityAtMs)
@@ -254,6 +266,7 @@ export function autoSettlementSettingsKey(
 ): string {
   return JSON.stringify([
     settings.sidebarAutoSettleOnMerge,
+    settings.sidebarAutoSettleKeepPullRequests,
     settings.sidebarAutoSettleAfterDays,
     // Only entries that touch settlement, in a stable order, so a project
     // override on an unrelated key does not queue a sweep. JSON drops
@@ -262,12 +275,14 @@ export function autoSettlementSettingsKey(
       .filter(
         ([, entry]) =>
           entry.sidebarAutoSettleOnMerge !== undefined ||
+          entry.sidebarAutoSettleKeepPullRequests !== undefined ||
           entry.sidebarAutoSettleAfterDays !== undefined,
       )
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([projectId, entry]) => [
         projectId,
         entry.sidebarAutoSettleOnMerge ?? "inherit",
+        entry.sidebarAutoSettleKeepPullRequests ?? "inherit",
         entry.sidebarAutoSettleAfterDays === undefined
           ? "inherit"
           : entry.sidebarAutoSettleAfterDays,
@@ -323,6 +338,7 @@ export const make = Effect.gen(function* () {
           nowMs: DateTime.toEpochMillis(decisionNow),
           autoSettleAfterDays: currentSettings.sidebarAutoSettleAfterDays,
           autoSettleOnMerge: currentSettings.sidebarAutoSettleOnMerge,
+          autoSettleKeepPullRequests: currentSettings.sidebarAutoSettleKeepPullRequests,
         });
         if (settledAt === null) return thread;
         const uuid = yield* crypto.randomUUIDv4;
@@ -352,7 +368,16 @@ export const make = Effect.gen(function* () {
     // a source-control lookup can delay or fail an otherwise eligible thread.
     const lookupCandidates = (yield* Effect.forEach(
       candidates,
-      (thread) => settleThread(thread, null),
+      (thread) => {
+        const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
+        if (
+          projectSettings.sidebarAutoSettleKeepPullRequests &&
+          thread.branch !== null &&
+          visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
+        )
+          return Effect.succeed(thread);
+        return settleThread(thread, null);
+      },
       { concurrency: 8 },
     ))
       .filter((thread) => thread !== null)
@@ -447,6 +472,7 @@ export const make = Effect.gen(function* () {
             nowMs: DateTime.toEpochMillis(decisionNow),
             autoSettleAfterDays: settings.sidebarAutoSettleAfterDays,
             autoSettleOnMerge: settings.sidebarAutoSettleOnMerge,
+            autoSettleKeepPullRequests: settings.sidebarAutoSettleKeepPullRequests,
           }) !== null
         );
       });

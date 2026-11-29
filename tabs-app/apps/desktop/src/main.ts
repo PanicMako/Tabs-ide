@@ -3,13 +3,32 @@ import { installNativeQuickActionsForwarding } from "./nativeQuickActions";
 import { createQuitKeyGate, isQuitChord, type QuitConfirmationMode } from "./quitConfirmation";
 import { isTabsLogoVariant, resolveTabsLogoVariant } from "@tabs/shared/tabsBrand";
 import {
+  PROMPT_LINK_SCHEME,
+  promptLinkDeepLink,
+  readPromptLinkTarget,
+} from "@tabs/shared/promptLinks";
+import {
+  createDesktopPromptLinks,
+  PROMPT_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_PROMPT_LINKS_CHANNEL,
+} from "./desktopPromptLinks";
+import {
+  createDesktopBrowserLinks,
+  DESKTOP_BROWSER_LINKS_PENDING_CHANNEL,
+  TAKE_PENDING_BROWSER_LINKS_CHANNEL,
+} from "./desktopBrowserLinks";
+import {
   findDownloadedInstaller,
   installedMacApplication,
   trashVerifiedInstaller,
 } from "./installerCleanup";
 import { generateCommitDraft } from "./commitDraftClient";
 import { extensionHostVersion } from "./extensionHostVersion";
-import { writeBackendBootstrap } from "./backendBootstrap";
+import {
+  formatAboutCommitHash,
+  resolveBackendCommitHash,
+  writeBackendBootstrap,
+} from "./backendBootstrap";
 import { waitForBackendListener } from "./backendReadiness";
 import { createStartupWindowReveal } from "./startupWindowReveal";
 import { officialExchangeTrust } from "./officialExchangeTrust";
@@ -27,10 +46,16 @@ import {
 import { AgentsWindowManager } from "./agentsWindowManager";
 import { isLightDesktopTheme } from "./desktopTheme";
 import { desktopZoomFactor, desktopZoomMenu } from "./desktopZoom";
+import { resolveDesktopMenuLocale, translateDesktopMenu } from "./desktopMenuI18n";
 import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
 import { DataRecovery } from "./dataRecovery";
 import { probeBrowserReadiness } from "./browserReadiness";
-import type { BrowserComparisonInput } from "@tabs/contracts";
+import type {
+  BrowserComparisonInput,
+  DesktopPreviewTunnelTarget,
+  EnvironmentId,
+  ThreadId,
+} from "@tabs/contracts";
 import * as ChildProcess from "node:child_process";
 import * as Crypto from "node:crypto";
 import * as FS from "node:fs";
@@ -55,11 +80,18 @@ import {
   safeStorage,
   session,
   shell,
+  systemPreferences,
 } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import {
+  BROWSER_ANNOTATION_COMPLETE,
+  BROWSER_ANNOTATION_GUEST_EVENT,
+  BROWSER_ANNOTATION_OPEN,
+  BROWSER_ANNOTATION_UPDATE,
+} from "./browserAnnotationChannels";
 import type {
   DesktopIconTheme,
   DesktopTheme,
@@ -73,8 +105,12 @@ import type {
 } from "@tabs/contracts";
 import {
   BrowserImportInput,
+  DesktopBrowserAnnotationCompleteSchema,
+  DesktopBrowserAnnotationOpenSchema,
+  DesktopBrowserAnnotationStateSchema,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ResolvedKeybindingsConfig,
 } from "@tabs/contracts";
 import { DEFAULT_DESKTOP_ICON_THEME } from "@tabs/contracts/settings";
 import { autoUpdater } from "electron-updater";
@@ -123,6 +159,11 @@ import { CodeHostManager, resolveCodeHostConfig } from "./codeHostManager";
 import { clearLegacyEditorCaches } from "./editorCache";
 import { BrowserHostManager } from "./browserHostManager";
 import {
+  DesktopLoopbackTunnel,
+  PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL,
+  PREVIEW_TUNNEL_INVALIDATE_CHANNEL,
+} from "./preview/LoopbackTunnel";
+import {
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
   resolveKnownUserDataPathsWithFs,
@@ -151,6 +192,8 @@ import {
   type RuntimeInstallProgress,
 } from "./codeOssRuntimeInstaller";
 import { DesktopCaptureCoordinator } from "./capture/DesktopCaptureCoordinator";
+import { AppleSpeechManager } from "./speech/AppleSpeech";
+import { registerAppleSpeechIpcHandlers } from "./ipc/appleSpeech";
 import type { DesktopCaptureOptions } from "@tabs/contracts";
 import { CodeControlChannel } from "./codeControlChannel";
 import { getTailscaleStatus } from "./tailscale";
@@ -185,6 +228,9 @@ const PICK_FILE_CHANNEL = "desktop:pick-file";
 const CONFIRM_CHANNEL = "desktop:confirm";
 const SET_THEME_CHANNEL = "desktop:set-theme";
 const SET_ICON_THEME_CHANNEL = "desktop:set-icon-theme";
+const GET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:get-language";
+const SET_LANGUAGE_PREFERENCE_CHANNEL = "desktop:set-language";
+const GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL = "desktop:get-preferred-system-languages";
 const SET_AI_PROVIDER_CHANNEL = "desktop:set-ai-provider";
 const SET_ZOOM_FACTOR_CHANNEL = "desktop:set-zoom-factor";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
@@ -212,6 +258,7 @@ const RESET_TABS_USER_DATA_ARG = "--tabs-reset-user-data";
 const UPDATE_STATE_CHANNEL = "desktop:update-state";
 const UPDATE_GET_STATE_CHANNEL = "desktop:update-get-state";
 const UPDATE_RETRY_CHECK_CHANNEL = "desktop:update-retry-check";
+const UPDATE_CHECK_CHANNEL = "desktop:update-check";
 const UPDATE_DOWNLOAD_CHANNEL = "desktop:update-download";
 const UPDATE_INSTALL_CHANNEL = "desktop:update-install";
 const GET_WS_URL_CHANNEL = "desktop:get-ws-url";
@@ -245,6 +292,7 @@ const CODE_HOST_SYNC_SESSIONS_CHANNEL = "desktop:code-host:sync-sessions";
 const CODE_HOST_RUN_COMMAND_CHANNEL = "vscode:tabs-code-host:run-command";
 const CODE_HOST_GET_CHROME_STATE_CHANNEL = "desktop:code-host:get-chrome-state";
 const CODE_HOST_CHROME_STATE_CHANNEL = "desktop:code-host:chrome-state";
+const BROWSER_HOST_SET_SHORTCUTS_CHANNEL = "desktop:browser-host:set-shortcuts";
 const BROWSER_HOST_GET_STATE_CHANNEL = "desktop:browser-host:get-state";
 const EXTENSION_LIST_CHANNEL = "desktop:extension:list";
 const EXTENSION_CHANGED_CHANNEL = "desktop:extension:changed";
@@ -376,9 +424,14 @@ function resolveRootDir(): string {
 type PersistedDesktopTheme = {
   themeId: string;
   preference?: string;
+  appearanceMode?: "system" | "light" | "dark";
   customConfig?: unknown;
   fontPreferences?: unknown;
 };
+
+function getSafeAppearanceMode(raw: unknown): "system" | "light" | "dark" | null {
+  return raw === "system" || raw === "light" || raw === "dark" ? raw : null;
+}
 
 function loadPersistedDesktopTheme(): PersistedDesktopTheme | null {
   try {
@@ -388,10 +441,12 @@ function loadPersistedDesktopTheme(): PersistedDesktopTheme | null {
     >;
     const themeId = getSafeTheme(parsed.themeId);
     const preference = getSafeTheme(parsed.preference);
+    const appearanceMode = getSafeAppearanceMode(parsed.appearanceMode);
     return themeId
       ? {
           themeId,
           ...(preference ? { preference } : null),
+          ...(appearanceMode ? { appearanceMode } : null),
           customConfig: parsed.customConfig,
           fontPreferences: parsed.fontPreferences,
         }
@@ -522,8 +577,6 @@ if (tabsDataResetRequested && dataRecovery?.ownsStores) {
     console.error("[data-reset] failed during startup", error);
   }
 }
-const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
-const COMMIT_HASH_DISPLAY_LENGTH = 12;
 const LOG_DIR = Path.join(STATE_DIR, "logs");
 const DEV_DESKTOP_LOG_PATH = Path.join(STATE_DIR, "desktop-dev.log");
 const DESKTOP_PREFERENCES_PATH = Path.join(STATE_DIR, "desktop-preferences.json");
@@ -532,6 +585,7 @@ const LOG_FILE_MAX_FILES = 10;
 
 type DesktopPreferences = {
   iconTheme?: DesktopIconTheme;
+  language?: string;
   confirmBeforeQuit?: boolean;
   /** Absent means the quit key opens the confirmation dialog, as it always has. */
   quitKeyMode?: Exclude<QuitConfirmationMode, "direct"> | "dialog";
@@ -574,7 +628,7 @@ function broadcastHostPowerSnapshot(): void {
 function getSshEnvironmentBridge(): Promise<SshEnvironmentBridge> {
   sshEnvironmentBridgePromise ??= createSshEnvironmentBridge({
     getWindow: () => mainWindow,
-    cliPackageSpec: `tabs@${app.getVersion()}`,
+    cliPath: process.env.TABS_SSH_REMOTE_CLI,
   });
   return sshEnvironmentBridgePromise;
 }
@@ -599,6 +653,23 @@ let dataRecoveryRestartArgument: string | null = null;
 let desktopProtocolRegistered = false;
 let nativeCodeHostMainBackend: NativeCodeHostMainBackend | null = null;
 const pendingNativeCodeHostURLs: string[] = [];
+let hasCreatedTabsWindow = false;
+function notifyDesktopLink(channel: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!hasCreatedTabsWindow || isQuitting) return;
+    mainWindow = createWindow();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send(channel);
+}
+const desktopPromptLinks = createDesktopPromptLinks(() =>
+  notifyDesktopLink(PROMPT_LINKS_PENDING_CHANNEL),
+);
+const desktopBrowserLinks = createDesktopBrowserLinks(() =>
+  notifyDesktopLink(DESKTOP_BROWSER_LINKS_PENDING_CHANNEL),
+);
 
 function forwardNativeCodeHostURL(rawUrl: string): void {
   if (!isNativeCodeHostURL(rawUrl, DESKTOP_SCHEME)) return;
@@ -663,8 +734,9 @@ const agentsWindowManager = new AgentsWindowManager(
 );
 const persistedDesktopTheme = loadPersistedDesktopTheme();
 if (persistedDesktopTheme) {
+  const persistedMode = persistedDesktopTheme.appearanceMode ?? persistedDesktopTheme.preference;
   nativeTheme.themeSource =
-    !persistedDesktopTheme.preference || persistedDesktopTheme.preference === "system"
+    !persistedMode || persistedMode === "system"
       ? "system"
       : isLightDesktopTheme(persistedDesktopTheme.themeId, persistedDesktopTheme.customConfig)
         ? "light"
@@ -684,7 +756,14 @@ if (persistedDesktopTheme) {
     isDark: !isLightDesktopTheme(persistedDesktopTheme.themeId, persistedDesktopTheme.customConfig),
   });
 }
-const browserHostManager = new BrowserHostManager(() => mainWindow, nativeViewCoordinator);
+const loopbackTunnel = new DesktopLoopbackTunnel({
+  getWindow: () => mainWindow,
+});
+const browserHostManager = new BrowserHostManager(
+  () => mainWindow,
+  nativeViewCoordinator,
+  loopbackTunnel,
+);
 const extensionViewManager = new ExtensionViewManager(
   () => mainWindow,
   nativeViewCoordinator,
@@ -744,6 +823,7 @@ app.on("will-quit", () => {
   if (exchangeUpdateStartupTimer) clearTimeout(exchangeUpdateStartupTimer);
   exchangeSignedMetadataHints?.stop();
   exchangeInstallService?.dispose();
+  appleSpeechManager.dispose();
 });
 function restartExchangeHints(): void {
   exchangeSignedMetadataHints?.stop();
@@ -869,6 +949,32 @@ async function checkAllInstalledExchangeStatuses(): Promise<void> {
   );
 }
 const desktopCaptureCoordinator = new DesktopCaptureCoordinator();
+const appleSpeechManager = new AppleSpeechManager({
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath ?? "",
+  rootDir: resolveRootDir(),
+  getMicrophonePermissionStatus: () => {
+    if (process.platform !== "darwin") return "unsupported";
+    try {
+      const status = systemPreferences.getMediaAccessStatus("microphone");
+      return status === "granted" ||
+        status === "denied" ||
+        status === "restricted" ||
+        status === "not-determined"
+        ? status
+        : "unknown";
+    } catch {
+      return "unknown";
+    }
+  },
+  requestMicrophonePermission: async () => {
+    if (process.platform !== "darwin") return false;
+    return systemPreferences.askForMediaAccess("microphone");
+  },
+  logWarning: (message, details) => {
+    writeDesktopLogHeader(`apple-speech: ${message}${details ? ` (${String(details)})` : ""}`);
+  },
+});
 nativeTheme.on("updated", () => {
   updateWindowControlsOverlay(
     process.platform,
@@ -907,6 +1013,8 @@ function backendChildEnv(): NodeJS.ProcessEnv {
   if (shellEnvironmentHydrated) env.TABS_DESKTOP_SHELL_ENV_READY = "1";
   else delete env.TABS_DESKTOP_SHELL_ENV_READY;
   env.NODE_COMPILE_CACHE ??= Path.join(STATE_DIR, "node-compile-cache");
+  const backendCommitHash = resolveBackendCommitHashForChild();
+  if (backendCommitHash) env.TABS_COMMIT_HASH = backendCommitHash;
   delete env.TABS_PORT;
   delete env.TABS_AUTH_TOKEN;
   delete env.TABS_MODE;
@@ -1241,18 +1349,7 @@ function readAppUpdateYml(): Record<string, string> | null {
   }
 }
 
-function normalizeCommitHash(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!COMMIT_HASH_PATTERN.test(trimmed)) {
-    return null;
-  }
-  return trimmed.slice(0, COMMIT_HASH_DISPLAY_LENGTH).toLowerCase();
-}
-
-function resolveEmbeddedCommitHash(): string | null {
+function readEmbeddedCommitHashRaw(): unknown {
   const packageJsonPath = Path.join(resolveAppRoot(), "package.json");
   if (!FS.existsSync(packageJsonPath)) {
     return null;
@@ -1261,10 +1358,18 @@ function resolveEmbeddedCommitHash(): string | null {
   try {
     const raw = FS.readFileSync(packageJsonPath, "utf8");
     const parsed = JSON.parse(raw) as { tabsCommitHash?: unknown };
-    return normalizeCommitHash(parsed.tabsCommitHash);
+    return parsed.tabsCommitHash ?? null;
   } catch {
     return null;
   }
+}
+
+function resolveBackendCommitHashForChild(): string | null {
+  return resolveBackendCommitHash({
+    envCommitHash: process.env.TABS_COMMIT_HASH,
+    embeddedCommitHash: app.isPackaged ? readEmbeddedCommitHashRaw() : null,
+    isPackaged: app.isPackaged,
+  });
 }
 
 function resolveAboutCommitHash(): string | null {
@@ -1272,7 +1377,7 @@ function resolveAboutCommitHash(): string | null {
     return aboutCommitHashCache;
   }
 
-  const envCommitHash = normalizeCommitHash(process.env.TABS_COMMIT_HASH);
+  const envCommitHash = formatAboutCommitHash(process.env.TABS_COMMIT_HASH);
   if (envCommitHash) {
     aboutCommitHashCache = envCommitHash;
     return aboutCommitHashCache;
@@ -1284,7 +1389,7 @@ function resolveAboutCommitHash(): string | null {
     return aboutCommitHashCache;
   }
 
-  aboutCommitHashCache = resolveEmbeddedCommitHash();
+  aboutCommitHashCache = formatAboutCommitHash(readEmbeddedCommitHashRaw());
 
   return aboutCommitHashCache;
 }
@@ -1656,6 +1761,12 @@ function getActiveAccelerator(command: string): string | undefined {
 function configureApplicationMenu(): void {
   nativeQuickActionsShortcut = getActiveShortcut("quickActions.toggle");
   const quickActionsAccelerator = getActiveAccelerator("quickActions.toggle");
+  const menuLocale = resolveDesktopMenuLocale(
+    currentDesktopLanguage,
+    app.getPreferredSystemLanguages(),
+  );
+  const tMenu = (key: string, variables?: Readonly<Record<string, string | number>>) =>
+    translateDesktopMenu(menuLocale, key, variables);
   const template: MenuItemConstructorOptions[] = [];
 
   if (process.platform === "darwin") {
@@ -1664,12 +1775,12 @@ function configureApplicationMenu(): void {
       submenu: [
         { role: "about" },
         {
-          label: "Check for Updates...",
+          label: tMenu("Check for Updates..."),
           click: () => handleCheckForUpdatesMenuClick(),
         },
         { type: "separator" },
         {
-          label: "Settings...",
+          label: tMenu("Settings..."),
           accelerator: getActiveAccelerator("window.settings") ?? "CmdOrCtrl+,",
           click: () => dispatchMenuAction("open-settings"),
         },
@@ -1687,10 +1798,10 @@ function configureApplicationMenu(): void {
 
   template.push(
     {
-      label: "Workspace",
+      label: tMenu("Workspace"),
       submenu: [
         {
-          label: "New Tab",
+          label: tMenu("New Tab"),
           accelerator: getActiveAccelerator("tab.new") ?? "CmdOrCtrl+Shift+N",
           click: () => dispatchMenuAction("tab-new"),
         },
@@ -1698,7 +1809,7 @@ function configureApplicationMenu(): void {
           ? []
           : [
               {
-                label: "Settings...",
+                label: tMenu("Settings..."),
                 accelerator: getActiveAccelerator("window.settings") ?? "CmdOrCtrl+,",
                 click: () => dispatchMenuAction("open-settings"),
               },
@@ -1717,50 +1828,50 @@ function configureApplicationMenu(): void {
     },
     { role: "editMenu" },
     {
-      label: "Tabs",
+      label: tMenu("Tabs"),
       submenu: [
         {
-          label: "Close Tab",
+          label: tMenu("Close Tab"),
           accelerator: getActiveAccelerator("tab.close") ?? "CmdOrCtrl+W",
           click: () => dispatchMenuAction("tab-close"),
         },
         { type: "separator" },
         {
-          label: "Next Tab",
+          label: tMenu("Next Tab"),
           accelerator: getActiveAccelerator("tab.next") ?? "CmdOrCtrl+Shift+]",
           click: () => dispatchMenuAction("tab-next"),
         },
         {
-          label: "Previous Tab",
+          label: tMenu("Previous Tab"),
           accelerator: getActiveAccelerator("tab.prev") ?? "CmdOrCtrl+Shift+[",
           click: () => dispatchMenuAction("tab-prev"),
         },
         // Hidden duplicates so Ctrl+Tab / Ctrl+Shift+Tab also cycle tabs.
         {
-          label: "Next Tab",
+          label: tMenu("Next Tab"),
           accelerator: "Control+Tab",
           visible: false,
           click: () => dispatchMenuAction("tab-next"),
         },
         {
-          label: "Previous Tab",
+          label: tMenu("Previous Tab"),
           accelerator: "Control+Shift+Tab",
           visible: false,
           click: () => dispatchMenuAction("tab-prev"),
         },
         { type: "separator" },
         ...Array.from({ length: 9 }, (_, index) => ({
-          label: `Go to Tab ${index + 1}`,
+          label: tMenu("Go to Tab {index}", { index: index + 1 }),
           accelerator: `Alt+${index + 1}`,
           click: () => dispatchMenuAction(`tab-go-${index + 1}`),
         })),
       ],
     },
     {
-      label: "Tools",
+      label: tMenu("Tools"),
       submenu: [
         {
-          label: "Quick Actions",
+          label: tMenu("Quick Actions"),
           enabled: nativeQuickActionsEnabled,
           ...(quickActionsAccelerator ? { accelerator: quickActionsAccelerator } : {}),
           click: () => dispatchMenuAction("quick-actions"),
@@ -1776,14 +1887,14 @@ function configureApplicationMenu(): void {
             ["Testing", "testing"],
           ] as const
         ).map(([label, kind]) => ({
-          label,
+          label: tMenu(label),
           click: () => dispatchMenuAction(`tool-kind-${kind}`),
         })),
         { type: "separator" },
         {
-          label: "Switch Tool by Position",
+          label: tMenu("Switch Tool by Position"),
           submenu: Array.from({ length: 9 }, (_, index) => ({
-            label: `Tool ${index + 1}`,
+            label: tMenu("Tool {index}", { index: index + 1 }),
             accelerator: `CmdOrCtrl+${index + 1}`,
             click: () => dispatchMenuAction(`tool-go-${index + 1}`),
           })),
@@ -1791,7 +1902,7 @@ function configureApplicationMenu(): void {
       ],
     },
     {
-      label: "View",
+      label: tMenu("View"),
       submenu: [
         ...(isDevelopment
           ? ([
@@ -1811,7 +1922,7 @@ function configureApplicationMenu(): void {
       role: "help",
       submenu: [
         {
-          label: "Check for Updates...",
+          label: tMenu("Check for Updates..."),
           click: () => handleCheckForUpdatesMenuClick(),
         },
       ],
@@ -1862,6 +1973,20 @@ function writeDesktopPreferences(preferences: DesktopPreferences): void {
   FS.mkdirSync(STATE_DIR, { recursive: true });
   FS.writeFileSync(DESKTOP_PREFERENCES_PATH, `${JSON.stringify(preferences, null, 2)}\n`, "utf8");
 }
+
+const LANGUAGE_PREFERENCE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+function getSafeLanguagePreference(rawLanguage: unknown): string | null {
+  if (typeof rawLanguage !== "string") return null;
+  const trimmed = rawLanguage.trim();
+  return LANGUAGE_PREFERENCE_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+function loadDesktopLanguagePreference(): string | null {
+  return getSafeLanguagePreference(readDesktopPreferences().language);
+}
+
+let currentDesktopLanguage: string | null = loadDesktopLanguagePreference();
 
 function loadDesktopIconThemePreference(): DesktopIconTheme {
   return getSafeIconTheme(readDesktopPreferences().iconTheme) ?? DEFAULT_DESKTOP_ICON_THEME;
@@ -2765,6 +2890,14 @@ const shutdownPromise = Effect.runPromise(
 );
 
 function registerIpcHandlers(): void {
+  ipcMain.removeHandler(TAKE_PENDING_PROMPT_LINKS_CHANNEL);
+  handleTabsIpc(TAKE_PENDING_PROMPT_LINKS_CHANNEL, (event) =>
+    mainWindow?.webContents === event.sender ? desktopPromptLinks.take() : [],
+  );
+  ipcMain.removeHandler(TAKE_PENDING_BROWSER_LINKS_CHANNEL);
+  handleTabsIpc(TAKE_PENDING_BROWSER_LINKS_CHANNEL, (event) =>
+    mainWindow?.webContents === event.sender ? desktopBrowserLinks.take() : [],
+  );
   const canCleanInstaller = () =>
     installedMacApplication(
       process.platform,
@@ -3694,12 +3827,14 @@ function registerIpcHandlers(): void {
   handleTabsIpc(SET_THEME_CHANNEL, async (_event, payload: unknown) => {
     let themeId: string | null = null;
     let preference: string | null = null;
+    let appearanceMode: "system" | "light" | "dark" | null = null;
     let customConfig: any = null;
     let fontPreferences: any = null;
 
     if (typeof payload === "object" && payload !== null && "themeId" in payload) {
       themeId = getSafeTheme((payload as any).themeId);
       preference = getSafeTheme((payload as any).preference);
+      appearanceMode = getSafeAppearanceMode((payload as any).appearanceMode);
       customConfig = (payload as any).customConfig ?? null;
       fontPreferences = (payload as any).fontPreferences ?? null;
     } else {
@@ -3710,7 +3845,7 @@ function registerIpcHandlers(): void {
       return;
     }
 
-    const isSystem = preference === "system";
+    const isSystem = (appearanceMode ?? preference) === "system";
     nativeTheme.themeSource = isSystem
       ? "system"
       : isLightDesktopTheme(themeId, customConfig)
@@ -3719,6 +3854,7 @@ function registerIpcHandlers(): void {
     savePersistedDesktopTheme({
       themeId,
       preference: preference ?? themeId,
+      ...(appearanceMode ? { appearanceMode } : null),
       customConfig,
       fontPreferences,
     });
@@ -3738,6 +3874,38 @@ function registerIpcHandlers(): void {
     }
 
     applyDesktopIconTheme(theme);
+  });
+
+  ipcMain.removeAllListeners(GET_LANGUAGE_PREFERENCE_CHANNEL);
+  ipcMain.on(GET_LANGUAGE_PREFERENCE_CHANNEL, (event) => {
+    if (!isTrustedTabsSender(event)) {
+      event.returnValue = null;
+      return;
+    }
+    event.returnValue = currentDesktopLanguage;
+  });
+
+  ipcMain.removeAllListeners(GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL);
+  ipcMain.on(GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL, (event) => {
+    if (!isTrustedTabsSender(event)) {
+      event.returnValue = [];
+      return;
+    }
+    event.returnValue = app.getPreferredSystemLanguages();
+  });
+
+  ipcMain.removeHandler(SET_LANGUAGE_PREFERENCE_CHANNEL);
+  handleTabsIpc(SET_LANGUAGE_PREFERENCE_CHANNEL, async (_event, rawLanguage: unknown) => {
+    const language = getSafeLanguagePreference(rawLanguage);
+    if (!language) {
+      return;
+    }
+    if (currentDesktopLanguage === language) {
+      return;
+    }
+    currentDesktopLanguage = language;
+    writeDesktopPreferences({ ...readDesktopPreferences(), language });
+    configureApplicationMenu();
   });
 
   ipcMain.removeHandler(SET_AI_PROVIDER_CHANNEL);
@@ -3892,6 +4060,12 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(UPDATE_GET_STATE_CHANNEL);
   handleTabsIpc(UPDATE_GET_STATE_CHANNEL, async () => updateState);
+
+  ipcMain.removeHandler(UPDATE_CHECK_CHANNEL);
+  handleTabsIpc(UPDATE_CHECK_CHANNEL, async () => {
+    await checkForUpdates("settings");
+    return updateState;
+  });
 
   ipcMain.removeHandler(UPDATE_RETRY_CHECK_CHANNEL);
   handleTabsIpc(UPDATE_RETRY_CHECK_CHANNEL, async () => {
@@ -4204,6 +4378,12 @@ function registerIpcHandlers(): void {
     desktopCaptureCoordinator.captureScreen((options as DesktopCaptureOptions) ?? {}),
   );
 
+  registerAppleSpeechIpcHandlers({
+    ipcMain,
+    handleTabsIpc,
+    manager: appleSpeechManager,
+  });
+
   ipcMain.removeHandler(BROWSER_HOST_GET_STATE_CHANNEL);
   ipcMain.removeHandler(BROWSER_CONTEXT_MENU_READY_CHANNEL);
   handleTabsIpc(BROWSER_CONTEXT_MENU_READY_CHANNEL, (_event, token: unknown) => {
@@ -4217,6 +4397,16 @@ function registerIpcHandlers(): void {
   handleTabsIpc(BROWSER_HOST_GET_STATE_CHANNEL, async () => browserHostManager.getState());
   handleTabsIpc("desktop:browser-host:list-workflow-tabs", () =>
     browserHostManager.listBrowserWorkflowTabs(),
+  );
+
+  ipcMain.removeHandler(BROWSER_HOST_SET_SHORTCUTS_CHANNEL);
+  handleTabsIpc(
+    BROWSER_HOST_SET_SHORTCUTS_CHANNEL,
+    (event, rules: unknown, terminalOpen: unknown) => {
+      if (event.sender !== mainWindow?.webContents) return;
+      const keybindings = Schema.decodeUnknownSync(ResolvedKeybindingsConfig)(rules);
+      browserHostManager.setShortcuts(keybindings, terminalOpen === true);
+    },
   );
 
   ipcMain.removeHandler(BROWSER_HOST_GET_SESSION_STATE_CHANNEL);
@@ -4234,15 +4424,143 @@ function registerIpcHandlers(): void {
     );
   });
 
+  function parseRemoteEnvironmentIdInput(value: unknown): EnvironmentId | null {
+    return typeof value === "string" && value.trim().length > 0
+      ? (value.trim() as EnvironmentId)
+      : null;
+  }
+
+  function parseBrowserRemoteEnvironmentIdInput(value: unknown): EnvironmentId | null {
+    if (value == null) return null;
+    const environmentId = parseRemoteEnvironmentIdInput(value);
+    if (!environmentId) throw new Error("Invalid remote browser environment.");
+    return environmentId;
+  }
+
+  function parseRemoteTargetInput(value: unknown): DesktopPreviewTunnelTarget | null {
+    if (value == null) return null;
+    const invalidTarget = new Error("Invalid remote browser target.");
+    if (typeof value !== "object" || Array.isArray(value)) throw invalidTarget;
+    const candidate = value as Record<string, unknown>;
+    const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
+    const threadId =
+      typeof candidate.threadId === "string" && candidate.threadId.trim().length > 0
+        ? (candidate.threadId.trim() as ThreadId)
+        : null;
+    const port = candidate.port;
+    if (
+      !environmentId ||
+      !threadId ||
+      typeof port !== "number" ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65_535
+    ) {
+      throw invalidTarget;
+    }
+    const terminalId =
+      typeof candidate.terminalId === "string" && candidate.terminalId.trim().length > 0
+        ? candidate.terminalId.trim()
+        : undefined;
+    if (candidate.terminalId !== undefined && !terminalId) throw invalidTarget;
+    const target = { environmentId, threadId, port, ...(terminalId ? { terminalId } : {}) };
+    const pid = candidate.pid;
+    if (pid === undefined && candidate.companionPorts === undefined) return target;
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1 || !terminalId) {
+      throw invalidTarget;
+    }
+    if (candidate.companionPorts === undefined) return { ...target, pid };
+    if (!Array.isArray(candidate.companionPorts) || candidate.companionPorts.length > 65_534) {
+      throw invalidTarget;
+    }
+    const ports = new Set([port]);
+    const companions: Array<{ port: number; pid: number }> = [];
+    for (const value of candidate.companionPorts as unknown[]) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalidTarget;
+      const { port: companionPort, pid: companionPid } = value as Record<string, unknown>;
+      if (
+        typeof companionPort !== "number" ||
+        !Number.isInteger(companionPort) ||
+        companionPort < 1 ||
+        companionPort > 65_535 ||
+        ports.has(companionPort) ||
+        typeof companionPid !== "number" ||
+        !Number.isSafeInteger(companionPid) ||
+        companionPid <= 1
+      ) {
+        throw invalidTarget;
+      }
+      ports.add(companionPort);
+      companions.push({ port: companionPort, pid: companionPid });
+    }
+    companions.sort((left, right) => left.port - right.port);
+    return { ...target, pid, companionPorts: companions };
+  }
+
   ipcMain.removeHandler("desktop:browser-readiness");
   handleTabsIpc("desktop:browser-readiness", (_event, input) => {
     if (!input || typeof input.url !== "string") throw new Error("Invalid readiness probe.");
+    const remoteEnvironmentId = parseBrowserRemoteEnvironmentIdInput(
+      (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+    );
+    const remoteTarget = parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget);
     return probeBrowserReadiness(
       input.url,
       typeof input.timeoutMs === "number" && Number.isFinite(input.timeoutMs)
         ? input.timeoutMs
         : 2500,
+      undefined,
+      remoteEnvironmentId || remoteTarget
+        ? {
+            remoteEnvironmentId,
+            remoteTarget,
+            probeRemote: (probeInput) => loopbackTunnel.probeReadiness(probeInput),
+          }
+        : undefined,
     );
+  });
+
+  ipcMain.removeHandler(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL);
+  handleTabsIpc(PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL, async (event, input: unknown) => {
+    if (
+      typeof input !== "object" ||
+      input === null ||
+      typeof (input as { requestId?: unknown }).requestId !== "string"
+    ) {
+      return;
+    }
+    const rawEndpoint = (input as { endpointUrl?: unknown }).endpointUrl;
+    loopbackTunnel.respondAccess(
+      {
+        requestId: (input as { requestId: string }).requestId,
+        endpointUrl: typeof rawEndpoint === "string" && rawEndpoint.length > 0 ? rawEndpoint : null,
+      },
+      event.sender.id,
+    );
+  });
+
+  ipcMain.removeHandler(PREVIEW_TUNNEL_INVALIDATE_CHANNEL);
+  handleTabsIpc(PREVIEW_TUNNEL_INVALIDATE_CHANNEL, async (_event, input: unknown) => {
+    if (typeof input !== "object" || input === null) return;
+    const candidate = input as Record<string, unknown>;
+    const environmentId = parseRemoteEnvironmentIdInput(candidate.environmentId);
+    if (!environmentId) return;
+    const threadId =
+      typeof candidate.threadId === "string" && candidate.threadId.trim().length > 0
+        ? (candidate.threadId.trim() as ThreadId)
+        : undefined;
+    const port =
+      typeof candidate.port === "number" &&
+      Number.isInteger(candidate.port) &&
+      candidate.port >= 1 &&
+      candidate.port <= 65_535
+        ? candidate.port
+        : undefined;
+    await loopbackTunnel.invalidate({
+      environmentId,
+      ...(threadId ? { threadId } : {}),
+      ...(port !== undefined ? { port } : {}),
+    });
   });
 
   for (const [channel, action] of [
@@ -4305,6 +4623,10 @@ function registerIpcHandlers(): void {
           ? (input as { taskId: string }).taskId
           : undefined,
       temporaryAgentTab: (input as { temporaryAgentTab?: unknown }).temporaryAgentTab === true,
+      remoteEnvironmentId: parseBrowserRemoteEnvironmentIdInput(
+        (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+      ),
+      remoteTarget: parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget),
       waitForLoad: (input as { waitForLoad?: unknown }).waitForLoad !== false,
     });
   });
@@ -4347,6 +4669,13 @@ function registerIpcHandlers(): void {
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
       url: safeUrl,
+      remoteEnvironmentId: parseBrowserRemoteEnvironmentIdInput(
+        (input as { remoteEnvironmentId?: unknown }).remoteEnvironmentId,
+      ),
+      remoteTarget:
+        "remoteTarget" in input
+          ? parseRemoteTargetInput((input as { remoteTarget?: unknown }).remoteTarget)
+          : undefined,
     });
   });
 
@@ -4655,7 +4984,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(BROWSER_HOST_PICK_ELEMENT_CHANNEL);
-  handleTabsIpc(BROWSER_HOST_PICK_ELEMENT_CHANNEL, async (_event, input: unknown) => {
+  handleTabsIpc(BROWSER_HOST_PICK_ELEMENT_CHANNEL, async (event, input: unknown) => {
     if (
       typeof input !== "object" ||
       input === null ||
@@ -4666,7 +4995,33 @@ function registerIpcHandlers(): void {
     return browserHostManager.pickElement({
       projectId: (input as { projectId: string }).projectId,
       sessionId: readBrowserSessionId(input),
-    });
+    }, event.sender);
+  });
+
+  ipcMain.removeHandler(BROWSER_ANNOTATION_OPEN);
+  handleTabsIpc(BROWSER_ANNOTATION_OPEN, (event, input: unknown) =>
+    browserHostManager.openAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationOpenSchema)(input),
+    ),
+  );
+  ipcMain.removeHandler(BROWSER_ANNOTATION_UPDATE);
+  handleTabsIpc(BROWSER_ANNOTATION_UPDATE, (event, input: unknown) => {
+    browserHostManager.updateAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationStateSchema)(input),
+    );
+  });
+  ipcMain.removeHandler(BROWSER_ANNOTATION_COMPLETE);
+  handleTabsIpc(BROWSER_ANNOTATION_COMPLETE, (event, input: unknown) => {
+    browserHostManager.completeAnnotationEditor(
+      event.sender,
+      Schema.decodeUnknownSync(DesktopBrowserAnnotationCompleteSchema)(input),
+    );
+  });
+  ipcMain.removeAllListeners(BROWSER_ANNOTATION_GUEST_EVENT);
+  ipcMain.on(BROWSER_ANNOTATION_GUEST_EVENT, (event, input: unknown) => {
+    browserHostManager.receiveAnnotationEditorEvent(event.sender, event.senderFrame, input);
   });
 
   ipcMain.removeHandler(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL);
@@ -4757,9 +5112,14 @@ function registerIpcHandlers(): void {
     ) {
       return;
     }
+    const clear = (input as { clear?: unknown }).clear;
+    if (clear !== undefined && clear !== "cookies" && clear !== "cache") {
+      throw new Error("Invalid browser data type.");
+    }
     await browserHostManager.clearSessionData(
       (input as { projectId: string }).projectId,
       readBrowserSessionId(input),
+      clear,
     );
   });
 
@@ -5383,6 +5743,7 @@ function createTabsWindow(): BrowserWindow {
 
 function createWindow(): BrowserWindow {
   const window = createTabsWindow();
+  hasCreatedTabsWindow = true;
   installQuitKeyGate(window);
   window.on("close", (event) => {
     const nonPopoutWindowsCount = BrowserWindow.getAllWindows().filter(
@@ -5399,11 +5760,37 @@ function createWindow(): BrowserWindow {
 
 configureAppIdentity();
 
-app.on("open-url", (_event, rawUrl) => forwardNativeCodeHostURL(rawUrl));
+app.on("open-url", (event, rawUrl) => {
+  if (desktopPromptLinks.receive(rawUrl)) {
+    event.preventDefault();
+    return;
+  }
+  if (process.platform === "darwin") {
+    const promptTarget = readPromptLinkTarget(rawUrl);
+    if (
+      (promptTarget && desktopPromptLinks.receive(promptLinkDeepLink(promptTarget))) ||
+      desktopBrowserLinks.receiveWeb(rawUrl)
+    ) {
+      event.preventDefault();
+      return;
+    }
+  }
+  forwardNativeCodeHostURL(rawUrl);
+});
+
+app.on("open-file", (event, filePath) => {
+  if (process.platform === "darwin" && desktopBrowserLinks.receiveHtml(filePath)) {
+    event.preventDefault();
+  }
+});
+
+for (const rawUrl of findNativeCodeHostURLs(process.argv, DESKTOP_SCHEME)) {
+  desktopPromptLinks.receive(rawUrl);
+}
 
 app.on("second-instance", (_event, commandLine) => {
   for (const rawUrl of findNativeCodeHostURLs(commandLine, DESKTOP_SCHEME)) {
-    forwardNativeCodeHostURL(rawUrl);
+    if (!desktopPromptLinks.receive(rawUrl)) forwardNativeCodeHostURL(rawUrl);
   }
   const targetWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
   if (!targetWindow) {
@@ -5760,6 +6147,12 @@ app.on("before-quit", (event) => {
     }
 
     try {
+      await loopbackTunnel.dispose();
+    } catch (err: any) {
+      writeDesktopLogHeader(`Preview loopback tunnel cleanup failed: ${err?.message}`);
+    }
+
+    try {
       writeDesktopLogHeader("flushing Code-OSS session storage to disk...");
       await codeHostManager.flushAndShutdownSessions();
     } catch (err: any) {
@@ -5926,6 +6319,9 @@ if (clerkBridge.isPrimaryInstance) {
         ).catch((error) => console.warn(`[editor-cache] Cleanup failed: ${String(error)}`));
       }
       configureAppIdentity();
+      if (app.isPackaged && process.platform === "win32" && process.windowsStore !== true) {
+        app.setAsDefaultProtocolClient(PROMPT_LINK_SCHEME);
+      }
       const disposeNativeQuickActions = installNativeQuickActionsForwarding({
         app,
         getWindows: () =>

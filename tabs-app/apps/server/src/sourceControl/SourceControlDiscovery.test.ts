@@ -1,3 +1,10 @@
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { normalizeGitRemoteUrl } from "@tabs/shared/git";
+import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
+import { detectSourceControlProviderFromRemoteUrl } from "@tabs/shared/sourceControl";
+import * as TanStackSourcePullRequestProvider from "../pullRequest/TanStackSourcePullRequestProvider.ts";
+import * as TanStackSourceSourceControlProvider from "./TanStackSourceSourceControlProvider.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -9,9 +16,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http";
-import { VcsProcessSpawnError } from "@tabs/contracts";
+import { SecretProviderId, VcsProcessSpawnError } from "@tabs/contracts";
 
 import * as ServerConfig from "../config.ts";
+import { SecretResolver } from "../secrets/SecretResolverCore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -20,6 +29,9 @@ import * as GitHubCli from "./GitHubCli.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as ForgejoCli from "./ForgejoCli.ts";
 import * as GitCafeApi from "./GitCafeApi.ts";
+import * as GitCafeCredentials from "./GitCafeCredentials.ts";
+import * as GitCafeSourceControlProvider from "./GitCafeSourceControlProvider.ts";
+import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as OriginCli from "./OriginCli.ts";
 import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
 import * as ForgejoPullRequestProvider from "../pullRequest/ForgejoPullRequestProvider.ts";
@@ -43,6 +55,17 @@ const layerSourceControlProviderRegistryTest = (input: {
         Layer.mock(GitLabCli.GitLabCli)({}),
         Layer.mock(ForgejoCli.ForgejoCli)({ listLogins: () => Effect.succeed([]) }),
         Layer.mock(GitCafeApi.GitCafeApi)({}),
+        Layer.mock(GitCafeCredentials.GitCafeCredentials)({ cliEnv: () => Effect.succeed({}) }),
+        Layer.mock(TanStackSourceApi.TanStackSourceApi)({
+          discoverAccounts: Effect.succeed([]),
+          request: () =>
+            Effect.fail(
+              new TanStackSourceApi.TanStackSourceApiError({
+                reason: "unauthenticated",
+                detail: "No fixture Source login.",
+              }),
+            ),
+        }),
         Layer.mock(OriginCli.OriginCli)({
           personalNamespace: () =>
             Effect.fail(
@@ -629,6 +652,12 @@ it.effect("reports implemented tools separately from locally available executabl
           account: Option.none(),
         },
         {
+          kind: "tanstack-source",
+          status: "available",
+          auth: "unauthenticated",
+          account: Option.none(),
+        },
+        {
           kind: "cursor-origin",
           status: "missing",
           auth: "unknown",
@@ -696,6 +725,9 @@ Logged in to gitlab.com as gitlab-user
         input.args.join(" ") === "account show --query user.name -o tsv"
       ) {
         return Effect.succeed(processOutput("azure-user@example.com\n"));
+      }
+      if (input.command === "cafe") {
+        assert.isUndefined(input.env);
       }
       return Effect.fail(
         new VcsProcessSpawnError({
@@ -781,6 +813,12 @@ Logged in to gitlab.com as gitlab-user
           ),
         },
         {
+          kind: "tanstack-source",
+          auth: "unauthenticated",
+          account: Option.none(),
+          detail: Option.some("No fixture Source login."),
+        },
+        {
           kind: "cursor-origin",
           auth: "unknown",
           account: Option.none(),
@@ -792,6 +830,155 @@ Logged in to gitlab.com as gitlab-user
     );
   }).pipe(Effect.provide(layerTest));
 });
+
+const gitCafeReference = encodeStoredReference({
+  provider: SecretProviderId.make("fixture"),
+  reference: "op://vault/item/token",
+});
+
+function probeGitCafe(input: {
+  readonly token: string;
+  readonly readToken?: () => string | undefined;
+  readonly run: VcsProcess.VcsProcess["Service"]["run"];
+}) {
+  const process = Layer.succeed(VcsProcess.VcsProcess, { run: input.run });
+  const settings = ServerSettings.ServerSettingsService.layerTest({
+    gitcafe: { token: input.token, stagingToken: "fixture-staging-token" },
+  });
+  const resolver = Layer.mock(SecretResolver)({
+    read: () => Effect.sync(() => [input.readToken?.()]),
+    label: () => Effect.succeed("Test vault"),
+  });
+  const credentials = GitCafeCredentials.layer.pipe(
+    Layer.provide(Layer.mergeAll(process, settings, resolver)),
+  );
+  return GitCafeSourceControlProvider.makeDiscovery.pipe(
+    Effect.flatMap((discovery) => discovery.probe("/repo")),
+    Effect.provide(Layer.merge(process, credentials)),
+  );
+}
+
+it.effect("uses the saved GitCafe token only for auth status on git.cafe", () =>
+  Effect.gen(function* () {
+    const saved = "fixture-saved-token";
+    for (const token of [saved, gitCafeReference]) {
+      const operations: string[] = [];
+      const item = yield* probeGitCafe({
+        token,
+        readToken: () => saved,
+        run: (input) => {
+          operations.push(input.operation);
+          assert.strictEqual(input.command, "cafe");
+          if (input.operation === "source-control.discovery.probe") {
+            assert.deepStrictEqual(input.args, ["--version"]);
+            assert.isUndefined(input.env);
+            return Effect.succeed(processOutput("cafe version test"));
+          }
+          assert.deepStrictEqual(input.env, {
+            CAFE_HOST: "https://git.cafe/api",
+            CAFE_TOKEN: saved,
+          });
+          assert.deepStrictEqual(input.args, [
+            "--host",
+            "https://git.cafe/api",
+            "--no-input",
+            "--no-update-check",
+            "auth",
+            "status",
+            "--json",
+          ]);
+          assert.isUndefined(input.stdin);
+          return Effect.succeed(
+            processOutput(
+              encodeJson({ schemaVersion: 1, data: { host: "git.cafe", username: "saved-user" } }),
+            ),
+          );
+        },
+      });
+      assert.deepStrictEqual(operations, [
+        "source-control.discovery.probe",
+        "source-control.discovery.auth",
+      ]);
+      assert.strictEqual(item.status, "available");
+      assert.deepStrictEqual(item.auth, {
+        status: "authenticated",
+        account: Option.some("saved-user"),
+        host: Option.some("git.cafe"),
+        detail: Option.none(),
+      });
+      assert.notInclude(encodeJson(item), saved);
+    }
+  }),
+);
+
+it.effect("does not expose a saved GitCafe token echoed in auth errors", () =>
+  Effect.gen(function* () {
+    const token = "fixture-rejected-token";
+    const item = yield* probeGitCafe({
+      token,
+      run: (input) =>
+        Effect.succeed(
+          input.operation === "source-control.discovery.probe"
+            ? processOutput("cafe version test")
+            : processOutput("", {
+                exitCode: ChildProcessSpawner.ExitCode(1),
+                stderr: encodeJson({
+                  schemaVersion: 1,
+                  error: {
+                    code: "AUTHENTICATION_REQUIRED",
+                    status: 401,
+                    message: `Rejected ${token}`,
+                  },
+                }),
+              }),
+        ),
+    });
+    assert.strictEqual(item.auth.status, "unauthenticated");
+    assert.deepStrictEqual(item.auth.detail, Option.none());
+    assert.notInclude(encodeJson(item), token);
+  }),
+);
+
+it.effect("skips GitCafe auth status when the saved token reference is unreadable", () =>
+  Effect.gen(function* () {
+    const item = yield* probeGitCafe({
+      token: gitCafeReference,
+      run: (input) => {
+        assert.strictEqual(input.operation, "source-control.discovery.probe");
+        assert.isUndefined(input.env);
+        return Effect.succeed(processOutput("cafe version test"));
+      },
+    });
+    assert.strictEqual(item.status, "available");
+    assert.deepStrictEqual(item.version, Option.some("cafe version test"));
+    assert.strictEqual(item.auth.status, "unauthenticated");
+    assert.deepStrictEqual(item.auth.host, Option.some("git.cafe"));
+    assert.include(Option.getOrThrow(item.auth.detail), "Test vault");
+    assert.notInclude(encodeJson(item), "op://");
+  }),
+);
+
+it.effect("reports a missing GitCafe CLI without resolving a saved token", () =>
+  Effect.gen(function* () {
+    const item = yield* probeGitCafe({
+      token: gitCafeReference,
+      readToken: () => assert.fail("The saved token should only be read for auth status."),
+      run: (input) => {
+        assert.strictEqual(input.operation, "source-control.discovery.probe");
+        return Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: new Error("cafe not found"),
+          }),
+        );
+      },
+    });
+    assert.strictEqual(item.status, "missing");
+    assert.strictEqual(item.auth.status, "unknown");
+  }),
+);
 
 it.effect("discovers Forgejo accounts and retains the server port", () =>
   Effect.gen(function* () {
@@ -1789,5 +1976,740 @@ it.effect(
     }).pipe(
       Effect.scoped,
       Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
+);
+
+const sourceRemote = "https://source.tanstack.com/@Acme/Web.git";
+const sourceItem = {
+  number: 42,
+  title: "Fix Source review",
+  state: "open",
+  draft: false,
+  author: "alice",
+  head: "Acme:fix/review",
+  createdAt: 1_000,
+};
+const sourceDetail = {
+  ...sourceItem,
+  base: "main",
+  body: "Fixes review",
+  headRepo: "Acme/Web",
+  headSha: "a".repeat(40),
+  mergedAt: null,
+  mergeable: true,
+  changedFiles: 2,
+};
+const sourceFileRows = [
+  { path: "new.ts", oldPath: "old.ts", additions: 3, deletions: 1 },
+  { path: "binary.png" },
+];
+const sourcePatch =
+  "diff --git a/old.ts b/new.ts\n--- a/old.ts\n+++ b/new.ts\n@@ -1 +1 @@\n-old\n+new\n";
+const sourcePull = {
+  host: "source.tanstack.com",
+  repository: "@Acme/Web",
+  cwd: "/repo",
+  number: 42,
+};
+
+it("routes Source clone URLs and pull request links through stable repository keys", () => {
+  assert.equal(detectSourceControlProviderFromRemoteUrl(sourceRemote)?.kind, "tanstack-source");
+  assert.equal(normalizeGitRemoteUrl(sourceRemote), "source.tanstack.com/acme/web");
+  assert.equal(
+    normalizeGitRemoteUrl(sourceRemote.replace("@", "%40")),
+    "source.tanstack.com/acme/web",
+  );
+  assert.deepEqual(parseChangeRequestUrl("https://source.tanstack.com/@Acme/Web/pull/42"), {
+    host: "source.tanstack.com",
+    repository: "acme/web",
+    number: 42,
+  });
+  assert.isNull(
+    parseChangeRequestUrl(
+      "https://source.tanstack.com.evil.test/@Acme/Web/pull/42",
+      "tanstack-source",
+    ),
+  );
+  assert.isNull(
+    parseChangeRequestUrl("https://token@source.tanstack.com/@Acme/Web/pull/42", "tanstack-source"),
+  );
+});
+
+it.effect("looks up TanStack Source clone URLs from a full source.tanstack.com URL", () =>
+  Effect.gen(function* () {
+    const provider = yield* TanStackSourceSourceControlProvider.make;
+    const urls = yield* provider.getRepositoryCloneUrls({
+      cwd: "/repo",
+      repository: "https://source.tanstack.com/@Acme/Web.git",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "Acme/Web",
+      url: sourceRemote,
+      sshUrl: sourceRemote,
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(VcsProcess.VcsProcess)({}),
+        Layer.succeed(
+          TanStackSourceApi.TanStackSourceApi,
+          TanStackSourceApi.TanStackSourceApi.of({
+            request: (path) => {
+              if (path === "/repos/Acme/Web") {
+                return Effect.succeed(
+                  JSON.stringify({
+                    owner: "Acme",
+                    name: "Web",
+                    defaultBranch: "main",
+                    cloneUrl: sourceRemote,
+                  }),
+                );
+              }
+              return Effect.die(`Unexpected Source route ${path}`);
+            },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("falls back to clone_url when Forgejo omits ssh_url for repository clone lookup", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoSourceControlProvider.make;
+    const urls = yield* provider.getRepositoryCloneUrls({
+      cwd: "/repo",
+      repository: "reviewer/project",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "reviewer/project",
+      url: "https://forgejo.test/reviewer/project.git",
+      sshUrl: "https://forgejo.test/reviewer/project.git",
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(VcsProcess.VcsProcess)({}),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          resolveRepository: () =>
+            Effect.succeed({
+              command: "fj",
+              login: "work",
+              repository: "reviewer/project",
+              baseUrl: "https://forgejo.test",
+            }),
+          api: (input) => {
+            assert.equal(input.path, "repos/reviewer/project");
+            return Effect.succeed(
+              processOutput(
+                encodeJson({
+                  full_name: "reviewer/project",
+                  clone_url: "https://forgejo.test/reviewer/project.git",
+                  ssh_url: "",
+                  default_branch: "main",
+                }),
+              ),
+            );
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("sends an environment token only to the Source API and disables redirects", () => {
+  const seen: Array<{ url: string; auth: string | null; redirect: RequestInit["redirect"] }> = [];
+  const fakeFetch = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+    seen.push({
+      url: String(input),
+      auth: new Headers(init?.headers).get("authorization"),
+      redirect: init?.redirect,
+    });
+    return new Response("", { status: 302, headers: { location: "https://elsewhere.test/" } });
+  };
+  return Effect.gen(function* () {
+    const api = yield* TanStackSourceApi.make;
+    const failure = yield* Effect.flip(api.request("/user"));
+    assert.equal(failure.reason, "failed");
+    yield* Effect.flip(api.request("/../../off-api"));
+    assert.deepEqual(seen, [
+      {
+        url: "https://source.tanstack.com/api/v1/user",
+        auth: "Bearer source-test-token",
+        redirect: "error",
+      },
+    ]);
+  }).pipe(
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(fakeFetch, { preconnect: () => undefined }),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
+    Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
+    Effect.provideService(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: () => Effect.die("Environment credential should avoid the CLI."),
+      }),
+    ),
+  );
+});
+
+it.effect("uses the Source CLI when SRC_TOKEN belongs to another host", () => {
+  const fakeFetch = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+    assert.equal(String(input), "https://source.tanstack.com/api/v1/user");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer cli-test-token");
+    return Response.json({ username: "reader" });
+  };
+  return Effect.gen(function* () {
+    const api = yield* TanStackSourceApi.make;
+    assert.deepEqual(JSON.parse(yield* api.request("/user")), { username: "reader" });
+  }).pipe(
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(fakeFetch, { preconnect: () => undefined }),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
+    Effect.provideService(HostProcessEnvironment, {
+      SRC_TOKEN: "other-token",
+      SRC_HOST: "other.test",
+    }),
+    Effect.provideService(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: (input) => {
+          assert.equal(input.command, "src");
+          assert.deepEqual(input.args, ["auth", "token", "--hostname", "source.tanstack.com"]);
+          assert.equal(input.env?.SRC_TOKEN, "");
+          return Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: "cli-test-token\n",
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          });
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("discovers the signed-in account and constructs a credential-free HTTPS clone URL", () =>
+  Effect.gen(function* () {
+    const info = yield* TanStackSourceSourceControlProvider.makeDiscovery;
+    const auth = yield* info.probeAuth;
+    assert.equal(auth.status, "authenticated");
+    assert.deepEqual(auth.account, Option.some("alice"));
+    const provider = yield* TanStackSourceSourceControlProvider.make;
+    const urls = yield* provider.getRepositoryCloneUrls({ cwd: "/repo", repository: "@Acme/Web" });
+    assert.deepEqual(urls, { nameWithOwner: "Acme/Web", url: sourceRemote, sshUrl: sourceRemote });
+    const pull = yield* provider.getChangeRequest({
+      cwd: "/repo",
+      reference: "https://source.tanstack.com/@Acme/Web/pull/42",
+    });
+    assert.equal(pull.headRefName, "fix/review");
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Effect.provideService(
+      TanStackSourceApi.TanStackSourceApi,
+      TanStackSourceApi.TanStackSourceApi.of({
+        request: (input) => {
+          const path = typeof input === "string" ? input : input.path;
+          if (path === "/user") return Effect.succeed(JSON.stringify({ username: "alice" }));
+          if (path === "/repos/Acme/Web")
+            return Effect.succeed(
+              JSON.stringify({
+                owner: "Acme",
+                name: "Web",
+                defaultBranch: "main",
+                cloneUrl: "https://other.test/",
+              }),
+            );
+          if (path === "/repos/acme/web/pulls/42")
+            return Effect.succeed(JSON.stringify(sourceDetail));
+          return Effect.die(`Unexpected Source route ${path}`);
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "lists Source pull requests and reads counts, omitted files, and exact file paths",
+  () => {
+    const requests: string[] = [];
+    return Effect.gen(function* () {
+      const provider = yield* TanStackSourcePullRequestProvider.make;
+      const page = yield* provider.listChangeRequests({
+        ...sourcePull,
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        limit: 5,
+        query: "review",
+      });
+      assert.deepEqual(
+        page.items.map(({ number, baseBranch }) => [number, baseBranch]),
+        [[42, "main"]],
+      );
+      assert.isTrue(requests.some((path) => path.includes("query=review&state=open")));
+      const detail = yield* provider.getChangeRequest(sourcePull);
+      assert.deepEqual([detail.changedFiles, detail.additions, detail.deletions], [2, 3, 1]);
+      assert.deepEqual(detail.viewerPermissions.actions, [
+        "draft",
+        "close",
+        "merge",
+        "update-branch",
+        "enable-auto-merge",
+      ]);
+      assert.deepEqual(
+        page.items.map(({ additions, deletions }) => [additions, deletions]),
+        [[3, 1]],
+      );
+      if (provider.getDiffFilePaths === undefined)
+        throw new Error("TanStack Source did not expose file paths.");
+      const diff = yield* provider.getDiff(sourcePull);
+      assert.isTrue(diff.truncated);
+      assert.deepEqual(
+        diff.omittedFileStats?.map(({ path, additions, deletions }) => [
+          path,
+          additions,
+          deletions,
+        ]),
+        [["binary.png", 0, 0]],
+      );
+      const files = yield* provider.getDiffFilePaths(sourcePull);
+      assert.deepEqual(files.files[0], { oldPath: "old.ts", newPath: "new.ts" });
+      const before = requests.length;
+      yield* Effect.flip(provider.getChangeRequest({ ...sourcePull, host: "other.test" }));
+      assert.equal(requests.length, before);
+    }).pipe(
+      Effect.provideService(
+        TanStackSourceApi.TanStackSourceApi,
+        TanStackSourceApi.TanStackSourceApi.of({
+          request: (input) => {
+            const path = typeof input === "string" ? input : input.path;
+            requests.push(path);
+            if (path === "/user") return Effect.succeed(JSON.stringify({ username: "bob" }));
+            if (path.startsWith("/repos/Acme/Web/pulls?"))
+              return Effect.succeed(JSON.stringify({ items: [sourceItem], next: null }));
+            if (path === "/repos/Acme/Web/pulls/42")
+              return Effect.succeed(JSON.stringify(sourceDetail));
+            if (path.endsWith("/files"))
+              return Effect.succeed(
+                JSON.stringify({ available: true, truncated: false, files: sourceFileRows }),
+              );
+            if (path.endsWith("/diff"))
+              return Effect.succeed(
+                JSON.stringify({ available: true, truncated: true, patch: sourcePatch }),
+              );
+            if (path.includes("/check-runs?")) return Effect.succeed(JSON.stringify([]));
+            if (path.includes("/ci/runs?"))
+              return Effect.succeed(JSON.stringify({ items: [], next: null }));
+            if (path.endsWith("/pulls/42/checks"))
+              return Effect.succeed(JSON.stringify({ checks: [], mayMerge: true }));
+            if (path.endsWith("/pulls/42/stack"))
+              return Effect.succeed(JSON.stringify({ members: [] }));
+            return Effect.die(`Unexpected Source route ${path}`);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("continues the Source listing across open and closed pages", () => {
+  const merged = { ...sourceItem, number: 43, createdAt: 2_000, state: "merged" };
+  const closed = { ...sourceItem, number: 41, createdAt: 500, state: "closed" };
+  return Effect.gen(function* () {
+    const provider = yield* TanStackSourcePullRequestProvider.make;
+    const input = {
+      ...sourcePull,
+      state: "all",
+      involvement: "all",
+      viewer: "alice",
+      limit: 2,
+    } as const;
+    const first = yield* provider.listChangeRequests(input);
+    assert.deepEqual(
+      first.items.map(({ number }) => number),
+      [43, 42],
+    );
+    assert.isString(first.resumeAfter);
+    const next = yield* provider.listChangeRequests({
+      ...input,
+      cursor: {
+        delivered: 2,
+        updatedBefore: "1970-01-01T00:00:01.000Z",
+        resumeAfter: first.resumeAfter,
+      },
+    });
+    assert.deepEqual(
+      next.items.map(({ number }) => number),
+      [41],
+    );
+    assert.isFalse(next.truncated);
+  }).pipe(
+    Effect.provideService(
+      TanStackSourceApi.TanStackSourceApi,
+      TanStackSourceApi.TanStackSourceApi.of({
+        request: (input) => {
+          const path = typeof input === "string" ? input : input.path;
+          if (path.endsWith("/files"))
+            return Effect.succeed(
+              JSON.stringify({ available: false, files: null, truncated: null }),
+            );
+          if (path.includes("state=open"))
+            return Effect.succeed(JSON.stringify({ items: [sourceItem], next: null }));
+          if (path.includes("cursor=next"))
+            return Effect.succeed(JSON.stringify({ items: [closed], next: null }));
+          if (path.includes("state=closed"))
+            return Effect.succeed(JSON.stringify({ items: [merged], next: "next" }));
+          const row = [sourceItem, merged, closed].find(({ number }) =>
+            path.endsWith(`/${number}`),
+          );
+          return row
+            ? Effect.succeed(JSON.stringify({ ...sourceDetail, ...row }))
+            : Effect.die(`Unexpected Source route ${path}`);
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("sends Source API mutations with JSON bodies and handles 403 vs 401 cleanly", () => {
+  const seen: Array<{ method: string; url: string; body: string | null }> = [];
+  let status = 200;
+  let replyBody: unknown = { ok: true };
+  const fakeFetch = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+    const bodyText =
+      init?.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : typeof init?.body === "string"
+          ? init.body
+          : null;
+    seen.push({ method: init?.method ?? "GET", url: String(input), body: bodyText });
+    return new Response(JSON.stringify(replyBody), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return Effect.gen(function* () {
+    const api = yield* TanStackSourceApi.make;
+    yield* api.request({ method: "POST", path: "/repos/Acme/Web/pulls", body: { title: "PR" } });
+    status = 403;
+    replyBody = { error: "Write access required." };
+    const forbidden = yield* Effect.flip(
+      api.request({ method: "PUT", path: "/repos/Acme/Web/pulls/42/merge", body: { sha: "abc" } }),
+    );
+    assert.equal(forbidden.reason, "failed");
+    assert.equal(forbidden.detail, "Write access required.");
+    status = 401;
+    const unauth = yield* Effect.flip(api.request("/user"));
+    assert.equal(unauth.reason, "unauthenticated");
+    assert.deepEqual(seen, [
+      {
+        method: "POST",
+        url: "https://source.tanstack.com/api/v1/repos/Acme/Web/pulls",
+        body: JSON.stringify({ title: "PR" }),
+      },
+      {
+        method: "PUT",
+        url: "https://source.tanstack.com/api/v1/repos/Acme/Web/pulls/42/merge",
+        body: JSON.stringify({ sha: "abc" }),
+      },
+      {
+        method: "GET",
+        url: "https://source.tanstack.com/api/v1/user",
+        body: null,
+      },
+    ]);
+  }).pipe(
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(fakeFetch, { preconnect: () => undefined }),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mock(SecretResolver)({})),
+    Effect.provide(ServerSettings.layerTest()),
+    Effect.provideService(HostProcessEnvironment, { SRC_TOKEN: "source-test-token" }),
+    Effect.provideService(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: () => Effect.die("Environment credential should avoid the CLI."),
+      }),
+    ),
+  );
+});
+
+it.effect("creates repositories and pull requests on the fixed TanStack Source HTTPS host", () => {
+  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-create-" });
+    const bodyFile = path.join(root, "pr-body.md");
+    yield* fs.writeFileString(bodyFile, "Describe the change\n");
+
+    const provider = yield* TanStackSourceSourceControlProvider.make;
+    const urls = yield* provider.createRepository({
+      cwd: root,
+      repository: "@Acme/NewRepo",
+      visibility: "private",
+    });
+    assert.deepEqual(urls, {
+      nameWithOwner: "Acme/NewRepo",
+      url: "https://source.tanstack.com/@Acme/NewRepo.git",
+      sshUrl: "https://source.tanstack.com/@Acme/NewRepo.git",
+    });
+
+    const crossRepoError = yield* Effect.flip(
+      provider.createChangeRequest({
+        cwd: root,
+        context: {
+          provider: {
+            kind: "tanstack-source",
+            name: "TanStack Source",
+            baseUrl: "https://source.tanstack.com",
+          },
+          remoteName: "origin",
+          remoteUrl: sourceRemote,
+        },
+        baseRefName: "main",
+        headSelector: "fork-owner:feature",
+        title: "Cross-repo PR",
+        bodyFile,
+      }),
+    );
+    assert.include(crossRepoError.detail, "same repository");
+
+    yield* provider.createChangeRequest({
+      cwd: root,
+      context: {
+        provider: {
+          kind: "tanstack-source",
+          name: "TanStack Source",
+          baseUrl: "https://source.tanstack.com",
+        },
+        remoteName: "origin",
+        remoteUrl: sourceRemote,
+      },
+      baseRefName: "main",
+      headSelector: "Acme:fix/review",
+      title: "Fix review",
+      bodyFile,
+    });
+
+    assert.deepEqual(requests, [
+      {
+        method: "POST",
+        path: "/repos",
+        body: { name: "NewRepo", owner: "Acme", visibility: "private" },
+      },
+      {
+        method: "POST",
+        path: "/repos/Acme/Web/pulls",
+        body: {
+          title: "Fix review",
+          head: "fix/review",
+          base: "main",
+          body: "Describe the change\n",
+        },
+      },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Effect.provideService(
+      TanStackSourceApi.TanStackSourceApi,
+      TanStackSourceApi.TanStackSourceApi.of({
+        request: (input) => {
+          const req: TanStackSourceApi.TanStackSourceApiRequest =
+            typeof input === "string" ? { method: "GET", path: input } : input;
+          requests.push({ method: req.method ?? "GET", path: req.path, body: req.body });
+          if (req.method === "POST" && req.path === "/repos") {
+            return Effect.succeed(
+              JSON.stringify({
+                owner: "Acme",
+                name: "NewRepo",
+                defaultBranch: "main",
+                cloneUrl: "https://untrusted.example.test/ignored.git",
+              }),
+            );
+          }
+          if (req.method === "POST" && req.path === "/repos/Acme/Web/pulls") {
+            return Effect.succeed(JSON.stringify({ number: 43 }));
+          }
+          return Effect.die(`Unexpected Source route ${req.path}`);
+        },
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "checks out TanStack Source same-repo and fork pull requests while guarding local pr-n branches",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* VcsProcess.VcsProcess;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-checkout-" });
+      const remoteRepo = path.join(root, "remote");
+      const localRepo = path.join(root, "local");
+      yield* fs.makeDirectory(remoteRepo);
+
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+      yield* fs.writeFileString(path.join(remoteRepo, "base.txt"), "base\n");
+      for (const args of [
+        ["add", "base.txt"],
+        ["commit", "-m", "base"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: root,
+        args: ["clone", remoteRepo, localRepo],
+      });
+      for (const args of [
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: localRepo, args });
+
+      // Same-repo branch commit on remote
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "-b", "fix/review"],
+      });
+      yield* fs.writeFileString(path.join(remoteRepo, "same.txt"), "same repo\n");
+      for (const args of [
+        ["add", "same.txt"],
+        ["commit", "-m", "same repo"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      // Fork PR ref on remote
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "main"],
+      });
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: remoteRepo,
+        args: ["checkout", "-b", "fork-work"],
+      });
+      yield* fs.writeFileString(path.join(remoteRepo, "fork.txt"), "fork pr\n");
+      for (const args of [
+        ["add", "fork.txt"],
+        ["commit", "-m", "fork pr"],
+        ["update-ref", "refs/pull/44/head", "HEAD"],
+      ])
+        yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
+
+      const provider = yield* TanStackSourceSourceControlProvider.make.pipe(
+        Effect.provideService(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) =>
+              git.run({
+                ...input,
+                args: input.args.map((arg) =>
+                  arg.toLowerCase() === sourceRemote.toLowerCase() ? remoteRepo : arg,
+                ),
+              }),
+          }),
+        ),
+      );
+
+      yield* provider.checkoutChangeRequest({
+        cwd: localRepo,
+        reference: "https://source.tanstack.com/@Acme/Web/pull/42",
+      });
+      assert.equal(
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["branch", "--show-current"],
+        })).stdout.trim(),
+        "fix/review",
+      );
+      assert.equal(yield* fs.readFileString(path.join(localRepo, "same.txt")), "same repo\n");
+
+      // Unrelated local branch named pr-44 blocks non-forced checkout.
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd: localRepo,
+        args: ["branch", "pr-44", "main"],
+      });
+      const guardError = yield* Effect.flip(
+        provider.checkoutChangeRequest({
+          cwd: localRepo,
+          reference: "https://source.tanstack.com/@Acme/Web/pull/44",
+        }),
+      );
+      assert.include(guardError.detail, "was not made for pull request #44");
+
+      yield* provider.checkoutChangeRequest({
+        cwd: localRepo,
+        reference: "https://source.tanstack.com/@Acme/Web/pull/44",
+        force: true,
+      });
+      assert.equal(
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["branch", "--show-current"],
+        })).stdout.trim(),
+        "pr-44",
+      );
+      assert.equal(yield* fs.readFileString(path.join(localRepo, "fork.txt")), "fork pr\n");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+      Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.provideService(
+        TanStackSourceApi.TanStackSourceApi,
+        TanStackSourceApi.TanStackSourceApi.of({
+          request: (input) => {
+            const path = typeof input === "string" ? input : input.path;
+            if (path.endsWith("/pulls/42")) return Effect.succeed(JSON.stringify(sourceDetail));
+            if (path.endsWith("/pulls/44")) {
+              return Effect.succeed(
+                JSON.stringify({
+                  ...sourceDetail,
+                  number: 44,
+                  head: "contributor:fork-work",
+                  headRepo: "contributor/Web",
+                }),
+              );
+            }
+            return Effect.die(`Unexpected Source route ${path}`);
+          },
+        }),
+      ),
     ),
 );

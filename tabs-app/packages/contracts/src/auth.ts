@@ -80,21 +80,32 @@ export type ServerAuthSessionMethod = typeof ServerAuthSessionMethod.Type;
 
 export const AuthOrchestrationReadScope = "orchestration:read" as const;
 export const AuthOrchestrationOperateScope = "orchestration:operate" as const;
+export const AuthTerminalReadScope = "terminal:read" as const;
 export const AuthTerminalOperateScope = "terminal:operate" as const;
 export const AuthReviewWriteScope = "review:write" as const;
+export const AuthSettingsWriteScope = "settings:write" as const;
 export const AuthAccessReadScope = "access:read" as const;
 export const AuthAccessWriteScope = "access:write" as const;
 export const AuthRelayReadScope = "relay:read" as const;
 export const AuthRelayWriteScope = "relay:write" as const;
+// Peer sessions use dedicated routes and carry no ordinary client privileges.
+export const AuthPeerReadScope = "peer:read" as const;
+export const AuthPeerOperateScope = "peer:operate" as const;
+export const AuthPeerPairClientScope = "peer:pair-client" as const;
 export const AuthEnvironmentScope = Schema.Literals([
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  AuthTerminalReadScope,
   AuthTerminalOperateScope,
   AuthReviewWriteScope,
+  AuthSettingsWriteScope,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthPeerReadScope,
+  AuthPeerOperateScope,
+  AuthPeerPairClientScope,
 ]);
 export type AuthEnvironmentScope = typeof AuthEnvironmentScope.Type;
 export const AuthEnvironmentScopes = Schema.Array(AuthEnvironmentScope);
@@ -109,6 +120,7 @@ export const AuthStandardClientScopes = [
 ] as const;
 export const AuthAdministrativeScopes = [
   ...AuthStandardClientScopes,
+  AuthSettingsWriteScope,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthRelayWriteScope,

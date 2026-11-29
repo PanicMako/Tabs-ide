@@ -51,6 +51,22 @@ Notes:
 - `--no-browser` prevents local auto-open, which is usually better for headless/remote sessions.
 - Ensure your OS firewall allows inbound TCP on the selected port.
 
+## Connect over SSH from Tabs desktop
+
+Build Tabs from a trusted checkout on the SSH host using the repository's documented Bun and Node.js versions. From its `tabs-app` directory:
+
+```bash
+bun run build
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/apps/server/dist/bin.mjs" "$HOME/.local/bin/tabs"
+```
+
+Select **Add environment → SSH** in desktop Connections. Tabs finds the linked CLI in the remote shell's PATH or in `~/.local/bin`. You can also start the local desktop with `TABS_SSH_REMOTE_CLI` set to the absolute path of the built entry on the SSH host. Tabs checks the entry against the package manifest on the SSH host. The SSH connection uses the prebuilt files and dependencies on the host.
+
+SSH reuses a running Tabs server with a loopback address in its runtime record. Set `TABS_HOME` in the remote login environment if that server was started with a custom `--base-dir`. Without a running server, Tabs starts a loopback-only server using the same remote home. Adding or reauthorizing an SSH connection needs the CLI to mint its pairing code.
+
+The SSH bootstrap defaults to `~/.tabs`. For an older Tabs-only installation launched with a different data directory, explicitly set its existing home on the remote account. Leave any data managed by T3 Code in its own home.
+
 ## 2) Tailnet / Tailscale access
 
 If you use Tailscale, you can bind directly to your Tailnet address.

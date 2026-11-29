@@ -2,6 +2,7 @@ import {
   ProviderSetupError,
   type ChatGptReconnectProfile,
   type ChatGptTransferredProfile,
+  type ProviderAuthRemoveMethodInput,
   type ProviderAuthRespondInput,
   type ProviderAuthStartInput,
   type ProviderAuthState,
@@ -36,6 +37,9 @@ export interface ProviderAuthController {
   readonly isChangingCredentials?: Effect.Effect<boolean>;
   readonly invalidate?: Effect.Effect<void>;
   readonly refreshMethods?: Effect.Effect<void>;
+  readonly removeMethod?: (
+    methodId: string,
+  ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly withAccess?: <A, E, R>(
     task: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
@@ -98,6 +102,9 @@ export class ProviderAuthService extends Context.Service<
     readonly logout: (
       input: ProviderAuthTarget,
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
+    readonly removeMethod: (
+      input: ProviderAuthRemoveMethodInput,
+    ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
     readonly subscribe: (
       input: ProviderAuthTarget,
       ownerSessionId: string,
@@ -118,6 +125,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     operation: string,
   ) {
+    const denied = yield* registry.policyDenial?.(instanceId) ?? Effect.succeed(undefined);
+    if (denied !== undefined) {
+      return yield* new ProviderSetupError({ instanceId, operation, detail: denied });
+    }
     const instance = yield* registry.getInstance(instanceId);
     if (!instance?.auth) {
       return yield* new ProviderSetupError({
@@ -216,7 +227,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
 
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
-    operation: "start" | "logout",
+    operation: "start" | "logout" | "removeMethod",
     auth: ProviderAuthController,
   ) {
     const binding = auth.credentialBinding;
@@ -308,6 +319,21 @@ export const makeProviderAuthService = Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
           return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+        }),
+      );
+    }),
+    removeMethod: Effect.fn("ProviderAuthService.removeMethod")(function* (input) {
+      return yield* credentialChanges.withPermit(
+        Effect.gen(function* () {
+          const auth = yield* getController(input.instanceId, "removeMethod");
+          if (!auth.removeMethod)
+            return yield* new ProviderSetupError({
+              instanceId: input.instanceId,
+              operation: "removeMethod",
+              detail: "This provider does not support removing individual sign-in methods.",
+            });
+          yield* checkSharedBinding(input.instanceId, "removeMethod", auth);
+          return yield* auth.removeMethod(input.methodId);
         }),
       );
     }),

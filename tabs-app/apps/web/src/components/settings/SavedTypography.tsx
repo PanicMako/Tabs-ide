@@ -93,7 +93,7 @@ export function SavedTypography({
               <div
                 data-shape="preview"
                 key={mix.id}
-                className={`rounded-xl border ${active ? "border-primary/60 bg-primary/5" : "border-border/60 bg-card/40"}`}
+                className={`rounded-surface border ${active ? "border-primary/60 bg-primary/5" : "border-border/60 bg-card/40"}`}
               >
                 <button
                   data-shape="preview"
@@ -101,7 +101,7 @@ export function SavedTypography({
                   aria-label={`Apply ${mix.name}`}
                   aria-pressed={active}
                   onClick={() => onChange({ ...fonts, ...mix.fonts })}
-                  className="relative w-full text-left p-3.5 rounded-xl focus-visible:outline-2 focus-visible:outline-primary"
+                  className="relative w-full text-left p-3.5 rounded-surface focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   {active && <CheckIcon className="absolute right-3 top-3 size-3.5" />}
                   <FontMixSpecimen mix={mix} fonts={fonts} />
@@ -225,7 +225,7 @@ function TypographyMixDialog({
           <DialogPanel className="space-y-4">
             <div
               data-shape="preview"
-              className="rounded-xl border border-border/60 bg-muted/20 px-4 pb-3"
+              className="rounded-surface border border-border/60 bg-muted/20 px-4 pb-3"
             >
               <FontMixSpecimen
                 mix={{

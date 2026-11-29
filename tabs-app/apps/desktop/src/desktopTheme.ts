@@ -11,6 +11,9 @@ export function isLightDesktopTheme(themeId: string, customConfig?: unknown): bo
     themeId === "tabs-monotone-light" ||
     themeId === "tabs-light" ||
     themeId === "solarized-light" ||
+    themeId === "paper" ||
+    themeId === "fog" ||
+    themeId === "linen" ||
     themeId === "light"
   );
 }

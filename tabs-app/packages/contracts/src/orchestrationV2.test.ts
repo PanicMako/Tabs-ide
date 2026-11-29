@@ -1368,7 +1368,7 @@ describe("background work kinds from older or newer servers", () => {
         { taskId: "bg-1", description: "Background sleep", taskType: "local_bash" },
         { taskId: "bg-2" },
         { taskId: "bg-3", description: "Nightly", kind: "workflow", schedule: "0 3 * * *" },
-        { taskId: "bg-4", description: "npm test", kind: "command" },
+        { taskId: "bg-4", description: "npm test", kind: "command", awaited: true },
         { taskId: "bg-5", kind: "subagent", childThreadId: "thread-child" },
       ],
     });
@@ -1376,7 +1376,7 @@ describe("background work kinds from older or newer servers", () => {
       { taskId: "bg-1", description: "Background sleep", kind: "background_task" },
       { taskId: "bg-2", kind: "background_task" },
       { taskId: "bg-3", description: "Nightly", kind: "background_task" },
-      { taskId: "bg-4", description: "npm test", kind: "command" },
+      { taskId: "bg-4", description: "npm test", kind: "command", awaited: true },
       { taskId: "bg-5", kind: "subagent", childThreadId: "thread-child" },
     ]);
     // The fallback is decode-only: what was decoded encodes as its known member.

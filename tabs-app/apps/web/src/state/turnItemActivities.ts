@@ -1,3 +1,5 @@
+import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
+import { htmlRenderFromToolItem } from "@tabs/shared/toolOutput";
 /**
  * Turns the tool-related items of a V2 thread projection (shell commands, tool calls such as
  * `read`, file changes, searches and provider errors) into the activities the timeline already
@@ -104,11 +106,66 @@ function toActivity(
 }
 
 /** One activity for a tool-related turn item, or null for items that are not part of the work log. */
-export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActivity | null {
+export function activityFromTurnItem(
+  item: ItemRecord,
+  pendingUserInputRequests?: ReadonlySet<string>,
+): OrchestrationThreadActivity | null {
   const failed = item.status === "failed";
   const title = text(item.title);
 
   switch (item.type) {
+    case "feedback_request":
+      return toActivity(item, {
+        tone: "info",
+        kind: "agent-feedback.request",
+        summary: "Feedback for Tabs",
+        payload: {
+          feedback: {
+            threadId: item.threadId,
+            turnItemId: item.id,
+            report: item.report,
+            ...(item.trace === undefined ? {} : { trace: item.trace }),
+            ...(item.conversationTrace === undefined
+              ? {}
+              : { conversationTrace: item.conversationTrace }),
+            ...(item.conversation === undefined ? {} : { conversation: item.conversation }),
+            feedbackStatus: item.feedbackStatus,
+          },
+        },
+      });
+    case "user_input_request": {
+      const requestId = text(item.requestId);
+      if (!requestId || !pendingUserInputRequests) return null;
+      if (pendingUserInputRequests.has(requestId)) {
+        return toActivity(item, {
+          tone: "info",
+          kind: "user-input.requested",
+          summary: "Agent asked a question",
+          payload: { requestId, questions: item.questions },
+        });
+      }
+      const answer =
+        item.questionAnswer && typeof item.questionAnswer === "object"
+          ? (item.questionAnswer as ItemRecord)
+          : null;
+      return toActivity(
+        { ...item, startedAt: item.completedAt ?? item.updatedAt },
+        {
+          tone: "info",
+          kind: "user-input.resolved",
+          summary: answer ? "Answered agent question" : "Agent question closed",
+          payload: {
+            requestId,
+            ...(answer
+              ? {
+                  attachmentsByQuestionId: answer.attachmentsByQuestionId,
+                  questionTextById: answer.questionTextById,
+                }
+              : {}),
+          },
+        },
+      );
+    }
     case "command_execution": {
       const command = text(item.input);
       const output = outputText(item.output);
@@ -122,6 +179,8 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
         summary: title ?? command ?? "Ran a command",
         payload: {
           itemType: "command_execution",
+          ...(typeof item.threadId === "string" ? { commandThreadId: item.threadId } : {}),
+          commandRunning: lifecycleKind(item.status) !== "tool.completed",
           ...(title ? { title } : {}),
           ...(output ? { detail: output } : {}),
           ...(command ? { data: { item: { command } } } : {}),
@@ -174,7 +233,7 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
       const terminalAgentInput = isTerminalInput(references?.terminalAgentInput)
         ? references.terminalAgentInput
         : undefined;
-      const output =
+      const referenceOnly =
         deviceComparisonRequest ||
         deviceDifference ||
         verifiedEvidenceDraft ||
@@ -185,8 +244,14 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
         browserQuickActionFileResult ||
         figmaCanvasResult ||
         terminalAgentInput
-          ? null
-          : outputText(item.output);
+          ? true
+          : false;
+      const mcpApp = item.status === "completed" ? mcpAppFromToolOutput(item.output) : undefined;
+      const htmlRender =
+        item.status === "completed"
+          ? htmlRenderFromToolItem({ toolName, output: item.output })
+          : undefined;
+      const output = mcpApp || htmlRender || referenceOnly ? undefined : outputText(item.output);
       const input = item.input && typeof item.input === "object" ? item.input : undefined;
       return toActivity(item, {
         tone: failed ? "error" : "tool",
@@ -194,6 +259,10 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
         summary: title ?? toolName ?? "Tool call",
         payload: {
           itemType: "dynamic_tool_call",
+          ...(mcpApp && typeof item.threadId === "string"
+            ? { mcpApp, mcpAppThreadId: item.threadId }
+            : {}),
+          ...(htmlRender ? { htmlRender } : {}),
           ...(title ? { title } : {}),
           ...(toolName ? { toolName } : {}),
           ...(output ? { detail: output } : {}),
@@ -242,6 +311,20 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
         },
       });
     }
+    case "system_notice": {
+      const signIn = item.mcpSignIn;
+      const server =
+        signIn && typeof signIn === "object" && "server" in signIn ? text(signIn.server) : null;
+      const providerThreadId = text(item.providerThreadId);
+      return server && providerThreadId
+        ? toActivity(item, {
+            tone: "info",
+            kind: "provider.mcp.sign-in",
+            summary: title ?? `Sign in to ${server}`,
+            payload: { server, providerThreadId },
+          })
+        : null;
+    }
     case "error": {
       const failure =
         item.failure && typeof item.failure === "object" ? (item.failure as ItemRecord) : null;
@@ -261,10 +344,11 @@ export function activityFromTurnItem(item: ItemRecord): OrchestrationThreadActiv
 /** Activities for every tool-related item in a projection, in the server's committed order. */
 export function activitiesFromTurnItems(
   items: ReadonlyArray<ItemRecord>,
+  pendingUserInputRequests?: ReadonlySet<string>,
 ): OrchestrationThreadActivity[] {
   const activities: OrchestrationThreadActivity[] = [];
   for (const item of items) {
-    const activity = activityFromTurnItem(item);
+    const activity = activityFromTurnItem(item, pendingUserInputRequests);
     if (activity) activities.push(activity);
   }
   return activities;
@@ -275,8 +359,20 @@ export function mergeTurnItemActivities(
   existing: ReadonlyArray<OrchestrationThreadActivity> | undefined,
   derived: ReadonlyArray<OrchestrationThreadActivity>,
 ): OrchestrationThreadActivity[] {
-  const others = (existing ?? []).filter(
-    (activity) => !String(activity.id).startsWith(TURN_ITEM_ACTIVITY_ID_PREFIX),
+  const questionRequestId = (activity: OrchestrationThreadActivity) =>
+    (activity.kind === "user-input.requested" || activity.kind === "user-input.resolved") &&
+    activity.payload &&
+    typeof activity.payload === "object" &&
+    "requestId" in activity.payload
+      ? text(activity.payload.requestId)
+      : null;
+  const projectedRequests = new Set(
+    derived.flatMap((activity) => questionRequestId(activity) ?? []),
   );
+  const others = (existing ?? []).filter((activity) => {
+    if (String(activity.id).startsWith(TURN_ITEM_ACTIVITY_ID_PREFIX)) return false;
+    const requestId = questionRequestId(activity);
+    return requestId === null || !projectedRequests.has(requestId);
+  });
   return [...others, ...derived];
 }

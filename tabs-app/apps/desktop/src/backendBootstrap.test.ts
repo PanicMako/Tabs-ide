@@ -1,6 +1,11 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { writeBackendBootstrap } from "./backendBootstrap";
+import {
+  formatAboutCommitHash,
+  normalizeCommitHash,
+  resolveBackendCommitHash,
+  writeBackendBootstrap,
+} from "./backendBootstrap";
 
 describe("writeBackendBootstrap", () => {
   it("waits for the shell, then snapshots and ends the bootstrap pipe", async () => {
@@ -91,4 +96,45 @@ describe("backend configuration barrier", () => {
       expect(JSON.parse(chunks.join(""))).toEqual({ mode: "desktop", port: 4888 });
     },
   );
+});
+
+describe("desktop commit hash forwarding", () => {
+  const fullSha = "0123456789ABCDEF0123456789abcdef01234567";
+
+  it("truncates About commit hashes to 12 characters while preserving full hashes for the backend", () => {
+    expect(formatAboutCommitHash(fullSha)).toBe("0123456789ab");
+    expect(normalizeCommitHash(fullSha)).toBe(fullSha.toLowerCase());
+    expect(
+      resolveBackendCommitHash({
+        envCommitHash: undefined,
+        embeddedCommitHash: fullSha,
+        isPackaged: true,
+      }),
+    ).toBe(fullSha.toLowerCase());
+  });
+
+  it("prefers TABS_COMMIT_HASH env over packaged metadata and ignores unpackaged embedded metadata", () => {
+    const envSha = "fedcba9876543210fedcba9876543210fedcba98";
+    expect(
+      resolveBackendCommitHash({
+        envCommitHash: envSha,
+        embeddedCommitHash: fullSha,
+        isPackaged: true,
+      }),
+    ).toBe(envSha);
+    expect(
+      resolveBackendCommitHash({
+        envCommitHash: undefined,
+        embeddedCommitHash: fullSha,
+        isPackaged: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveBackendCommitHash({
+        envCommitHash: "not-a-sha",
+        embeddedCommitHash: "../evil",
+        isPackaged: true,
+      }),
+    ).toBeNull();
+  });
 });

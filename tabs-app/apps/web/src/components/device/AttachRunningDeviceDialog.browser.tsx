@@ -83,8 +83,12 @@ it("attaches the exact running device with Quick Actions and the keyboard", asyn
   try {
     (page.getByRole("button", { name: "More actions" }).element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
+    const group = page.getByRole("button", { name: "Add to conversation", exact: true });
+    await expect.element(group).toBeVisible();
+    (group.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
     const action = page.getByRole("button", {
-      name: "Attach a running device",
+      name: "Running device",
       exact: true,
     });
     await expect.element(action).toBeVisible();

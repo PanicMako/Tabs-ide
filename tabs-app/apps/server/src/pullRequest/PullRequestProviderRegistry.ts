@@ -13,6 +13,8 @@ import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 import * as OriginPullRequestProvider from "./OriginPullRequestProvider.ts";
 import * as OriginCli from "../sourceControl/OriginCli.ts";
 import * as GitCafePullRequestProvider from "./GitCafePullRequestProvider.ts";
+import * as TanStackSourceApi from "../sourceControl/TanStackSourceApi.ts";
+import * as TanStackSourcePullRequestProvider from "./TanStackSourcePullRequestProvider.ts";
 import * as GitCafeApi from "../sourceControl/GitCafeApi.ts";
 import * as GitCafeCredentials from "../sourceControl/GitCafeCredentials.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -59,6 +61,7 @@ export const make = Effect.map(
     GitLabPullRequestProvider.make,
     ForgejoPullRequestProvider.make,
     GitCafePullRequestProvider.make,
+    TanStackSourcePullRequestProvider.make,
     OriginPullRequestProvider.make,
     BitbucketPullRequestProvider.make,
     AzureDevOpsPullRequestProvider.make,
@@ -84,6 +87,7 @@ export const layer = Layer.effect(PullRequestProviderRegistry, make).pipe(
       Layer.provide(Layer.mergeAll(FetchHttpClient.layer, VcsProcess.layer)),
     ),
   ),
+  Layer.provide(TanStackSourceApi.layer),
   Layer.provide(BitbucketPullRequestApi.layer.pipe(Layer.provide(BitbucketApi.layer))),
   Layer.provide(AzureDevOpsPullRequestCli.layer.pipe(Layer.provide(AzureDevOpsCli.layer))),
 );

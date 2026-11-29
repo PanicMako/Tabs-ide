@@ -80,10 +80,10 @@ export function AddKeybindingDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-[92vw] sm:max-w-lg max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl border border-border/80 bg-background shadow-2xl">
+      <DialogContent className="w-full max-w-[92vw] sm:max-w-lg max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden rounded-surface border border-border/80 bg-background shadow-2xl">
         <DialogHeader className="flex flex-col space-y-1 border-b border-border/50 px-5 py-4 shrink-0 bg-muted/20">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-foreground">
+            <div className="flex size-8 items-center justify-center rounded-control bg-primary/10 text-foreground">
               <KeyboardIcon className="size-4" />
             </div>
             <div>
@@ -107,7 +107,7 @@ export function AddKeybindingDialog({
                 value={command}
                 onValueChange={(value) => setCommand(value as KeybindingCommand)}
               >
-                <SelectTrigger className="h-9 w-full rounded-lg border-border/70 text-xs">
+                <SelectTrigger className="h-9 w-full rounded-control border-border/70 text-xs">
                   <SelectValue placeholder="Select a command..." />
                 </SelectTrigger>
                 <SelectContent
@@ -157,7 +157,7 @@ export function AddKeybindingDialog({
                   onBlur={() => setIsRecording(false)}
                   onKeyDown={handleKeyDown}
                   className={cn(
-                    "h-9 rounded-lg border-border/70 font-mono text-xs transition-colors pr-16",
+                    "h-9 rounded-control border-border/70 font-mono text-xs transition-colors pr-16",
                     isRecording && "border-primary ring-2 ring-primary/20 bg-primary/5",
                   )}
                 />
@@ -177,7 +177,7 @@ export function AddKeybindingDialog({
             </div>
           </div>
 
-          <div className="rounded-xl border border-border/60 bg-muted/10 p-3.5">
+          <div className="rounded-surface border border-border/60 bg-muted/10 p-3.5">
             <WhenExpressionBuilder value={whenNode} variables={variables} onChange={setWhenNode} />
           </div>
         </div>

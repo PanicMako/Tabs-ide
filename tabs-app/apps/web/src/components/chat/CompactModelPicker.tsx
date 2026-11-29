@@ -1,5 +1,6 @@
 import type {
   ModelSlug,
+  ProviderInstanceId,
   ProviderKind,
   ProviderOptionDescriptor,
   ProviderOptionSelection,
@@ -9,14 +10,19 @@ import {
   applyClaudePromptEffortPrefix,
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentValue,
+  isReasoningSelectDescriptor,
 } from "@tabs/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import type { VariantProps } from "class-variance-authority";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
 import { useSettingsViewState } from "~/state/scopedStateStore";
+import { useSettings } from "../../hooks/useSettings";
+import { useEnvironmentModelPreferences } from "../../hooks/useEnvironmentModelPreferences";
+import { applyCustomModelOrdering } from "../../modelOrdering";
+import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { getProviderSnapshot } from "../../providerModels";
 import type { ProviderPickerKind } from "../../session-logic";
 import { Button, type buttonVariants } from "../ui/button";
@@ -41,7 +47,7 @@ interface ModelRow {
 /** Plain text of the unavailable state of a provider, or null when it is usable. */
 function unavailableReason(provider: ServerProvider | undefined): string | null {
   if (!provider || provider.status === "ready") return null;
-  if (!provider.enabled) return "Disabled";
+  if (!provider.enabled) return provider.unavailableReason ?? "Disabled";
   if (!provider.installed) return "Not installed";
   return provider.auth.status === "unauthenticated" ? "Sign in" : "Unavailable";
 }
@@ -52,6 +58,7 @@ function unavailableReason(provider: ServerProvider | undefined): string | null 
  * so the thinking level can be set in the same visit. Use the full picker when there is room.
  */
 export const CompactModelPicker = memo(function CompactModelPicker(props: {
+  environmentId?: string | undefined;
   provider: ProviderPickerKind;
   model: ModelSlug;
   lockedProvider: ProviderPickerKind | null;
@@ -71,14 +78,27 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   triggerClassName?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
+  const effortDisplay = useSettings((settings) => settings.effortDisplay);
   const [, updateSettingsViewState] = useSettingsViewState();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const triggerId = useId();
   const [tab, setTab] = useState<ProviderPickerKind | null>(null);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const setOpen = (open: boolean) => {
+    if (!open) {
+      setTab(null);
+      setQuery("");
+      setCursor(0);
+    }
+    (props.onOpenChange ?? setInternalOpen)(open);
+  };
 
   const activeProvider = props.lockedProvider ?? props.provider;
   const shownProvider = props.lockedProvider ?? tab ?? activeProvider;
@@ -93,12 +113,37 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
   const rows = useMemo<ReadonlyArray<ModelRow>>(() => {
     const needle = query.trim().toLowerCase();
     const sources = needle ? tabs.map((option) => option.value) : [shownProvider];
-    return sources.flatMap((provider) =>
-      (props.modelOptionsByProvider[provider] ?? [])
+    return sources.flatMap((provider) => {
+      const options = props.modelOptionsByProvider[provider] ?? [];
+      const preferences = providerModelPreferences[provider as ProviderInstanceId];
+      const snapshot = getProviderSnapshot(props.providers, provider);
+      const hidden = new Set(preferences?.hiddenModels);
+      const custom = new Set(
+        snapshot?.models.filter((model) => model.isCustom).map((model) => model.slug),
+      );
+      const visible = options.filter(
+        ({ slug }) =>
+          !hidden.has(slug) ||
+          custom.has(slug) ||
+          (provider === activeProvider && slug === props.model),
+      );
+      const ordered = preferences?.modelOrder.length
+        ? applyCustomModelOrdering(visible, preferences.modelOrder)
+        : visible;
+      return ordered
         .filter((option) => !needle || option.name.toLowerCase().includes(needle))
-        .map((option) => ({ provider, slug: option.slug, name: option.name })),
-    );
-  }, [props.modelOptionsByProvider, query, shownProvider, tabs]);
+        .map((option) => ({ provider, slug: option.slug, name: option.name }));
+    });
+  }, [
+    activeProvider,
+    props.model,
+    props.modelOptionsByProvider,
+    props.providers,
+    providerModelPreferences,
+    query,
+    shownProvider,
+    tabs,
+  ]);
 
   const instance = getProviderSnapshot(props.providers, activeProvider);
   const traits = deriveDescriptorTraits(
@@ -108,6 +153,12 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
     props.prompt ?? "",
     props.modelOptions,
     props.onPromptChange !== undefined,
+  );
+
+  const effort = describeEffort(
+    traits.descriptors.find(isReasoningSelectDescriptor),
+    effortDisplay,
+    traits.ultrathinkPromptControlled ? "ultrathink" : undefined,
   );
 
   const choose = (row: ModelRow) => {
@@ -160,23 +211,22 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
 
   return (
     <Popover
-      open={open}
+      open={props.open ?? internalOpen}
+      triggerId={triggerId}
       onOpenChange={(next) => {
         if (props.disabled) return;
         setOpen(next);
-        if (next) {
-          setTab(null);
-          setQuery("");
-          setCursor(0);
-        }
       }}
     >
       <PopoverTrigger
+        id={triggerId}
         render={
           <Button
             size="sm"
             variant={props.triggerVariant ?? "ghost"}
             aria-label={`${props.ariaLabel ?? "Model"}: ${selectedName}`}
+            aria-description={effort?.label}
+            data-model-picker-trigger="true"
             disabled={props.disabled}
             className={cn(
               "min-w-0 max-w-44 shrink justify-start overflow-hidden whitespace-nowrap px-2 text-muted-foreground/80 hover:text-foreground [&_svg]:mx-0",
@@ -194,7 +244,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
               props.activeProviderIconClassName,
             )}
           />
-          <span className="min-w-0 truncate">{selectedName}</span>
+          <span className="min-w-0 truncate">
+            {selectedName}
+            {effort && !effort.bars ? ` · ${effort.label}` : ""}
+          </span>
+          {effort?.bars && <ComposerEffortBars {...effort.bars} label={effort.label} />}
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
         </span>
       </PopoverTrigger>

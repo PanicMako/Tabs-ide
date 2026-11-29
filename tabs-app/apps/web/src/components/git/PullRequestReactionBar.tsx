@@ -22,7 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 // Neutral pills: a pressed one is told apart by a stronger surface, not an accent outline.
 const PILL =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/70 px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-control px-1.5 text-xs [font-family:var(--font-ui-meta,var(--font-sans))] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const NO_PENDING: ReadonlyMap<PullRequestReactionContent, boolean> = new Map();
 
@@ -49,6 +49,32 @@ export function PullRequestReactionBar({
   className?: string | undefined;
 }) {
   const api = useGitApi();
+  const save =
+    canReact && api !== null && reference !== null
+      ? (content: PullRequestReactionContent, reacted: boolean) =>
+          api.pullRequests.setReaction({
+            ...reference,
+            ...(subjectId === undefined ? {} : { subjectId }),
+            content,
+            reacted,
+          })
+      : undefined;
+  return <ReactionBar reactions={reactions} save={save} onSaved={onSaved} className={className} />;
+}
+
+export function ReactionBar({
+  reactions,
+  save,
+  onSaved,
+  contents = PULL_REQUEST_REACTION_ORDER,
+  className,
+}: {
+  reactions: ReadonlyArray<PullRequestReaction>;
+  save?: ((content: PullRequestReactionContent, reacted: boolean) => Promise<void>) | undefined;
+  onSaved: () => void;
+  contents?: readonly PullRequestReactionContent[] | undefined;
+  className?: string | undefined;
+}) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     signature: string;
@@ -58,18 +84,13 @@ export function PullRequestReactionBar({
   const signature = pullRequestReactionsSignature(reactions);
   const values = pending.signature === signature ? pending.values : NO_PENDING;
   const shown = applyPendingPullRequestReactions(reactions, values);
-  const interactive = canReact && api !== null && reference !== null;
+  const interactive = save !== undefined;
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    if (api === null || reference === null) return;
+    if (!save) return;
     setPending({ signature, values: new Map([...values, [content, reacted]]) });
     try {
-      await api.pullRequests.setReaction({
-        ...reference,
-        ...(subjectId === undefined ? {} : { subjectId }),
-        content,
-        reacted,
-      });
+      await save(content, reacted);
       onSaved();
     } catch {
       setPending((current) => {
@@ -97,7 +118,7 @@ export function PullRequestReactionBar({
                 className={cn(
                   PILL,
                   reaction.viewerHasReacted
-                    ? "bg-muted text-foreground"
+                    ? "bg-accent text-foreground"
                     : "bg-transparent text-muted-foreground",
                   interactive ? "hover:bg-muted" : "cursor-default",
                 )}
@@ -127,7 +148,7 @@ export function PullRequestReactionBar({
           </PopoverTrigger>
           <PopoverPopup align="start" side="top">
             <div className="flex items-center gap-0.5">
-              {PULL_REQUEST_REACTION_ORDER.map((content) => {
+              {contents.map((content) => {
                 const reacted =
                   shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
                 return (
@@ -137,7 +158,7 @@ export function PullRequestReactionBar({
                     aria-pressed={reacted}
                     aria-label={pullRequestReactionName(content)}
                     className={cn(
-                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex size-7 items-center justify-center rounded-control text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       reacted && "bg-muted",
                     )}
                     onClick={() => {

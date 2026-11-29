@@ -32,6 +32,13 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("reports an unchecked release status separately from an up-to-date release", () => {
+    expect(describeDesktopUpdate(baseState)).toBe("Release status has not been checked yet.");
+    expect(describeDesktopUpdate({ ...baseState, status: "up-to-date" })).toBe(
+      "Tabs is up to date.",
+    );
+  });
+
   it("shows a download action when an update is available", () => {
     const state: DesktopUpdateState = {
       ...baseState,

@@ -1,3 +1,4 @@
+import { EVENT_CODE_SHORTCUT_KEYS, type ShortcutModifierStateLike } from "./keybindings.ts";
 import {
   T3_CODE_DARK_THEME_COLORS,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -272,6 +273,71 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
+const ENABLE_VIEWER_KEYS_METHOD = "tabs/html-render/enable-viewer-keys";
+const VIEWER_ACTION_METHOD = "tabs/html-render/viewer-action";
+const SHORTCUTS_METHOD = "tabs/html-render/shortcuts";
+const SHORTCUT_KEYDOWN_METHOD = "tabs/html-render/shortcut-keydown";
+
+export interface HtmlRenderShortcut extends ShortcutModifierStateLike {
+  readonly key: string;
+}
+
+export interface HtmlRenderShortcuts {
+  readonly allowed: readonly HtmlRenderShortcut[];
+  readonly blocked: readonly HtmlRenderShortcut[];
+}
+
+export function htmlRenderShortcutsMessage(shortcuts: HtmlRenderShortcuts) {
+  return { jsonrpc: "2.0", method: SHORTCUTS_METHOD, params: shortcuts } as const;
+}
+
+export function readHtmlRenderShortcutKeydown(
+  data: unknown,
+): (HtmlRenderShortcut & { readonly code: string; readonly repeat: boolean }) | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SHORTCUT_KEYDOWN_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat } = params as Record<
+    string,
+    unknown
+  >;
+  if (typeof key !== "string" || key.length > 32 || typeof code !== "string" || code.length > 32) {
+    return undefined;
+  }
+  return {
+    key,
+    code,
+    ctrlKey: ctrlKey === true,
+    metaKey: metaKey === true,
+    altKey: altKey === true,
+    shiftKey: shiftKey === true,
+    repeat: repeat === true,
+  };
+}
+
+export type HtmlRenderViewerAction = "zoom-in" | "zoom-out" | "zoom-reset" | "close";
+
+export function htmlRenderEnableViewerKeysMessage() {
+  return { jsonrpc: "2.0", method: ENABLE_VIEWER_KEYS_METHOD } as const;
+}
+
+export function readHtmlRenderViewerAction(data: unknown): HtmlRenderViewerAction | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== VIEWER_ACTION_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { action } = params as Record<string, unknown>;
+  switch (action) {
+    case "zoom-in":
+    case "zoom-out":
+    case "zoom-reset":
+    case "close":
+      return action;
+    default:
+      return undefined;
+  }
+}
 
 /** The content height in a framed render's `ui/notifications/size-changed` notification. */
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
@@ -286,16 +352,29 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
 }
 
 /** A render's `ui/open-link` request, if `data` is one with an http(s) URL. */
-export function readHtmlRenderLinkRequest(
-  data: unknown,
-): { readonly id: string | number; readonly url: string } | undefined {
+export function readHtmlRenderLinkRequest(data: unknown):
+  | {
+      readonly id: string | number;
+      readonly url: string;
+      readonly metaKey?: true;
+      readonly ctrlKey?: true;
+    }
+  | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, id, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
   if (typeof id !== "string" && typeof id !== "number") return undefined;
-  const url =
-    typeof params === "object" && params !== null ? (params as { url?: unknown }).url : undefined;
-  return typeof url === "string" && /^https?:\/\//i.test(url) ? { id, url } : undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
+  if (typeof url !== "string" || url.length > 8192 || !/^https?:\/\//i.test(url)) return undefined;
+  const parsed = URL.parse(url);
+  if (!parsed || parsed.username || parsed.password) return undefined;
+  return {
+    id,
+    url: parsed.href,
+    ...(metaKey === true ? { metaKey } : {}),
+    ...(ctrlKey === true ? { ctrlKey } : {}),
+  };
 }
 
 /** The empty result a client sends back for a render's request. */
@@ -341,7 +420,68 @@ function rootRule(theme: HtmlRenderTheme): string {
 // opens it as a new window, which the client sends to the browser. A framed
 // page also reports its content height, measured as the server measures it,
 // so its client can fit the frame to the page.
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0;if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);if(window.parent!==window){var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);}})();`;
+// Install a late bubble listener per candidate key so artifact handlers can claim it first.
+// Only an expanded viewer opts in to the viewer-specific actions.
+const FRAME_KEYS_SCRIPT = `var viewerKeysEnabled = false, allowedShortcuts = [], blockedShortcuts = [];
+var shortcutCodes = ${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};
+window.addEventListener("message", function(event) {
+  var data = event.data;
+  if (event.source !== window.parent || !data || data.jsonrpc !== "2.0") return;
+  if (data.method === ${JSON.stringify(ENABLE_VIEWER_KEYS_METHOD)}) viewerKeysEnabled = true;
+  if (data.method === ${JSON.stringify(SHORTCUTS_METHOD)} && data.params &&
+      Array.isArray(data.params.allowed) && Array.isArray(data.params.blocked)) {
+    allowedShortcuts = data.params.allowed;
+    blockedShortcuts = data.params.blocked;
+  }
+});
+window.addEventListener("keydown", function(event) {
+  if (!event.isTrusted || event.isComposing || event.getModifierState("AltGraph") || event.composedPath().some(function(target) {
+        return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+      })) return;
+
+  var action;
+  if (viewerKeysEnabled && !event.altKey && event.key === "Escape" && !event.repeat &&
+      !event.ctrlKey && !event.metaKey && !event.shiftKey && !document.fullscreenElement) {
+    action = "close";
+  } else if (viewerKeysEnabled && !event.altKey && event.ctrlKey !== event.metaKey) {
+    if (event.key === "+" || (event.key === "=" && !event.shiftKey)) action = "zoom-in";
+    if (event.key === "-" && !event.shiftKey) action = "zoom-out";
+    if (event.key === "0" && !event.shiftKey) action = "zoom-reset";
+  }
+  if (!action) {
+    if (!event.ctrlKey && !event.metaKey) return;
+    var key = event.key.toLowerCase(), keys = [key === "esc" ? "escape" : key];
+    if (!/^[a-z]$/.test(key)) {
+      if (/^Key[A-Z]$/.test(event.code)) keys.push(event.code.slice(3).toLowerCase());
+      if (Object.hasOwn(shortcutCodes, event.code)) keys.push(shortcutCodes[event.code]);
+    }
+    var matches = function(shortcut) {
+      return shortcut && keys.indexOf(shortcut.key) !== -1 && shortcut.ctrlKey === event.ctrlKey &&
+        shortcut.metaKey === event.metaKey && shortcut.altKey === event.altKey &&
+        shortcut.shiftKey === event.shiftKey;
+    };
+    if (!allowedShortcuts.some(matches) || blockedShortcuts.some(matches)) return;
+  }
+
+  function send(keydown) {
+    if (keydown !== event) return;
+    window.removeEventListener("keydown", send);
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    window.parent.postMessage(action ? {
+      jsonrpc: "2.0", method: ${JSON.stringify(VIEWER_ACTION_METHOD)}, params: { action: action }
+    } : {
+      jsonrpc: "2.0", method: ${JSON.stringify(SHORTCUT_KEYDOWN_METHOD)}, params: {
+        key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
+        shiftKey: event.shiftKey, altKey: event.altKey, repeat: event.repeat
+      }
+    }, "*");
+  }
+  window.addEventListener("keydown", send);
+  setTimeout(function() { window.removeEventListener("keydown", send); });
+}, true);`;
+
+const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0;if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted&&e.button===0&&!e.altKey&&!e.shiftKey?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);if(window.parent!==window){${FRAME_KEYS_SCRIPT}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);}})();`;
 
 function bootstrapMarkup(markup: string): string {
   const dark = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");

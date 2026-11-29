@@ -118,7 +118,7 @@ export function RendererResponsivenessDiagnostics() {
               {longTasks.map((task) => (
                 <li
                   key={task.id}
-                  className="flex items-center justify-between rounded-md border border-border/60 bg-background/50 px-3 py-2 text-xs"
+                  className="flex items-center justify-between rounded-control border border-border/60 bg-background/50 px-3 py-2 text-xs"
                 >
                   <span className="font-mono text-muted-foreground">
                     {formatTime(task.occurredAt)}
@@ -131,7 +131,7 @@ export function RendererResponsivenessDiagnostics() {
         ) : null}
 
         {!hasSamples && snapshot.supported ? (
-          <p className="rounded-md border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
+          <p className="rounded-control border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
             Slow renderer activity will appear here while this window is open.
           </p>
         ) : null}

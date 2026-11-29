@@ -4,6 +4,38 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./promptLinks": {
+      "types": "./src/promptLinks.ts",
+      "import": "./src/promptLinks.ts"
+    },
+    "./chatFindText": {
+      "types": "./src/chatFindText.ts",
+      "import": "./src/chatFindText.ts"
+    },
+    "./filePathDisplay": {
+      "types": "./src/filePathDisplay.ts",
+      "import": "./src/filePathDisplay.ts"
+    },
+    "./markdownFileLinks": {
+      "types": "./src/markdownFileLinks.ts",
+      "import": "./src/markdownFileLinks.ts"
+    },
+    "./reviewCommentText": {
+      "types": "./src/reviewCommentText.ts",
+      "import": "./src/reviewCommentText.ts"
+    },
+    "./proposedPlanText": {
+      "types": "./src/proposedPlanText.ts",
+      "import": "./src/proposedPlanText.ts"
+    },
+    "./markdownGithubAlerts": {
+      "types": "./src/markdownGithubAlerts.ts",
+      "import": "./src/markdownGithubAlerts.ts"
+    },
+    "./userPromptText": {
+      "types": "./src/userPromptText.ts",
+      "import": "./src/userPromptText.ts"
+    },
     "./tourMascot": {
       "types": "./src/tourMascot.ts",
       "import": "./src/tourMascot.ts"
@@ -52,6 +84,10 @@
       "types": "./src/composerInlineTokens.ts",
       "import": "./src/composerInlineTokens.ts"
     },
+    "./markdownCodeRanges": {
+      "types": "./src/markdownCodeRanges.ts",
+      "import": "./src/markdownCodeRanges.ts"
+    },
     "./composerTrigger": {
       "types": "./src/composerTrigger.ts",
       "import": "./src/composerTrigger.ts"
@@ -71,6 +107,10 @@
     "./subagents": {
       "types": "./src/subagents.ts",
       "import": "./src/subagents.ts"
+    },
+    "./changedFileKind": {
+      "types": "./src/changedFileKind.ts",
+      "import": "./src/changedFileKind.ts"
     },
     "./git": {
       "types": "./src/git.ts",
@@ -284,6 +324,10 @@
       "types": "./src/testFiles.ts",
       "import": "./src/testFiles.ts"
     },
+    "./threadIssueLinks": {
+      "types": "./src/threadIssueLinks.ts",
+      "import": "./src/threadIssueLinks.ts"
+    },
     "./threadPullRequests": {
       "types": "./src/threadPullRequests.ts",
       "import": "./src/threadPullRequests.ts"
@@ -347,6 +391,10 @@
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
+    },
+    "./codexGoalCommand": {
+      "types": "./src/codexGoalCommand.ts",
+      "import": "./src/codexGoalCommand.ts"
     },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",
@@ -415,6 +463,10 @@
     "./githubMedia": {
       "types": "./src/githubMedia.ts",
       "import": "./src/githubMedia.ts"
+    },
+    "./mcpApp": {
+      "types": "./src/mcpApp.ts",
+      "import": "./src/mcpApp.ts"
     },
     "./htmlRender": {
       "types": "./src/htmlRender.ts",
@@ -488,6 +540,10 @@
       "types": "./src/t3McpToolPresentation.ts",
       "import": "./src/t3McpToolPresentation.ts"
     },
+    "./inlineSkills": {
+      "types": "./src/inlineSkills.ts",
+      "import": "./src/inlineSkills.ts"
+    },
     "./terminalLabels": {
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
@@ -545,6 +601,8 @@
     "@tabs/extension-api": "workspace:*",
     "effect": "catalog:",
     "jose": "^6.2.2",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
     "yaml": "^2.7.0"
   },
   "devDependencies": {

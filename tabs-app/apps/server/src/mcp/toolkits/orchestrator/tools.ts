@@ -32,11 +32,16 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  TrimmedNonEmptyString,
 } from "@tabs/contracts";
-import { Tool, Toolkit } from "effect/unstable/ai";
+import * as Context from "effect/Context";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/unstable/ai";
 
 import * as ServerConfig from "../../../config.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
+import * as ProviderSessionManager from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -123,6 +128,41 @@ const TaskCancelTool = Tool.make("task_cancel", {
 })
   .annotate(Tool.Title, "Cancel delegated task")
   .annotate(Tool.Destructive, true);
+
+const BackgroundWaitTool = Tool.make("t3_background_wait", {
+  description:
+    "Keep this thread Working while selected background commands or monitors run. Use the task IDs reported when they started. In Antigravity, you can also pass the running command or schedule's item ID from this thread's activity. Set waiting=false to release a wait without stopping the work. Leave long-lived servers and watchers unmarked.",
+  parameters: Schema.Struct({
+    taskIds: Schema.Array(TrimmedNonEmptyString).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(20),
+    ),
+    waiting: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    matched: Schema.Array(Schema.String),
+    unmatched: Schema.Array(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ProviderSessionManager.ProviderSessionManagerV2,
+  ],
+})
+  .annotate(Tool.Title, "Wait on background work")
+  // Claude only permits read-only MCP tools in Plan mode. This sets a wait
+  // on already-running work without starting, stopping, or altering that work.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, () => {
+    const fiber = Fiber.getCurrent();
+    const scope =
+      fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+    return scope?.thread !== undefined && scope.capabilities.has("background-wait");
+  });
 
 export const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
@@ -286,6 +326,7 @@ export const OrchestratorToolkit = Toolkit.make(
   OvermindAdvanceTool,
   TaskStatusTool,
   TaskCancelTool,
+  BackgroundWaitTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,

@@ -35,6 +35,7 @@ describe("buildT3ProjectFileJsonSchema", () => {
       "$schema",
       "defaultThreadEnvMode",
       "iconPath",
+      "ignoreRepositories",
       "scripts",
       "worktreeSubmodules",
     ]);
@@ -68,12 +69,14 @@ describe("T3ProjectFileFromJson", () => {
     const decoded = decodeJson(`{
       // team scripts
       "iconPath": "assets/logo.svg",
+      "ignoreRepositories": ["vendor/large",],
       "scripts": [
         { "name": "Dev", "command": "pnpm dev", },
       ],
     }`);
 
     expect(decoded.iconPath).toBe("assets/logo.svg");
+    expect(decoded.ignoreRepositories).toEqual(["vendor/large"]);
     expect(decoded.scripts?.[0]).toEqual({ name: "Dev", command: "pnpm dev" });
   });
 

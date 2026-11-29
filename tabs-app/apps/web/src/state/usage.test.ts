@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { UsageSummary } from "@tabs/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerConfig, UsageSummary } from "@tabs/contracts";
 import { Schema } from "effect";
 const read = vi.hoisted(() => vi.fn());
 vi.mock("../nativeApi", () => ({
@@ -55,6 +55,25 @@ it("reuses a recent window but an explicit refresh fetches fresh data", async ()
   expect(read).toHaveBeenCalledOnce();
   await usage.fetchUsageSummary("7d", { force: true });
   expect(read).toHaveBeenCalledTimes(2);
+});
+it("sends saved rules and bypasses a recent cache entry made with different settings", async () => {
+  const usage = await import("./usage");
+  const { appAtomRegistry } = await import("./atomRegistry");
+  const { serverConfigAtom } = await import("./settings");
+  const modelFilter = { include: [{ provider: "codex", model: "gpt-5" }] };
+  read.mockResolvedValueOnce(summary(4)).mockResolvedValueOnce(summary(1));
+  await usage.fetchUsageSummary("7d");
+  appAtomRegistry.set(serverConfigAtom, {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      usageHistoryRetentionDays: 30,
+      usageModelFilter: modelFilter,
+    },
+  } as unknown as ServerConfig);
+  await usage.fetchUsageSummary("7d");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ modelFilter }));
+  expect(appAtomRegistry.get(usage.usageSummaryStateAtom).data?.pricing.knownModels).toBe(1);
 });
 it("keeps the last window on screen while a new one scans, and returns to a seen window at once", async () => {
   const usage = await import("./usage");

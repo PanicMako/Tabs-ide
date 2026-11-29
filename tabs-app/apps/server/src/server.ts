@@ -1,3 +1,4 @@
+import * as AgentFeedback from "./feedback/AgentFeedback.ts";
 import * as TestingRuntime from "./testing/TestingRuntime.ts";
 import * as ExtensionBrokerRoutes from "./extensionBrokerRoutes.ts";
 import * as ExtensionNotebookRoutes from "./extensionNotebookRoutes.ts";
@@ -28,6 +29,7 @@ import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
+import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
 import { withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -60,16 +62,20 @@ import { ProjectionSnapshotQueryLive } from "./orchestration-v2/ProjectionSnapsh
 import * as AzureDevOpsCli from "./sourceControl/AzureDevOpsCli.ts";
 import * as BitbucketApi from "./sourceControl/BitbucketApi.ts";
 import * as GitHubCli from "./sourceControl/GitHubCli.ts";
+import * as GitHubRepositorySignIn from "./sourceControl/GitHubRepositorySignIn.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
+import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OriginCli from "./sourceControl/OriginCli.ts";
 import {
   CURSOR_ORIGIN_WEB_BASE_URL,
   originRepositoryFromRemote,
 } from "./sourceControl/originPullRequests.ts";
+import * as TanStackSourceApi from "./sourceControl/TanStackSourceApi.ts";
 import * as GitCafeApi from "./sourceControl/GitCafeApi.ts";
 import * as GitCafeCredentials from "./sourceControl/GitCafeCredentials.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
+import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
@@ -83,6 +89,7 @@ import * as SessionSearch from "./sessionSearch/SessionSearchService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
+import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -91,6 +98,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
@@ -132,10 +140,19 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PeerLinksHttp from "./peer/PeerLinksHttp.ts";
+import * as PeerThreadsHttp from "./peer/PeerThreadsHttp.ts";
+import * as PeerThreadOwnership from "./peer/PeerThreadOwnership.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as IssueService from "./issue/IssueService.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowAgentThreads from "./workflows/WorkflowAgentThreads.ts";
+import * as PeerWorkflowsHttp from "./workflows/PeerWorkflowsHttp.ts";
+import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
 import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
@@ -169,6 +186,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import * as TriageService from "./diagnostics/TriageSession.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
@@ -294,6 +312,7 @@ const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.p
       GitLabCli.layer,
       ForgejoCli.layer,
       OriginCli.layer.pipe(Layer.provide(Layer.mergeAll(FetchHttpClient.layer, VcsProcess.layer))),
+      TanStackSourceApi.layer,
       GitCafeApi.layer.pipe(
         Layer.provideMerge(GitCafeCredentials.layer),
         Layer.provide(Layer.mergeAll(FetchHttpClient.layer, VcsProcess.layer)),
@@ -359,7 +378,12 @@ const layerPullRequestReviewGuide = PullRequestReviewGuideService.layer.pipe(
   Layer.provide(PullRequestReviewGuides.layer),
   Layer.provide(layerPullRequestService),
   Layer.provide(layerServerSettings),
-  Layer.provide(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provide(
+    TextGeneration.layer.pipe(
+      Layer.provide(layerSourceControlProviderRegistry),
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+    ),
+  ),
 );
 
 const layerGitManager = GitManager.layer.pipe(
@@ -369,7 +393,12 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(WorktreeSetupTracker.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provideMerge(
+    TextGeneration.layer.pipe(
+      Layer.provide(layerSourceControlProviderRegistry),
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+    ),
+  ),
 );
 
 const layerGit = Layer.empty.pipe(
@@ -392,6 +421,7 @@ const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
 );
 
 const layerReview = ReviewService.layer.pipe(
+  Layer.provide(ProjectStore.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
 );
@@ -572,10 +602,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  Layer.effectDiscard(StorageCleanup.make.pipe(Effect.flatMap((service) => service.start()))).pipe(
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
+  StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   layerThreadPullRequestWorker,
+  KeepAwake.layer,
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -622,7 +651,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SessionSearch.layer),
   Layer.provideMerge(layerServerSettings),
   // The asset route uses the registry's GitHub credential for private PR media.
-  Layer.provideMerge(Layer.mergeAll(layerSourceControlProviderRegistry, GitHubCli.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerSourceControlProviderRegistry,
+      AzureDevOpsCli.layer,
+      GitHubCli.layer,
+      GitLabCli.layer,
+      ForgejoCli.layer,
+    ),
+  ),
+  Layer.provideMerge(GitHubRepositorySignIn.layer.pipe(Layer.provide(ProcessRunner.layer))),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
@@ -652,8 +690,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(ProviderInstallationGate.layer),
   // Document text extraction (docx, xlsx, ...) runs in an isolated worker process.
   Layer.provideMerge(DocumentText.layer),
-  // Secrets that settings point at (1Password) are read on demand and held for the server's life.
-  Layer.provideMerge(SecretResolver.layer),
+);
+
+const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   // Private socket Codex asks for managed ChatGPT tokens, so none sit in its environment.
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(
@@ -662,9 +701,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       CodexInstallation.CodexInstallation.layer,
     ),
   ),
-);
-
-const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerPtyAdapter),
   // Search, prepare, status inspection, and turn launch share one registry
   // cache so every client and provider instance sees the same prepared agents.
@@ -710,7 +746,17 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = TestingRuntime.layer.pipe(
+const layerRuntimeDependencies = Layer.mergeAll(
+  TestingRuntime.layer,
+  WorkflowRuntime.layer,
+  TriageService.layer,
+).pipe(
+  Layer.provideMerge(WorkflowAgentThreads.layer),
+  Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
+  Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),
+  Layer.provideMerge(PeerLinks.layer),
+  Layer.provideMerge(PeerThreadOwnership.layer),
+  Layer.provideMerge(SourceControlDiscovery.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
   // Misc.
   Layer.provideMerge(layerBackground),
@@ -767,6 +813,9 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
+      Layer.provide(PeerLinksHttp.layer),
+      Layer.provide(PeerThreadsHttp.layer),
+      Layer.provide(PeerWorkflowsHttp.layer),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
@@ -784,8 +833,12 @@ const layerMakeRoutes = Layer.mergeAll(
     ExtensionBrokerRoutes.layer,
     ExtensionNotebookRoutes.layer,
     DeviceHubProxy.layer,
+    PreviewTunnel.layer,
     ServerHttp.layerStaticAndDevRoute,
-    Ws.layer.pipe(Layer.tap(() => Effect.logDebug("startup phase: WebSocket routes constructed"))),
+    Ws.layer.pipe(
+      Layer.provide(TextGenerators.layer.pipe(Layer.provide(layerServerSettings))),
+      Layer.tap(() => Effect.logDebug("startup phase: WebSocket routes constructed")),
+    ),
     speechStreamRouteLayer,
   ),
   // The MCP session registry is provided globally (shared with V2 provider
@@ -802,6 +855,7 @@ const layerMakeRoutes = Layer.mergeAll(
 ).pipe(
   // Both transports consume the same service instance, so caches single-flight across clients
   // and mutations observed on WebSocket invalidate patches subsequently read over HTTP.
+  Layer.provide(AgentFeedback.layer.pipe(Layer.provide(layerServerSettings))),
   Layer.provide(layerPullRequestService),
   Layer.provide(layerPullRequestReviewGuide),
   Layer.provide(
@@ -810,7 +864,12 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(SpeechModelStore.layer),
     ),
   ),
-  Layer.provide(CloudSpeech.layer),
+  Layer.provide(
+    CloudSpeech.layer.pipe(
+      Layer.provide(layerServerSettings),
+      Layer.provide(ServerSecretStore.layer),
+    ),
+  ),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(layerNativeComputer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
@@ -822,6 +881,7 @@ const layerMakeRoutes = Layer.mergeAll(
 const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+    const policy = yield* ManagedPolicy.ManagedPolicy;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -857,6 +917,7 @@ const layerMakeServer = Layer.unwrap(
             config,
             port: address.port,
             serviceManaged: launcher.managed,
+            managedPolicyFingerprint: policy.installed?.fingerprint ?? null,
           });
           yield* persistServerRuntimeState({
             path: config.serverRuntimeStatePath,
@@ -1199,12 +1260,23 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(RelayTracing.layerServerRelayBroker),
       Layer.provideMerge(layerHttpServer),
       Layer.provide(layerApplicationObservability),
+      // The runtime and HTTP routes both construct credential consumers. Secrets that
+      // settings point at (1Password) are read on demand and held for the server's life.
+      Layer.provide(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(FetchHttpClient.layer),
       // PR reads, Git operations, and WebSocket discovery share one process limiter.
       Layer.provide(VcsProcess.layer),
       Layer.provideMerge(layerPlatformServices),
     );
   }),
+).pipe(
+  // Policy must be valid before any server runtime or listener is constructed.
+  Layer.provide(
+    ManagedPolicy.layer.pipe(
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(layerPlatformServices),
+    ),
+  ),
 );
 
 // The CLI supplies configuration.

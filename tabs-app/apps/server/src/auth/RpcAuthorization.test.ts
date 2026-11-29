@@ -5,7 +5,10 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
+  ORCHESTRATION_V2_WS_METHODS,
   TerminalInputReviewRpcGroup,
+  ThreadId,
+  TurnItemId,
   WS_METHODS,
   WsRpcGroup,
 } from "@tabs/contracts";
@@ -26,6 +29,33 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("applies the server update scope to release discovery", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverListStandaloneReleaseTracks)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverUpdateServerWithProgress)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("requires orchestration read scope for workspace repository discovery", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceListFolders)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceScanFolders)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.filesystemBrowse),
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceAddTaskFolderRepository)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.vcsCreateWorktree),
+    );
+  });
+
+  it("requires the same permission for thread worktree cleanup as for workspace cleanup", () => {
+    expect(requiredScopeForRpcMethod("workspaceCleanup.threadWorktree")).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("authorizes background policy reporting and observation deliberately", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverReportClientActivity)).toBe(
       AuthOrchestrationReadScope,
@@ -44,6 +74,33 @@ describe("RPC authorization scopes", () => {
   it("requires orchestration read access for a saved Figma receipt", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.previewGetFigmaCanvasResult)).toBe(
       AuthOrchestrationReadScope,
+    );
+  });
+
+  it("requires orchestration operation permission to force stop a thread", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.forceStopThread)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("requires orchestration operation permission to stop an individual subagent", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.stopSubagent)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("requires orchestration operation permission to stop a workflow", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.stopWorkflow)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
+  it("requires host operation permission to reclaim database space", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverGetDatabaseStorage)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverReclaimDatabaseSpace)).toBe(
+      AuthTerminalOperateScope,
     );
   });
 
@@ -141,7 +198,11 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
-  const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
+  const tested = [
+    WS_METHODS.serverProbe,
+    WS_METHODS.serverRetryResourceTelemetry,
+    WS_METHODS.serverPrepareTriage,
+  ] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
       (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
@@ -159,6 +220,12 @@ describe("RPC scope middleware", () => {
             group.toLayerHandler(WS_METHODS.serverRetryResourceTelemetry, () =>
               Effect.sync(() => handled.push("retry")).pipe(Effect.andThen(Effect.never)),
             ),
+            group.toLayerHandler(WS_METHODS.serverPrepareTriage, () =>
+              Effect.sync(() => {
+                handled.push("triage");
+                return { prompt: "prepared" };
+              }),
+            ),
             RpcAuthorization.layer([AuthOrchestrationReadScope]),
           ),
         ),
@@ -171,9 +238,92 @@ describe("RPC scope middleware", () => {
         _tag: "EnvironmentAuthorizationError",
         requiredScope: AuthOrchestrationOperateScope,
       });
+      expect(yield* client[WS_METHODS.serverPrepareTriage]({}).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredScope: AuthOrchestrationOperateScope,
+      });
       expect(handled).toEqual([]);
     }).pipe(Effect.scoped),
   );
+});
+
+it.effect("gates thread search, context, titles, and worktree threads on read access", () => {
+  const { searchThread, getThreadFindContext, getThreadTitles, getWorktreeThreadIds } =
+    ORCHESTRATION_V2_WS_METHODS;
+  const tested = [
+    searchThread,
+    getThreadFindContext,
+    getThreadTitles,
+    getWorktreeThreadIds,
+  ] as const;
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+        !(tested as ReadonlyArray<string>).includes(tag),
+    ),
+  );
+  const threadId = ThreadId.make("thread:find");
+  const query = { threadId, query: "needle" };
+  const worktree = { worktreePath: "/worktrees/task" };
+  const anchor = { threadId, sourceThreadId: threadId, sourceItemId: TurnItemId.make("item:old") };
+  let reads = 0;
+  const handlers = Layer.mergeAll(
+    group.toLayerHandler(searchThread, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { matches: [], truncated: false };
+      }),
+    ),
+    group.toLayerHandler(getThreadFindContext, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { items: [] };
+      }),
+    ),
+    group.toLayerHandler(getThreadTitles, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { [threadId]: "Conversation" };
+      }),
+    ),
+    group.toLayerHandler(getWorktreeThreadIds, () =>
+      Effect.sync(() => {
+        reads += 1;
+        return { threadIds: [threadId] };
+      }),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const denied = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.mergeAll(handlers, RpcAuthorization.layer([AuthRelayReadScope]))),
+    );
+    for (const result of [
+      yield* denied[searchThread](query).pipe(Effect.flip),
+      yield* denied[getThreadFindContext](anchor).pipe(Effect.flip),
+      yield* denied[getThreadTitles]({ threadIds: [threadId] }).pipe(Effect.flip),
+      yield* denied[getWorktreeThreadIds](worktree).pipe(Effect.flip),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredScope: AuthOrchestrationReadScope,
+      });
+    }
+    expect(reads).toBe(0);
+
+    const allowed = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+      ),
+    );
+    expect(yield* allowed[searchThread](query)).toEqual({ matches: [], truncated: false });
+    expect(yield* allowed[getThreadFindContext](anchor)).toEqual({ items: [] });
+    expect(yield* allowed[getThreadTitles]({ threadIds: [threadId] })).toEqual({
+      [threadId]: "Conversation",
+    });
+    expect(yield* allowed[getWorktreeThreadIds](worktree)).toEqual({ threadIds: [threadId] });
+    expect(reads).toBe(4);
+  }).pipe(Effect.scoped);
 });
 
 it.effect("denies restored Git writes to read-only clients before executing them", () => {

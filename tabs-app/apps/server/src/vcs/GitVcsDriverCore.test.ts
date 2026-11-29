@@ -1362,6 +1362,69 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect(
+      "lists only commits beyond the branch merge base using repository-relative scope",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["checkout", "-b", "feature/review"]);
+          yield* writeTextFile(cwd, "nested/tracked.txt", "committed\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "first feature commit"]);
+          const firstSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["commit", "--allow-empty", "--allow-empty-message", "-m", ""]);
+          const secondSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "base only"]);
+          yield* git(cwd, ["checkout", "feature/review"]);
+          yield* writeTextFile(cwd, "nested/tracked.txt", "working copy\n");
+
+          const path = yield* Path.Path;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const result = yield* driver.getReviewBranchCommits({
+            cwd: path.join(cwd, "nested"),
+            baseRef: initialBranch,
+          });
+          assert.deepEqual(
+            result.commits.map(({ sha, subject }) => [sha, subject]),
+            [
+              [secondSha, ""],
+              [firstSha, "first feature commit"],
+            ],
+          );
+          assert.isTrue(
+            result.commits.every((commit) => Number.isFinite(Date.parse(commit.committedAt))),
+          );
+          assert.isFalse(result.truncated);
+        }),
+    );
+
+    it.effect("handles an unborn branch and limits the result to 100 commits", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        assert.deepEqual(yield* driver.getReviewBranchCommits({ cwd }), {
+          commits: [],
+          truncated: false,
+        });
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "feature/review"]);
+        const tree = yield* git(cwd, ["rev-parse", "HEAD^{tree}"]);
+        let parent = yield* git(cwd, ["rev-parse", "HEAD"]);
+        for (let index = 0; index < 101; index += 1) {
+          parent = yield* git(cwd, ["commit-tree", tree, "-p", parent, "-m", `Commit ${index}`]);
+        }
+        yield* git(cwd, ["update-ref", "HEAD", parent]);
+        const result = yield* driver.getReviewBranchCommits({ cwd, baseRef: initialBranch });
+        assert.lengthOf(result.commits, 100);
+        assert.strictEqual(result.commits[0]?.subject, "Commit 100");
+        assert.strictEqual(result.commits.at(-1)?.subject, "Commit 1");
+        assert.isTrue(result.truncated);
+      }),
+    );
+
     it.effect("loads repository-relative files from a nested project directory", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

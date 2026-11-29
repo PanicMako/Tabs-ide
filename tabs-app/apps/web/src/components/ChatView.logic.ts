@@ -1,4 +1,11 @@
-import { ProjectId, type EnvironmentId, type ModelSelection, type ThreadId } from "@tabs/contracts";
+import {
+  ProjectId,
+  type ClientSettings,
+  type EnvironmentId,
+  type ModelSelection,
+  type ServerProviderSkill,
+  type ThreadId,
+} from "@tabs/contracts";
 import { type ChatMessage, type SessionPhase, type Thread } from "../types";
 import { randomUUID } from "~/lib/utils";
 import { type ComposerImageAttachment, type DraftThreadState } from "../composerDraftStore";
@@ -106,9 +113,20 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export function buildTemporaryWorktreeBranchName(): string {
+export function buildTemporaryWorktreeBranchName(threadId?: ThreadId): string {
   // Keep the 8-hex suffix shape for backend temporary-branch detection.
-  const token = randomUUID().slice(0, 8).toLowerCase();
+  let token: string;
+  if (threadId === undefined) {
+    token = randomUUID().slice(0, 8).toLowerCase();
+  } else {
+    // Task-folder creation records the requested branch before creating checkouts.
+    // The same draft can retry that request even if the original reply was lost.
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < threadId.length; index += 1) {
+      hash = Math.imul(hash ^ threadId.charCodeAt(index), 0x01000193);
+    }
+    token = (hash >>> 0).toString(16).padStart(8, "0");
+  }
   return `${WORKTREE_BRANCH_PREFIX}/${token}`;
 }
 
@@ -126,6 +144,15 @@ export function cloneComposerImageForRetry(
   } catch {
     return image;
   }
+}
+
+export function composerRequiresModifier(
+  preference: ClientSettings["sendShortcut"],
+  prompt: string,
+): boolean {
+  return (
+    preference === "mod-enter" || (preference === "mod-enter-multiline" && /[\r\n]/.test(prompt))
+  );
 }
 
 export function deriveComposerSendState(options: {
@@ -224,6 +251,7 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
   markdownCwd?: string | null;
+  skills?: readonly ServerProviderSkill[];
   workspaceRoot?: string | null;
 };
 

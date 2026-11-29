@@ -133,9 +133,9 @@ function RowActions({
           aria-label={
             item.dispatchError
               ? `Retry sending queued message ${index + 1}`
-              : `Send queued message ${index + 1} next`
+              : `Send queued message ${index + 1} ${queue.canSendNow(item) ? "now" : "next"}`
           }
-          title={item.dispatchError ? "Retry" : "Send next"}
+          title={item.dispatchError ? "Retry" : queue.canSendNow(item) ? "Send now" : "Send next"}
           disabled={locked}
           onClick={() => void queue.sendOrRetry(item)}
         >

@@ -60,7 +60,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
               <div data-tour-project-actions className="space-y-1">
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
+                  className="flex w-full items-center gap-3 rounded-control px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
                   onClick={onCreateProject}
                 >
                   <PlusIcon className="size-4 text-muted-foreground" />
@@ -68,7 +68,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                 </button>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
+                  className="flex w-full items-center gap-3 rounded-control px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
                   onClick={onOpenFile}
                 >
                   <FolderSearchIcon className="size-4 text-muted-foreground" />
@@ -76,7 +76,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                 </button>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
+                  className="flex w-full items-center gap-3 rounded-control px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
                   onClick={onCloneGit}
                 >
                   <GitBranchIcon className="size-4 text-muted-foreground" />
@@ -84,7 +84,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                 </button>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
+                  className="flex w-full items-center gap-3 rounded-control px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-accent/40 cursor-pointer"
                   onClick={onOpenSettings}
                 >
                   <SettingsIcon className="size-4 text-muted-foreground" />
@@ -98,7 +98,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                 <div className="text-xl font-medium text-foreground">Recent</div>
               </div>
               {recentProjects.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/70 px-4 py-5 text-sm text-muted-foreground">
+                <div className="rounded-surface border border-dashed border-border/70 px-4 py-5 text-sm text-muted-foreground">
                   No recent projects yet.
                 </div>
               ) : (
@@ -107,7 +107,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                     <button
                       key={project.id}
                       type="button"
-                      className="flex w-full items-start justify-between gap-4 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/40 cursor-pointer"
+                      className="flex w-full items-start justify-between gap-4 rounded-control px-3 py-2 text-left transition-colors hover:bg-accent/40 cursor-pointer"
                       onClick={() => onSelectProject(project)}
                     >
                       <div className="min-w-0">
@@ -205,20 +205,20 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                       type="button"
                       onClick={action.onClick}
                       className={cn(
-                        "group relative flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-card px-3 py-2.5 text-left transition duration-150 cursor-pointer shadow-2xs",
+                        "group relative flex items-center justify-between gap-2 rounded-surface border border-border/80 bg-card px-3 py-2.5 text-left transition duration-150 cursor-pointer shadow-2xs",
                         "hover:border-foreground/20 hover:bg-accent/50 hover:shadow-xs active:scale-[0.99]",
                         "focus-visible:outline-none focus-visible:ring-1.5 focus-visible:ring-ring",
                       )}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent/70 text-muted-foreground transition-colors group-hover:bg-accent group-hover:text-foreground">
+                        <div className="flex size-7 shrink-0 items-center justify-center rounded-control bg-accent/70 text-muted-foreground transition-colors group-hover:bg-accent group-hover:text-foreground">
                           <ActionIcon className="size-3.5" />
                         </div>
                         <span className="truncate text-xs font-medium text-foreground tracking-tight">
                           {action.title}
                         </span>
                       </div>
-                      <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider text-muted-foreground/60 bg-muted/40 transition-colors group-hover:text-foreground/80 group-hover:bg-muted/70">
+                      <span className="shrink-0 rounded-small px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider text-muted-foreground/60 bg-muted/40 transition-colors group-hover:text-foreground/80 group-hover:bg-muted/70">
                         {action.badge}
                       </span>
                     </button>
@@ -235,21 +235,21 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
               <button
                 type="button"
                 onClick={onOpenFile}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-control border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <kbd className="font-semibold text-foreground">⌘P</kbd> Open File
               </button>
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-control border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <kbd className="font-semibold text-foreground">⌘,</kbd> Settings
               </button>
               <button
                 type="button"
                 onClick={onCloneGit}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-control border border-border/60 bg-card/60 hover:bg-accent/60 hover:border-foreground/20 px-2.5 py-1 font-mono text-[11px] shadow-2xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
               >
                 <kbd className="font-semibold text-foreground">⌘K</kbd> Quick Switcher
               </button>
@@ -276,14 +276,14 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
               </span>
             </div>
             {recentProjects.length > 0 && (
-              <span className="rounded-full bg-accent/80 border border-border/40 px-2 py-0.5 text-[10px] font-mono font-medium text-muted-foreground">
+              <span className="rounded-small bg-accent/80 border border-border/40 px-2 py-0.5 text-[10px] font-mono font-medium text-muted-foreground">
                 {recentProjects.length} {recentProjects.length === 1 ? "project" : "projects"}
               </span>
             )}
           </div>
 
           {recentProjects.length === 0 ? (
-            <div className="flex flex-col items-center justify-center flex-1 rounded-2xl border border-dashed border-border/60 bg-card/40 p-8 text-center my-4">
+            <div className="flex flex-col items-center justify-center flex-1 rounded-surface border border-dashed border-border/60 bg-card/40 p-8 text-center my-4">
               <FolderOpenIcon className="size-6 text-muted-foreground/30 mb-2.5" />
               <p className="text-sm font-medium text-foreground">No recent workspaces yet</p>
               <p className="text-xs text-muted-foreground/70 mt-1 max-w-xs leading-normal">
@@ -297,12 +297,12 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
                   key={project.id}
                   onClick={() => onSelectProject(project)}
                   className={cn(
-                    "group relative flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-card p-3 transition duration-150 cursor-pointer shadow-2xs",
+                    "group relative flex items-center justify-between gap-3 rounded-surface border border-border/70 bg-card p-3 transition duration-150 cursor-pointer shadow-2xs",
                     "hover:border-foreground/25 hover:shadow-xs hover:bg-accent/40",
                   )}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-accent text-muted-foreground group-hover:text-foreground transition-colors">
                       <FolderGit2Icon className="size-4" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -320,7 +320,7 @@ export function WorkspaceWelcomeScreen<T extends { id: any; name: string; cwd: s
 
                   <button
                     type="button"
-                    className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/30 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition duration-150 group-hover:bg-foreground group-hover:text-background group-hover:border-foreground"
+                    className="shrink-0 inline-flex items-center gap-1 rounded-control border border-border/60 bg-muted/30 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition duration-150 group-hover:bg-foreground group-hover:text-background group-hover:border-foreground"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectProject(project);

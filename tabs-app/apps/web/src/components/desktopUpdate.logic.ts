@@ -41,8 +41,8 @@ export function describeDesktopUpdate(state: DesktopUpdateState): string {
       return `Preparing to restart and install the update…${previewNotice}`;
     case "error":
       return state.message ?? "The last update attempt failed.";
-    default:
-      return "Tabs is up to date.";
+    case "idle":
+      return "Release status has not been checked yet.";
   }
 }
 

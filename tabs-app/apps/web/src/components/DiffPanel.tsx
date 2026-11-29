@@ -1,20 +1,25 @@
-import { FileDiff, type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
+import { type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { EnvironmentId, ThreadId, type TurnId } from "@tabs/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type CheckpointDiffRepository,
+  type TurnId,
+} from "@tabs/contracts";
 import { isTestFilePath } from "@tabs/shared/testFiles";
 import { useHideTestFilesStore } from "~/stores/hideTestFilesStore";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   Columns2Icon,
-  FlaskConicalIcon,
   Rows3Icon,
   TextWrapIcon,
   XIcon,
 } from "lucide-react";
 import {
+  Fragment,
   type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
@@ -26,15 +31,21 @@ import { openInPreferredEditor } from "../editorPreferences";
 import { checkpointDiffQueryOptions } from "~/lib/providerReactQuery";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "../nativeApi";
+import { environmentApi } from "../connection/environmentApiRegistry";
+import {
+  checkpointFileRelativePath,
+  groupCheckpointFiles,
+} from "../lib/checkpointRepositoryGroups";
 import { resolvePathLinkTarget } from "../terminal-links";
 import { parseDiffRouteSearch, stripDiffSearchParams } from "../diffRouteSearch";
 import { useTheme } from "../hooks/useTheme";
 import {
-  buildPatchCacheKey,
   getRenderablePatch,
   resolveFileDiffPath,
   type RenderablePatch,
 } from "../lib/diffRendering";
+import { useComposerReviewComments } from "../hooks/useComposerReviewComments";
+import { ConversationFileDiff } from "./diffs/ConversationFileDiff";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { readModelStateAtom } from "../state/readModel";
@@ -44,6 +55,7 @@ import { formatShortTimestamp } from "../timestampFormat";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { DIFF_PANEL_UNSAFE_CSS } from "../lib/diffSurfaceCss";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
+import { HideTestFilesToggle } from "./HideTestFilesToggle";
 
 type DiffRenderMode = "stacked" | "split";
 type DiffThemeType = "light" | "dark";
@@ -81,6 +93,11 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const diffSearch = useSearch({ strict: false, select: (search) => parseDiffRouteSearch(search) });
   const diffOpen = diffSearch.diff === "1";
   const activeThreadId = routeThreadId;
+  const {
+    comments: reviewComments,
+    addComment,
+    removeComment,
+  } = useComposerReviewComments(activeThreadId, routeEnvironmentId);
   const activeThread = useAtomValue(readModelStateAtom, (state) =>
     activeThreadId
       ? state.threads.find(
@@ -124,6 +141,8 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
       ? undefined
       : (orderedTurnDiffSummaries.find((summary) => summary.turnId === selectedTurnId) ??
         orderedTurnDiffSummaries[0]);
+  const reviewSectionId = selectedTurn ? `turn:${selectedTurn.turnId}` : "conversation-diff";
+  const reviewSectionTitle = selectedTurn ? "Turn changes" : "Conversation changes";
   const selectedCheckpointTurnCount =
     selectedTurn &&
     (selectedTurn.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[selectedTurn.turnId]);
@@ -163,6 +182,8 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const activeCheckpointRange = selectedTurn
     ? selectedCheckpointRange
     : conversationCheckpointRange;
+  const canReviewCheckpoints =
+    isGitRepo || orderedTurnDiffSummaries.some((summary) => Boolean(summary.repositories?.length));
   const closeDiffPanel = useCallback(() => {
     if (!activeThreadId || !routeEnvironmentId) return;
     void navigate({
@@ -183,10 +204,11 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const activeCheckpointDiffQuery = useQuery(
     checkpointDiffQueryOptions({
       threadId: activeThreadId,
+      environmentId: routeEnvironmentId,
       fromTurnCount: activeCheckpointRange?.fromTurnCount ?? null,
       toTurnCount: activeCheckpointRange?.toTurnCount ?? null,
       cacheScope: selectedTurn ? `turn:${selectedTurn.turnId}` : conversationCacheScope,
-      enabled: isGitRepo,
+      enabled: canReviewCheckpoints,
     }),
   );
   const selectedTurnCheckpointDiff = selectedTurn
@@ -211,7 +233,6 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
     [resolvedTheme, selectedPatch],
   );
   const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
-  const setHideTestFiles = useHideTestFilesStore((state) => state.setHidden);
   const allRenderableFiles = useMemo(() => {
     if (!renderablePatch || renderablePatch.kind !== "files") {
       return [];
@@ -230,9 +251,18 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const renderableFiles = useMemo(
     () =>
       hideTestFiles
-        ? allRenderableFiles.filter((file) => !isTestFilePath(resolveFileDiffPath(file)))
+        ? allRenderableFiles.filter((file) => {
+            const path = resolveFileDiffPath(file);
+            return path === selectedFilePath || !isTestFilePath(path);
+          })
         : allRenderableFiles,
-    [allRenderableFiles, hideTestFiles],
+    [allRenderableFiles, hideTestFiles, selectedFilePath],
+  );
+  const hiddenTestFileCount = allRenderableFiles.length - renderableFiles.length;
+  const repositories = activeCheckpointDiffQuery.data?.repositories;
+  const repositoryGroups = useMemo(
+    () => groupCheckpointFiles(renderableFiles, repositories, resolveFileDiffPath),
+    [renderableFiles, repositories],
   );
 
   useEffect(() => {
@@ -253,15 +283,20 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   }, [selectedFilePath, renderableFiles]);
 
   const openDiffFileInEditor = useCallback(
-    (filePath: string) => {
-      const api = readNativeApi();
-      if (!api) return;
-      const targetPath = activeCwd ? resolvePathLinkTarget(filePath, activeCwd) : filePath;
-      void openInPreferredEditor(api, targetPath).catch((error) => {
-        console.warn("Failed to open diff file in editor.", error);
-      });
+    (filePath: string, repository: CheckpointDiffRepository | null) => {
+      const cwd = repository?.checkoutPath ?? activeCwd;
+      const relative = checkpointFileRelativePath(filePath, repository);
+      const targetPath = cwd ? resolvePathLinkTarget(relative, cwd) : filePath;
+      const api = routeEnvironmentId
+        ? environmentApi(routeEnvironmentId)
+        : Promise.resolve(readNativeApi());
+      void api
+        .then((value) => (value ? openInPreferredEditor(value, targetPath) : null))
+        .catch((error) => {
+          console.warn("Failed to open diff file in editor.", error);
+        });
     },
-    [activeCwd],
+    [activeCwd, routeEnvironmentId],
   );
 
   const selectTurn = (turnId: TurnId) => {
@@ -359,7 +394,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
         <button
           type="button"
           className={cn(
-            "absolute left-0 top-1/2 z-20 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md border bg-background/90 text-muted-foreground transition-colors",
+            "absolute left-0 top-1/2 z-20 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-small border bg-background/90 text-muted-foreground transition-colors",
             canScrollTurnStripLeft
               ? "border-border/70 hover:border-border hover:text-foreground"
               : "cursor-not-allowed border-border/40 text-muted-foreground/40",
@@ -373,7 +408,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
         <button
           type="button"
           className={cn(
-            "absolute right-0 top-1/2 z-20 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md border bg-background/90 text-muted-foreground transition-colors",
+            "absolute right-0 top-1/2 z-20 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-small border bg-background/90 text-muted-foreground transition-colors",
             canScrollTurnStripRight
               ? "border-border/70 hover:border-border hover:text-foreground"
               : "cursor-not-allowed border-border/40 text-muted-foreground/40",
@@ -391,13 +426,13 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
         >
           <button
             type="button"
-            className="shrink-0 rounded-md"
+            className="shrink-0 rounded-control"
             onClick={selectWholeConversation}
             data-turn-chip-selected={selectedTurnId === null}
           >
             <div
               className={cn(
-                "rounded-md border px-2 py-1 text-left transition-colors",
+                "rounded-control border px-2 py-1 text-left transition-colors",
                 selectedTurnId === null
                   ? "border-border bg-accent text-accent-foreground"
                   : "border-border/70 bg-background/70 text-muted-foreground/80 hover:border-border hover:text-foreground/80",
@@ -410,14 +445,14 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
             <button
               key={summary.turnId}
               type="button"
-              className="shrink-0 rounded-md"
+              className="shrink-0 rounded-control"
               onClick={() => selectTurn(summary.turnId)}
               title={summary.turnId}
               data-turn-chip-selected={summary.turnId === selectedTurn?.turnId}
             >
               <div
                 className={cn(
-                  "rounded-md border px-2 py-1 text-left transition-colors",
+                  "rounded-control border px-2 py-1 text-left transition-colors",
                   summary.turnId === selectedTurn?.turnId
                     ? "border-border bg-accent text-accent-foreground"
                     : "border-border/70 bg-background/70 text-muted-foreground/80 hover:border-border hover:text-foreground/80",
@@ -459,22 +494,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
             <Columns2Icon className="size-3" />
           </Toggle>
         </ToggleGroup>
-        <Toggle
-          aria-label={hideTestFiles ? "Show test files" : "Hide test files"}
-          title={
-            hideTestFiles
-              ? `Show test files (${testFileCount} hidden)`
-              : testFileCount > 0
-                ? `Hide ${testFileCount} test ${testFileCount === 1 ? "file" : "files"}`
-                : "Hide test files"
-          }
-          variant="outline"
-          size="xs"
-          pressed={hideTestFiles}
-          onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
-        >
-          <FlaskConicalIcon className="size-3" />
-        </Toggle>
+        <HideTestFilesToggle testFileCount={testFileCount} hiddenFileCount={hiddenTestFileCount} />
         <Toggle
           aria-label={diffWordWrap ? "Disable diff line wrapping" : "Enable diff line wrapping"}
           title={diffWordWrap ? "Disable line wrapping" : "Enable line wrapping"}
@@ -489,7 +509,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
         </Toggle>
         <button
           type="button"
-          className="inline-flex size-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+          className="inline-flex size-6 items-center justify-center rounded-small border border-border/70 bg-background/90 text-muted-foreground transition-colors hover:border-border hover:text-foreground"
           onClick={closeDiffPanel}
           aria-label="Close diff panel"
           title="Close diff panel"
@@ -506,7 +526,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           Select a thread to inspect turn diffs.
         </div>
-      ) : !isGitRepo ? (
+      ) : !canReviewCheckpoints ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           Turn diffs are unavailable because this project is not a git repository.
         </div>
@@ -522,7 +542,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
           >
             {checkpointDiffError && !renderablePatch && (
               <div className="px-3">
-                <p className="mb-2 text-[11px] text-red-500/80">{checkpointDiffError}</p>
+                <p className="mb-2 text-[11px] text-destructive-foreground">{checkpointDiffError}</p>
               </div>
             )}
             {!renderablePatch ? (
@@ -545,40 +565,68 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                   intersectionObserverMargin: 1200,
                 }}
               >
-                {renderableFiles.map((fileDiff) => {
-                  const filePath = resolveFileDiffPath(fileDiff);
-                  const fileKey = buildFileDiffRenderKey(fileDiff);
-                  const themedFileKey = `${fileKey}:${resolvedTheme}`;
-                  return (
-                    <div
-                      key={themedFileKey}
-                      data-diff-file-path={filePath}
-                      className="diff-render-file mb-2 rounded-md first:mt-2 last:mb-0"
-                      onClickCapture={(event) => {
-                        const nativeEvent = event.nativeEvent as MouseEvent;
-                        const composedPath = nativeEvent.composedPath?.() ?? [];
-                        const clickedHeader = composedPath.some((node) => {
-                          if (!(node instanceof Element)) return false;
-                          return node.hasAttribute("data-title");
-                        });
-                        if (!clickedHeader) return;
-                        openDiffFileInEditor(filePath);
-                      }}
-                    >
-                      <FileDiff
-                        fileDiff={fileDiff}
-                        options={{
-                          diffStyle: diffRenderMode === "split" ? "split" : "unified",
-                          lineDiffType: "none",
-                          overflow: diffWordWrap ? "wrap" : "scroll",
-                          theme: resolveDiffThemeName(resolvedTheme),
-                          themeType: resolvedTheme as DiffThemeType,
-                          unsafeCSS: DIFF_PANEL_UNSAFE_CSS,
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                {repositoryGroups.map(({ repository, files }) => (
+                  <Fragment key={repository?.checkoutPath ?? "ungrouped"}>
+                    {repository && (
+                      <h3 className="flex items-center gap-2 px-2 py-2 text-xs font-medium text-foreground">
+                        <span className="truncate">{repository.name}</span>
+                        {repository.pathPrefix && (
+                          <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                            {repository.pathPrefix}
+                          </span>
+                        )}
+                      </h3>
+                    )}
+                    {files.map((fileDiff) => {
+                      const filePath = resolveFileDiffPath(fileDiff);
+                      const fileKey = buildFileDiffRenderKey(fileDiff);
+                      const themedFileKey = `${routeEnvironmentId}:${activeThreadId}:${reviewSectionId}:${fileKey}:${resolvedTheme}`;
+                      return (
+                        <div
+                          key={themedFileKey}
+                          data-diff-file-path={filePath}
+                          className="diff-render-file mb-2 rounded-control first:mt-2 last:mb-0"
+                          onClickCapture={(event) => {
+                            const nativeEvent = event.nativeEvent as MouseEvent;
+                            const composedPath = nativeEvent.composedPath?.() ?? [];
+                            if (
+                              composedPath.some(
+                                (node) =>
+                                  node instanceof Element &&
+                                  node.hasAttribute("data-diff-comment-action"),
+                              )
+                            )
+                              return;
+                            const clickedHeader = composedPath.some((node) => {
+                              if (!(node instanceof Element)) return false;
+                              return node.hasAttribute("data-title");
+                            });
+                            if (!clickedHeader) return;
+                            openDiffFileInEditor(filePath, repository);
+                          }}
+                        >
+                          <ConversationFileDiff
+                            fileDiff={fileDiff}
+                            filePath={filePath}
+                            sectionId={reviewSectionId}
+                            sectionTitle={reviewSectionTitle}
+                            comments={reviewComments}
+                            onAddComment={addComment}
+                            onRemoveComment={removeComment}
+                            options={{
+                              diffStyle: diffRenderMode === "split" ? "split" : "unified",
+                              lineDiffType: "none",
+                              overflow: diffWordWrap ? "wrap" : "scroll",
+                              theme: resolveDiffThemeName(resolvedTheme),
+                              themeType: resolvedTheme as DiffThemeType,
+                              unsafeCSS: DIFF_PANEL_UNSAFE_CSS,
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </Fragment>
+                ))}
               </Virtualizer>
             ) : (
               <div className="h-full overflow-auto p-2">
@@ -586,7 +634,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                   <p className="text-[11px] text-muted-foreground/75">{renderablePatch.reason}</p>
                   <pre
                     className={cn(
-                      "max-h-[72vh] rounded-md border border-border/70 bg-background/70 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground/90",
+                      "max-h-[72vh] rounded-surface border border-border/70 bg-background/70 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground/90",
                       diffWordWrap
                         ? "overflow-auto whitespace-pre-wrap wrap-break-word"
                         : "overflow-auto",

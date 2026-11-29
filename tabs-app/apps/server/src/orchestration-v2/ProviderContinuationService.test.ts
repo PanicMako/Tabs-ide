@@ -168,6 +168,7 @@ describe("ProviderContinuationService", () => {
         assert.equal(command.creationSource, "provider");
         assert.deepEqual(command.notification, {
           source: { kind: "background_task" },
+          sourceProviderThreadId: providerThreadId,
           outcome: "updated",
           summary: "Background activity updated",
         });
@@ -210,6 +211,7 @@ describe("ProviderContinuationService", () => {
         assert.equal(command.text, "Delegated task completed.");
         assert.deepEqual(command.notification, {
           source: { kind: "monitor" },
+          sourceProviderThreadId: providerThreadId,
           outcome: "updated",
           summary: "Monitor updated",
         });

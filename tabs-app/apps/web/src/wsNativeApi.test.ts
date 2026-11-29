@@ -2,13 +2,16 @@ import {
   CommandId,
   type ContextMenuItem,
   EventId,
+  EnvironmentId,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderInstanceId,
   type OrchestrationEvent,
   ProjectId,
+  RunId,
   ThreadId,
+  TurnItemId,
   type WsPushChannel,
   type WsPushData,
   type WsPushMessage,
@@ -61,6 +64,7 @@ vi.mock("./wsTransport", () => {
       resolveHttpUrl(path: string) {
         return new URL(path, "https://connected.test").href;
       }
+      getOpenConnectionGeneration = () => 18;
       subscribe = subscribeMock;
       subscribeRpc = subscribeRpcMock;
       onOpen(listener: () => void) {
@@ -126,6 +130,53 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("sends publish through the selected transport with time for the initial push", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = {
+      cwd: "/remote/workspace",
+      expectedBranch: "main",
+      provider: "github",
+      repository: "octocat/project",
+      visibility: "private",
+    } as const;
+    const result = {
+      status: "remote_added",
+      branch: "main",
+      remoteName: "origin",
+      remoteUrl: "https://example.invalid/octocat/project",
+      repository: {
+        provider: "github",
+        nameWithOwner: "octocat/project",
+        url: "https://example.invalid/octocat/project",
+        sshUrl: "git@example.invalid:octocat/project.git",
+      },
+    };
+    requestMock.mockResolvedValueOnce(result);
+    await expect(api.sourceControl.publishRepository(input)).resolves.toEqual(result);
+    expect(requestMock).toHaveBeenCalledExactlyOnceWith(
+      WS_METHODS.sourceControlPublishRepository,
+      input,
+      { timeoutMs: 180_000 },
+    );
+  });
+
+  it("requests branch commits and diff previews from the connected environment", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = { cwd: "/workspace", baseRef: "main" };
+    requestMock.mockResolvedValueOnce({ commits: [], truncated: false });
+    requestMock.mockResolvedValueOnce({ cwd: input.cwd, sources: [] });
+
+    await expect(api.review.getBranchCommits(input)).resolves.toEqual({
+      commits: [],
+      truncated: false,
+    });
+    await expect(api.review.getDiffPreview(input)).resolves.toMatchObject({ sources: [] });
+    expect(requestMock).toHaveBeenNthCalledWith(1, WS_METHODS.reviewGetBranchCommits, input);
+    expect(requestMock).toHaveBeenNthCalledWith(2, WS_METHODS.reviewGetDiffPreview, input);
+  });
+
   it("routes usage summaries to the V2 service and reads authoritative quota snapshots", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();
@@ -167,12 +218,29 @@ describe("wsNativeApi", () => {
     expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.serverGetHostResources);
   });
 
+  it("sends triage preparation on the selected API transport", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    requestMock.mockResolvedValueOnce({ prompt: "prepared triage" });
+    expect(await api.server.prepareTriage()).toEqual({ prompt: "prepared triage" });
+    expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.serverPrepareTriage, {});
+  });
+
   it("asks the server for the scratch project used by threads without a folder", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();
     requestMock.mockResolvedValueOnce({ projectId: "scratch-project" });
     expect(await api.projects.ensureScratch()).toEqual({ projectId: "scratch-project" });
     expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.projectsEnsureScratch, {});
+  });
+
+  it("creates a project through the thread's connection", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = { threadId: ThreadId.make("thread-project-source") };
+    requestMock.mockResolvedValueOnce({ projectId: "promoted-project" });
+    expect(await api.projects.createFromThread(input)).toEqual({ projectId: "promoted-project" });
+    expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.projectsCreateFromThread, input);
   });
 
   it("subscribes to resource telemetry as an RPC stream instead of a unary request", async () => {
@@ -207,7 +275,15 @@ describe("wsNativeApi", () => {
     const stopConfig = onServerConfigUpdated(configListener);
     const stopProviders = onServerProvidersUpdated(providerListener);
     const failed = makeTestServerProvider({ status: "error", message: "Status probe timed out" });
-    receive({ version: 1, type: "snapshot", config: { issues: [], providers: [failed] } });
+    receive({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [failed],
+      },
+    });
     const ready = makeTestServerProvider({ status: "ready" });
     receive({ version: 1, type: "providerStatuses", payload: { providers: [ready] } });
     expect(configListener).toHaveBeenLastCalledWith(
@@ -237,7 +313,12 @@ describe("wsNativeApi", () => {
     receive({
       version: 1,
       type: "snapshot",
-      config: { issues: [], providers: [], settings: DEFAULT_SERVER_SETTINGS },
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      },
     });
     const issues = [{ kind: "keybindings.invalid-entry", message: "Invalid shortcut" }];
     receive({ version: 1, type: "keybindingsUpdated", payload: { keybindings: [], issues } });
@@ -255,6 +336,42 @@ describe("wsNativeApi", () => {
     stopLate();
   });
 
+  it("delivers only the owning API's settings snapshots and updates", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const { DEFAULT_SERVER_SETTINGS } = await import("@tabs/contracts");
+    const onServerSettingsUpdated = vi.fn();
+    createWsNativeApi({ singleton: false, onServerSettingsUpdated });
+    createWsNativeApi({ singleton: false });
+    const subscriptions = (subscribeRpcMock.mock.calls as unknown[][]).filter(
+      (call) => call[0] === WS_METHODS.subscribeServerConfig,
+    );
+    const receive = subscriptions[0]![3] as (event: unknown) => void;
+    const other = subscriptions[1]![3] as (event: unknown) => void;
+    const config = {
+      environment: { environmentId: "first", capabilities: {} },
+      issues: [],
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      hideTaggedThreads: true,
+      hiddenThreadTags: ["private"],
+    };
+    receive({ version: 1, type: "snapshot", config });
+    other({
+      version: 1,
+      type: "snapshot",
+      config: { ...config, environment: { environmentId: "second", capabilities: {} }, settings },
+    });
+    receive({ version: 1, type: "providerStatuses", payload: { providers: [] } });
+    receive({ version: 1, type: "settingsUpdated", payload: { settings } });
+    expect(onServerSettingsUpdated.mock.calls).toEqual([
+      [DEFAULT_SERVER_SETTINGS, "first"],
+      [settings, "first"],
+    ]);
+  });
+
   it("keeps composer provider updates and late replay owned by their environment API", async () => {
     const { createWsNativeApi, onApiServerProvidersUpdated } = await import("./wsNativeApi");
     const apiA = createWsNativeApi({ singleton: false });
@@ -266,18 +383,84 @@ describe("wsNativeApi", () => {
     const receiveB = subscriptions[1]![3] as (event: unknown) => void;
     const providerA = makeTestServerProvider({ instanceId: "grok" });
     const providerB = makeTestServerProvider({ instanceId: "opencode" });
-    receiveA({ version: 1, type: "snapshot", config: { issues: [], providers: [providerA] } });
+    receiveA({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "first", capabilities: {} },
+        issues: [],
+        providers: [providerA],
+      },
+    });
     const a = vi.fn(),
       b = vi.fn();
     const stopA = onApiServerProvidersUpdated(apiA, a);
     const stopB = onApiServerProvidersUpdated(apiB, b);
     expect(a).toHaveBeenCalledWith({ providers: [providerA] });
     expect(b).not.toHaveBeenCalled();
-    receiveB({ version: 1, type: "snapshot", config: { issues: [], providers: [providerB] } });
+    receiveB({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "second", capabilities: {} },
+        issues: [],
+        providers: [providerB],
+      },
+    });
     expect(a).toHaveBeenCalledOnce();
     expect(b).toHaveBeenCalledWith({ providers: [providerB] });
     stopA();
     stopB();
+  });
+
+  it("uses the selected transport for cleanup reports and cleanup runs", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const report = {
+      trigger: "manual",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      entries: [],
+      counts: { removed: 0, kept: 0, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 0,
+      limitReached: false,
+    };
+    const stop = vi.fn();
+    const subscribeRpc = vi.fn<(...args: unknown[]) => () => void>(() => stop);
+    const request = vi.fn(async () => report);
+    const transport = {
+      request,
+      subscribe: subscribeMock,
+      subscribeRpc,
+      onOpen: () => () => undefined,
+      getLatestPush: () => null,
+    } as never;
+    const api = createWsNativeApi({ transport, singleton: false });
+    const receive = vi.fn();
+    const onError = vi.fn();
+    const unsubscribe = api.maintenance!.subscribeStorageCleanupReport!(receive, onError);
+    expect(subscribeRpc).toHaveBeenCalledWith(
+      WS_METHODS.serverGetStorageCleanupReport,
+      expect.any(Function),
+      expect.any(Function),
+      receive,
+      onError,
+    );
+    const [, input, decode] = subscribeRpc.mock.calls.find(
+      ([method]) => method === WS_METHODS.serverGetStorageCleanupReport,
+    ) as [string, () => unknown, (value: unknown) => unknown];
+    expect(input()).toEqual({});
+    expect(decode(report)).toEqual(report);
+    expect(decode(null)).toBeNull();
+    expect(await api.maintenance!.runStorageCleanup!()).toEqual(report);
+    expect(request).toHaveBeenCalledWith(
+      WS_METHODS.serverRunStorageCleanup,
+      {},
+      { timeoutMs: 300_000 },
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+    unsubscribe();
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it("receives terminal startup/output over the V2 RPC stream and releases both subscriptions", async () => {
@@ -412,6 +595,7 @@ describe("wsNativeApi", () => {
     ]);
     expect(refreshed.providers[1]).toEqual(b);
     requestMock.mockResolvedValueOnce({
+      environment: { environmentId: "first", capabilities: {} },
       providers: [
         { ...a, workspaceSnapshots: undefined },
         { ...b, workspaceSnapshots: undefined },
@@ -445,6 +629,41 @@ describe("wsNativeApi", () => {
       threadId: "thread",
       acceptDedupedBodies: true,
     });
+  });
+
+  it("forwards cancellation and the scoped anchor for persisted conversation find", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const options = { signal: new AbortController().signal };
+    const input = { threadId: ThreadId.make("fork"), query: "[x]" };
+    const anchor = {
+      threadId: input.threadId,
+      sourceThreadId: ThreadId.make("parent"),
+      sourceItemId: TurnItemId.make("older-item"),
+    };
+    await api.orchestration.searchThread(input, options);
+    await api.orchestration.getThreadFindContext(anchor, options);
+    expect(requestMock).toHaveBeenCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.searchThread,
+      input,
+      options,
+    );
+    expect(requestMock).toHaveBeenLastCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+      anchor,
+      options,
+    );
+  });
+
+  it("sends force stop to the dedicated RPC with the exact run identity", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const target = { threadId: ThreadId.make("thread"), runId: RunId.make("confirmed-run") };
+    await api.orchestration.forceStopThread(target);
+    expect(requestMock).toHaveBeenLastCalledWith(
+      ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+      target,
+    );
   });
 
   it("isolates progress listeners between non-singleton environment transports", async () => {
@@ -701,6 +920,8 @@ describe("wsNativeApi", () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();
     const listener = vi.fn();
+    const stop = vi.fn();
+    subscribeRpcMock.mockReturnValueOnce(stop);
     const host = {
       clientId: "desktop-client",
       environmentId: "environment-1",
@@ -741,6 +962,25 @@ describe("wsNativeApi", () => {
       authorization,
     );
     unsubscribe();
+  });
+
+  it("clears browser profiles on the desktop without sending an environment RPC", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const clearBrowserProfileData = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(getWindowForTest(), "desktopBridge", {
+      configurable: true,
+      value: { clearBrowserProfileData },
+    });
+    const api = createWsNativeApi({ singleton: false });
+
+    await expect(api.preview.clearProfile({ profileId: "work" })).resolves.toBeUndefined();
+    expect(clearBrowserProfileData).toHaveBeenCalledExactlyOnceWith({ profileId: "work" });
+
+    Reflect.deleteProperty(getWindowForTest(), "desktopBridge");
+    await expect(api.preview.clearProfile({ profileId: "work" })).rejects.toThrow(
+      "Browser profile data can only be cleared in the desktop app.",
+    );
+    expect(requestMock).not.toHaveBeenCalled();
   });
 
   it("forwards orchestration dispatch commands directly and routes project commands to projectsMutate", async () => {
@@ -788,6 +1028,8 @@ describe("wsNativeApi", () => {
       projectId: ProjectId.makeUnsafe("project-1"),
       projectIcon: { kind: "lucide", name: "folder", color: "orange" },
       faviconPath: null,
+      trackFolders: [{ path: "/tmp/docs", name: "Docs" }],
+      untrackFolders: ["/tmp/retired"],
     } as const;
     await api.orchestration.dispatchCommand(projectMetaCommand as any);
 
@@ -799,6 +1041,8 @@ describe("wsNativeApi", () => {
         projectId: projectMetaCommand.projectId,
         projectIcon: projectMetaCommand.projectIcon,
         faviconPath: null,
+        trackFolders: projectMetaCommand.trackFolders,
+        untrackFolders: projectMetaCommand.untrackFolders,
       }),
     );
   });
@@ -1620,6 +1864,40 @@ it("keeps automation operations on the selected environment transport", async ()
   unsubscribe();
 });
 
+it("loads worktree thread IDs over the environment API", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const input = { worktreePath: "/worktrees/task" };
+  const result = { threadIds: [ThreadId.make("archived-thread")] };
+  requestMock.mockResolvedValueOnce(result);
+
+  await expect(api.orchestration.getWorktreeThreadIds(input)).resolves.toEqual(result);
+  expect(requestMock).toHaveBeenLastCalledWith(
+    ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+    input,
+  );
+});
+
+it("previews and applies worktree removal through the owning environment API", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const preview = { threadId: ThreadId.make("archived-thread"), worktreePath: "/worktrees/task" };
+  const ready = { status: "ready", checkoutId: "checkout-id" };
+  requestMock.mockResolvedValueOnce(ready).mockResolvedValueOnce({ status: "removed" });
+
+  await expect(api.maintenance?.cleanupThreadWorktree?.(preview)).resolves.toEqual(ready);
+  const apply = { ...preview, checkoutId: ready.checkoutId };
+  await expect(api.maintenance?.cleanupThreadWorktree?.(apply)).resolves.toEqual({
+    status: "removed",
+  });
+  expect(requestMock).toHaveBeenNthCalledWith(1, "workspaceCleanup.threadWorktree", preview, {
+    timeoutMs: 120_000,
+  });
+  expect(requestMock).toHaveBeenNthCalledWith(2, "workspaceCleanup.threadWorktree", apply, {
+    timeoutMs: 120_000,
+  });
+});
+
 it("supports getOlderSettledThreads and subscribeShell options", async () => {
   const { createWsNativeApi } = await import("./wsNativeApi");
   const api = createWsNativeApi({ singleton: false });
@@ -1970,3 +2248,53 @@ it.each(["missing", "stale", "unversioned", "evicted"] as const)(
     close();
   },
 );
+
+it("keeps a standalone server update on the verified connection and accepts its result before restart", async () => {
+  const { createWsNativeApi } = await import("./wsNativeApi");
+  const api = createWsNativeApi({ singleton: false });
+  const owner = EnvironmentId.make("release-owner");
+  const other = EnvironmentId.make("other-server");
+  const list = api.server.listStandaloneReleaseTracks!;
+  const update = api.server.updateStandaloneServer!;
+
+  requestMock.mockResolvedValueOnce({
+    environment: {
+      environmentId: owner,
+      capabilities: { standaloneServerReleaseTracks: true, serverSelfUpdate: "boot-service" },
+    },
+    providers: [],
+  });
+  await api.server.getConfig();
+
+  await expect(list(other)).rejects.toThrow("Verify the standalone server connection");
+  expect(requestMock).toHaveBeenCalledTimes(1);
+
+  requestMock.mockResolvedValueOnce([
+    { channel: "nightly", targetVersion: "2.0.0-nightly.20261128.5" },
+  ]);
+  await expect(list(owner)).resolves.toHaveLength(1);
+  expect(requestMock).toHaveBeenLastCalledWith(
+    WS_METHODS.serverListStandaloneReleaseTracks,
+    {},
+    { connectionGeneration: 18, timeoutMs: 25_000 },
+  );
+
+  const result = { method: "boot-service", targetVersion: "2.0.0-nightly.20261128.5" };
+  requestMock.mockImplementationOnce(async (_method, _input, options) => {
+    (options as { onChunk: (values: unknown[]) => void }).onChunk([
+      { type: "progress", stage: "installing" },
+      { type: "complete", result },
+    ]);
+    throw new Error("WebSocket connection closed.");
+  });
+  const progress = vi.fn();
+  await expect(update(owner, { targetVersion: result.targetVersion }, progress)).resolves.toEqual(
+    result,
+  );
+  expect(progress).toHaveBeenCalledWith("installing");
+  expect(requestMock).toHaveBeenLastCalledWith(
+    WS_METHODS.serverUpdateServerWithProgress,
+    { targetVersion: result.targetVersion },
+    expect.objectContaining({ connectionGeneration: 18, timeoutMs: null }),
+  );
+});

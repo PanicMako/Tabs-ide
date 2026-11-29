@@ -2,13 +2,16 @@ import {
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetTurnDiffInput,
   ThreadId,
+  type EnvironmentId,
 } from "@tabs/contracts";
 import { queryOptions } from "@tanstack/react-query";
 import { Option, Schema } from "effect";
 import { ensureNativeApi } from "../nativeApi";
+import { environmentApi } from "../connection/environmentApiRegistry";
 
 interface CheckpointDiffQueryInput {
   threadId: ThreadId | null;
+  environmentId?: EnvironmentId | null;
   fromTurnCount: number | null;
   toTurnCount: number | null;
   cacheScope?: string | null;
@@ -25,6 +28,7 @@ export const providerQueryKeys = {
       input.fromTurnCount,
       input.toTurnCount,
       input.cacheScope ?? null,
+      input.environmentId ?? null,
     ] as const,
 };
 
@@ -95,7 +99,9 @@ export function checkpointDiffQueryOptions(input: CheckpointDiffQueryInput) {
   return queryOptions({
     queryKey: providerQueryKeys.checkpointDiff(input),
     queryFn: async () => {
-      const api = ensureNativeApi();
+      const api = input.environmentId
+        ? await environmentApi(input.environmentId)
+        : ensureNativeApi();
       if (!input.threadId || decodedRequest._tag === "None") {
         throw new Error("Checkpoint diff is unavailable.");
       }

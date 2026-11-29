@@ -280,6 +280,7 @@ validationLayer("CodexAdapterLive validation", (it) => {
       assert.deepStrictEqual(validationRuntimeFactory.factory.mock.calls[0]?.[0], {
         binaryPath: "codex",
         cwd: process.cwd(),
+        launchArgs: [],
         model: "gpt-5.3-codex",
         providerInstanceId: "codex" as ProviderInstanceId,
         serviceTier: "fast",

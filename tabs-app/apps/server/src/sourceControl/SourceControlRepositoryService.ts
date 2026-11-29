@@ -391,6 +391,25 @@ export const make = Effect.gen(function* () {
         operation: "publishRepository",
         provider: input.provider,
       });
+      const expectedBranch = input.expectedBranch;
+      if (expectedBranch !== undefined) {
+        const status = yield* git
+          .statusDetailsLocal(input.cwd, { includeDivergence: false })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          !status?.isRepo ||
+          status.branch !== expectedBranch ||
+          status.hasOriginRemote ||
+          status.hasUpstream
+        ) {
+          return yield* new SourceControlRepositoryError({
+            operation: "publishRepository.validate",
+            provider: providerKind,
+            detail:
+              "The Git repository, branch, or remote changed. Check Git status before publishing.",
+          });
+        }
+      }
       const provider = yield* providers.get(providerKind);
       const urls = yield* provider.createRepository({
         cwd: input.cwd,
@@ -398,11 +417,22 @@ export const make = Effect.gen(function* () {
         visibility: input.visibility,
       });
       const remoteUrl = selectRemoteUrl(urls, input.protocol);
-      const remoteName = yield* git.ensureRemote({
-        cwd: input.cwd,
-        preferredName: input.remoteName?.trim() || "origin",
-        url: remoteUrl,
-      });
+      const remoteName = yield* git
+        .ensureRemote({
+          cwd: input.cwd,
+          preferredName: input.remoteName?.trim() || "origin",
+          url: remoteUrl,
+        })
+        .pipe(
+          Effect.mapError(
+            () =>
+              new SourceControlRepositoryError({
+                operation: "publishRepository.addRemote",
+                provider: providerKind,
+                detail: `Created ${urls.nameWithOwner}. Use Add remote with ${redactRemoteUrl(remoteUrl)}, then use Push.`,
+              }),
+          ),
+        );
 
       // An empty local repo (no commits) would make `git push HEAD:...` fail
       // with an opaque "src refspec HEAD does not match any". Treat this as a
@@ -429,7 +459,36 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const pushResult = yield* git.pushCurrentBranch(input.cwd, null, { remoteName });
+      const push = Effect.gen(function* () {
+        if (expectedBranch !== undefined) {
+          const status = yield* git
+            .statusDetailsLocal(input.cwd, { includeDivergence: false })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (status?.branch !== expectedBranch) {
+            return yield* new SourceControlRepositoryError({
+              operation: "publishRepository.push",
+              provider: providerKind,
+              detail: `Created ${urls.nameWithOwner} and added remote ${remoteName}. Check out ${expectedBranch}, then use Push.`,
+            });
+          }
+        }
+        return yield* git.pushCurrentBranch(input.cwd, null, { remoteName }).pipe(
+          Effect.mapError((error) => {
+            const reason =
+              error.reason === "authentication_failed"
+                ? " Check your Git credentials."
+                : error.reason === "host_key_unverified"
+                  ? " Verify the SSH host key."
+                  : "";
+            return new SourceControlRepositoryError({
+              operation: "publishRepository.push",
+              provider: providerKind,
+              detail: `Created ${urls.nameWithOwner} and added remote ${remoteName}, but the push failed.${reason} Use Push to retry.`,
+            });
+          }),
+        );
+      });
+      const pushResult = yield* push;
 
       return {
         repository: toRepositoryInfo(providerKind, urls),

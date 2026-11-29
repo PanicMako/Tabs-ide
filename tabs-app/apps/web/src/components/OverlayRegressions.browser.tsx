@@ -48,7 +48,7 @@ it("keeps Labs tool tabs as evenly rounded pills", async () => {
 it("keeps onboarding project tabs consistent with the real workspace", async () => {
   const view = await render(
     <div>
-      <div data-slot="workspace-project-tab" data-testid="real-tab" className="rounded-t-xl">
+      <div data-slot="workspace-project-tab" data-testid="real-tab" className="rounded-t-surface">
         tabs
       </div>
       <WorkbenchPreview />

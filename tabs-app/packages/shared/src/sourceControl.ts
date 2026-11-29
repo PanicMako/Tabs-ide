@@ -77,6 +77,41 @@ const GITCAFE_CHANGE_REQUEST_PRESENTATION: ChangeRequestPresentation = {
   urlExample: "https://git.cafe/owner/repo/pulls/42",
 };
 
+export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
+
+export function tanStackSourceRepositoryPath(value: string): string | null {
+  const path = value
+    .trim()
+    .replace(/^[\/]+|[\/]+$/gu, "")
+    .replace(/^(?:@|%40)/iu, "");
+  const match = /^([a-z0-9_.-]+)\/([a-z0-9_.-]+)$/iu.exec(path.replace(/\.git$/iu, ""));
+  const owner = match?.[1];
+  const name = match?.[2];
+  return owner && name && owner !== "." && owner !== ".." && name !== "." && name !== ".."
+    ? `${owner}/${name}`
+    : null;
+}
+
+export function parseTanStackSourceRemote(value: string): string | null {
+  const url = URL.parse(value.trim());
+  return url?.protocol === "https:" &&
+    url.host === TANSTACK_SOURCE_HOST &&
+    /^\/(?:@|%40)/iu.test(url.pathname)
+    ? tanStackSourceRepositoryPath(url.pathname)
+    : null;
+}
+
+const TANSTACK_SOURCE_CHANGE_REQUEST_PRESENTATION: ChangeRequestPresentation = {
+  icon: "change-request",
+  providerName: "TanStack Source",
+  shortName: "PR",
+  longName: "pull request",
+  pluralLongName: "pull requests",
+  providerLongName: "TanStack Source pull request",
+  checkoutCommandExample: "src pr checkout 123",
+  urlExample: "https://source.tanstack.com/@owner/repo/pull/42",
+};
+
 const CURSOR_ORIGIN_CHANGE_REQUEST_PRESENTATION: ChangeRequestPresentation = {
   icon: "cursor-origin",
   providerName: "Cursor Origin",
@@ -132,6 +167,8 @@ export function resolveChangeRequestPresentation(
       return FORGEJO_CHANGE_REQUEST_PRESENTATION;
     case "gitcafe":
       return GITCAFE_CHANGE_REQUEST_PRESENTATION;
+    case "tanstack-source":
+      return TANSTACK_SOURCE_CHANGE_REQUEST_PRESENTATION;
     case "cursor-origin":
       return CURSOR_ORIGIN_CHANGE_REQUEST_PRESENTATION;
     case "azure-devops":
@@ -252,6 +289,14 @@ export function detectSourceControlProviderFromRemoteUrl(
   }
   const hostname = parseHostName(host);
 
+  if (host === TANSTACK_SOURCE_HOST && /^https:\/\//iu.test(remoteUrl.trim())) {
+    return {
+      kind: "tanstack-source",
+      name: "TanStack Source",
+      baseUrl: `https://${TANSTACK_SOURCE_HOST}`,
+    };
+  }
+
   if (hostname === "origin.cursor.com") {
     return {
       kind: "cursor-origin",
@@ -341,12 +386,18 @@ export function sourceControlRepositorySelector(
     const segments = (identity.displayName ?? "").split("/").filter((part) => part !== "_git");
     return identity.name || segments.at(-1) || null;
   }
+  if (identity.provider === "tanstack-source") {
+    return tanStackSourceRepositoryPath(
+      identity.displayName ?? `${identity.owner ?? ""}/${identity.name ?? ""}`,
+    );
+  }
   if (identity.displayName) return identity.displayName;
   return identity.owner && identity.name ? `${identity.owner}/${identity.name}` : null;
 }
 
 export function canonicalRepositoryKey(key: string): string {
   return key
+    .replace(/^source\.tanstack\.com\/(?:@|%40)/iu, `${TANSTACK_SOURCE_HOST}/`)
     .replace(
       /^(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/u,
       "dev.azure.com/$1/$2/_git/$3",
@@ -355,4 +406,63 @@ export function canonicalRepositoryKey(key: string): string {
       /^([^.]+)\.visualstudio\.com\/(?:defaultcollection\/)?([^/]+)\/_git\/([^/]+)$/u,
       "dev.azure.com/$1/$2/_git/$3",
     );
+}
+
+export const BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH = 320;
+
+export interface BitbucketAccountEmailValidationResult {
+  readonly valid: boolean;
+  readonly normalized: string;
+  readonly error: string | null;
+}
+
+const BITBUCKET_HEADER_SAFE_ASCII_PATTERN = /^[\x21-\x7e]+$/u;
+const BITBUCKET_ACCOUNT_EMAIL_PATTERN =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;
+
+/**
+ * Validates an Atlassian account email used alongside a Bitbucket API token for
+ * HTTP Basic authentication. An empty string clears the saved email; non-empty
+ * values must be visible ASCII (header-safe for `BitbucketApi`) and a basic
+ * `local@domain.tld` address.
+ */
+export function validateBitbucketAccountEmail(
+  value: string,
+): BitbucketAccountEmailValidationResult {
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    return { valid: true, normalized: "", error: null };
+  }
+  if (normalized.length > BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH) {
+    return {
+      valid: false,
+      normalized,
+      error: `Atlassian account email must be ${BITBUCKET_ACCOUNT_EMAIL_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  if (!BITBUCKET_HEADER_SAFE_ASCII_PATTERN.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "Atlassian account email must use printable ASCII characters without spaces.",
+    };
+  }
+  const atIndex = normalized.indexOf("@");
+  const lastAtIndex = normalized.lastIndexOf("@");
+  const domain = atIndex === -1 ? "" : normalized.slice(atIndex + 1);
+  if (
+    atIndex === -1 ||
+    atIndex !== lastAtIndex ||
+    !BITBUCKET_ACCOUNT_EMAIL_PATTERN.test(normalized) ||
+    domain.startsWith(".") ||
+    domain.endsWith(".") ||
+    domain.split(".").some((label) => label.startsWith("-") || label.endsWith("-"))
+  ) {
+    return {
+      valid: false,
+      normalized,
+      error: "Enter a valid Atlassian account email address (for example, name@company.com).",
+    };
+  }
+  return { valid: true, normalized, error: null };
 }

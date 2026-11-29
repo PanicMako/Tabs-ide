@@ -290,6 +290,14 @@ function compactionTitle(status: PiCompactionStatus): string {
   }
 }
 
+type PiCommandItem = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
+
+interface PiCommandOutput {
+  readonly item: PiCommandItem;
+  bytes: number;
+  text: string;
+}
+
 interface ActivePiTurn {
   readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly providerTurn: OrchestrationV2ProviderTurn;
@@ -300,6 +308,7 @@ interface ActivePiTurn {
   messageOrdinal: number;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
+  readonly commandOutputs: Map<string, PiCommandOutput>;
   /**
    * First-seen time per `toolCallId`. Later update/end events reuse it so a
    * tool keeps one start timestamp and reports a real duration.
@@ -934,8 +943,47 @@ export function makePiAdapterV2(
         phase: "start" | "update" | "end",
       ) {
         const toolCallId = recordString(event, "toolCallId");
-        const toolName = recordString(event, "toolName") ?? "tool";
         if (toolCallId === undefined) return;
+        const toolName = recordString(event, "toolName") ?? "tool";
+        const isCommand = toolName === "bash" || toolName === "powershell";
+        const commandOutput = isCommand ? turn.commandOutputs.get(toolCallId) : undefined;
+        const publishCommandOutput = input.publishCommandOutput;
+        if (
+          phase !== "start" &&
+          isCommand &&
+          publishCommandOutput !== undefined &&
+          commandOutput === undefined
+        ) {
+          return;
+        }
+        if (
+          phase === "update" &&
+          commandOutput !== undefined &&
+          publishCommandOutput !== undefined
+        ) {
+          const result = event["partialResult"];
+          const snapshot = contentText(recordField(result, "content"));
+          const tail = Buffer.from(snapshot, "utf8");
+          const truncation = recordField(recordField(result, "details"), "truncation");
+          const reportedBytes = recordNumber(truncation, "totalBytes");
+          const totalBytes =
+            reportedBytes !== undefined &&
+            Number.isSafeInteger(reportedBytes) &&
+            reportedBytes >= tail.length
+              ? reportedBytes
+              : tail.length;
+          if (totalBytes <= commandOutput.bytes || tail.length === 0) return;
+          // Pi's partial result is cumulative, or a bounded tail with a cumulative byte count.
+          let offset = Math.max(0, tail.length - (totalBytes - commandOutput.bytes));
+          while (offset < tail.length && (tail[offset]! & 0xc0) === 0x80) offset++;
+          const chunk = tail.toString("utf8", offset);
+          commandOutput.bytes = totalBytes;
+          commandOutput.text = snapshot;
+          if (chunk.length > 0) {
+            yield* publishCommandOutput(commandOutput.item.threadId, commandOutput.item.id, chunk);
+          }
+          return;
+        }
         if (phase === "start") {
           turn.toolArgs.set(toolCallId, event["args"]);
         }
@@ -970,20 +1018,25 @@ export function makePiAdapterV2(
           status,
           completedAt: completed ? emittedAt : null,
         } as const;
-        if (toolName === "bash") {
-          const exitCode = recordNumber(recordField(resultRecord, "details"), "exitCode");
-          yield* emit({
-            type: "turn_item.updated",
-            driver: PI_PROVIDER,
-            turnItem: {
-              ...shared,
-              title: toolName,
-              type: "command_execution",
-              input: recordString(args, "command") ?? "",
-              ...(outputText.length > 0 ? { output: outputText } : {}),
-              ...(exitCode === undefined ? {} : { exitCode }),
-            },
-          });
+        if (isCommand) {
+          const exitCode =
+            recordNumber(recordField(resultRecord, "structuredContent"), "exit_code") ??
+            recordNumber(recordField(resultRecord, "details"), "exitCode");
+          const output = outputText || (completed ? commandOutput?.text : undefined);
+          const turnItem: PiCommandItem = {
+            ...shared,
+            title: toolName,
+            type: "command_execution",
+            input: recordString(args, "command") ?? "",
+            ...(output ? { output } : {}),
+            ...(exitCode === undefined ? {} : { exitCode }),
+          };
+          if (phase === "start" && publishCommandOutput !== undefined) {
+            turn.commandOutputs.set(toolCallId, { item: turnItem, bytes: 0, text: "" });
+          } else if (completed) {
+            turn.commandOutputs.delete(toolCallId);
+          }
+          yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
           return;
         }
         if (toolName === "edit" || toolName === "write") {
@@ -1413,6 +1466,15 @@ export function makePiAdapterV2(
         state.activeTurn = null;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
+        // If Pi stops before sending a tool end, persist the last output once.
+        for (const { item, text } of turn.commandOutputs.values()) {
+          if (text.length === 0) continue;
+          yield* emit({
+            type: "turn_item.updated",
+            driver: PI_PROVIDER,
+            turnItem: { ...item, output: text, updatedAt: completedAt },
+          });
+        }
         if (turn.activeCompaction !== null) {
           const status = turn.interrupted
             ? "cancelled"
@@ -2337,6 +2399,7 @@ export function makePiAdapterV2(
               messageOrdinal: 0,
               streamItems: new Map(),
               toolArgs: new Map(),
+              commandOutputs: new Map(),
               toolStartedAt: new Map(),
               interrupted: false,
               sawAgentActivity: false,

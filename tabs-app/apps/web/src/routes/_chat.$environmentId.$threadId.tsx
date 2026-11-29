@@ -4,7 +4,7 @@ import { environmentApi } from "../connection/environmentApiRegistry";
 import { applyThreadProjectionToAtoms } from "../state/readModel";
 import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { createFileRoute, retainSearchParams, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import ChatView from "../components/ChatView";
 import { isConversationPopout } from "../lib/utils";
@@ -83,6 +83,12 @@ const DiffPanelSheet = (props: {
 };
 
 import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { consumeDesktopBrowserMaximize } from "~/components/desktop/desktopBrowserLinks";
+import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
+import {
+  registerCompanionPullRequestLinkHost,
+  type PullRequestLinkTarget,
+} from "../lib/openPullRequestLink";
 
 const DiffPanelInlineSidebar = (props: {
   panelOpen: boolean;
@@ -91,6 +97,8 @@ const DiffPanelInlineSidebar = (props: {
   renderPanelContent: boolean;
   threadId?: ThreadId;
   environmentId?: EnvironmentId;
+  linkedPullRequest: PullRequestLinkTarget | null;
+  onClearLinkedPullRequest: () => void;
 }) => {
   const maximized = useRightPanelStore((state) => state.maximized);
   const { panelOpen, onClose, onOpen, renderPanelContent, threadId, environmentId } = props;
@@ -185,7 +193,7 @@ const DiffPanelInlineSidebar = (props: {
         collapsible="offcanvas"
         className={cn(
           "border-l border-border bg-card text-foreground z-30 shadow-2xl",
-          !maximized && "rounded-l-2xl border-y border-border overflow-hidden",
+          !maximized && "rounded-l-surface border-y border-border overflow-hidden",
         )}
         resizable={
           maximized
@@ -203,6 +211,8 @@ const DiffPanelInlineSidebar = (props: {
             mode="sidebar"
             threadId={threadId}
             environmentId={environmentId}
+            linkedPullRequest={props.linkedPullRequest}
+            onClearLinkedPullRequest={props.onClearLinkedPullRequest}
             onClose={onClose}
           />
         ) : null}
@@ -236,9 +246,15 @@ function ChatThreadRouteView() {
   const routeThreadExists = threadExists || draftThreadExists;
   const diffOpen = search.diff === "1";
   const maximized = useRightPanelStore((state) => state.maximized);
+  const previousPanelScope = useRef<string | null>(null);
   useEffect(() => {
-    useRightPanelStore.getState().setMaximized(false);
-  }, [threadId]);
+    const scope = JSON.stringify([environmentId, threadId]);
+    if (previousPanelScope.current === scope) return;
+    previousPanelScope.current = scope;
+    useRightPanelStore
+      .getState()
+      .setMaximized(consumeDesktopBrowserMaximize(environmentId, threadId));
+  }, [environmentId, threadId]);
   const rightPanelStoreIsOpen = useRightPanelStore((s) => s.isOpen);
   const isRightPanelOpen = diffOpen || rightPanelStoreIsOpen;
   const shouldUseDiffSheet = useMediaQuery(DIFF_INLINE_LAYOUT_MEDIA_QUERY);
@@ -247,6 +263,23 @@ function ChatThreadRouteView() {
   const [hasOpenedPanel, setHasOpenedPanel] = useState(isRightPanelOpen);
   const [diffTargetThreadId, setDiffTargetThreadId] = useState<ThreadId | null>(null);
   const activeDiffThreadId = diffTargetThreadId ?? threadId;
+  const companionScope = `${environmentId}:${activeDiffThreadId}`;
+  const [linkedPullRequest, setLinkedPullRequest] = useState<{
+    scope: string;
+    target: PullRequestLinkTarget;
+  } | null>(null);
+  const clearLinkedPullRequest = useCallback(() => setLinkedPullRequest(null), []);
+  const currentLinkedPullRequest =
+    linkedPullRequest?.scope === companionScope ? linkedPullRequest.target : null;
+  useEffect(() => {
+    if (!routeThreadExists) return;
+    return registerCompanionPullRequestLinkHost((target) => {
+      setLinkedPullRequest({ scope: companionScope, target });
+      useCompanionSurfaceStore.getState().open(companionScope, "pr");
+      useRightPanelStore.getState().openPanel("pr");
+      return true;
+    });
+  }, [companionScope, routeThreadExists]);
 
   const closeDiff = useCallback(() => {
     void navigate({
@@ -375,6 +408,8 @@ function ChatThreadRouteView() {
           renderPanelContent={shouldRenderPanelContent}
           threadId={activeDiffThreadId}
           environmentId={environmentId}
+          linkedPullRequest={currentLinkedPullRequest}
+          onClearLinkedPullRequest={clearLinkedPullRequest}
         />
       </div>
     );
@@ -399,6 +434,8 @@ function ChatThreadRouteView() {
             mode="sheet"
             threadId={activeDiffThreadId}
             environmentId={environmentId}
+            linkedPullRequest={currentLinkedPullRequest}
+            onClearLinkedPullRequest={clearLinkedPullRequest}
             onClose={closePanel}
           />
         ) : null}

@@ -1,15 +1,21 @@
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it, vi } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitHubCli from "./GitHubCli.ts";
 import * as GitHubGraphQlBudget from "./githubGraphQlBudget.ts";
-import { parseGitHubAuthStatus } from "./gitHubAuthStatus.ts";
+import { effectiveGitHubAccount, parseGitHubAuthStatus } from "./gitHubAuthStatus.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
+import { probeSourceControlProvider } from "./SourceControlProviderDiscovery.ts";
 
 const processResult = (
   stdout: string,
@@ -485,4 +491,109 @@ it.effect.each(["read", "decode"] as const)(
       if (stage === "read") assert.strictEqual(error.cause, cause);
       else assert.propertyVal(error.cause, "_tag", "SchemaError");
     }),
+);
+
+it.effect("discovery honors disabled github.com, saved tokens, and pinned gh accounts", () =>
+  Effect.gen(function* () {
+    const mockSettings = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+      Layer.succeed(ServerSettingsService.ServerSettingsService, {
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          sourceControlHosts: {
+            ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+            github,
+          },
+        } as ServerSettings),
+      } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+    // effectiveGitHubAccount prefers pinned account unless env token overrides
+    const parsed = parseGitHubAuthStatus(
+      JSON.stringify({
+        hosts: {
+          "github.com": [
+            { host: "github.com", login: "personal", state: "success", active: true },
+            { host: "github.com", login: "work", state: "success", active: false },
+          ],
+        },
+      }),
+    );
+    expect(
+      effectiveGitHubAccount("github.com", parsed.accounts, {
+        hosts: { "github.com": { account: "work" } },
+      })?.account,
+    ).toBe("work");
+    expect(
+      effectiveGitHubAccount("github.com", parsed.accounts, {
+        hosts: { "github.com": { enabled: false, account: "work" } },
+      }),
+    ).toBeUndefined();
+
+    // Disabled github.com reports unauthenticated without probing auth status
+    const procSpy = vi.fn();
+    const disabledProc = VcsProcess.VcsProcess.of({
+      run: (input) => {
+        procSpy(input.args);
+        if (input.args[0] === "--version")
+          return Effect.succeed(processResult("gh version 2.81.0"));
+        return Effect.succeed(processResult(""));
+      },
+    });
+    const disabledSpec = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(mockSettings({ hosts: { "github.com": { enabled: false } } })),
+      Effect.provideService(VcsProcess.VcsProcess, disabledProc),
+      Effect.provideService(HostProcessEnvironment, {}),
+    );
+    const disabledProbe = yield* probeSourceControlProvider({
+      spec: disabledSpec,
+      process: disabledProc,
+      cwd: "/repo",
+    });
+    expect(disabledProbe.auth.status).toBe("unauthenticated");
+    expect(Option.getOrUndefined(disabledProbe.auth.detail)).toContain("disabled");
+
+    // Saved token probes /user via HttpClient
+    const savedSpec = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(mockSettings({ tokens: { "github.com": "ghp_saved_123" } })),
+      Effect.provideService(VcsProcess.VcsProcess, disabledProc),
+      Effect.provideService(HostProcessEnvironment, {}),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((req) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              req,
+              new Response(JSON.stringify({ login: "saved-owner" }), { status: 200 }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const savedProbe = yield* probeSourceControlProvider({
+      spec: savedSpec,
+      process: disabledProc,
+      cwd: "/repo",
+    });
+    expect(savedProbe.auth.status).toBe("authenticated");
+    expect(Option.getOrUndefined(savedProbe.auth.account)).toBe("saved-owner");
+
+    // refineUnknownRemote claims configured or disabled enterprise host
+    const disabledEnterpriseSpec = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(mockSettings({ hosts: { "ghe.corp.com": { enabled: false } } })),
+      Effect.provideService(VcsProcess.VcsProcess, disabledProc),
+      Effect.provideService(HostProcessEnvironment, {}),
+    );
+    const refined = yield* disabledEnterpriseSpec.refineUnknownRemote({
+      cwd: "/repo",
+      context: {
+        provider: { kind: "unknown", name: "ghe.corp.com", baseUrl: "https://ghe.corp.com" },
+        remoteName: "origin",
+        remoteUrl: "https://ghe.corp.com/org/repo.git",
+      },
+    });
+    expect(refined).toEqual({
+      kind: "github",
+      name: "GitHub Enterprise",
+      baseUrl: "https://ghe.corp.com",
+    });
+  }),
 );

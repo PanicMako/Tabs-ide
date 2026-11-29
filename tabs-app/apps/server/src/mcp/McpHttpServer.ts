@@ -18,6 +18,9 @@ import { AiError, McpSchema, McpServer, Tool } from "effect/unstable/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   type PreviewAutomationOperation,
@@ -26,13 +29,17 @@ import {
 } from "@tabs/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExtensionGateway from "./ExtensionMcpGateway.ts";
 import * as ExtensionThreads from "../orchestration-v2/ThreadManagementService.ts";
 import * as ExtensionProjects from "../orchestration-v2/ProjectStore.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as PreviewBrowser from "../htmlRender/PreviewBrowser.ts";
+import { AGENT_FEEDBACK_TOOL_NAME } from "../feedback/AgentFeedback.ts";
+import { FeedbackToolkit, feedbackHandlers } from "./toolkits/feedback.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -48,6 +55,8 @@ import { TEAMMATE_TOOL_NAMES } from "./toolkits/teammate/tools.ts";
 import { hideTools } from "./toolVisibility.ts";
 import * as TeammateService from "../teammates/TeammateService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import * as TerminalInputHandlers from "./toolkits/terminal/handlers.ts";
@@ -80,6 +89,8 @@ import {
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
+import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
+import { WORKFLOW_TOOL_NAME, WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
@@ -96,7 +107,7 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 const unauthorized = HttpServerResponse.jsonUnsafe(
   {
     error: "invalid_mcp_credential",
-    message: "A valid provider-scoped MCP bearer credential is required.",
+    message: "A valid bearer credential is required.",
   },
   {
     status: 401,
@@ -106,6 +117,11 @@ const unauthorized = HttpServerResponse.jsonUnsafe(
     },
   },
 );
+
+const forbidden = HttpServerResponse.empty({
+  status: 403,
+  headers: { "cache-control": "no-store" },
+});
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -135,6 +151,7 @@ export const normalizeMcpHttpResponse = (
 
 export const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const { summary: managedPolicy } = yield* ManagedPolicy;
   const services = yield* Effect.context<never>();
   return Effect.fn("McpHttpServer.authenticateRequest")(function* (
     httpEffect: AuthenticatedHttpEffect,
@@ -143,10 +160,55 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
     const authorization = request.headers.authorization;
     const token =
       authorization?.startsWith("Bearer ") === true ? authorization.slice(7).trim() : "";
-    const invocation = yield* registry.resolve(token);
+    let invocation: McpInvocationContext.McpInvocationScope | undefined =
+      yield* registry.resolve(token);
+    let workflowClient = false;
+    let canReadWorkflowHooks = false;
+    if (!invocation && token.length > 0 && request.method === "POST") {
+      const auth = Context.getOrUndefined(services, EnvironmentAuth.EnvironmentAuth);
+      const environment = Context.getOrUndefined(services, ServerEnvironment.ServerEnvironment);
+      if (auth && environment) {
+        if (request.headers.origin !== undefined) return forbidden;
+        const session = yield* auth
+          .authenticateHttpRequest(request)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (
+          session?.method === "bearer-access-token" &&
+          session.scopes.includes(AuthOrchestrationReadScope)
+        ) {
+          const canOperateWorkflows = session.scopes.includes(AuthOrchestrationOperateScope);
+          canReadWorkflowHooks = session.scopes.includes(AuthTerminalOperateScope);
+          invocation = {
+            environmentId: yield* environment.getEnvironmentId,
+            thread: undefined,
+            client: {
+              sessionId: session.sessionId,
+              label: session.subject,
+              runtimeModeCeiling: canOperateWorkflows ? "full-access" : "approval-required",
+            },
+            capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+            requestNamespace: session.sessionId,
+            issuedAt: yield* Clock.currentTimeMillis,
+          };
+          workflowClient = true;
+        }
+      }
+    }
     if (!invocation) return unauthorized;
     const config = Context.getOrUndefined(services, ServerConfig.ServerConfig);
     const threads = Context.getOrUndefined(services, ExtensionThreads.ThreadManagementService);
+    if (invocation.thread && managedPolicy?.limits?.maxRuntimeMode !== undefined) {
+      if (threads === undefined) return forbidden;
+      const caller = yield* threads
+        .getThreadShell(invocation.thread.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        caller === null ||
+        caller.deletedAt !== null ||
+        runtimeModeLimitReason(managedPolicy, caller.runtimeMode) !== undefined
+      )
+        return forbidden;
+    }
     const projects = Context.getOrUndefined(services, ExtensionProjects.ProjectStoreV2);
     const configuration = config?.desktopExtensionBroker;
     // Best effort: without the settings service the computer_* tools stay listed and calls are refused.
@@ -168,12 +230,41 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
           }
         : undefined;
     const payload =
-      (gateway || settings || teammates) && request.method === "POST"
+      (gateway || settings || teammates || workflowClient) && request.method === "POST"
         ? yield* request.json.pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
     const rpc = payload as
       | { id?: unknown; method?: string; params?: { name?: string; arguments?: unknown } }
       | undefined;
+    const workflowSettings =
+      workflowClient && settings
+        ? yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    if (workflowClient) {
+      // Environment credentials carry workflow authority only. Refuse other MCP methods and
+      // tool names before dispatch, including malformed requests and batches.
+      const lifecycle =
+        rpc?.method === "initialize" ||
+        rpc?.method === "notifications/initialized" ||
+        rpc?.method === "ping" ||
+        rpc?.method === "tools/list";
+      const workflowCall =
+        rpc?.method === "tools/call" &&
+        rpc.params?.name === WORKFLOW_TOOL_NAME &&
+        workflowSettings?.workflowsEnabled === true;
+      if (!lifecycle && !workflowCall) return forbidden;
+      const args = rpc?.params?.arguments;
+      if (
+        workflowCall &&
+        typeof args === "object" &&
+        args !== null &&
+        "action" in args &&
+        args.action === "hooks" &&
+        !canReadWorkflowHooks
+      ) {
+        return forbidden;
+      }
+    }
     if (gateway && rpc?.method === "tools/call" && rpc.params?.name?.startsWith("tabs_ext_")) {
       const result = yield* Effect.tryPromise(() =>
         ExtensionGateway.invokeExtensionMcpTool(gateway, rpc.params!.name!, rpc.params?.arguments),
@@ -194,9 +285,11 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (rpc?.method !== "tools/list" || response.status !== 200) return response;
     // Tool visibility, decided per request from live settings and the calling thread. Hidden
     // tools are only unadvertised; each still refuses an unauthorized call.
-    const current = settings
-      ? yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined))
-      : undefined;
+    const current = workflowClient
+      ? workflowSettings
+      : settings
+        ? yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
     const hideComputer = current !== undefined && !current.computerUseEnabled;
     const inTeammateChat =
       current?.teammatesEnabled === true &&
@@ -204,14 +297,25 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
       invocation.thread !== undefined &&
       (yield* teammates.isTeammateThread(invocation.thread.threadId));
     const hideTeammate = !inTeammateChat;
-    const isHidden = (name: string) =>
-      (hideComputer && isComputerTool(name)) || (hideTeammate && TEAMMATE_TOOL_NAMES.has(name));
+    const isHidden = (name: string) => {
+      if (name === AGENT_FEEDBACK_TOOL_NAME) {
+        return (
+          config?.mode !== "desktop" ||
+          invocation.thread === undefined ||
+          (current?.agentFeedback !== "on-request" && current?.agentFeedback !== "auto")
+        );
+      }
+      if (name === WORKFLOW_TOOL_NAME) return !workflowClient || current?.workflowsEnabled !== true;
+      if (workflowClient) return true;
+      return (
+        (hideComputer && isComputerTool(name)) || (hideTeammate && TEAMMATE_TOOL_NAMES.has(name))
+      );
+    };
     const tools = gateway
       ? yield* Effect.tryPromise(() => ExtensionGateway.extensionMcpTools(gateway)).pipe(
           Effect.orElseSucceed(() => []),
         )
       : [];
-    if (tools.length === 0 && !hideComputer && !hideTeammate) return response;
     const body = yield* Effect.tryPromise(() =>
       HttpServerResponse.toWeb(response, { context: services }).text(),
     ).pipe(Effect.orDie);
@@ -990,6 +1094,10 @@ export const layerTerminalInputToolkit = toolkit(TerminalInputToolkit).pipe(
   Layer.provide(TerminalInputHandlers.layer),
 );
 
+const layerWorkflowRegistration = toolkit(WorkflowToolkit).pipe(
+  Layer.provide(WorkflowHandlers.layer),
+);
+
 export const layerPullRequestsToolkit = toolkit(PullRequestsToolkit).pipe(
   Layer.provide(PullRequestsHandlers.layer),
 );
@@ -1083,6 +1191,7 @@ export const layerTools = Layer.mergeAll(
   layerTeammateToolkit,
   layerAttachmentRegistration,
   layerTerminalInputToolkit,
+  layerWorkflowRegistration,
   layerProjectRegistration,
   layerEnvironmentRegistration,
   layerThemeRegistration,
@@ -1095,7 +1204,10 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
 );
 
-export const layer = layerTools.pipe(
+export const layer = Layer.merge(
+  layerTools,
+  toolkit(FeedbackToolkit).pipe(Layer.provide(feedbackHandlers)),
+).pipe(
   Layer.provideMerge(layerMcpTransport),
   Layer.provideMerge(layerMcpServer),
   Layer.tapCause((cause) =>

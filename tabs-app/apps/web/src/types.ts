@@ -1,7 +1,13 @@
 import type {
   EnvironmentId,
+  IssueLink,
+  IssueRef,
   ModelSelection,
   OrchestrationLatestTurn,
+  OrchestrationV2AssistantMessagePhase,
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderGoal,
+  OrchestrationV2UserMessageInputIntent,
   OrchestrationProposedPlanId,
   OrchestrationSessionStatus,
   OrchestrationThreadActivity,
@@ -9,10 +15,12 @@ import type {
   ThreadId,
   ProjectId,
   RunId,
+  ScopedThreadRef,
   TurnId,
   MessageId,
   ProviderKind,
   CheckpointRef,
+  CheckpointDiffRepository,
   ProviderInteractionMode,
   RuntimeMode,
   ThreadLinkedPullRequest,
@@ -44,9 +52,12 @@ export const DEFAULT_THREAD_TERMINAL_ID = "default";
 export const MAX_TERMINALS_PER_GROUP = 4;
 export type ProjectScript = ContractProjectScript;
 
+export type TerminalSplitDirection = "horizontal" | "vertical";
+
 export interface ThreadTerminalGroup {
   id: string;
   terminalIds: string[];
+  splitDirection?: TerminalSplitDirection;
 }
 
 export interface ChatImageAttachment {
@@ -71,15 +82,21 @@ export type ChatAttachment = ChatImageAttachment | ChatFileAttachment;
 export interface ChatMessage {
   id: MessageId;
   role: "user" | "assistant" | "system";
+  runId?: RunId;
   text: string;
   attachments?: ChatAttachment[];
   createdAt: string;
   completedAt?: string | undefined;
   streaming: boolean;
+  freshContext?: boolean;
+  inputIntent?: OrchestrationV2UserMessageInputIntent;
+  assistantPhase?: OrchestrationV2AssistantMessagePhase;
+  supersededReply?: boolean;
 }
 
 export interface ProposedPlan {
   id: OrchestrationProposedPlanId;
+  historyOnly?: boolean;
   turnId: TurnId | null;
   planMarkdown: string;
   implementedAt: string | null;
@@ -100,6 +117,7 @@ export interface TurnDiffSummary {
   completedAt: string;
   status?: string | undefined;
   files: TurnDiffFileChange[];
+  repositories?: ReadonlyArray<CheckpointDiffRepository> | undefined;
   checkpointRef?: CheckpointRef | undefined;
   assistantMessageId?: MessageId | undefined;
   checkpointTurnCount?: number | undefined;
@@ -123,6 +141,9 @@ export interface Project {
 }
 
 export interface Thread {
+  goal?: OrchestrationV2ProviderGoal | null;
+  /** Durable shell tags, used only for list visibility. */
+  tags?: readonly string[];
   isSubagent?: boolean;
   /** A side chat: a hidden fork that lives in its parent's right panel, never in thread lists. */
   isSideChat?: boolean;
@@ -130,6 +151,7 @@ export interface Thread {
   isTeammate?: boolean;
   /** The thread that delegated this one, when it is a sub-thread. */
   parentThreadId?: ThreadId | null;
+  delegatedFrom?: ScopedThreadRef | null | undefined;
   id: ThreadId;
   environmentId?: EnvironmentId | undefined;
   codexThreadId: string | null;
@@ -147,6 +169,15 @@ export interface Thread {
   createdAt: string;
   updatedAt?: string | undefined;
   latestTurn: OrchestrationLatestTurn | null;
+  /** Background work from the owning environment's thread shell. */
+  pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined;
+  /** Current work from the thread shell, available before loading its conversation. */
+  sidebarWork?: {
+    readonly running: boolean;
+    readonly needsAttention: boolean;
+    readonly lastSentAt: string | null;
+    readonly lastCompletedAt: string | null;
+  };
   lastVisitedAt?: string | undefined;
   archivedAt: string | null;
   settledOverride?: "settled" | "active" | null;
@@ -157,6 +188,8 @@ export interface Thread {
   pinnedAt?: string | null;
   pinOrderKey?: string | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null;
+  linkedIssue?: IssueRef | null;
+  issueLinks?: readonly IssueLink[];
   pullRequests?: ThreadPullRequestLink[];
   titleRegeneration?: ThreadTitleRegeneration | null;
   branch: string | null;

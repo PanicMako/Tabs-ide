@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SecretReference } from "./secretReference.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -10,6 +11,10 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
 
 export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter"]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
+export const FIXED_CLOUD_SPEECH_MODELS = {
+  openai: "gpt-transcribe",
+  xai: "grok-voice-transcribe-2.0",
+} as const;
 export const CLOUD_SPEECH_LABELS = {
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",
@@ -20,6 +25,22 @@ export const CLOUD_SPEECH_PROVIDER_NAMES = {
   xai: "xAI",
   openrouter: "OpenRouter",
 } as const;
+export const CloudSpeechKeyInput = Schema.Struct({
+  key: Schema.NullOr(Schema.Union([Schema.RedactedFromValue(CloudSpeechApiKey), SecretReference])),
+});
+export type CloudSpeechKeyInput = typeof CloudSpeechKeyInput.Type;
+
+export const CLOUD_SPEECH_CREDENTIAL_STORED = "stored";
+const CloudSpeechCredential = Schema.optionalKey(
+  Schema.Union([Schema.Literals(["", CLOUD_SPEECH_CREDENTIAL_STORED]), SecretReference]),
+);
+/** A missing entry can use the legacy keychain. An empty string records an explicit removal. */
+export const CloudSpeechCredentials = Schema.Struct({
+  openai: CloudSpeechCredential,
+  xai: CloudSpeechCredential,
+  openrouter: CloudSpeechCredential,
+});
+
 /** Servers that predate OpenRouter report only the first two providers. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,

@@ -222,6 +222,7 @@ export interface ProviderEventIngestorV2Shape {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
         readonly expectedStatus: OrchestrationV2Run["status"];
+        readonly supersededTurnId?: ProviderTurnId;
       };
       /**
        * Atomically reject provider-thread snapshots from an attempt that no

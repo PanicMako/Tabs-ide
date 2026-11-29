@@ -165,7 +165,7 @@ test("ExtensionsSettings: navigates views, manages focus on dialogs, and support
   expect(getComputedStyle(installedTab.element()).borderBottomWidth).toBe("2px");
   expect(
     getComputedStyle(document.documentElement).getPropertyValue("--radius-surface").trim(),
-  ).toBe("36px");
+  ).toBe("14px");
   await expect
     .element(screen.getByRole("button", { name: "Profiles & Permissions" }))
     .not.toBeInTheDocument();
@@ -273,15 +273,15 @@ test("ExtensionsSettings: navigates views, manages focus on dialogs, and support
   // Search Exchange
   const searchInput = screen.getByRole("textbox", { name: "Search Tabs Exchange extensions" });
   expect(getComputedStyle(screen.container.querySelector(".extension-search")!).borderRadius).toBe(
-    "999px",
+    "10px",
   );
   expect(
     getComputedStyle(screen.container.querySelector(".extension-dev-panel")!).borderRadius,
-  ).toBe("24px");
+  ).toBe("14px");
   for (const button of screen.container.querySelectorAll<HTMLElement>(
     ".extension-dev-actions button",
   )) {
-    expect(getComputedStyle(button).borderRadius).toBe("999px");
+    expect(getComputedStyle(button).borderRadius).toBe("10px");
   }
   await searchInput.fill("analytics");
   const searchButton = screen.getByRole("button", { name: "Search Exchange" });

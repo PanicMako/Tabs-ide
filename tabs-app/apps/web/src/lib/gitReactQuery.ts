@@ -55,7 +55,10 @@ export function invalidateGitQueries(queryClient: QueryClient) {
  * minutes and pull request listings for thirty seconds, none of it keyed by account, so a switch
  * or sign-out has to drop that as well as this client's copies.
  */
-async function invalidateAfterAccountChange(queryClient: QueryClient, environmentId?: string) {
+export async function invalidateAfterAccountChange(
+  queryClient: QueryClient,
+  environmentId?: string,
+) {
   try {
     const api = await environmentApi(environmentId);
     await api.pullRequests.invalidate({});
@@ -183,6 +186,40 @@ export function gitHistoryQueryOptions(input: {
     refetchOnReconnect: true,
     refetchInterval: GIT_HISTORY_REFETCH_INTERVAL_MS,
   });
+}
+
+export function gitBranchReviewQueries(input: {
+  cwd: string | null;
+  environmentId: string | undefined;
+  baseRef?: string | undefined;
+}) {
+  const { cwd, environmentId, baseRef } = input;
+  const scope = scopedGitKey(environmentId, ["git", "branch-review", cwd, baseRef ?? null]);
+  return {
+    preview: queryOptions({
+      queryKey: [...scope, "preview"],
+      queryFn: async () => {
+        if (!cwd) throw new Error("Branch changes are unavailable.");
+        const api = await environmentApi(environmentId);
+        const result = await api.review.getDiffPreview({ cwd, ...(baseRef ? { baseRef } : {}) });
+        return result.sources.find((source) => source.kind === "branch-range") ?? null;
+      },
+      enabled: cwd !== null,
+      staleTime: GIT_WORKING_TREE_DIFF_STALE_TIME_MS,
+      refetchInterval: GIT_WORKING_TREE_DIFF_REFETCH_INTERVAL_MS,
+    }),
+    commits: queryOptions({
+      queryKey: [...scope, "commits"],
+      queryFn: async () => {
+        if (!cwd) throw new Error("Branch commits are unavailable.");
+        const api = await environmentApi(environmentId);
+        return api.review.getBranchCommits({ cwd, ...(baseRef ? { baseRef } : {}) });
+      },
+      enabled: cwd !== null,
+      staleTime: GIT_HISTORY_STALE_TIME_MS,
+      refetchInterval: GIT_HISTORY_REFETCH_INTERVAL_MS,
+    }),
+  };
 }
 
 export function gitDiffQueryOptions(input: {

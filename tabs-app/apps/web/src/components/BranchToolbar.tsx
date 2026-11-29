@@ -1,4 +1,5 @@
 import { useCheckoutPullRequest } from "../hooks/useCheckoutPullRequest";
+import { useVcsBranch } from "../hooks/useVcsBranch";
 import { useQuery } from "@tanstack/react-query";
 import { gitStatusQueryOptions } from "../lib/gitReactQuery";
 import { useCompanionSurfaceStore } from "../stores/companionSurfaceStore";
@@ -6,6 +7,7 @@ import { useRightPanelStore } from "../stores/rightPanelStore";
 import { useThreadWorkspaceContext } from "../hooks/useThreadWorkspaceContext";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { FolderIcon, GitForkIcon, GitPullRequestIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { EnvMode } from "./BranchToolbar.logic";
 import { BranchToolbarBranchSelector } from "./BranchToolbarBranchSelector";
@@ -26,6 +28,8 @@ interface BranchToolbarProps {
   onEnvModeChange: (mode: EnvMode) => void;
   envLocked: boolean;
   showGitControls?: boolean;
+  showWorkspaceMode?: boolean;
+  worktreeRepositories?: ReactNode;
   showMachineSelector?: boolean;
   onMachineChange?: (project: Project) => Promise<void>;
   onCheckoutPullRequestRequest?: (reference: string) => void;
@@ -40,6 +44,8 @@ export default function BranchToolbar({
   onEnvModeChange,
   envLocked,
   showGitControls = true,
+  showWorkspaceMode = showGitControls,
+  worktreeRepositories,
   showMachineSelector = true,
   onMachineChange,
   onCheckoutPullRequestRequest,
@@ -61,15 +67,19 @@ export default function BranchToolbar({
   const status = useQuery(
     gitStatusQueryOptions(showGitControls ? branchCwd : null, activeProject?.environmentId),
   );
+  const liveBranch = useVcsBranch(showGitControls ? branchCwd : null, activeProject?.environmentId);
+  const checkoutBranch = liveBranch === null ? (status.data?.branch ?? null) : liveBranch.refName;
   const pullRequest = useCheckoutPullRequest(
     showGitControls ? branchCwd : null,
-    status.data?.branch ?? null,
+    checkoutBranch,
     activeProject?.environmentId,
   );
-  const checkoutPr = pullRequest.data?.pullRequest ?? status.data?.pr;
+  const checkoutPr =
+    pullRequest.data?.pullRequest ??
+    (status.data?.branch === checkoutBranch ? status.data?.pr : undefined);
   if (!activeThreadId || !activeProject) return null;
 
-  if (!showGitControls)
+  if (!showGitControls && !showWorkspaceMode)
     return showMachineSelector ? (
       <BranchToolbarEnvironmentSelector
         project={activeProject}
@@ -98,14 +108,14 @@ export default function BranchToolbar({
             onChange={onMachineChange}
           />
         ) : null}
-        {showGitControls && look === "studio" ? (
+        {showWorkspaceMode && look === "studio" ? (
           <WorkspaceModeSwitch
             mode={effectiveEnvMode}
             locked={envLocked || Boolean(activeWorktreePath)}
             inWorktree={Boolean(activeWorktreePath)}
             onChange={onEnvModeChange}
           />
-        ) : showGitControls ? (
+        ) : showWorkspaceMode ? (
           envLocked || activeWorktreePath ? (
             <span className="inline-flex items-center gap-1 border border-transparent px-[calc(--spacing(3)-1px)] text-sm font-medium text-muted-foreground/70 sm:text-xs">
               {activeWorktreePath ? (
@@ -156,6 +166,7 @@ export default function BranchToolbar({
             </Select>
           )
         ) : null}
+        {worktreeRepositories}
       </div>
 
       {showGitControls ? (
@@ -165,7 +176,7 @@ export default function BranchToolbar({
               type="button"
               title={checkoutPr.title}
               aria-label={`Open pull request #${checkoutPr.number}`}
-              className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() => {
                 const url = checkoutPr?.url;
                 if (!url) return;

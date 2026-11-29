@@ -1,5 +1,5 @@
 /**
- * `t3 triage` - hand a misbehaving install to the user's own coding agent.
+ * `tabs triage` - hand a misbehaving install to the user's own coding agent.
  *
  * The command is deliberately thin: it writes a `context.md` with machine facts
  * (version, paths, server liveness), then launches claude or codex
@@ -11,33 +11,31 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
-import * as NodeOS from "node:os";
 import * as NodeReadlinePromises from "node:readline/promises";
 
-import { HostProcessArchitecture, HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { isCommandAvailable, resolveSpawnCommand } from "@tabs/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/unstable/cli";
 
-import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
-import { resolveBaseDir } from "../os-jank.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { baseDirFlag } from "./config.ts";
-import { resolveCliCommand } from "./invocation.ts";
 import {
-  buildTriageContext,
-  buildTriageLaunchPrompt,
-  buildTriageSeedPrompt,
-} from "./triagePrompt.ts";
+  prefetchTriageSource,
+  resolveTriageRevisionMetadata,
+  type TriageSourcePrefetchOptions,
+  writeTriageSession,
+} from "../diagnostics/TriageSession.ts";
+import { resolveBaseDir } from "../os-jank.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { baseDirFlag } from "./config.ts";
+import { buildTriageLaunchPrompt } from "./triagePrompt.ts";
 
 interface TriageAgent {
   readonly id: "claude" | "codex";
@@ -87,10 +85,12 @@ const describeServerProcess = Effect.fn("triage.describeServerProcess")(function
   if (Option.isNone(state)) {
     return "not running (no server-runtime.json; the server may never have started here)";
   }
+  const origin = URL.parse(state.value.origin)?.origin;
+  const endpoint = origin && origin !== "null" ? `, ${origin}` : "";
   if (!isProcessAlive(state.value.pid)) {
-    return `not running (state file is stale: pid ${String(state.value.pid)} is dead; last origin ${state.value.origin})`;
+    return `not running (state file is stale: pid ${String(state.value.pid)} is dead${endpoint})`;
   }
-  return `running (pid ${String(state.value.pid)}, ${state.value.origin})`;
+  return `running (pid ${String(state.value.pid)}${endpoint})`;
 });
 
 const pickAgent = (agents: ReadonlyArray<TriageAgent>) =>
@@ -143,6 +143,45 @@ const runInteractiveSession = (input: {
     child.once("exit", (code, signal) => resume(Effect.succeed(code ?? (signal === null ? 0 : 1))));
   });
 
+const cliGitLayer = GitVcsDriver.layer.pipe(
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(ProcessRunner.layer),
+);
+
+/** Writes a CLI triage session, optionally prefetching version-matched Tabs source. */
+export const prepareCliTriageSession = Effect.fn("triage.prepareCliSession")(function* (input: {
+  readonly baseDir: string;
+  readonly paths: ServerConfig.ServerDerivedPaths;
+  readonly prefetchSource: boolean;
+  readonly prefetchOptions?: TriageSourcePrefetchOptions | undefined;
+}) {
+  const revisionMetadata = resolveTriageRevisionMetadata(input.prefetchOptions);
+  const sourceClone = input.prefetchSource
+    ? yield* Effect.gen(function* () {
+        const existingGit = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+        const prefetch = prefetchTriageSource({
+          baseDir: input.baseDir,
+          options: input.prefetchOptions,
+        });
+        return Option.isSome(existingGit)
+          ? yield* prefetch
+          : yield* prefetch.pipe(Effect.provide(cliGitLayer));
+      })
+    : undefined;
+
+  return yield* writeTriageSession({
+    baseDir: input.baseDir,
+    paths: input.paths,
+    entry: {
+      kind: "cli",
+      launchedAs: "Tabs CLI",
+      server: yield* describeServerProcess(input.paths.serverRuntimeStatePath),
+    },
+    sourceClone,
+    revisionMetadata,
+  });
+});
+
 const agentFlag = Flag.choice("agent", ["claude", "codex"]).pipe(
   Flag.withDescription("Agent CLI to use. Default: ask when both are installed."),
   Flag.optional,
@@ -153,69 +192,41 @@ const modelFlag = Flag.string("model").pipe(
   Flag.optional,
 );
 
+const prefetchSourceFlag = Flag.boolean("prefetch-source").pipe(
+  Flag.withDescription("Prefetch the Tabs source for this version into the source cache."),
+  Flag.withDefault(false),
+);
+
 export const triageCommand = Command.make("triage", {
   baseDir: baseDirFlag,
   agent: agentFlag,
   model: modelFlag,
+  prefetchSource: prefetchSourceFlag,
 }).pipe(
   Command.withDescription(
     "Investigate a Tabs problem on this machine with claude or codex, and help file a good issue.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-
       // Triage is a user-facing feature: always the userdata state, never dev.
-      // --base-dir wins; T3CODE_HOME is its documented env equivalent (same
-      // precedence as `t3 pair`).
+      // --base-dir wins; TABS_HOME (and legacy T3CODE_HOME) is its documented env equivalent.
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
-      const envHome = yield* Config.string("T3CODE_HOME").pipe(Config.option);
-      const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
+      const envTabsHome = yield* Config.string("TABS_HOME").pipe(Config.option);
+      const envT3Home = yield* Config.string("T3CODE_HOME").pipe(Config.option);
+      const baseDir = yield* resolveBaseDir(
+        explicitBaseDir ?? Option.getOrUndefined(Option.orElse(envTabsHome, () => envT3Home)),
+      );
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
-      const now = yield* DateTime.now;
-      const scratchDir = path.join(
-        paths.stateDir,
-        "triage",
-        // ISO instant, made safe for Windows paths.
-        DateTime.formatIso(now).replaceAll(":", "-").replace(".", "-"),
-      );
-      yield* fs.makeDirectory(scratchDir, { recursive: true });
-
-      const version = packageJson.version;
-      const contextFilePath = path.join(scratchDir, "context.md");
-      yield* fs.writeFileString(
+      const {
         contextFilePath,
-        buildTriageContext({
-          generatedAt: DateTime.formatIso(now),
-          version,
-          releaseTag: /^[^-+]+-(?:nightly|preview)\./.test(version)
-            ? `v${version} (prerelease build; if this tag does not exist, clone main)`
-            : `v${version}`,
-          os: `${yield* HostProcessPlatform} ${yield* HostProcessArchitecture} (${NodeOS.release()})`,
-          nodeVersion: process.version,
-          launchedAs: yield* resolveCliCommand("triage"),
-          server: yield* describeServerProcess(paths.serverRuntimeStatePath),
-          paths: {
-            stateDir: paths.stateDir,
-            dbPath: paths.dbPath,
-            settingsPath: paths.settingsPath,
-            logsDir: paths.logsDir,
-            // The server writes no log file of its own. Service installs and the
-            // desktop app capture its output. The glob covers every desktop backend
-            // (such as WSL) and rotated copies; names come from DesktopObservability.ts.
-            serviceLogPath: path.join(paths.logsDir, BootService.BOOT_SERVICE_LOG_FILE),
-            desktopBackendLogGlob: path.join(paths.logsDir, "server-child*.log*"),
-            serverTracePath: paths.serverTracePath,
-            providerEventLogPath: paths.providerEventLogPath,
-            terminalLogsDir: paths.terminalLogsDir,
-            providerStatusCacheDir: paths.providerStatusCacheDir,
-            secretsDir: paths.secretsDir,
-            sourceCacheDir: path.join(baseDir, "source"),
-          },
-        }),
-      );
+        directory: scratchDir,
+        promptFilePath,
+      } = yield* prepareCliTriageSession({
+        baseDir,
+        paths,
+        prefetchSource: flags.prefetchSource,
+      });
 
       const installed: Array<TriageAgent> = [];
       for (const agent of TRIAGE_AGENTS) {
@@ -241,13 +252,6 @@ export const triageCommand = Command.make("triage", {
         }
         selected = yield* pickAgent(installed);
       }
-
-      // The full seed prompt always goes to disk. The agent is launched with a
-      // one-line pointer at it: Windows `.cmd` shims run through cmd.exe,
-      // which cannot carry the multiline playbook as an argv string, and with
-      // no agent installed the same file is the paste-anywhere fallback.
-      const promptFilePath = path.join(scratchDir, "prompt.md");
-      yield* fs.writeFileString(promptFilePath, buildTriageSeedPrompt(contextFilePath));
 
       if (selected === undefined) {
         yield* Console.log(

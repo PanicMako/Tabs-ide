@@ -27,8 +27,8 @@ function GateShell(props: {
 }) {
   return (
     <div className="flex h-full min-h-0 items-center justify-center px-6 py-12">
-      <div className="w-full max-w-lg rounded-3xl border border-border/40 bg-background/60 p-8 text-center shadow-sm backdrop-blur-xl">
-        <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-foreground">
+      <div className="w-full max-w-lg rounded-shell border border-border/40 bg-background/60 p-8 text-center shadow-sm backdrop-blur-xl">
+        <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded-surface bg-primary/10 text-foreground">
           {props.icon}
         </div>
         <h2 className="text-xl font-semibold tracking-tight text-foreground">{props.title}</h2>
@@ -80,12 +80,12 @@ export function GitEnvironmentGate(props: {
         description="The version-control tools need Git on your system. Install it, then reopen this tab."
       >
         <div className="space-y-4">
-          <div className="rounded-xl border border-border/40 bg-muted/20 p-3 text-left">
+          <div className="rounded-surface border border-border/40 bg-muted/20 p-3 text-left">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {install.label}
             </div>
             <div className="mt-1.5 flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md bg-background/70 px-2.5 py-1.5 font-mono text-sm text-foreground">
+              <code className="flex-1 truncate rounded-control bg-background/70 px-2.5 py-1.5 font-mono text-sm text-foreground">
                 {install.command}
               </code>
               <Button
@@ -100,7 +100,7 @@ export function GitEnvironmentGate(props: {
           </div>
           <Button
             type="button"
-            className="w-full rounded-full"
+            className="w-full rounded-control"
             onClick={() => window.open(GIT_DOWNLOAD_URL, "_blank", "noopener,noreferrer")}
           >
             <DownloadIcon className="size-4" />
@@ -136,7 +136,7 @@ export function GitEnvironmentGate(props: {
         <div className="space-y-3">
           <Button
             type="button"
-            className="w-full rounded-full"
+            className="w-full rounded-control"
             disabled={initPending}
             onClick={onInitRepo}
           >

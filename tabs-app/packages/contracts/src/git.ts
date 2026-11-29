@@ -269,6 +269,13 @@ export const VcsStatusInput = Schema.Struct({
 });
 export type VcsStatusInput = typeof VcsStatusInput.Type;
 
+export const VcsBranchStatus = Schema.Struct({
+  refName: Schema.NullOr(Schema.String),
+  /** A missing checkout and detached HEAD both have a null refName. */
+  isRepo: Schema.optional(Schema.Boolean),
+});
+export type VcsBranchStatus = typeof VcsBranchStatus.Type;
+
 export const VcsPullInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
 });

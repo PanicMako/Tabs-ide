@@ -19,16 +19,78 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script>
       (() => {
+        const LIGHT_BUILTINS = new Set([
+          "light",
+          "tabs-light",
+          "tabs-monotone-light",
+          "solarized-light",
+          "paper",
+          "fog",
+          "linen",
+        ]);
+        const DARK_BUILTINS = new Set([
+          "dark",
+          "true-black",
+          "tabs-dark",
+          "tabs-monotone",
+          "abyss",
+          "dracula",
+          "deep-blue",
+          "graphite",
+          "ultraviolet",
+          "acid",
+          "cyberdeck",
+          "redline",
+          "ink",
+          "aubergine",
+          "espresso",
+        ]);
+        const inferMode = (theme) => {
+          if (!theme || theme === "system") return "system";
+          if (theme === "custom") {
+            const customTheme = JSON.parse(localStorage.getItem("tabs:custom-theme") || "null");
+            return customTheme?.baseVariant === "light" ? "light" : "dark";
+          }
+          if (LIGHT_BUILTINS.has(theme)) return "light";
+          if (DARK_BUILTINS.has(theme)) return "dark";
+          if (theme.startsWith("environment:")) {
+            const envThemes = JSON.parse(
+              localStorage.getItem("tabs:environment-themes:v1") || "[]",
+            );
+            const match = Array.isArray(envThemes)
+              ? envThemes.find((item) => item && "environment:" + item.id === theme)
+              : null;
+            if (match?.appearance === "light" || match?.appearance === "dark") {
+              return match.appearance;
+            }
+          }
+          return "system";
+        };
+
         let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
         try {
           const preference = localStorage.getItem("tabs:theme") || "system";
-          if (preference === "custom") {
+          const storedMode = localStorage.getItem("tabs:theme-appearance-mode");
+          const mode =
+            storedMode === "light" || storedMode === "dark" || storedMode === "system"
+              ? storedMode
+              : inferMode(preference);
+          const effectiveAppearance = mode === "system" ? (dark ? "dark" : "light") : mode;
+          const halves = JSON.parse(localStorage.getItem("tabs:theme-halves:v1") || "null");
+          const activeTheme =
+            halves && typeof halves === "object" && typeof halves[effectiveAppearance] === "string"
+              ? halves[effectiveAppearance]
+              : preference;
+          if (activeTheme === "custom") {
             const customTheme = JSON.parse(localStorage.getItem("tabs:custom-theme") || "null");
-            dark = customTheme?.baseVariant !== "light";
-          } else if (preference !== "system") {
-            dark = !["light", "tabs-light", "tabs-monotone-light", "solarized-light"].includes(
-              preference,
-            );
+            dark =
+              customTheme?.baseVariant === "light"
+                ? false
+                : customTheme?.baseVariant === "dark"
+                  ? true
+                  : effectiveAppearance === "dark";
+          } else {
+            dark = effectiveAppearance === "dark";
           }
         } catch {
           // The operating-system preference remains a safe first-paint fallback.

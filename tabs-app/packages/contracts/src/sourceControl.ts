@@ -9,6 +9,7 @@ export const SourceControlProviderKind = Schema.Literals([
   "bitbucket",
   "forgejo",
   "gitcafe",
+  "tanstack-source",
   "cursor-origin",
   "unknown",
 ]);
@@ -71,6 +72,38 @@ export const SourceControlRepositoryInfo = Schema.Struct({
 });
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
+export const SourceControlSignInInput = Schema.Struct({
+  provider: Schema.Literal("github"),
+  host: Schema.Literal("github.com"),
+});
+export type SourceControlSignInInput = typeof SourceControlSignInInput.Type;
+
+export const SourceControlSignInFlowInput = Schema.Struct({
+  ...SourceControlSignInInput.fields,
+  flowId: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+});
+export type SourceControlSignInFlowInput = typeof SourceControlSignInFlowInput.Type;
+
+export const SourceControlSignInPrompt = Schema.Struct({
+  flowId: TrimmedNonEmptyString,
+  userCode: TrimmedNonEmptyString,
+  verificationUri: TrimmedNonEmptyString,
+  expiresAt: Schema.Number,
+});
+export type SourceControlSignInPrompt = typeof SourceControlSignInPrompt.Type;
+
+export const SourceControlAppAccess = Schema.Struct({
+  status: Schema.Literals(["signed-out", "needs-access", "available"]),
+});
+export type SourceControlAppAccess = typeof SourceControlAppAccess.Type;
+
+export const SourceControlStarredInput = Schema.Struct({
+  provider: Schema.Literal("github"),
+  host: Schema.Literal("github.com"),
+  repository: TrimmedNonEmptyString.check(Schema.isMaxLength(140)),
+});
+export type SourceControlStarredInput = typeof SourceControlStarredInput.Type;
+
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
@@ -96,6 +129,8 @@ export type SourceControlCloneRepositoryResult = typeof SourceControlCloneReposi
 
 export const SourceControlPublishRepositoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
+  /** Reject a publish if the selected branch no longer matches the worktree. */
+  expectedBranch: Schema.optional(TrimmedNonEmptyString),
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,
@@ -127,11 +162,19 @@ export const SourceControlProviderAuthStatus = Schema.Literals([
 ]);
 export type SourceControlProviderAuthStatus = typeof SourceControlProviderAuthStatus.Type;
 
+export const SourceControlProviderAuthAccount = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  account: TrimmedNonEmptyString,
+  active: Schema.Boolean,
+});
+export type SourceControlProviderAuthAccount = typeof SourceControlProviderAuthAccount.Type;
+
 export const SourceControlProviderAuth = Schema.Struct({
   status: SourceControlProviderAuthStatus,
   account: Schema.Option(TrimmedNonEmptyString),
   host: Schema.Option(TrimmedNonEmptyString),
   detail: Schema.Option(TrimmedNonEmptyString),
+  accounts: Schema.optionalKey(Schema.Array(SourceControlProviderAuthAccount)),
 });
 export type SourceControlProviderAuth = typeof SourceControlProviderAuth.Type;
 

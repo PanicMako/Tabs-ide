@@ -10,18 +10,27 @@
  *
  * @module ServerSettings
  */
+import { createHash } from "node:crypto";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
+  CLOUD_SPEECH_CREDENTIAL_STORED,
+  type CloudSpeechKeyInput,
+  type CloudSpeechProvider,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  isSecretReference,
+  withIdleCompaction,
   ModelSelection,
   ProjectId,
   ProjectScript,
   ProjectSettingsOverrides,
+  type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type TextGeneratorConfig,
   type UsageLimitSourceConfig,
   type ProviderInstanceMutation,
   ProviderDriverKind,
@@ -31,9 +40,10 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  SOURCE_CONTROL_HOST_PROVIDERS,
+  textGeneratorForSelection,
 } from "@tabs/contracts";
 import * as Cache from "effect/Cache";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -45,6 +55,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -61,7 +72,11 @@ import {
   deriveLegacyProjectOverrides,
   isModelSelectionProviderEnabled,
 } from "@tabs/shared/serverSettings";
+import { validateBitbucketAccountEmail } from "@tabs/shared/sourceControl";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
+import { disallowedDriverReason, disallowedSelectionReason } from "./policy/managedProviders.ts";
+import { applyManagedProviderLaunchSettings } from "./policy/runtimeModeLimit.ts";
 
 export { resolveSourceControlWriterModelSelection } from "@tabs/shared/serverSettings";
 
@@ -120,12 +135,18 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+const normalizeIdleCompaction = (settings: ServerSettings): ServerSettings =>
+  settings.idleCompaction !== undefined || settings.compactIdleThreads !== false
+    ? withIdleCompaction(settings, globalIdleCompaction(settings))
+    : settings;
+
 const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
     Effect.map(foldProviderInstanceEnabledFlags),
+    Effect.map(normalizeIdleCompaction),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
       (cause) =>
@@ -145,22 +166,103 @@ function providerEnvironmentSecretName(input: {
 }
 
 /**
- * On disk a hub key or Bitbucket token is replaced by this marker and the
+ * On disk a hub key or source-control token is replaced by this marker and the
  * real value lives in the secret store, mirroring provider environment
  * secrets. A client that sends the marker back means "keep what you have".
  */
-const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+function textGeneratorSecretName(generatorId: string): string {
+  return `text-generator-${Buffer.from(generatorId, "utf8").toString("base64url")}`;
+}
 
 function usageLimitSourceSecretName(sourceId: string): string {
   return `usage-limit-source-${Buffer.from(sourceId, "utf8").toString("base64url")}`;
 }
 
-const BITBUCKET_SECRET_NAMES = {
-  accessToken: "bitbucket-access-token",
-  apiToken: "bitbucket-api-token",
-} as const;
-const BITBUCKET_SECRET_FIELDS = ["accessToken", "apiToken"] as const;
-const GITCAFE_SECRET_NAME = "gitcafe-token";
+type LegacySourceControlSettings = Pick<ServerSettings, "bitbucket" | "gitcafe">;
+
+function sourceControlSecretSlot<K extends keyof LegacySourceControlSettings>(
+  provider: K,
+  field: keyof LegacySourceControlSettings[K],
+  secretName: string,
+) {
+  return {
+    provider,
+    field,
+    secretName,
+    read: (settings: LegacySourceControlSettings) => settings[provider][field] as string,
+    write: (settings: LegacySourceControlSettings, value: string) => {
+      settings[provider] = { ...settings[provider], [field]: value };
+    },
+  };
+}
+
+// Keep the secret-store names stable for existing installations. Public fields such as
+// Bitbucket's account email go through the ordinary settings path.
+const SOURCE_CONTROL_SECRET_SLOTS = [
+  sourceControlSecretSlot("bitbucket", "accessToken", "bitbucket-access-token"),
+  sourceControlSecretSlot("bitbucket", "apiToken", "bitbucket-api-token"),
+  sourceControlSecretSlot("gitcafe", "token", "gitcafe-token"),
+  sourceControlSecretSlot("gitcafe", "stagingToken", "gitcafe-staging-token"),
+];
+
+function copySourceControlSettings(settings: ServerSettings) {
+  const { github, "tanstack-source": tanstackSource } = settings.sourceControlHosts;
+  return {
+    bitbucket: settings.bitbucket,
+    gitcafe: settings.gitcafe,
+    sourceControlHosts: {
+      github: { ...github, tokens: { ...github.tokens } },
+      "tanstack-source": { ...tanstackSource, tokens: { ...tanstackSource.tokens } },
+    },
+  };
+}
+
+function sourceControlSecretSlots(settings: ServerSettings, previous?: ServerSettings) {
+  return [
+    ...SOURCE_CONTROL_SECRET_SLOTS,
+    ...SOURCE_CONTROL_HOST_PROVIDERS.flatMap((provider) => {
+      const hosts = new Set([
+        ...Object.keys(settings.sourceControlHosts[provider].tokens),
+        ...Object.keys(previous?.sourceControlHosts[provider].tokens ?? {}),
+      ]);
+      return Array.from(hosts, (host) => ({
+        provider,
+        field: "tokens",
+        // A hostname may exceed the secret store's filesystem component limit once encoded.
+        secretName: `source-control-${provider}-${createHash("sha256").update(host).digest("hex")}`,
+        read: (settings: ServerSettings) =>
+          settings.sourceControlHosts[provider].tokens[host] ?? "",
+        write: (settings: ReturnType<typeof copySourceControlSettings>, value: string) => {
+          const tokens = settings.sourceControlHosts[provider].tokens;
+          if (value) tokens[host] = value;
+          else delete tokens[host];
+        },
+      }));
+    }),
+  ];
+}
+
+export const cloudSpeechSecretName = (provider: CloudSpeechProvider) => `cloud-speech-${provider}`;
+
+interface CloudSpeechKeyUpdate extends CloudSpeechKeyInput {
+  readonly provider: CloudSpeechProvider;
+}
+
+function withCloudSpeechKey(
+  settings: ServerSettings,
+  update: CloudSpeechKeyUpdate,
+): ServerSettings {
+  const { provider, key } = update;
+  return {
+    ...settings,
+    cloudSpeechCredentials: {
+      ...settings.cloudSpeechCredentials,
+      [provider]: Redacted.isRedacted(key) ? CLOUD_SPEECH_CREDENTIAL_STORED : (key ?? ""),
+    },
+  };
+}
 
 const redactSecret = (value: string) => (value.length > 0 ? SECRET_REDACTED : "");
 
@@ -249,18 +351,26 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
       },
     ]),
   );
-  const bitbucket = {
-    ...settings.bitbucket,
-    accessToken: redactSecret(settings.bitbucket.accessToken),
-    apiToken: redactSecret(settings.bitbucket.apiToken),
-  };
-  const gitcafe = { ...settings.gitcafe, token: redactSecret(settings.gitcafe.token) };
+  const textGenerators = Object.fromEntries(
+    Object.entries(settings.textGenerators).map(([id, generator]) => [
+      id,
+      {
+        ...generator,
+        apiKey:
+          typeof generator.apiKey === "string" ? redactSecret(generator.apiKey) : generator.apiKey,
+      },
+    ]),
+  );
+  const sourceControl = copySourceControlSettings(settings);
+  for (const slot of sourceControlSecretSlots(settings)) {
+    slot.write(sourceControl, redactSecret(slot.read(settings)));
+  }
   return {
     ...settings,
     providerInstances,
     usageLimitSources,
-    bitbucket,
-    gitcafe,
+    textGenerators,
+    ...sourceControl,
     secretProviders: withoutUnknownSecretProviderConfigs(settings.secretProviders),
   };
 }
@@ -307,12 +417,16 @@ export class ServerSettingsService extends Context.Service<
     /** Await settings runtime readiness. */
     readonly ready: Effect.Effect<void, ServerSettingsError>;
 
+    /** Metadata for the settings policy loaded at startup. */
+    readonly managedPolicy?: ManagedPolicySummary;
+
     /** Read the current settings. */
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Patch settings and persist. Returns the new full settings object. */
+    /** Patch settings and persist. Cloud speech keys enter through the dedicated HTTP handler. */
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      cloudSpeechKey?: CloudSpeechKeyUpdate,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** Apply a patch and one provider-instance mutation against the same latest settings snapshot. */
@@ -327,7 +441,8 @@ export class ServerSettingsService extends Context.Service<
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
 
     /**
-     * Observe the current raw settings and subsequent commits in write order.
+     * Observe the effective settings and subsequent commits in write order.
+     * Provider environment secrets are not materialized for observers.
      * The callback runs synchronously under the write lock and must only
      * update in-memory state or enqueue work.
      */
@@ -420,10 +535,11 @@ const makeTest = (overrides: DeepPartial<ServerSettings> = {}) =>
       start: Effect.void,
       ready: Effect.void,
       getSettings,
-      updateSettings: (patch) =>
-        updateTestSettings((currentSettings) =>
-          Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
-        ),
+      updateSettings: (patch, cloudSpeechKey) =>
+        updateTestSettings((currentSettings) => {
+          const next = applyServerSettingsPatch(currentSettings, patch);
+          return Effect.succeed(cloudSpeechKey ? withCloudSpeechKey(next, cloudSpeechKey) : next);
+        }),
       updateProviderInstance: (mutation, patch = {}) =>
         updateTestSettings((currentSettings) =>
           Effect.gen(function* () {
@@ -465,6 +581,7 @@ const ServerSettingsJson = fromLenientJson(
   }),
 );
 const decodeServerSettingsJsonExit = Schema.decodeUnknownExit(ServerSettingsJson);
+const decodeStoredChoices = Schema.decodeUnknownOption(fromLenientJson(Schema.Unknown));
 const PersistedOptionalProviderSettings = Schema.Struct({
   providers: Schema.optionalKey(
     Schema.Struct({
@@ -536,28 +653,49 @@ function selectionSupportsTextGeneration(
   return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
 }
 
-function resolveTextGenerationProvider(settings: ServerSettings): ServerSettings {
+function resolveTextGenerationProvider(
+  settings: ServerSettings,
+  policy?: ManagedPolicySummary,
+): ServerSettings {
   if (settings.textGenerationModelSelection === null) {
     return settings;
   }
   return settings.textGenerationModelSelection &&
     isModelSelectionProviderEnabled(settings, settings.textGenerationModelSelection) &&
-    selectionSupportsTextGeneration(settings, settings.textGenerationModelSelection)
+    selectionSupportsTextGeneration(settings, settings.textGenerationModelSelection) &&
+    (policy?.limits?.providers?.allowedDrivers === undefined ||
+      (textGeneratorForSelection(settings, settings.textGenerationModelSelection.instanceId) ===
+        undefined &&
+        disallowedSelectionReason(
+          policy,
+          settings,
+          settings.textGenerationModelSelection.instanceId,
+        ) === undefined))
     ? settings
-    : fallbackTextGenerationProvider(settings);
+    : fallbackTextGenerationProvider(settings, policy);
 }
 
-function fallbackTextGenerationProvider(settings: ServerSettings): ServerSettings {
+function fallbackTextGenerationProvider(
+  settings: ServerSettings,
+  policy?: ManagedPolicySummary,
+): ServerSettings {
   // Same precedence as isModelSelectionProviderEnabled: an explicit provider
   // instance wins over the legacy providers map, which decodes to defaults
   // (codex enabled) when the Providers UI has only written providerInstances.
   const fallbackEntry = Object.entries(settings.providers).find(([driver, provider]) => {
     const instance = settings.providerInstances[ProviderInstanceId.make(driver)];
-    return instance === undefined ? provider.enabled : resolveProviderInstanceEnabled(instance);
+    return (
+      (policy?.limits?.providers?.allowedDrivers === undefined ||
+        instance?.driver !== ACP_REGISTRY_DRIVER) &&
+      disallowedDriverReason(policy, instance?.driver ?? driver) === undefined &&
+      (instance === undefined ? provider.enabled : resolveProviderInstanceEnabled(instance))
+    );
   });
   const fallback = fallbackEntry ? ProviderDriverKind.make(fallbackEntry[0]) : undefined;
   if (!fallback) {
-    return settings;
+    return policy?.limits?.providers?.allowedDrivers === undefined
+      ? settings
+      : { ...settings, textGenerationModelSelection: null };
   }
 
   return {
@@ -574,10 +712,13 @@ function fallbackTextGenerationProvider(settings: ServerSettings): ServerSetting
 
 // Values under these keys are compared as a whole — never stripped field-by-field.
 const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  "favorites",
+  "providerModelPreferences",
   "backgroundActivity",
   "automaticGitFetchInterval",
   "providerHealthRefreshInterval",
   "sourceControlWriterModelSelection",
+  "speechPostProcessingModelSelection",
   "textGenerationModelSelection",
   "pullRequestMergeMethod",
 ]);
@@ -714,7 +855,28 @@ function foldLegacyProjectSettings(
   };
 }
 
+interface StoredSettings {
+  readonly settings: ServerSettings;
+  readonly choices: ReadonlySet<string>;
+  readonly trusted: boolean;
+}
+
 const make = Effect.gen(function* () {
+  const {
+    settings: managed,
+    providers: managedProviders,
+    summary: managedPolicy,
+  } = yield* ManagedPolicy;
+  const effectiveSettings = (stored: StoredSettings, materialized = stored.settings) => {
+    const settings = applyManagedProviderLaunchSettings(
+      managed.effective(materialized, stored.choices),
+      managedPolicy,
+    );
+    return resolveTextGenerationProvider(
+      managedProviders?.apply(settings, stored.choices) ?? settings,
+      managedPolicy,
+    );
+  };
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
@@ -722,13 +884,13 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
-  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const changesPubSub = yield* PubSub.unbounded<StoredSettings>();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
-  const emitChange = (settings: ServerSettings) =>
+  const emitChange = (settings: StoredSettings) =>
     PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
 
   const readConfigExists = fs.exists(settingsPath).pipe(
@@ -754,9 +916,13 @@ const make = Effect.gen(function* () {
   );
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
+    function* (settings: ServerSettings, choices: ReadonlySet<string>) {
+      const sparse = stripDefaultServerSettings(settings, PERSISTED_SERVER_SETTINGS_DEFAULTS) ?? {};
+      const choicesKept = managed.keepExplicitChoices(sparse, settings, choices);
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        stripDefaultServerSettings(settings, PERSISTED_SERVER_SETTINGS_DEFAULTS) ?? {},
+        managedProviders === undefined
+          ? choicesKept
+          : managedProviders.keepExplicitChoices(choicesKept, settings, choices),
       );
 
       return yield* writeFileStringAtomically({
@@ -778,54 +944,35 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Moves Bitbucket tokens hand-edited into settings.json into the secret store as they load,
-   * so plaintext does not stay on disk. If the store is unavailable, the token keeps working
-   * from the file and the move is retried on the next load.
+   * Moves source-control tokens from hand-edited settings into the secret store. If the
+   * store is unavailable, keep the inline value and retry on the next load.
    */
-  const moveInlineBitbucketTokens = (settings: ServerSettings) =>
+  const moveInlineSourceControlTokens = (settings: ServerSettings) =>
     Effect.gen(function* () {
-      const bitbucket = { ...settings.bitbucket };
+      const sourceControl = copySourceControlSettings(settings);
       let moved = false;
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        const value = bitbucket[field];
+      for (const slot of sourceControlSecretSlots(settings)) {
+        const value = slot.read(settings);
         if (value.length === 0 || value === SECRET_REDACTED) continue;
-        const stored = yield* secretStore
-          .set(BITBUCKET_SECRET_NAMES[field], textEncoder.encode(value))
-          .pipe(
-            Effect.as(true),
-            Effect.catch(() =>
-              Effect.logWarning("failed to move a Bitbucket token into the secret store", {
-                field,
-              }).pipe(Effect.as(false)),
-            ),
-          );
+        const stored = yield* secretStore.set(slot.secretName, textEncoder.encode(value)).pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("failed to move a source control token into the secret store", {
+              provider: slot.provider,
+              field: slot.field,
+            }).pipe(Effect.as(false)),
+          ),
+        );
         if (!stored) continue;
-        bitbucket[field] = SECRET_REDACTED;
+        slot.write(sourceControl, SECRET_REDACTED);
         moved = true;
       }
-      const gitcafeToken = settings.gitcafe.token;
-      let gitcafe = settings.gitcafe;
-      if (gitcafeToken.length > 0 && gitcafeToken !== SECRET_REDACTED) {
-        const stored = yield* secretStore
-          .set(GITCAFE_SECRET_NAME, textEncoder.encode(gitcafeToken))
-          .pipe(
-            Effect.as(true),
-            Effect.catch(() =>
-              Effect.logWarning("failed to move a GitCafe token into the secret store").pipe(
-                Effect.as(false),
-              ),
-            ),
-          );
-        if (stored) {
-          gitcafe = { ...gitcafe, token: SECRET_REDACTED };
-          moved = true;
-        }
-      }
-      return moved ? { ...settings, bitbucket, gitcafe } : settings;
+      return moved ? { ...settings, ...sourceControl } : settings;
     });
 
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = DEFAULT_SERVER_SETTINGS;
+    let choices = managed.storedChoices(undefined);
     let persisted: typeof PersistedOptionalProviderSettings.Type = {};
     // A file that failed to decode must stay on disk for the user to repair;
     // the fold below only writes when it started from the file's real contents.
@@ -839,17 +986,22 @@ const make = Effect.gen(function* () {
         persisted = persistedSettings.value;
       }
       if (decoded._tag === "Failure" || persistedSettings._tag === "Failure") {
-        const failure = decoded._tag === "Failure" ? decoded : persistedSettings;
         settingsFileTrusted = false;
-        if (failure._tag === "Failure") {
-          yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-            path: settingsPath,
-            issues: Cause.pretty(failure.cause),
-            cause: failure.cause,
-          });
-        }
+        // An unreadable file may contain an explicit choice to disable continuation.
+        settings = { ...settings, continueThreadsAfterServerUpdate: false };
+        // Parse errors can contain settings values, including pasted credentials.
+        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+          path: settingsPath,
+        });
       } else {
         settings = decoded.value;
+        if (managedPolicy !== undefined) {
+          const rawSettings = Option.getOrUndefined(decodeStoredChoices(raw));
+          choices = managed.storedChoices(rawSettings);
+          if (managedProviders !== undefined) {
+            choices = managedProviders.storedChoices(rawSettings, choices);
+          }
+        }
       }
     }
 
@@ -902,22 +1054,22 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = foldProviderInstanceEnabledFlags(
-      restoreUsedProviders(settings, persisted, providerHistory),
+    const loaded = normalizeIdleCompaction(
+      foldProviderInstanceEnabledFlags(restoreUsedProviders(settings, persisted, providerHistory)),
     );
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
     // Only rewrite a file that decoded cleanly; an untrusted one stays for the user to repair.
-    const migrated = settingsFileTrusted ? yield* moveInlineBitbucketTokens(folded) : folded;
+    const migrated = settingsFileTrusted ? yield* moveInlineSourceControlTokens(folded) : folded;
     if (migrated !== loaded) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(migrated, choices);
     }
-    return migrated;
+    return { settings: migrated, choices, trusted: settingsFileTrusted } satisfies StoredSettings;
   });
 
   // A failed read is not kept: the next read retries instead of replaying the failure.
-  const settingsCache = yield* Cache.makeWith<typeof cacheKey, ServerSettings, ServerSettingsError>(
+  const settingsCache = yield* Cache.makeWith<typeof cacheKey, StoredSettings, ServerSettingsError>(
     () => loadSettingsFromDisk,
     {
       capacity: 1,
@@ -928,7 +1080,7 @@ const make = Effect.gen(function* () {
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey);
   const { observeCommits, notifyCommit } = makeCommitObservers(
     writeSemaphore,
-    getSettingsFromCache,
+    getSettingsFromCache.pipe(Effect.map((stored) => effectiveSettings(stored))),
   );
 
   const materializeProviderEnvironmentSecrets = (
@@ -988,56 +1140,64 @@ const make = Effect.gen(function* () {
           managementKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
         };
       }
-      const bitbucket = { ...settings.bitbucket };
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        if (bitbucket[field] !== SECRET_REDACTED) continue;
+      const textGenerators: Record<string, TextGeneratorConfig> = {};
+      for (const [generatorId, generator] of Object.entries(settings.textGenerators)) {
+        if (generator.apiKey !== SECRET_REDACTED) {
+          textGenerators[generatorId] = generator;
+          continue;
+        }
         const secret = yield* secretStore
-          .get(BITBUCKET_SECRET_NAMES[field])
+          .get(textGeneratorSecretName(generatorId))
           .pipe(
             Effect.mapError(
               (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
             ),
           );
-        bitbucket[field] = Option.isSome(secret) ? textDecoder.decode(secret.value) : "";
-      }
-      let gitcafe = settings.gitcafe;
-      if (gitcafe.token === SECRET_REDACTED) {
-        const secret = yield* secretStore
-          .get(GITCAFE_SECRET_NAME)
-          .pipe(
-            Effect.mapError(
-              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
-            ),
-          );
-        gitcafe = {
-          ...gitcafe,
-          token: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
+        textGenerators[generatorId] = {
+          ...generator,
+          apiKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
         };
+      }
+      const sourceControl = copySourceControlSettings(settings);
+      for (const slot of sourceControlSecretSlots(settings)) {
+        if (slot.read(settings) !== SECRET_REDACTED) continue;
+        const secret = yield* secretStore
+          .get(slot.secretName)
+          .pipe(
+            Effect.mapError(
+              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+            ),
+          );
+        slot.write(sourceControl, Option.isSome(secret) ? textDecoder.decode(secret.value) : "");
       }
       return {
         ...settings,
         providerInstances: providerInstances as ServerSettings["providerInstances"],
         usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
-        bitbucket,
-        gitcafe,
+        textGenerators: textGenerators as ServerSettings["textGenerators"],
+        ...sourceControl,
       };
     });
 
-  const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
+  const materializeEffectiveSettings = (stored: StoredSettings) =>
+    materializeProviderEnvironmentSecrets(stored.settings).pipe(
+      Effect.map((materialized) => effectiveSettings(stored, materialized)),
+    );
+
+  const materializeChanges = (changes: Stream.Stream<StoredSettings>) =>
     changes.pipe(
-      Stream.mapEffect((settings) =>
-        materializeProviderEnvironmentSecrets(settings).pipe(
+      Stream.mapEffect((stored) =>
+        materializeEffectiveSettings(stored).pipe(
           Effect.catch((error: ServerSettingsError) =>
             Effect.logWarning("failed to materialize provider environment secrets", {
               operation: error.operation,
               providerInstanceId: error.providerInstanceId,
               environmentVariable: error.environmentVariable,
               cause: error.cause,
-            }).pipe(Effect.as(settings)),
+            }).pipe(Effect.as(effectiveSettings(stored))),
           ),
         ),
       ),
-      Stream.map(resolveTextGenerationProvider),
     );
 
   type SecretChange = {
@@ -1176,48 +1336,69 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const bitbucket = { ...next.bitbucket };
-      for (const field of BITBUCKET_SECRET_FIELDS) {
-        let value = bitbucket[field];
-        if (value === SECRET_REDACTED) {
-          // The marker keeps what is saved. A plaintext value hand-edited into settings.json
-          // is not in the secret store yet, so move it there instead of dropping it.
-          const inline = current.bitbucket[field];
-          if (inline === SECRET_REDACTED || inline.length === 0) continue;
-          value = inline;
-        }
-        const secretName = BITBUCKET_SECRET_NAMES[field];
-        if (value.length === 0) {
-          changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+      const textGenerators: Record<string, TextGeneratorConfig> = {};
+      for (const [generatorId, generator] of Object.entries(next.textGenerators)) {
+        const secretName = textGeneratorSecretName(generatorId);
+        const previous = textGeneratorForSelection(current, ProviderInstanceId.make(generatorId));
+        if (typeof generator.apiKey !== "string") {
+          // A secret reference is not stored in the local secret store; remove any prior literal.
+          const prevApiKey = previous?.apiKey;
+          if (typeof prevApiKey === "string" && prevApiKey.length > 0) {
+            changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+          }
+          textGenerators[generatorId] = generator;
           continue;
         }
-        changes.push({ kind: "write", secretName, value: textEncoder.encode(value) });
-        bitbucket[field] = SECRET_REDACTED;
+        let value = generator.apiKey;
+        if (value === SECRET_REDACTED) {
+          const savedKey = previous?.baseUrl === generator.baseUrl ? previous.apiKey : "";
+          value = typeof savedKey === "string" && savedKey !== SECRET_REDACTED ? savedKey : "";
+        }
+        if (value.length === 0) {
+          changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+          textGenerators[generatorId] = { ...generator, apiKey: "" };
+          continue;
+        }
+        changes.push({
+          kind: "write",
+          secretName,
+          value: textEncoder.encode(value),
+        });
+        textGenerators[generatorId] = { ...generator, apiKey: SECRET_REDACTED };
+      }
+      for (const generatorId of Object.keys(current.textGenerators)) {
+        if (generatorId in next.textGenerators) continue;
+        changes.push({
+          kind: "remove",
+          secretName: textGeneratorSecretName(generatorId),
+          operation: "remove-stale-secret",
+        });
       }
 
-      let gitcafe = next.gitcafe;
-      {
-        let value = gitcafe.token;
-        if (value === SECRET_REDACTED) {
-          const inline = current.gitcafe.token;
-          value = inline === SECRET_REDACTED ? SECRET_REDACTED : inline;
-        }
-        if (value !== SECRET_REDACTED) {
-          if (value.length === 0) {
+      const sourceControl = copySourceControlSettings(next);
+      for (const slot of sourceControlSecretSlots(next, current)) {
+        const requested = slot.read(next);
+        // A client marker keeps the current slot. If it still holds an inline
+        // value, move it into the secret store as part of this transaction.
+        const value = requested === SECRET_REDACTED ? slot.read(current) : requested;
+        if (value === SECRET_REDACTED) continue;
+        if (value.length === 0) {
+          if (slot.read(current).length > 0) {
             changes.push({
               kind: "remove",
-              secretName: GITCAFE_SECRET_NAME,
+              secretName: slot.secretName,
               operation: "remove-secret",
             });
-          } else {
-            changes.push({
-              kind: "write",
-              secretName: GITCAFE_SECRET_NAME,
-              value: textEncoder.encode(value),
-            });
-            gitcafe = { ...gitcafe, token: SECRET_REDACTED };
           }
+          slot.write(sourceControl, "");
+          continue;
         }
+        changes.push({
+          kind: "write",
+          secretName: slot.secretName,
+          value: textEncoder.encode(value),
+        });
+        slot.write(sourceControl, SECRET_REDACTED);
       }
 
       return {
@@ -1225,8 +1406,8 @@ const make = Effect.gen(function* () {
           ...next,
           providerInstances: providerInstances as ServerSettings["providerInstances"],
           usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
-          bitbucket,
-          gitcafe,
+          textGenerators: textGenerators as ServerSettings["textGenerators"],
+          ...sourceControl,
         },
         changes,
       };
@@ -1309,15 +1490,116 @@ const make = Effect.gen(function* () {
   };
 
   const updateAndPersistSettings = (
+    patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    cloudSpeechKey?: CloudSpeechKeyUpdate,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const current = yield* getSettingsFromCache;
-        const updated = yield* update(current);
+        // A disk edit can reach this write before the debounced watcher sees it.
+        const stored = yield* managedPolicy === undefined
+          ? getSettingsFromCache
+          : loadSettingsFromDisk;
+        const current = stored.settings;
+        if (managedPolicy !== undefined && !stored.trusted) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "read-file",
+            cause: new Error("Repair settings.json before writing managed settings."),
+          });
+        }
+
+        let updated = yield* update(current);
+        if (cloudSpeechKey !== undefined) {
+          const { key } = cloudSpeechKey;
+          if (isSecretReference(key)) {
+            const providers = effectiveSettings(stored).secretProviders;
+            const config = Object.hasOwn(providers, key.provider)
+              ? providers[key.provider]
+              : undefined;
+            if (
+              !config ||
+              !secretProviderDefinitions.find(config.kind)?.isReference(key.reference)
+            ) {
+              return yield* new ServerSettingsError({ settingsPath, operation: "write-secret" });
+            }
+          }
+          updated = withCloudSpeechKey(updated, cloudSpeechKey);
+        }
+        if (managed.lockedPaths.length > 0) {
+          const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+          if ("locked" in vetted) {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vetted.locked,
+              ...(managedPolicy === undefined ? {} : { managedBy: managedPolicy.organization }),
+            });
+          }
+          updated = vetted.settings;
+        }
+        let choices = managed.recordChoices(stored.choices, patch);
+        if (managedProviders !== undefined) {
+          const shown = effectiveSettings(stored);
+          const vetted = managedProviders.vetWrite(current, updated, shown);
+          if ("locked" in vetted) {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vetted.locked,
+              ...(managedPolicy === undefined ? {} : { managedBy: managedPolicy.organization }),
+            });
+          }
+          updated = vetted.settings;
+          choices = managedProviders.recordChoices(patch, shown, choices);
+        }
+        if (managedPolicy?.limits?.providers?.allowedDrivers !== undefined) {
+          for (const [id, instance] of Object.entries(updated.providerInstances)) {
+            if (disallowedDriverReason(managedPolicy, instance.driver) === undefined) continue;
+            const previous = current.providerInstances[ProviderInstanceId.make(id)];
+            if (
+              resolveProviderInstanceEnabled(instance) &&
+              (previous?.driver !== instance.driver || !resolveProviderInstanceEnabled(previous))
+            ) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: `providerInstances.${id}.enabled`,
+                managedBy: managedPolicy.organization,
+              });
+            }
+          }
+          for (const driver of Object.keys(updated.providers) as Array<
+            keyof ServerSettings["providers"]
+          >) {
+            if (
+              updated.providers[driver].enabled &&
+              !current.providers[driver].enabled &&
+              disallowedDriverReason(managedPolicy, driver) !== undefined
+            ) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "write-managed-setting",
+                managedSetting: `providers.${driver}.enabled`,
+                managedBy: managedPolicy.organization,
+              });
+            }
+          }
+        }
         const persisted = yield* persistProviderEnvironmentSecrets(current, updated);
         const next = yield* normalizeServerSettings(persisted.settings);
-        const materialized = yield* Effect.uninterruptibleMask(() =>
+        if (cloudSpeechKey !== undefined) {
+          const { provider, key } = cloudSpeechKey;
+          // An empty slot clears the literal and prevents a legacy read if settings are lost.
+          persisted.changes.push({
+            kind: "write",
+            secretName: cloudSpeechSecretName(provider),
+            value: Redacted.isRedacted(key)
+              ? textEncoder.encode(Redacted.value(key))
+              : new Uint8Array(),
+          });
+        }
+        return yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             const rollbackSecretChanges = yield* applyProviderEnvironmentSecretChanges(
               persisted.changes,
@@ -1329,35 +1611,31 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, choices));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
-            yield* Cache.set(settingsCache, cacheKey, next);
-            yield* notifyCommit(next);
-            yield* emitChange(next);
-            return materializedExit.value;
+            const nextStored: StoredSettings = { settings: next, choices, trusted: true };
+            yield* Cache.set(settingsCache, cacheKey, nextStored);
+            yield* notifyCommit(effectiveSettings(nextStored));
+            yield* emitChange(nextStored);
+            return effectiveSettings(nextStored, materializedExit.value);
           }),
         );
-        return resolveTextGenerationProvider(materialized);
       }),
     );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(
-      getSettingsFromCache.pipe(
-        Effect.flatMap(materializeProviderEnvironmentSecrets),
-        Effect.map(resolveTextGenerationProvider),
-        Effect.flatMap(use),
-      ),
+      getSettingsFromCache.pipe(Effect.flatMap(materializeEffectiveSettings), Effect.flatMap(use)),
     );
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
       yield* Cache.invalidate(settingsCache, cacheKey);
       const settings = yield* getSettingsFromCache;
-      yield* notifyCommit(settings).pipe(
+      yield* notifyCommit(effectiveSettings(settings)).pipe(
         Effect.andThen(emitChange(settings)),
         Effect.uninterruptible,
       );
@@ -1452,7 +1730,7 @@ const make = Effect.gen(function* () {
         writeSemaphore.withPermit(
           Cache.invalidate(settingsCache, cacheKey).pipe(
             Effect.andThen(getSettingsFromCache),
-            Effect.flatMap(notifyCommit),
+            Effect.flatMap((stored) => notifyCommit(effectiveSettings(stored))),
           ),
         ),
       ),
@@ -1467,21 +1745,41 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(startedDeferred, undefined).pipe(Effect.orDie);
   });
 
+  const ensureBitbucketSettingsPatchValid = (patch: ServerSettingsPatch) => {
+    const email = patch.bitbucket?.email;
+    if (email === undefined) {
+      return Effect.void;
+    }
+    const validation = validateBitbucketAccountEmail(email);
+    if (validation.valid) {
+      return Effect.void;
+    }
+    return Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        operation: "normalize",
+        cause: new Error(validation.error ?? "Invalid Bitbucket account email."),
+      }),
+    );
+  };
+
   return {
     start,
     ready: Deferred.await(startedDeferred),
-    getSettings: getSettingsFromCache.pipe(
-      Effect.flatMap(materializeProviderEnvironmentSecrets),
-      Effect.map(resolveTextGenerationProvider),
-    ),
-    updateSettings: (patch) =>
-      updateAndPersistSettings((current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    ...(managedPolicy === undefined ? {} : { managedPolicy }),
+    getSettings: getSettingsFromCache.pipe(Effect.flatMap(materializeEffectiveSettings)),
+    updateSettings: (patch, cloudSpeechKey) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.andThen(ensureBitbucketSettingsPatchValid(patch)),
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        cloudSpeechKey,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings((current) =>
+      updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);

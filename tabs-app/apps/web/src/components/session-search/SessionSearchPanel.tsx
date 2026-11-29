@@ -420,7 +420,7 @@ export function SessionSearchPanel(props: {
                   setQuery("");
                   inputRef.current?.focus();
                 }}
-                className="inline-flex size-5 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
+                className="inline-flex size-5 items-center justify-center rounded-small text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
               >
                 <XIcon className="size-3.5" />
               </button>
@@ -481,7 +481,7 @@ export function SessionSearchPanel(props: {
                       onClick={() => setSelected(index)}
                       onDoubleClick={() => void resume(hit)}
                       className={cn(
-                        "mx-1.5 cursor-pointer rounded-[var(--radius-control)] px-3 py-2",
+                        "mx-1.5 cursor-pointer rounded-control px-3 py-2",
                         index === selected ? "bg-foreground/8" : "hover:bg-foreground/5",
                       )}
                     >

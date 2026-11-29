@@ -242,6 +242,7 @@ it.effect(
                 getInstance: (id) =>
                   Effect.succeed(related.find((instance) => instance.instanceId === id)),
                 listInstances: Effect.succeed(related),
+                policyDenial: () => Effect.succeed(undefined),
               }),
             ),
           ),
@@ -304,6 +305,7 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
               getInstance: (id) =>
                 Effect.succeed(related.find((instance) => instance.instanceId === id)),
               listInstances: Effect.succeed(related),
+              policyDenial: () => Effect.succeed(undefined),
             }),
           ),
         ),

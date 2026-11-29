@@ -1,3 +1,5 @@
+import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
+import { useSettings } from "~/hooks/useSettings";
 import {
   ArrowRightIcon,
   GlobeIcon,
@@ -7,7 +9,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import {
   displayAddress,
@@ -27,22 +29,24 @@ export function BrowserStartPage({
   surfaceId,
   projectName,
   homeUrl,
+  addressField,
   onStart,
 }: {
   surfaceId: string;
   projectName?: string | undefined;
   homeUrl?: string | undefined;
+  addressField: RefObject<HTMLInputElement | null>;
   onStart: (url: string) => void;
 }) {
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLInputElement>(null);
   const workspaces = useCompanionSurfaceStore((state) => state.workspaces);
   const recents = recentBrowserPages(workspaces, surfaceId);
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useEffect(() => addressField.current?.focus({ preventScroll: true }), [addressField]);
   const go = (input: string) => {
     try {
-      onStart(resolveOmniboxInput(input));
+      onStart(resolveOmniboxInput(input, searchTemplate));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
@@ -62,7 +66,7 @@ export function BrowserStartPage({
         >
           <SearchIcon aria-hidden="true" size={16} />
           <input
-            ref={field}
+            ref={addressField}
             aria-label="Search or enter address"
             aria-describedby="browser-start-hint"
             placeholder="Search or enter address"

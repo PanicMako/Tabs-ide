@@ -7,13 +7,17 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
   EnvironmentId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import { McpSchema, McpServer, Tool } from "effect/unstable/ai";
@@ -22,6 +26,8 @@ import { FetchHttpClient } from "effect/unstable/http";
 import * as ServerConfig from "../../config.ts";
 import { OrchestratorProjectionError } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import type { ProviderAdapterV2SessionRuntime } from "../../orchestration-v2/ProviderAdapter.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -29,6 +35,7 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
+import * as McpProviderSession from "../McpProviderSession.ts";
 import { OrchestratorToolkit } from "./orchestrator/tools.ts";
 import { PreviewWorkflowToolkit } from "./browserWorkflow/tools.ts";
 import { PreviewToolkit } from "./preview/tools.ts";
@@ -406,6 +413,137 @@ it.effect(
       ),
     ) as any,
 );
+
+it.effect("marks and releases a background wait only through the active Claude credential", () => {
+  const threadId = ThreadId.make("mcp-background-wait-thread");
+  const providerInstanceId = ProviderInstanceId.make("my-claude-instance");
+  const providerSessionId = ProviderSessionId.make("live-claude-runtime");
+  const providerThreadId = ProviderThreadId.make("live-claude-thread");
+  const credential = { threadId, providerInstanceId, providerSessionId: "mcp-wait-token" };
+  const scopeWithWait: McpInvocationContext.McpInvocationScope = {
+    ...scope,
+    thread: credential,
+    capabilities: new Set(["orchestration", "background-wait"]),
+  };
+  const providerThread = {
+    id: providerThreadId,
+    providerSessionId,
+    providerInstanceId,
+    appThreadId: threadId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+  };
+  const calls: Array<{ readonly taskIds: ReadonlyArray<string>; readonly awaited: boolean }> = [];
+  const runtime = {
+    providerSessionId,
+    instanceId: providerInstanceId,
+    driver: providerThread.driver,
+    awaitBackgroundTasks: (input) =>
+      Effect.sync(() => {
+        expect(input.providerThread).toBe(providerThread);
+        calls.push({ taskIds: input.taskIds, awaited: input.awaited });
+        return { matched: input.taskIds.filter((taskId) => taskId === "mine") };
+      }),
+  } satisfies Partial<ProviderAdapterV2SessionRuntime>;
+  let activeOwner = providerThread.appThreadId;
+  let foundSession = providerSessionId;
+  let revokeDuringLookup = false;
+  return Effect.gen(function* () {
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        McpProviderSession.setMcpProviderSession({
+          ...credential,
+          environmentId: scope.environmentId,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer fixture",
+          browserToolsAvailable: false,
+        }),
+      ),
+      () => Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
+    );
+    const server = yield* McpServer.McpServer;
+    const call = (
+      arguments_: { readonly taskIds: ReadonlyArray<string>; readonly waiting?: boolean },
+      invocation = scopeWithWait,
+    ) =>
+      server
+        .callTool({ name: "t3_background_wait", arguments: arguments_ })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const first = yield* call({ taskIds: ["mine", "foreign", "mine"] });
+    expect(first.structuredContent).toEqual({ matched: ["mine"], unmatched: ["foreign"] });
+    const released = yield* call({ taskIds: ["mine"], waiting: false });
+    expect(released.structuredContent).toEqual({ matched: ["mine"], unmatched: [] });
+    const unmatched = yield* call({ taskIds: ["foreign"] });
+    expect(declaredFailure(unmatched)).toMatchObject({ code: "invalid_request" });
+    const stale = yield* call(
+      { taskIds: ["mine"] },
+      {
+        ...scopeWithWait,
+        thread: { ...credential, providerSessionId: "previous-mcp-token" },
+      },
+    );
+    expect(declaredFailure(stale)).toMatchObject({ code: "invalid_request" });
+    const outside = yield* Effect.result(call({ taskIds: ["mine"] }, clientScope("full-access")));
+    expect(outside._tag).toBe("Failure");
+
+    activeOwner = ThreadId.make("different-thread");
+    const wrongOwner = yield* call({ taskIds: ["mine"] });
+    expect(declaredFailure(wrongOwner)).toMatchObject({ code: "orchestration_error" });
+    activeOwner = threadId;
+    foundSession = ProviderSessionId.make("previous-runtime");
+    const wrongSession = yield* call({ taskIds: ["mine"] });
+    expect(declaredFailure(wrongSession)).toMatchObject({ code: "orchestration_error" });
+    foundSession = providerSessionId;
+    revokeDuringLookup = true;
+    const revoked = yield* call({ taskIds: ["mine"] });
+    expect(declaredFailure(revoked)).toMatchObject({ code: "orchestration_error" });
+    expect(calls).toEqual([
+      { taskIds: ["mine", "foreign"], awaited: true },
+      { taskIds: ["mine"], awaited: false },
+      { taskIds: ["foreign"], awaited: true },
+    ]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerOrchestratorToolkit.pipe(
+        Layer.provideMerge(McpServer.McpServer.layer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadRecords: (() =>
+              Effect.sync(() => ({
+                thread: { activeProviderThreadId: providerThreadId, deletedAt: null },
+                providerThreads: [
+                  activeOwner === threadId
+                    ? providerThread
+                    : { ...providerThread, appThreadId: activeOwner },
+                ],
+              }))) as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () =>
+              Effect.sync(() => {
+                if (revokeDuringLookup) McpProviderSession.clearMcpProviderSession(threadId);
+                return Option.some({
+                  ...runtime,
+                  providerSessionId: foundSession,
+                } as unknown as ProviderAdapterV2SessionRuntime);
+              }),
+          }),
+        ),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+      ),
+    ),
+  ) as Effect.Effect<void, unknown, never>;
+});
 
 it.effect(
   "a caller cannot rewrite a scheduled task that runs above its own modes",

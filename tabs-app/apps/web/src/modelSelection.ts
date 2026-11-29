@@ -146,7 +146,9 @@ export function normalizeCustomModelSlugs(
 import { applyCustomModelOrdering } from "./modelOrdering";
 
 export function getAppModelOptions(
-  settings: UnifiedSettings,
+  settings: Pick<UnifiedSettings, "providers"> & {
+    providerModelPreferences?: UnifiedSettings["providerModelPreferences"] | null | undefined;
+  },
   providers: ReadonlyArray<ServerProvider>,
   provider: string,
   selectedModel?: string | null,

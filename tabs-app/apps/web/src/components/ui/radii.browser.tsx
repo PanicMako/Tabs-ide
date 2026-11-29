@@ -13,23 +13,26 @@ it("keeps controls, highlights and content surfaces consistent across theme skin
   const originalStudy = document.documentElement.getAttribute("data-interface-study");
   const view = await render(
     <div>
-      <Button className="rounded-md" data-testid="control">
-        Action
-      </Button>
-      <input aria-label="Search" className="rounded-sm" data-testid="control" />
-      <div role="option" aria-selected="true" className="rounded-none" data-testid="control">
+      <Button data-testid="control">Action</Button>
+      <button data-testid="control">Bare button</button>
+      <input aria-label="Search" data-testid="control" />
+      <div role="option" aria-selected="true" data-testid="control">
         Selected result
       </div>
-      <mark data-testid="pill">Search match</mark>
-      <div data-slot="card" className="rounded-xl" data-testid="surface">
+      <mark data-testid="small">Search match</mark>
+      <div data-slot="card" data-testid="surface">
         Card
       </div>
-      <div data-slot="dialog-popup" className="rounded-none" data-testid="surface">
+      <div data-slot="popover-popup" data-testid="surface">
+        Popover
+      </div>
+      <div data-slot="alert-dialog-popup" data-testid="shell">
         Dialog
       </div>
       <textarea aria-label="Message" data-testid="multiline" />
-      <div className="rounded-md" data-testid="surface">
-        Custom highlight
+      <button className="rounded-full size-8" data-testid="circle" aria-label="Round" />
+      <div className="rounded-surface" data-testid="surface">
+        Explicit surface utility
       </div>
     </div>,
   );
@@ -38,16 +41,22 @@ it("keeps controls, highlights and content surfaces consistent across theme skin
       if (skin) document.documentElement.setAttribute("data-interface-study", skin);
       else document.documentElement.removeAttribute("data-interface-study");
       for (const control of document.querySelectorAll('[data-testid="control"]')) {
-        expect(getComputedStyle(control).borderRadius).toBe("36px");
+        expect(getComputedStyle(control).borderRadius).toBe("10px");
       }
-      expect(getComputedStyle(view.container.querySelector("mark")!).borderRadius).toBe("36px");
+      expect(getComputedStyle(view.container.querySelector("mark")!).borderRadius).toBe("6px");
       for (const surface of document.querySelectorAll('[data-testid="surface"]')) {
-        expect(getComputedStyle(surface).borderRadius).toBe("36px");
+        expect(getComputedStyle(surface).borderRadius).toBe("14px");
       }
-      // Multi-line fields use the joined radius so a tall box is not a blob.
+      for (const shell of document.querySelectorAll('[data-testid="shell"]')) {
+        expect(getComputedStyle(shell).borderRadius).toBe("20px");
+      }
+      // Multi-line fields share the control radius.
       for (const field of document.querySelectorAll('[data-testid="multiline"]')) {
-        expect(getComputedStyle(field).borderRadius).toBe("16px");
+        expect(getComputedStyle(field).borderRadius).toBe("10px");
       }
+      // `rounded-full` is a real circle again, not forced to the control radius.
+      const circle = getComputedStyle(view.container.querySelector('[data-testid="circle"]')!);
+      expect(Number.parseFloat(circle.borderRadius)).toBeGreaterThan(1000);
     }
     const button = view.container.querySelector("button")!;
     button.focus();
@@ -251,7 +260,7 @@ it("preserves authentic project tabs with rounded top corners and flush bottom c
         <div
           data-slot="workspace-project-tab"
           data-active="true"
-          className="relative -mb-px rounded-t-xl border border-b-0 bg-card px-8 py-3"
+          className="relative -mb-px rounded-t-surface border border-b-0 bg-card px-8 py-3"
         >
           tabs
           <svg className="tab-bottom-fillet absolute bottom-0 -right-3 h-3 w-3" viewBox="0 0 12 10">
@@ -260,13 +269,13 @@ it("preserves authentic project tabs with rounded top corners and flush bottom c
         </div>
         <div
           data-slot="workspace-project-tab"
-          className="rounded-t-xl border border-transparent px-8 py-3"
+          className="rounded-t-surface border border-transparent px-8 py-3"
         >
           Passes
         </div>
         <div
           data-slot="workspace-project-tab"
-          className="rounded-t-xl border border-transparent px-8 py-3"
+          className="rounded-t-surface border border-transparent px-8 py-3"
         >
           New Tab
         </div>
@@ -323,7 +332,7 @@ it.each(["true-black", "solarized-light"] as const)(
             <div
               data-slot="workspace-project-tab"
               data-active="true"
-              className="relative -mb-px rounded-t-xl border bg-card px-4 py-2"
+              className="relative -mb-px rounded-t-surface border bg-card px-4 py-2"
             >
               New Tab
               {["-left-2.5 -scale-x-100", "-right-2.5"].map((side) => (
@@ -398,7 +407,7 @@ it.each(["true-black", "solarized-light"] as const)(
   },
 );
 
-it("centers text vertically and maintains pill radius in inputs across sizes and flex containers", async () => {
+it("centers text vertically and keeps the control radius in inputs across sizes and flex containers", async () => {
   const view = await render(
     <div className="flex flex-col gap-4 p-4">
       <Input data-testid="default-input" defaultValue="npm install" />
@@ -433,11 +442,11 @@ it("centers text vertically and maintains pill radius in inputs across sizes and
       expect(inputStyle.paddingTop).toBe("0px");
       expect(inputStyle.paddingBottom).toBe("0px");
 
-      // Both control and inner input maintain pill curvature (clamped by height)
-      expect(controlStyle.borderTopLeftRadius).toBe("36px");
-      expect(controlStyle.borderBottomRightRadius).toBe("36px");
-      expect(inputStyle.borderTopLeftRadius).toBe("36px");
-      expect(inputStyle.borderBottomRightRadius).toBe("36px");
+      // The field wrapper keeps the control radius; the bare inner input inherits it.
+      expect(controlStyle.borderTopLeftRadius).toBe("10px");
+      expect(controlStyle.borderBottomRightRadius).toBe("10px");
+      expect(inputStyle.borderTopLeftRadius).toBe("10px");
+      expect(inputStyle.borderBottomRightRadius).toBe("10px");
     }
   } finally {
     await view.unmount();

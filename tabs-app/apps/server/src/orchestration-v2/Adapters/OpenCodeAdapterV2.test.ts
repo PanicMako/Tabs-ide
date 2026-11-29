@@ -49,7 +49,10 @@ import {
   OPENCODE_PROVIDER,
   reconcileOpenCodePromptAdmissionStatus,
 } from "./OpenCodeAdapterV2.ts";
-import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
+import {
+  ProviderAdapterV2RuntimePolicy,
+  type ProviderAdapterV2OpenSessionInput,
+} from "../ProviderAdapter.ts";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const OPEN_CODE_TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
@@ -153,6 +156,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly model: string;
     readonly options: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   },
+  publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"],
 ) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -180,6 +184,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
+    ...(publishCommandOutput === undefined ? {} : { publishCommandOutput }),
     modelSelection,
     runtimePolicy: policy,
   });
@@ -244,6 +249,99 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
 });
 
 describe("OpenCodeAdapterV2", () => {
+  it.effect("streams only new Bash preview text as OpenCode truncates its rolling window", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const nativeSessionId = "native-opencode-bash-output";
+      const published: Array<{ threadId: string; itemId: string; chunk: string }> = [];
+      const harness = yield* makeOpenCodeRuntimeHarness(
+        "bash-output",
+        nativeSessionId,
+        {
+          event: {
+            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+              return { stream: nativeEvents.stream };
+            },
+          },
+          session: {
+            create: async () => ({
+              data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
+            }),
+            promptAsync: async () => ({ data: true }),
+          },
+        },
+        undefined,
+        (threadId, itemId, chunk) =>
+          Effect.sync(() => {
+            published.push({ threadId, itemId, chunk });
+          }),
+      );
+      yield* harness.startTurn();
+      const completed = yield* harness.runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn_item.updated"),
+        Stream.map((event) => event.turnItem),
+        Stream.filter((item) => item.type === "command_execution" && item.status === "completed"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      const emit = (state: ToolPart["state"]) =>
+        Effect.promise(() =>
+          nativeEvents.push({
+            type: "message.part.updated",
+            properties: {
+              sessionID: nativeSessionId,
+              part: {
+                id: "part-bash",
+                sessionID: nativeSessionId,
+                messageID: "late-assistant",
+                type: "tool",
+                callID: "call-bash",
+                tool: "bash",
+                state,
+              },
+            },
+          }),
+        );
+      const input = { command: "printf output" };
+      const progress = (output: string) =>
+        emit({ status: "running", input, time: { start: 1 }, metadata: { output } });
+      const first = "first\n";
+      const second = "second\n";
+      const padding = "x".repeat(30_000 - first.length - second.length);
+      const full = first + second + padding;
+      const unicode = "🍉\n";
+      const clipped = `...\n\n${(full + unicode).slice(-30_000)}`;
+      yield* progress(first);
+      yield* progress(first);
+      yield* progress(first + second);
+      yield* progress(full);
+      yield* progress(clipped);
+      yield* progress(`...\n\n${(clipped.slice(5) + second).slice(-30_000)}`);
+      yield* emit({
+        status: "completed",
+        input,
+        output: "canonical result",
+        title: "Printf",
+        metadata: { exit: 0 },
+        time: { start: 1, end: 2 },
+      });
+      yield* progress("late");
+      const item = Option.getOrThrow(yield* Fiber.join(completed));
+      assert(item.type === "command_execution");
+      assert.equal(item.output, "canonical result");
+      assert.equal(item.exitCode, 0);
+      assert.deepEqual(
+        published,
+        [first, second, padding, unicode, second].map((chunk) => ({
+          threadId: harness.threadId,
+          itemId: item.id,
+          chunk,
+        })),
+      );
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -2882,6 +2980,21 @@ describe("OpenCodeAdapterV2", () => {
       }),
     );
     assert.equal(permissionAction(approvalRequiredWorkspaceWrite, "edit"), "ask");
+  });
+
+  it("allows approved workspace folders while preserving permission checks for edits", () => {
+    const rules = openCodePermissionRules(
+      runtimePolicy("approval-required", {
+        extraRoots: ["/repos/approved/", "/repos/has*wildcard", "/repos/has?wildcard"],
+      }),
+    );
+    assert.equal(permissionAction(rules, "edit"), "ask");
+    assert.deepEqual(rules.filter((rule) => rule.permission === "external_directory").at(-1), {
+      permission: "external_directory",
+      pattern: "/repos/approved/*",
+      action: "allow",
+    });
+    assert.isFalse(rules.some((rule) => rule.pattern.startsWith("/repos/has")));
   });
 
   it("enforces non-interactive sandbox policy through OpenCode permissions", () => {

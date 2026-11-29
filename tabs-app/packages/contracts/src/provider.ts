@@ -5,6 +5,7 @@ import {
   EventId,
   IsoDateTime,
   ProviderItemId,
+  ProviderThreadId,
   ThreadId,
   TurnId,
 } from "./baseSchemas.ts";
@@ -228,3 +229,35 @@ export const ProviderEvent = Schema.Struct({
   payload: Schema.optional(Schema.Unknown),
 });
 export type ProviderEvent = typeof ProviderEvent.Type;
+
+export const ProviderMcpSignInServerName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+export const ProviderMcpSignInStartInput = Schema.Struct({
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  server: ProviderMcpSignInServerName,
+});
+export type ProviderMcpSignInStartInput = typeof ProviderMcpSignInStartInput.Type;
+
+export const ProviderMcpSignInStartResult = Schema.Struct({
+  authorizationUrl: Schema.NullOr(Schema.String),
+  signedInAt: Schema.NullOr(IsoDateTime),
+});
+export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.Type;
+
+export const ProviderMcpSignInCompleteInput = Schema.Struct({
+  ...ProviderMcpSignInStartInput.fields,
+  callbackUrl: Schema.String.check(Schema.isMaxLength(16_384)),
+});
+export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
+
+export const ProviderMcpSignInCompleteResult = Schema.Struct({ signedInAt: IsoDateTime });
+export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
+
+export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignInError>()(
+  "ProviderMcpSignInError",
+  { server: Schema.String, detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}

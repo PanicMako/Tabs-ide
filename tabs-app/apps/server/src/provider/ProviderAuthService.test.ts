@@ -253,6 +253,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
               return found;
             }),
           listInstances: Effect.succeed(instances),
+          policyDenial: () => Effect.succeed(undefined),
           subscribeChanges: PubSub.subscribe(registryChanges),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -362,6 +363,7 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            policyDenial: () => Effect.succeed(undefined),
             subscribeChanges: Effect.gen(function* () {
               const subscription = yield* PubSub.subscribe(changes);
               subscribed = true;

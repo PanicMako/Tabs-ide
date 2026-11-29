@@ -77,7 +77,7 @@ export function PullRequestReviewersSection({
             if (reviewState === "APPROVED") {
               stateBadge = (
                 <span
-                  className="inline-flex items-center text-emerald-600 dark:text-emerald-400 text-[10px]"
+                  className="inline-flex items-center text-diff-addition text-[10px]"
                   title="Approved"
                 >
                   <Check className="size-3" />
@@ -86,7 +86,7 @@ export function PullRequestReviewersSection({
             } else if (reviewState === "CHANGES_REQUESTED") {
               stateBadge = (
                 <span
-                  className="inline-flex items-center text-red-600 dark:text-red-400 text-[10px]"
+                  className="inline-flex items-center text-diff-deletion text-[10px]"
                   title="Changes requested"
                 >
                   <AlertCircle className="size-3" />
@@ -106,7 +106,7 @@ export function PullRequestReviewersSection({
             return (
               <span
                 key={reviewer.login}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-muted/30 px-2 py-1 text-xs font-medium text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-control border border-border/80 bg-muted/30 px-2 py-1 text-xs font-medium text-foreground"
               >
                 <span className="size-4 rounded-full bg-primary/10 flex items-center justify-center text-[10px] font-bold text-foreground">
                   {reviewer.login.slice(0, 1).toUpperCase()}
@@ -143,7 +143,7 @@ export function PullRequestReviewersSection({
               aria-label="Reviewer username"
               suggestions={suggestions ?? []}
               onFocus={() => onRequestSuggestions?.()}
-              className="w-full rounded-md border border-border bg-background pl-8 pr-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full rounded-control border border-border bg-background pl-8 pr-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               disabled={isPending || submitting}
             />
           </div>
@@ -218,7 +218,7 @@ export function PullRequestLabelsSection({
           {labels.map((label) => (
             <span
               key={label.name}
-              className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-foreground"
+              className="inline-flex items-center gap-1 rounded-small border border-border/80 bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-foreground"
               title={label.description ?? label.name}
             >
               {label.color ? (
@@ -257,7 +257,7 @@ export function PullRequestLabelsSection({
               aria-label="Label name"
               suggestions={suggestions ?? []}
               onFocus={() => onRequestSuggestions?.()}
-              className="w-full rounded-md border border-border bg-background pl-8 pr-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full rounded-control border border-border bg-background pl-8 pr-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               disabled={isPending || submitting}
             />
           </div>
@@ -309,7 +309,7 @@ function EditableComment({
   };
 
   return (
-    <div className="rounded-lg border border-border/70 bg-card p-3 space-y-2">
+    <div className="rounded-control border border-border/70 bg-card p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="size-5 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-foreground">
@@ -357,7 +357,7 @@ function EditableComment({
             onChange={(event) => setDraft(event.target.value)}
             rows={4}
             disabled={saving}
-            className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
           <div className="flex items-center gap-1.5">
             <Button
@@ -434,7 +434,7 @@ export function PullRequestActivityView({
               if (state === "APPROVED") {
                 badgeVariant = "default";
                 badgeClass =
-                  "bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
+                  "text-diff-addition";
               } else if (state === "CHANGES_REQUESTED") {
                 badgeVariant = "destructive";
               } else if (state === "COMMENTED") {
@@ -444,7 +444,7 @@ export function PullRequestActivityView({
               return (
                 <div
                   key={review.id}
-                  className="rounded-lg border border-border/70 bg-card p-3 space-y-2"
+                  className="rounded-control border border-border/70 bg-card p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">

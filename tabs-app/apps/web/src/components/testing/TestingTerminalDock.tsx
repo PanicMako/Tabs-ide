@@ -77,23 +77,24 @@ export function TestingTerminalDock(props: {
   return (
     <section
       id="testing-terminal-dock"
-      className="absolute inset-y-0 right-0 z-40 flex w-[min(42rem,calc(100%-1rem))] min-w-0 flex-col overflow-hidden border-l border-border/80 bg-background shadow-[-18px_0_44px_rgba(0,0,0,0.18)] sm:w-[min(42rem,72vw)] lg:w-[min(42rem,48vw)]"
+      className="absolute inset-y-0 right-0 z-40 flex w-[min(42rem,calc(100%-1rem))] min-w-0 flex-col overflow-hidden border-l border-border/70 bg-background sm:w-[min(42rem,72vw)] lg:w-[min(42rem,48vw)]"
       aria-labelledby="testing-terminal-heading"
     >
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-3 py-2.5">
-        <div className="mr-auto flex items-center gap-2">
-          <span className="flex size-7 items-center justify-center rounded-md border border-border/70 bg-background">
-            <TerminalIcon aria-hidden="true" className="size-3.5" />
-          </span>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
+        <div className="mr-auto flex min-w-0 items-center gap-2">
+          <TerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
-            <h2 id="testing-terminal-heading" className="text-sm font-semibold leading-tight">
+            <h2
+              id="testing-terminal-heading"
+              className="text-[13px] leading-tight font-medium [font-family:var(--font-row,var(--font-sans))]"
+            >
               Testing terminal
             </h2>
             <p
-              className="max-w-72 truncate text-[11px] text-muted-foreground"
+              className="max-w-72 truncate font-mono text-[11px] text-muted-foreground"
               title={props.projectPath}
             >
               {props.projectPath}
@@ -136,6 +137,7 @@ export function TestingTerminalDock(props: {
           variant="ghost"
           onClick={props.onClose}
           aria-label="Collapse testing terminal"
+          className="rounded-control text-muted-foreground"
         >
           <PanelRightCloseIcon aria-hidden="true" />
         </Button>
@@ -143,13 +145,13 @@ export function TestingTerminalDock(props: {
       {showConfiguration ? (
         <div
           id="testing-terminal-preset-settings"
-          className="grid gap-3 border-b border-border bg-muted/10 p-3 xl:grid-cols-3"
+          className="grid gap-3 border-b border-border/60 p-3 xl:grid-cols-3"
         >
           {(["single", "all", "report"] as const).map((preset) => (
             <div key={preset} className="space-y-1">
               <label
                 htmlFor={`testing-command-${preset}`}
-                className="text-xs font-medium capitalize"
+                className="text-xs font-medium [font-family:var(--font-section,var(--font-display))]"
               >
                 {preset === "single"
                   ? "Run one test"
@@ -179,7 +181,7 @@ export function TestingTerminalDock(props: {
         </div>
       ) : null}
       <div className="min-h-0 flex-1 p-1.5">
-        <div className="h-full overflow-hidden rounded-lg border border-border/70 bg-background">
+        <div className="h-full overflow-hidden rounded-surface border border-border/60 bg-background">
           <ThreadTerminalDrawer
             variant="embedded"
             showControls={false}
@@ -192,7 +194,6 @@ export function TestingTerminalDock(props: {
             activeTerminalGroupId="testing-terminal-group"
             focusRequestId={focusRequestId}
             terminalLabels={{ [terminalId]: "Testing" }}
-            onSplitTerminal={() => {}}
             onNewTerminal={() => {}}
             onActiveTerminalChange={() => {}}
             onCloseTerminal={props.onClose}

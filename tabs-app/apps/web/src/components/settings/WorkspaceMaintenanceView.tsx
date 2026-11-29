@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ManagedWorktree, StorageInventory } from "@tabs/contracts";
+import type { ManagedPolicySummary, ManagedWorktree, StorageInventory } from "@tabs/contracts";
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
@@ -61,6 +61,7 @@ interface Props {
   onRemove: (tree: ManagedWorktree) => void;
   onClean: () => void;
   retentionDays: number | null;
+  retentionPolicy?: ManagedPolicySummary | undefined;
   onRetentionChange: (days: number | null) => void;
 }
 
@@ -373,9 +374,11 @@ export function WorkspaceMaintenanceView(props: Props) {
         ))}
         <SettingsRow
           title="Automatic log retention"
+          managedPolicy={props.retentionPolicy}
           description="Choose when old rotated logs are cleared."
           control={
             <Select
+              disabled={Boolean(props.retentionPolicy)}
               value={String(props.retentionDays ?? "off")}
               onValueChange={(value) => {
                 if (value !== null) props.onRetentionChange(value === "off" ? null : Number(value));

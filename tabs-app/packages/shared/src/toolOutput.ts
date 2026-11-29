@@ -1,3 +1,4 @@
+import { MCP_APP_OUTPUT_KEY, mcpAppFromToolOutput, type McpAppReference } from "./mcpApp.ts";
 import { isProviderSendTurnSupportedImageMimeType } from "@tabs/contracts";
 import * as Predicate from "effect/Predicate";
 
@@ -36,6 +37,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
 }
@@ -112,6 +114,8 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
   };
   const result = readResult(value, budget);
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
+  const app = mcpAppFromToolOutput(value);
+  if (app !== undefined) output[MCP_APP_OUTPUT_KEY] = app;
   const data = budget.exceeded ? undefined : result.data;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {

@@ -17,6 +17,17 @@ describe("windowTitleFor", () => {
     ).toBe("Working · Fix the sidebar — Tabs");
   });
 
+  it("announces approvals separately and includes the open project", () => {
+    expect(
+      windowTitleFor({
+        threadTitle: "Fix the sidebar",
+        projectTitle: "Tabs IDE",
+        status: "needs-approval",
+        appName: "Tabs",
+      }),
+    ).toBe("Needs approval · Fix the sidebar · Tabs IDE — Tabs");
+  });
+
   it("is just the app name for an untitled idle thread", () => {
     expect(windowTitleFor({ threadTitle: "  ", appName: "Tabs" })).toBe("Tabs");
     expect(windowTitleFor({ appName: "Tabs" })).toBe("Tabs");

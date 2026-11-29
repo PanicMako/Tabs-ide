@@ -1,5 +1,7 @@
-export const GITCAFE_HOSTS = ["git.cafe", "staging.git.cafe"] as const;
-export type GitCafeHost = (typeof GITCAFE_HOSTS)[number];
+import { GITCAFE_TOKEN_FIELDS } from "@tabs/contracts";
+
+export type GitCafeHost = keyof typeof GITCAFE_TOKEN_FIELDS;
+export const GITCAFE_HOSTS = Object.keys(GITCAFE_TOKEN_FIELDS) as ReadonlyArray<GitCafeHost>;
 
 export function gitCafeHost(host: string): GitCafeHost | null {
   const normalized = host.trim().toLowerCase();

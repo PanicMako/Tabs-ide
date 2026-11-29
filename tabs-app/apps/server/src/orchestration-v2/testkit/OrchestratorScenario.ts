@@ -145,11 +145,14 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.auto-settle.set":
     case "thread.pin":
     case "thread.unpin":
+    case "thread.tag.set":
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.issue.link":
+    case "thread.issue.unlink":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -170,6 +173,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.stop":
     case "queued-message.promote-to-steer":
     case "queue.resume":
+    case "queued-run.start":
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":

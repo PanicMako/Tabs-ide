@@ -1,0 +1,25 @@
+/* Shared dialog typography and spacing. Theme font roles only; hairline footer, no tinted bands. Base layer so an explicit font-* utility on a title still wins. */
+@layer base {
+[data-slot="dialog-title"],
+[data-slot="alert-dialog-title"] {
+  font-family: var(--font-section, var(--font-display));
+  font-weight: var(--font-section-weight, 500);
+  font-style: var(--font-section-style, normal);
+  text-transform: var(--font-section-transform, none);
+  letter-spacing: var(--font-section-tracking, -0.01em);
+  font-size: 17px;
+  line-height: 1.25;
+  color: var(--foreground);
+}
+[data-slot="dialog-description"],
+[data-slot="alert-dialog-description"] {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+[data-slot="dialog-footer"],
+[data-slot="alert-dialog-footer"] {
+  font-family: var(--font-ui-meta, var(--font-sans));
+}
+}

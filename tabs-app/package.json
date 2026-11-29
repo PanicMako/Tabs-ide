@@ -44,6 +44,8 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "build:contracts": "turbo run build --filter=@tabs/contracts",
+    "dist:server:archive": "node scripts/build-server-archive.ts",
+    "smoke:server:archive": "node scripts/smoke-server-archive.ts",
     "dist:desktop:artifact": "bun scripts/build-desktop-artifact.ts",
     "dist:desktop:dmg": "bun scripts/build-desktop-artifact.ts --platform mac --target dmg",
     "dist:desktop:dmg:arm64": "bun scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64",
@@ -84,6 +86,9 @@
     ]
   },
   "patchedDependencies": {
-    "@muse-code/sdk@1.4.6": "patches/@muse-code%2Fsdk@1.4.6.patch"
+    "@muse-code/sdk@1.4.6": "patches/@muse-code%2Fsdk@1.4.6.patch",
+    "mdast-util-math@3.0.0": "patches/mdast-util-math@3.0.0.patch",
+    "micromark-extension-gfm-table@2.1.1": "patches/micromark-extension-gfm-table@2.1.1.patch",
+    "micromark-extension-llm-math@3.1.0": "patches/micromark-extension-llm-math@3.1.0.patch"
   }
 }

@@ -19,6 +19,8 @@ import {
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -815,5 +817,68 @@ it.effect("starts a side chat before the parent has a run and deletes it with th
     });
     assert.isNotNull((yield* projections.getThread(parentId)).deletedAt);
     assert.isNotNull((yield* projections.getThread(sideChatId)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("holds the thread dispatch lock while checking whether it can compact", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:compaction-guard");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-compaction-guard"),
+      threadId,
+      projectId: ProjectId.make("project:compaction-guard"),
+      title: "Before",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const checking = yield* Deferred.make<void>();
+    const releaseCheck = yield* Deferred.make<void>();
+    const compact = yield* orchestrator
+      .dispatchIdleCompaction(
+        {
+          type: "message.dispatch",
+          commandId: CommandId.make("server:idle-compact:guard"),
+          messageId: MessageId.make("message:idle-compact:guard"),
+          threadId,
+          text: "/compact",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        },
+        Effect.gen(function* () {
+          yield* Deferred.succeed(checking, undefined);
+          yield* Deferred.await(releaseCheck);
+          return false;
+        }),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(checking);
+    const userStarted = yield* Deferred.make<void>();
+    const user = yield* Effect.gen(function* () {
+      yield* Deferred.succeed(userStarted, undefined);
+      return yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("rename-compaction-guard"),
+        threadId,
+        title: "After",
+      });
+    }).pipe(Effect.forkChild);
+    yield* Deferred.await(userStarted);
+    yield* Effect.yieldNow;
+    assert.equal((yield* projections.getThread(threadId)).title, "Before");
+    yield* Deferred.succeed(releaseCheck, undefined);
+    yield* Fiber.join(compact);
+    yield* Fiber.join(user);
+    assert.equal((yield* projections.getThread(threadId)).title, "After");
+    assert.equal(yield* projections.getMessageCount(threadId), 0);
   }).pipe(Effect.provide(layerTest)),
 );

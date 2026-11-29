@@ -76,7 +76,7 @@ function Fixture() {
     />
   );
 }
-test("keeps rounded themed tracks and skips disabled choices with keyboard navigation", async () => {
+test("keeps control-radius themed tracks and skips disabled choices with keyboard navigation", async () => {
   const view = await render(<Fixture />);
   try {
     const system = page.getByRole("radio", { name: "System" });
@@ -84,7 +84,7 @@ test("keeps rounded themed tracks and skips disabled choices with keyboard navig
     system.element().parentElement!.setAttribute("data-theme", "dracula");
     const orb = system.element().parentElement!.querySelector<HTMLElement>("[data-orbit-orb]")!;
     const draculaBackground = getComputedStyle(orb).backgroundColor;
-    expect(getComputedStyle(system.element().parentElement!).borderRadius).toBe("36px");
+    expect(getComputedStyle(system.element().parentElement!).borderRadius).toBe("10px");
     system.element().parentElement!.setAttribute("data-theme", "tabs-dark");
     await expect.poll(() => getComputedStyle(orb).backgroundColor).not.toBe(draculaBackground);
     system.element().focus();

@@ -20,14 +20,14 @@ export function filePreviewKind(file: {
   const extension = name.slice(name.lastIndexOf("."));
   const generic = !mime || mime === "application/octet-stream" || mime === "text/plain";
   if (mime === "application/pdf") return "pdf";
-  if (mime === "text/html") return "html";
+  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
-    if (/^\.html?$/.test(extension)) return "html";
+    if (/^\.(?:html?|xhtml)$/.test(extension)) return "html";
     if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return "markdown";
     const media = mediaMimeTypeFromExtension(extension);
     if (media?.startsWith("image/")) return "image";
@@ -71,7 +71,7 @@ export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   }
 }
 
-export const WORKSPACE_BROWSER_PREVIEW_EXTENSIONS = [".htm", ".html", ".pdf"] as const;
+export const WORKSPACE_BROWSER_PREVIEW_EXTENSIONS = [".htm", ".html", ".xhtml", ".pdf"] as const;
 
 export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
   ".avif",
@@ -98,6 +98,7 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
 const BROWSER_MIME_TYPE_BY_EXTENSION = new Map([
   [".htm", "text/html"],
   [".html", "text/html"],
+  [".xhtml", "application/xhtml+xml"],
   [".pdf", "application/pdf"],
 ]);
 

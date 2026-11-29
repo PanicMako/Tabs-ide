@@ -5,6 +5,7 @@ import {
 } from "@tabs/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { markdownCodeContains, markdownCodeRanges } from "./markdownCodeRanges.ts";
 
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
@@ -111,9 +112,11 @@ export function serializeAssistantCitation(citation: AssistantCitation): string 
 }
 
 export function collectAssistantCitations(text: string) {
+  const code = markdownCodeRanges(text);
   const citations: { citation: AssistantCitation; source: string; start: number; end: number }[] =
     [];
   for (const match of text.matchAll(CITATION_LINK)) {
+    if (markdownCodeContains(code, match.index)) continue;
     const citation = parseAssistantCitationHref(match[1]!);
     if (!citation) continue;
     citations.push({
@@ -128,7 +131,9 @@ export function collectAssistantCitations(text: string) {
 
 /** Titles and previews include the selected text and user comment without Markdown escaping. */
 export function assistantCitationsToPlainText(prompt: string): string {
-  return prompt.replace(CITATION_LINK, (source: string, href: string) => {
+  const code = markdownCodeRanges(prompt);
+  return prompt.replace(CITATION_LINK, (source: string, href: string, offset: number) => {
+    if (markdownCodeContains(code, offset)) return source;
     const citation = parseAssistantCitationHref(href);
     if (!citation) return source;
     return citation.comment === undefined

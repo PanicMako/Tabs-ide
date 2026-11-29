@@ -1,4 +1,5 @@
 import { modelSelectionsEqual } from "@tabs/shared/model";
+import { parseUnattachedCodexGoal } from "@tabs/shared/codexGoalCommand";
 import { projectComposerContextForProvider } from "@tabs/shared/composerContextReferences";
 import {
   CommandId,
@@ -49,6 +50,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { makeProviderFailure } from "./ProviderFailure.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TeammateTurnHooks from "../teammates/TeammateTurnHooks.ts";
 import {
   isRestartNoteContinuation,
@@ -112,6 +114,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     const teammateHooks = yield* TeammateTurnHooks.TeammateTurnHooks;
 
     // These callbacks outlive startup while a run drains background work. Build
@@ -232,6 +235,9 @@ export const layer: Layer.Layer<
         // The effect is idempotent once the run has advanced or terminalized.
         return;
       }
+      const conversationRuns = projection.runs.filter(
+        (source) => source.contextStartRunId === run.contextStartRunId,
+      );
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -245,19 +251,22 @@ export const layer: Layer.Layer<
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       // Carried forward until a provider turn accepts it, also after a provider switch.
-      const sideChatHandoff = projection.contextHandoffs.find(
-        (handoff) =>
-          isSideChatHandoff(handoff) &&
-          handoff.status === "ready" &&
-          handoff.delivery === undefined,
-      );
+      const sideChatHandoff =
+        run.contextStartRunId === undefined
+          ? projection.contextHandoffs.find(
+              (handoff) =>
+                isSideChatHandoff(handoff) &&
+                handoff.status === "ready" &&
+                handoff.delivery === undefined,
+            )
+          : undefined;
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
           handoff.status === "ready" &&
           (handoff.targetRunId === run.id ||
             (handoff.toProviderThreadId === run.providerThreadId &&
-              projection.runs.some(
+              conversationRuns.some(
                 (source) =>
                   source.id === handoff.targetRunId &&
                   (source.status === "failed" ||
@@ -383,6 +392,33 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const notificationOrigin = message.notification?.sourceProviderThreadId;
+      const delegationOrigin = message.delegatedCompletion?.parentRunId;
+      if (
+        run.contextStartRunId !== undefined &&
+        ((notificationOrigin !== undefined &&
+          !projection.providerThreads.some(
+            (source) =>
+              source.id === notificationOrigin &&
+              source.contextStartRunId === run.contextStartRunId,
+          )) ||
+          (delegationOrigin !== undefined &&
+            !conversationRuns.some((source) => source.id === delegationOrigin)))
+      ) {
+        yield* settleRunBeforeStart({
+          signal: "earlier-session-notification",
+          status: "completed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "command_execution",
+            title: "Earlier session finished background work",
+            input: "Background notification",
+          },
+        });
+        return;
+      }
       if (message.attachments.length === 0 && message.text.trimStart().startsWith("/")) {
         const isEmptyCompaction =
           message.text.trim().toLowerCase() === "/compact" && !projection.hasConversation;
@@ -391,11 +427,14 @@ export const layer: Layer.Layer<
         const nativeThreads = new Map(
           projection.providerThreads
             .filter(
-              (candidate) => candidate.ownerNodeId === null && candidate.nativeThreadRef !== null,
+              (candidate) =>
+                candidate.ownerNodeId === null &&
+                candidate.nativeThreadRef !== null &&
+                candidate.contextStartRunId === run.contextStartRunId,
             )
             .map((candidate) => [candidate.id, candidate]),
         );
-        const previousNativeRun = projection.runs.reduce<OrchestrationV2Run | undefined>(
+        const previousNativeRun = conversationRuns.reduce<OrchestrationV2Run | undefined>(
           (previous, candidate) =>
             candidate.ordinal < run.ordinal &&
             candidate.providerThreadId !== null &&
@@ -471,9 +510,35 @@ export const layer: Layer.Layer<
       }
       const { worktreePath, branch } = projection.thread;
       if (worktreePath !== null && branch !== null) {
-        const exists = yield* fileSystem
-          .exists(worktreePath)
-          .pipe(Effect.orElseSucceed(() => true));
+        const task = Option.isSome(taskFolders)
+          ? yield* taskFolders.value.findByPath(projection.thread.projectId, worktreePath)
+          : null;
+        if (task?.projectPath === worktreePath && Option.isSome(taskFolders)) {
+          const checkoutPaths = [
+            task.projectPath,
+            ...task.repositories.map((repo) => repo.worktreePath),
+          ];
+          const present = yield* Effect.forEach(checkoutPaths, fileSystem.exists, {
+            concurrency: 8,
+          });
+          const missing = present.some((exists) => !exists);
+          if (missing) {
+            const restored = yield* taskFolders.value.restore(
+              { projectId: task.projectId, threadId: task.threadId },
+              projection.thread.runtimeMode === "full-access" &&
+                projection.thread.interactionMode === "default",
+            );
+            if (restored === null) {
+              return yield* new ProviderTurnStartError({
+                runId,
+                cause: "The task folder could not be recovered.",
+              });
+            }
+          }
+        }
+        const exists =
+          task?.projectPath === worktreePath ||
+          (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true)));
         if (!exists) {
           const project = yield* projects.getById(projection.thread.projectId).pipe(
             Effect.map(Option.getOrUndefined),
@@ -736,6 +801,13 @@ export const layer: Layer.Layer<
           type: "provider_resume_fallback",
         });
         const createdAt = yield* DateTime.now;
+        const priorConversationRuns = conversationRuns.filter(
+          (source) =>
+            source.id !== run.id &&
+            source.status !== "queued" &&
+            (run.contextStartRunId !== undefined || source.ordinal < run.ordinal),
+        );
+        const priorRunIds = new Set(priorConversationRuns.map((source) => source.id));
         const handoff = yield* contextHandoffService.prepareProviderHandoff({
           threadId: projection.thread.id,
           targetRunId: run.id,
@@ -744,15 +816,17 @@ export const layer: Layer.Layer<
           toProviderThreadId: providerThread.id,
           fromProviderInstanceId: providerThread.providerInstanceId,
           toProviderInstanceId: run.providerInstanceId,
-          coveredRunOrdinals: { from: 1, to: Math.max(1, run.ordinal - 1) },
+          coveredRunOrdinals: {
+            from: priorConversationRuns[0]?.ordinal ?? 1,
+            to: priorConversationRuns.at(-1)?.ordinal ?? Math.max(1, run.ordinal - 1),
+          },
           strategy: "full_thread_summary",
-          runs: projection.runs,
-          items: (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-            (item) =>
-              item.runId === null ||
-              projection.runs.some(
-                (source) => source.id === item.runId && source.ordinal < run.ordinal,
-              ),
+          runs: conversationRuns,
+          items: (yield* projectionStore.getTurnStartHistory(
+            input.threadId,
+            run.contextStartRunId === undefined ? undefined : [...priorRunIds],
+          )).filter((item) =>
+            item.runId === null ? run.contextStartRunId === undefined : priorRunIds.has(item.runId),
           ),
           createdAt,
         });
@@ -851,6 +925,9 @@ export const layer: Layer.Layer<
         providerSessionId,
         appThreadId: projection.thread.id,
         ownerNodeId: providerThread.ownerNodeId,
+        ...(run.contextStartRunId === undefined
+          ? {}
+          : { contextStartRunId: run.contextStartRunId }),
         firstRunOrdinal: providerThread.firstRunOrdinal ?? run.ordinal,
         lastRunOrdinal: run.ordinal,
         handoffIds: providerThread.handoffIds,
@@ -966,8 +1043,12 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return;
       }
-      const routableSubagents = projection.subagents.filter((subagent) =>
-        RunExecutionService.canRouteRelatedSubagent(subagent.status),
+      const conversationRunIds = new Set(conversationRuns.map((source) => source.id));
+      const routableSubagents = projection.subagents.filter(
+        (subagent) =>
+          RunExecutionService.canRouteRelatedSubagent(subagent.status) &&
+          (run.contextStartRunId === undefined ||
+            (subagent.runId !== null && conversationRunIds.has(subagent.runId))),
       );
       const visibleUserText = projectComposerContextForProvider({
         text: message.text,
@@ -982,7 +1063,7 @@ export const layer: Layer.Layer<
         projection.attempts,
       );
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
-        runs: projection.runs,
+        runs: conversationRuns,
         providerTurns: projection.providerTurns,
         compactionMessageIds: new Set(
           projection.messages
@@ -1066,6 +1147,11 @@ export const layer: Layer.Layer<
         teammatePreface === ""
           ? visibleUserText
           : `${teammatePreface}\n\nUser message:\n${visibleUserText}`;
+      const nativeGoal =
+        (session.driver === "codex" ||
+          session.driver === "claudeAgent" ||
+          session.providerSession.capabilities.turns.supportsNativeGoals === true) &&
+        parseUnattachedCodexGoal({ text: userText, attachments: message.attachments }) !== null;
       // Use saved text and actual native attachments when telemetry is absent.
       // Legacy attempts lack native identity; exclude their explicitly recovered
       // history, whose attachments were not replayed into the replacement thread.
@@ -1107,7 +1193,7 @@ export const layer: Layer.Layer<
         ...runningProviderThread,
         contextUsage: handoffUsage,
       };
-      const missedRuns = projection.runs.filter(
+      const missedRuns = conversationRuns.filter(
         (source) =>
           source.ordinal < run.ordinal &&
           source.providerThreadId === providerThread.id &&
@@ -1156,7 +1242,7 @@ export const layer: Layer.Layer<
                 ];
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
-            deferInline: compact,
+            deferInline: compact || nativeGoal,
             providerThread: runningProviderThread,
             budget: Effect.gen(function* () {
               return handoffBudget({
@@ -1206,8 +1292,10 @@ export const layer: Layer.Layer<
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
-            sideChatHandoff === undefined || compact ? "" : sideChatHandoff.summaryText;
-          const context = [delivery.context, sideChatContext, restartNote]
+            sideChatHandoff === undefined || compact || nativeGoal
+              ? ""
+              : sideChatHandoff.summaryText;
+          const context = [delivery.context, sideChatContext, nativeGoal ? "" : restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           // A note continuation has no turn to resume; its text is the prompt.

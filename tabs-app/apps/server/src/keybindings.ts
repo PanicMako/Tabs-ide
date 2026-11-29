@@ -524,6 +524,14 @@ const makeKeybindings = Effect.gen(function* () {
           : rule,
       );
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
+      const savedPreviewFind = customConfig.filter((rule) => rule.command === "preview.find");
+      const legacyPreviewFind = DEFAULT_KEYBINDINGS.find(
+        (rule) => rule.command === "preview.find" && rule.key === "mod+alt+f",
+      );
+      const addFocusedPreviewFind =
+        legacyPreviewFind !== undefined &&
+        savedPreviewFind.length === 1 &&
+        isSameKeybindingRule(savedPreviewFind[0]!, legacyPreviewFind);
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
         defaultCommand: KeybindingRule["command"];
@@ -532,7 +540,11 @@ const makeKeybindings = Effect.gen(function* () {
         when: string | null;
       }> = [];
       for (const defaultRule of DEFAULT_KEYBINDINGS) {
-        if (existingCommands.has(defaultRule.command)) {
+        const extendsLegacyPreviewFind =
+          addFocusedPreviewFind &&
+          defaultRule.command === "preview.find" &&
+          defaultRule.when === "previewFocus";
+        if (existingCommands.has(defaultRule.command) && !extendsLegacyPreviewFind) {
           continue;
         }
         const conflictingEntry = customConfig.find((entry) =>

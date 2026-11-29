@@ -6,7 +6,12 @@ vi.mock("../../processRunner", () => ({
   runProcess: vi.fn(),
 }));
 
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import * as Layer from "effect/Layer";
+
 import { runProcess } from "../../processRunner";
+import * as ServerSettingsService from "../../serverSettings.ts";
 import { GitHubCli } from "../Services/GitHubCli.ts";
 import { clearGitHubDirectCaches } from "../Services/GitHubDirect.ts";
 import { decodeGitHubReviewThreads, GitHubCliLive } from "./GitHubCli.ts";
@@ -638,3 +643,62 @@ layer("GitHubCliLive list", (it) => {
     }),
   );
 });
+
+it.effect("refuses disabled hosts and injects saved tokens in git/Layers/GitHubCli", () =>
+  Effect.gen(function* () {
+    mockedRunProcess.mockReset();
+    const disabledLayer = Layer.fresh(GitHubCliLive).pipe(
+      Layer.provide(
+        Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github: {
+                hosts: { "github.com": { enabled: false } },
+                tokens: { "github.com": "ghp_disabled" },
+              },
+            },
+          } as ServerSettings),
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]),
+      ),
+    );
+    const disabledErr = yield* GitHubCli.pipe(
+      Effect.flatMap((gh) =>
+        gh.execute({ cwd: "/repo", args: ["pr", "list", "--hostname", "github.com"] }),
+      ),
+      Effect.provide(disabledLayer),
+      Effect.flip,
+    );
+    expect(disabledErr.detail).toContain("disabled");
+    expect(mockedRunProcess).not.toHaveBeenCalled();
+
+    mockedRunProcess.mockResolvedValueOnce(ok("ok"));
+    const tokenLayer = Layer.fresh(GitHubCliLive).pipe(
+      Layer.provide(
+        Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github: {
+                hosts: {},
+                tokens: { "ghe.example.com": "ghp_enterprise_saved" },
+              },
+            },
+          } as ServerSettings),
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]),
+      ),
+    );
+    yield* GitHubCli.pipe(
+      Effect.flatMap((gh) =>
+        gh.execute({ cwd: "/repo", args: ["api", "user", "--hostname", "ghe.example.com"] }),
+      ),
+      Effect.provide(tokenLayer),
+      Effect.provideService(HostProcessEnvironment, {}),
+    );
+    expect(mockedRunProcess).toHaveBeenCalledTimes(1);
+    expect(mockedRunProcess.mock.calls[0]?.[2]?.env?.GH_TOKEN).toBe("ghp_enterprise_saved");
+    expect(mockedRunProcess.mock.calls[0]?.[2]?.env?.GH_HOST).toBe("ghe.example.com");
+  }),
+);

@@ -4,6 +4,9 @@ import {
   BrowserQuickActionResult,
   BrowserQuickActionVerifiedRepair,
   BrowserWorkflowBrowserRequest,
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  DEFAULT_BROWSER_PROFILE_ID,
   PREVIEW_AUTOMATION_OPERATIONS,
   PreviewAutomationQuickActionLookupError,
   type BrowserQuickActionApprovalRequired,
@@ -16,6 +19,7 @@ import {
   type PreviewAutomationRecordingStatus,
   type PreviewAutomationRequest,
   type PreviewAutomationResponse,
+  type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   type PreviewViewportPresetId,
   type PreviewViewportSetting,
@@ -32,7 +36,8 @@ import {
 import { readNativeApi } from "../nativeApi";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
-import { clientSettingsAtom } from "../state/settings";
+import { clientSettingsAtom, hydrateClientSettings } from "../state/settings";
+import { toastManager } from "./ui/toast";
 import { workspaceShellActions } from "../state/workspaceShell";
 import { useWorkspaceShellStore } from "../workspaceShellStore";
 
@@ -384,6 +389,102 @@ export function NativePreviewAutomationHost() {
     window.addEventListener("focus", scheduleHostReport);
     window.addEventListener("blur", scheduleHostReport);
 
+    const managedTabs = new Map<
+      string,
+      {
+        projectId: string;
+        profileId: string | undefined;
+      }
+    >();
+    const pendingAdjustments = new Map<string, Promise<void>>();
+
+    // Track the report per socket. A reconnect also rebuilds server-side profile state.
+    hydrateClientSettings();
+    let lastProfileReport: string | undefined;
+    const reportProfiles = async () => {
+      const settings = appAtomRegistry.get(clientSettingsAtom);
+      const input: PreviewReportProfilesInput = {
+        profiles: settings.browserProfiles
+          .filter(({ id }) => id.length <= 64 && !/\p{Cc}/u.test(id))
+          .slice(0, BROWSER_PROFILE_MAX_COUNT)
+          .map(({ id, label }) => ({
+            id,
+            name: label.trim().slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH).trim(),
+            kind: "persistent" as const,
+          }))
+          .filter(({ name }) => name.length > 0),
+        defaultProfileId: settings.browserDefaultProfileId,
+        recordingFrameRate: settings.browserRecordingFrameRate,
+      };
+      const signature = JSON.stringify(input);
+      if (signature === lastProfileReport) return;
+      lastProfileReport = signature;
+      try {
+        await api.preview.reportProfiles(input);
+      } catch {
+        if (lastProfileReport === signature) lastProfileReport = undefined;
+      }
+    };
+    const unsubscribeProfiles = appAtomRegistry.subscribe(clientSettingsAtom, () => {
+      if (connectionId) void reportProfiles();
+    });
+
+    const unsubscribePreview = api.preview.onEvent?.((event) => {
+      if (event.type === "closed") {
+        const target = managedTabs.get(event.tabId);
+        managedTabs.delete(event.tabId);
+        if (target) {
+          const args = { projectId: target.projectId, sessionId: event.tabId };
+          const key = recordingKey(target.projectId, event.tabId);
+          previewTargets.delete(key);
+          lastReportedState.delete(key);
+          void bridge
+            .getBrowserSessionState(args)
+            .then((state) => {
+              if (state.temporaryAgentTab && !state.userRetained) {
+                return bridge.destroyBrowserSession?.(args);
+              }
+            })
+            .catch(() => undefined);
+        }
+        return;
+      }
+      if (event.type !== "resized" || !event.request) return;
+      const target = managedTabs.get(event.tabId);
+      if (!target) return;
+      const request = event.request;
+      const tab = { projectId: target.projectId, sessionId: event.tabId };
+      const pending = (pendingAdjustments.get(event.tabId) ?? Promise.resolve())
+        .then(async () => {
+          if (disposed || !managedTabs.has(event.tabId)) return;
+          if (request.colorScheme !== undefined) {
+            await bridge.setBrowserColorScheme({ ...tab, colorScheme: request.colorScheme });
+          }
+          if (request.zoomFactor !== undefined) {
+            await bridge.setBrowserZoomFactor({ ...tab, zoomFactor: request.zoomFactor });
+          }
+          if (request.clear) {
+            await bridge.clearBrowserSessionData({ ...tab, clear: request.clear });
+          }
+          if (request.hardReload) {
+            await bridge.reloadBrowserSession({ ...tab, ignoreCache: true });
+          }
+        })
+        .catch((cause: unknown) => {
+          toastManager.add({
+            type: "error",
+            title: "Could not adjust browser tab",
+            description: cause instanceof Error ? cause.message : String(cause),
+          });
+        })
+        .finally(() => {
+          if (pendingAdjustments.get(event.tabId) === pending) {
+            pendingAdjustments.delete(event.tabId);
+          }
+        });
+      pendingAdjustments.set(event.tabId, pending);
+    });
+
     const unsubscribeState = bridge.onBrowserSessionState((state) => {
       if (isUserBrowserTab(state.sessionId)) scheduleHostReport();
       const key = recordingKey(state.projectId, state.sessionId);
@@ -478,28 +579,50 @@ export function NativePreviewAutomationHost() {
         }
         return result;
       }
-      const sessionId = request.tabId ?? `agent-${request.threadId}`;
+      const input =
+        typeof request.input === "object" && request.input !== null
+          ? (request.input as Record<string, unknown>)
+          : {};
+      const url = request.operation === "open" && typeof input.url === "string" ? input.url : "";
+      if (request.operation === "open") {
+        await reportProfiles();
+        assertConnection();
+      }
+      const opened =
+        request.operation === "open" && request.tabId === undefined
+          ? await api.preview.open({ threadId: request.threadId, ...(url ? { url } : {}) })
+          : undefined;
+      if (opened) assertConnection();
+      const sessionId = opened?.tabId ?? request.tabId ?? `agent-${request.threadId}`;
       if (!isUserBrowserTab(sessionId))
         previewTargets.set(recordingKey(thread.projectId, sessionId), {
           threadId: request.threadId,
           tabId: sessionId,
         });
-      const input =
-        typeof request.input === "object" && request.input !== null
-          ? (request.input as Record<string, unknown>)
-          : {};
 
       if (request.operation === "open") {
-        const url = typeof input.url === "string" ? input.url : "";
-        await bridge.ensureBrowserSession({
-          projectId: thread.projectId,
-          sessionId,
-          initialUrl: url,
-          requireExisting: request.tabIdExplicit === true,
-          taskId: request.threadId,
-          temporaryAgentTab: true,
-        });
+        const profileId = opened?.profileId ?? managedTabs.get(sessionId)?.profileId;
+        try {
+          await bridge.ensureBrowserSession({
+            projectId: thread.projectId,
+            sessionId,
+            initialUrl: url,
+            ...(profileId && profileId !== DEFAULT_BROWSER_PROFILE_ID ? { profileId } : {}),
+            requireExisting: request.tabIdExplicit === true,
+            taskId: request.threadId,
+            temporaryAgentTab: true,
+          });
+        } catch (cause) {
+          previewTargets.delete(recordingKey(thread.projectId, sessionId));
+          if (opened) {
+            await api.preview
+              .close({ threadId: request.threadId, tabId: sessionId })
+              .catch(() => undefined);
+          }
+          throw cause;
+        }
         assertConnection();
+        if (opened) managedTabs.set(sessionId, { projectId: thread.projectId, profileId });
         if (input.show !== false && !isUserBrowserTab(sessionId)) {
           await bridge.activateBrowserSession({
             projectId: thread.projectId,
@@ -692,6 +815,8 @@ export function NativePreviewAutomationHost() {
             if (event.type === "connected") {
               connectionId = event.connectionId;
               scheduleHostReport();
+              lastProfileReport = undefined;
+              void reportProfiles();
               return;
             }
             const responseConnectionId = event.connectionId;
@@ -729,6 +854,8 @@ export function NativePreviewAutomationHost() {
       window.removeEventListener("blur", scheduleHostReport);
       unsubscribe();
       unsubscribeState();
+      unsubscribeProfiles();
+      unsubscribePreview?.();
     };
   }, [navigate]);
 

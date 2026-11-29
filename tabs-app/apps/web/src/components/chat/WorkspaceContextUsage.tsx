@@ -1,39 +1,53 @@
-import { Minimize2Icon } from "lucide-react";
+import { EraserIcon, Minimize2Icon } from "lucide-react";
 
 import { formatContextWindowTokens, type ContextWindowSnapshot } from "~/lib/contextWindow";
+import "./composer-menu.css";
+import "./workspace-actions.css";
 import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic";
 
 /** How full this conversation's context window is, with Compact, at the top of the Agents pane. */
 export function WorkspaceContextUsage({
   context,
   onCompact,
+  onFreshSession,
   compactDisabled,
   compactDisabledReason,
 }: {
   readonly context: ContextWindowSnapshot | null | undefined;
   readonly onCompact?: (() => void) | undefined;
+  readonly onFreshSession?: (() => void) | undefined;
   readonly compactDisabled?: boolean | undefined;
   readonly compactDisabledReason?: string | null | undefined;
 }) {
   const percent = Math.max(0, Math.min(100, context?.usedPercentage ?? 0));
   const reported = context !== null && context !== undefined;
   return (
-    <section role="group" aria-label="Context window" className="space-y-1.5 pb-3">
+    <section role="group" aria-label="Context window" className="space-y-2 pb-3">
       <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-medium">Context</span>
-        <span className="flex items-baseline gap-2 tabular-nums text-muted-foreground">
+        <span className="ws-heading p-0">Context</span>
+        <span className="flex items-baseline gap-2 font-[family-name:var(--font-ui-meta)] tabular-nums text-muted-foreground">
           {reported
             ? `${Math.round(percent)}% · ${formatContextWindowTokens(context.usedTokens)}${
                 context.maxTokens ? ` / ${formatContextWindowTokens(context.maxTokens)}` : ""
               }`
             : "Not reported"}
+          {onFreshSession && (
+            <button
+              type="button"
+              onClick={onFreshSession}
+              className="ws-text-action inline-flex items-center gap-1"
+            >
+              <EraserIcon aria-hidden="true" className="size-3" />
+              Fresh session
+            </button>
+          )}
           {onCompact ? (
             <button
               type="button"
               disabled={compactDisabled}
               title={compactDisabled ? (compactDisabledReason ?? undefined) : "Compact the context"}
               onClick={onCompact}
-              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 disabled:no-underline"
+              className="ws-text-action inline-flex items-center gap-1"
             >
               <Minimize2Icon aria-hidden="true" className="size-3" />
               Compact
@@ -48,17 +62,17 @@ export function WorkspaceContextUsage({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(percent)}
-          className="h-1 overflow-hidden rounded-full bg-muted"
+          className="ws-usage-bar"
         >
-          <div className="h-full rounded-full bg-foreground/70" style={{ width: `${percent}%` }} />
+          <div className="ws-usage-fill" style={{ width: `${percent}%` }} />
         </div>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="cm-item-support">
           This provider does not report context use for this thread.
         </p>
       )}
       {reported && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="cm-item-support">
           {formatContextWindowCompactionMessage(null, context.autoCompactThreshold)}
         </p>
       )}

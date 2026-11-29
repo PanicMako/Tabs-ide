@@ -2,6 +2,8 @@ import gsap from "gsap";
 import { FolderIcon, GitForkIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { useT } from "~/i18n/I18nProvider";
+import { msg } from "~/i18n/messages";
 import { cn } from "../../../lib/utils";
 import { usePanelAnimationSettings } from "../../../panelAnimations";
 import type { EnvMode } from "../../BranchToolbar.logic";
@@ -10,15 +12,15 @@ import "./composer-layout.css";
 const OPTIONS = [
   {
     mode: "local",
-    label: "This checkout",
+    label: msg("This checkout"),
     icon: FolderIcon,
-    hint: "Edits your files right here",
+    hint: msg("Edits your files right here"),
   },
   {
     mode: "worktree",
-    label: "New worktree",
+    label: msg("New worktree"),
     icon: GitForkIcon,
-    hint: "A separate copy on its own branch — safe to experiment",
+    hint: msg("A separate copy on its own branch — safe to experiment"),
   },
 ] as const satisfies ReadonlyArray<{
   mode: EnvMode;
@@ -39,6 +41,7 @@ export function WorkspaceModeSwitch(props: {
   readonly inWorktree: boolean;
   readonly onChange: (mode: EnvMode) => void;
 }) {
+  const t = useT();
   const { reducedMotion } = usePanelAnimationSettings();
   const railRef = useRef<HTMLDivElement | null>(null);
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
@@ -82,14 +85,14 @@ export function WorkspaceModeSwitch(props: {
     return () => {
       timeline.progress(1).kill();
     };
-  }, [props.mode, props.locked, reducedMotion]);
+  }, [props.mode, props.locked, reducedMotion, t]);
 
   if (props.locked) {
     const Icon = props.inWorktree ? GitForkIcon : FolderIcon;
     return (
-      <span className="workspace-mode-locked" title="Chosen when this thread started">
+      <span className="workspace-mode-locked" title={t("Chosen when this thread started")}>
         <Icon className="size-3.5" aria-hidden="true" />
-        {props.inWorktree ? "In its own worktree" : "In this checkout"}
+        {props.inWorktree ? t("In its own worktree") : t("In this checkout")}
       </span>
     );
   }
@@ -101,12 +104,12 @@ export function WorkspaceModeSwitch(props: {
         className={cn("workspace-mode-hint", hint && "workspace-mode-hint-visible")}
         aria-live="polite"
       >
-        {hint}
+        {hint ? t(hint) : undefined}
       </span>
       <div
         ref={railRef}
         role="radiogroup"
-        aria-label="Where the agent works"
+        aria-label={t("Where the agent works")}
         className="workspace-mode-rail"
       >
         <span ref={indicatorRef} aria-hidden="true" className="workspace-mode-indicator" />
@@ -119,7 +122,10 @@ export function WorkspaceModeSwitch(props: {
               type="button"
               role="radio"
               aria-checked={selected}
-              aria-label={`${option.label}: ${option.hint}`}
+              aria-label={t("{workspace}: {description}", {
+                workspace: t(option.label),
+                description: t(option.hint),
+              })}
               data-mode={option.mode}
               data-selected={selected ? "true" : undefined}
               onPointerEnter={() => setHovered(option.mode)}
@@ -133,7 +139,7 @@ export function WorkspaceModeSwitch(props: {
             >
               <Icon className="size-3.5 shrink-0" aria-hidden="true" />
               <span data-label className="workspace-mode-label">
-                {option.label}
+                {t(option.label)}
               </span>
             </button>
           );

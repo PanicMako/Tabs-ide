@@ -207,7 +207,7 @@ export const make = Effect.gen(function* () {
   const readChecks = (input: ProviderRepositoryRef & { readonly number: number }) =>
     cli.getPullRequestDetail(input).pipe(
       Effect.flatMap((pullRequest) =>
-        (pullRequest.state !== "open" || pullRequest.isCrossRepository !== true
+        (pullRequest.state !== "open" || pullRequest.isCrossRepository === undefined
           ? Effect.succeed({
               runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
               unavailable: false,
@@ -223,7 +223,7 @@ export const make = Effect.gen(function* () {
                   headSha: pullRequest.headSha,
                   headBranch: pullRequest.headBranch,
                   headRepositoryOwner: pullRequest.headRepositoryOwner,
-                  isCrossRepository: true,
+                  isCrossRepository: pullRequest.isCrossRepository,
                 })
                 .pipe(
                   Effect.matchEffect({
@@ -372,6 +372,11 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    withChecksCredential: (input, use) =>
+      cli
+        .withTokenReadCredential(input, (fingerprint) => use(fingerprint).pipe(Effect.result))
+        .pipe(Effect.mapError(fail("getChangeRequestChecks")), Effect.flatMap(Effect.fromResult)),
+
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
         Effect.map(({ state, checks }) => ({ state, checks })),
@@ -440,8 +445,15 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       ).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
-        Effect.map(
-          ([pullRequest, reviewThreads]): ProviderChangeRequestActivity => ({
+        Effect.map(([pullRequest, reviewThreads]): ProviderChangeRequestActivity => {
+          const activityStats = new Map(
+            pullRequest.commits.flatMap(({ oid, additions, deletions }) =>
+              additions === undefined || deletions === undefined
+                ? []
+                : [[oid, { additions, deletions }] as const],
+            ),
+          );
+          return {
             author: withAvatar(
               pullRequest.author,
               reviewThreads.avatarsByLogin,
@@ -456,6 +468,7 @@ export const make = Effect.gen(function* () {
             ).map((commit) => ({
               ...commit,
               ...reviewThreads.commitStats.get(commit.oid),
+              ...activityStats.get(commit.oid),
               authors: commit.authors?.map(
                 (author) =>
                   withAvatar(
@@ -491,10 +504,8 @@ export const make = Effect.gen(function* () {
                 editedAt: reviewThreads.editedAtById.get(comment.id) ?? comment.editedAt ?? null,
               }))
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
-            // `gh pr view --json comments,reviews` follows GitHub's cursors itself, so those two
-            // are always whole and only the thread walk can stop short of the host.
             commentCount: pullRequest.comments.length + reviewThreads.commentCount,
-            commentsTruncated: reviewThreads.truncated,
+            commentsTruncated: pullRequest.truncated === true || reviewThreads.truncated,
             reviewThreadsTruncated: reviewThreads.reviewThreadsTruncated,
             reviewThreads: reviewThreads.reviewThreads.map((thread) => ({
               ...thread,
@@ -508,8 +519,8 @@ export const make = Effect.gen(function* () {
                 ),
               })),
             })),
-          }),
-        ),
+          };
+        }),
       ),
 
     getReviewThreadComments: (input) =>
@@ -548,6 +559,8 @@ export const make = Effect.gen(function* () {
         ),
       ),
 
+    getFileStats: (input) =>
+      cli.getPullRequestFileStats(input).pipe(Effect.mapError(fail("getFileStats"))),
     getDiff: (input) => cli.getPullRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
     getDiffFileContents: (input) =>
@@ -582,6 +595,8 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
 
+    listRepositoryLabels: (input) =>
+      cli.listRepositoryLabels(input).pipe(Effect.mapError(fail("listRepositoryLabels"))),
     listLabelCandidates: (input) =>
       cli.listLabelCandidates(input).pipe(Effect.mapError(fail("listLabelCandidates"))),
 

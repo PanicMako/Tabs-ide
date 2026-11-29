@@ -1,3 +1,11 @@
+import type {
+  SourceControlPublishRepositoryInput,
+  SourceControlPublishRepositoryResult,
+  SourceControlSignInFlowInput,
+  SourceControlSignInInput,
+  SourceControlStarredInput,
+} from "@tabs/contracts";
+import { VcsBranchStatus, type VcsStatusInput } from "@tabs/contracts";
 import { mergeProviderWorkspaceSnapshots } from "@tabs/shared/providerWorkspaceSnapshots";
 import {
   hasOmittedBodies,
@@ -14,6 +22,10 @@ import {
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2PromptSuggestionUpdate,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2SearchThreadProgress,
+  type OrchestrationV2ThreadFindMatch,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadProjection,
@@ -24,25 +36,35 @@ import {
   type OrchestrationV2Subagent,
   type ContextMenuItem,
   type NativeApi,
+  DatabaseStorageStatus,
+  StorageCleanupReport,
   type ServerConfig,
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
+  DiscoveredLocalServerList,
   PreviewAutomationStreamEvent,
+  PreviewEvent,
+  ProjectCloneListEvent,
   ServerConfigStreamEvent,
   ServerConfigUpdatedPayload,
   ServerProviderUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
+  ServerSelfUpdateProgressEvent,
+  StandaloneServerReleaseTracks,
+  type ServerSelfUpdateResult,
   type WsWelcomePayload,
   type TerminalEvent,
   TerminalEvent as TerminalEventSchema,
   TerminalMetadataStreamEvent,
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
+  type TerminalAttachStreamEvent,
   ResourceTelemetrySnapshot,
   type OrchestrationReadModel,
   ScheduledTaskListResult,
   TeammatesSnapshot,
   RelayNotebookSnapshot,
+  WorkflowRunsUpdate,
 } from "@tabs/contracts";
 import { providerUsageSnapshots } from "./providerUsageSnapshots";
 import * as Schema from "effect/Schema";
@@ -52,6 +74,7 @@ import { WsTransport } from "./wsTransport";
 import { showCustomConfirm } from "./lib/customConfirm";
 
 const decodeShellStreamItem = Schema.decodeUnknownSync(OrchestrationV2ShellStreamItem);
+const decodeFindProgress = Schema.decodeUnknownSync(OrchestrationV2SearchThreadProgress);
 const decodeThreadStreamItem = Schema.decodeUnknownSync(OrchestrationV2ThreadStreamItem);
 
 /** About half a minute of backoff before a terminal stream gives up. */
@@ -267,11 +290,97 @@ export function getWsTransport(): WsTransport | null {
 export function createWsNativeApi(options?: {
   readonly transport?: WsTransport;
   readonly singleton?: boolean;
+  readonly onServerSettingsUpdated?: (
+    settings: NonNullable<ServerConfigUpdatedPayload["settings"]>,
+    environmentId?: string,
+  ) => void;
 }): NativeApi {
   const singleton = options?.singleton !== false;
   if (singleton && instance) return instance.api;
 
   const transport = options?.transport ?? new WsTransport();
+
+  let verifiedTransferConnection: {
+    environmentId: string;
+    generation: number;
+  } | null = null;
+  const transferRequestOptions = (environmentId: string) => {
+    if (verifiedTransferConnection?.environmentId !== environmentId) {
+      throw new Error("Verify the environment before transferring the project.");
+    }
+    return { connectionGeneration: verifiedTransferConnection.generation };
+  };
+  let verifiedStandaloneServer: { environmentId: string; generation: number } | null = null;
+  const standaloneRequestOptions = (environmentId: string) => {
+    if (verifiedStandaloneServer?.environmentId !== environmentId) {
+      throw new Error("Verify the standalone server connection and try again.");
+    }
+    return { connectionGeneration: verifiedStandaloneServer.generation };
+  };
+  let terminalObservationSupported: boolean | undefined;
+  let threadFindStreamingSupported = false;
+  const subscribeTerminalStream = (
+    method: typeof WS_METHODS.terminalAttach | typeof WS_METHODS.terminalObserve,
+    input: object,
+    callback: (event: TerminalAttachStreamEvent) => void,
+    onError?: (error: Error) => void,
+  ) => {
+    // The terminal can be opened moments after this view first subscribes.
+    let stop: (() => void) | null = null;
+    let closed = false;
+    let attempt = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const decode = Schema.decodeUnknownSync(TerminalAttachStreamEventSchema);
+    const connect = () => {
+      const useLegacyAttach =
+        method === WS_METHODS.terminalObserve && terminalObservationSupported === false;
+      stop = transport.subscribeRpc(
+        useLegacyAttach ? WS_METHODS.terminalAttach : method,
+        () => (useLegacyAttach ? { ...input, restartIfNotRunning: false } : input),
+        decode,
+        (event) => {
+          attempt = 0;
+          callback(event);
+        },
+        (error) => {
+          stop?.();
+          stop = null;
+          if (closed) return;
+          if (attempt >= MAX_TERMINAL_ATTACH_RETRIES) {
+            onError?.(error);
+            return;
+          }
+          retry = setTimeout(connect, Math.min(2_000, 150 * 2 ** attempt++));
+        },
+      );
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      stop?.();
+    };
+  };
+
+  const subscribePreviewStream = <T>(
+    method: string,
+    input: () => unknown,
+    decode: (value: unknown) => T,
+    callback: (value: T) => void,
+    options?: { onResubscribe?: () => void },
+  ) => {
+    const stop = transport.subscribeRpc(method, input, decode, callback, () => undefined);
+    if (!options?.onResubscribe) return stop;
+    let connected = false;
+    const stopOpen = transport.onOpen(() => {
+      if (connected) options.onResubscribe?.();
+      connected = true;
+    });
+    return () => {
+      stop();
+      stopOpen();
+    };
+  };
   const activeWelcomeListeners = singleton
     ? welcomeListeners
     : new Set<(payload: WsWelcomePayload) => void>();
@@ -297,7 +406,52 @@ export function createWsNativeApi(options?: {
     });
   }
 
+  let branchStatusSupported: boolean | undefined;
+  let branchCapabilityRequest: Promise<boolean> | undefined;
+  const supportsBranchStatus = () => {
+    if (branchStatusSupported !== undefined) return Promise.resolve(branchStatusSupported);
+    return (branchCapabilityRequest ??= api.server
+      .getConfig()
+      .then((config) => config.environment.capabilities.vcsBranchStatus === true)
+      .finally(() => {
+        branchCapabilityRequest = undefined;
+      }));
+  };
+
+  const linkedThreadRefreshListeners = new Set<() => void>();
+  let linkedThreadRefreshesSupported: boolean | undefined;
+  let stopLinkedThreadRefreshes: (() => void) | undefined;
+  const emitLinkedThreadRefresh = () => {
+    for (const callback of linkedThreadRefreshListeners) callback();
+  };
+  const startLinkedThreadRefreshes = () => {
+    if (stopLinkedThreadRefreshes || linkedThreadRefreshListeners.size === 0) return;
+    if (linkedThreadRefreshesSupported === undefined) return;
+    if (linkedThreadRefreshesSupported) {
+      stopLinkedThreadRefreshes = transport.subscribeRpc(
+        WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
+        () => ({}),
+        Schema.decodeUnknownSync(Schema.Number),
+        emitLinkedThreadRefresh,
+        (error) => console.error("Linked thread refresh stream failed", error),
+      );
+    } else {
+      const timer = window.setInterval(emitLinkedThreadRefresh, 10_000);
+      stopLinkedThreadRefreshes = () => window.clearInterval(timer);
+    }
+  };
+  const configureLinkedThreadRefreshes = (config: ServerConfig) => {
+    branchStatusSupported = config.environment.capabilities.vcsBranchStatus === true;
+    const supported = config.environment.capabilities.linkedThreadRefreshes === true;
+    if (linkedThreadRefreshesSupported === supported) return;
+    linkedThreadRefreshesSupported = supported;
+    stopLinkedThreadRefreshes?.();
+    stopLinkedThreadRefreshes = undefined;
+    startLinkedThreadRefreshes();
+  };
+
   let streamConfig: ServerConfigUpdatedPayload | null = null;
+  let streamConfigEnvironmentId: string | undefined;
   let workspaceProviders = singleton ? (latestV2Providers?.providers ?? []) : [];
   transport.subscribeRpc<ServerConfigStreamEvent>(
     WS_METHODS.subscribeServerConfig,
@@ -305,6 +459,12 @@ export function createWsNativeApi(options?: {
     Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
+        streamConfigEnvironmentId = event.config.environment.environmentId;
+        terminalObservationSupported =
+          event.config.environment.capabilities.terminalObservation === true;
+        threadFindStreamingSupported =
+          event.config.environment.capabilities.threadFindStreaming === true;
+        configureLinkedThreadRefreshes(event.config);
         streamConfig = {
           issues: event.config.issues,
           providers: (workspaceProviders = mergeProviderWorkspaceSnapshots(
@@ -334,6 +494,12 @@ export function createWsNativeApi(options?: {
           streamConfig = { ...streamConfig, usageLimitSources: event.payload.sources };
       }
       if (!streamConfig) return;
+      if (
+        (event.type === "snapshot" || event.type === "settingsUpdated") &&
+        streamConfig.settings
+      ) {
+        options?.onServerSettingsUpdated?.(streamConfig.settings, streamConfigEnvironmentId);
+      }
       if (singleton) latestV2Config = streamConfig;
       // Keybinding reloads are notifications, not settings changes. Keep the
       // complete cached snapshot for replay without suppressing validation toasts.
@@ -361,6 +527,7 @@ export function createWsNativeApi(options?: {
   });
   transport.subscribe(WS_CHANNELS.serverConfigUpdated, (message) => {
     const payload = message.data;
+    if (payload.settings) options?.onServerSettingsUpdated?.(payload.settings);
     for (const listener of activeServerConfigUpdatedListeners) {
       try {
         listener(payload);
@@ -532,39 +699,10 @@ export function createWsNativeApi(options?: {
           unsubscribeRpc();
         };
       },
-      attach: (input, callback) => {
-        // A view often subscribes a moment before the terminal it shows has
-        // been opened; the server then rejects the stream. Retry with backoff
-        // instead of leaving the view stuck on "stopped" with no output or PID.
-        let stop: (() => void) | null = null;
-        let closed = false;
-        let attempt = 0;
-        let retry: ReturnType<typeof setTimeout> | undefined;
-        const decode = Schema.decodeUnknownSync(TerminalAttachStreamEventSchema);
-        const connect = () => {
-          stop = transport.subscribeRpc(
-            WS_METHODS.terminalAttach,
-            () => input,
-            decode,
-            (event) => {
-              attempt = 0;
-              callback(event);
-            },
-            () => {
-              stop?.();
-              stop = null;
-              if (closed || attempt >= MAX_TERMINAL_ATTACH_RETRIES) return;
-              retry = setTimeout(connect, Math.min(2_000, 150 * 2 ** attempt++));
-            },
-          );
-        };
-        connect();
-        return () => {
-          closed = true;
-          clearTimeout(retry);
-          stop?.();
-        };
-      },
+      attach: (input, callback) =>
+        subscribeTerminalStream(WS_METHODS.terminalAttach, input, callback),
+      observe: (input, callback, options) =>
+        subscribeTerminalStream(WS_METHODS.terminalObserve, input, callback, options?.onError),
       onMetadata: (callback, options) =>
         transport.subscribeRpc(
           WS_METHODS.subscribeTerminalMetadata,
@@ -581,13 +719,66 @@ export function createWsNativeApi(options?: {
       searchEntries: (input) => transport.request(WS_METHODS.projectsSearchEntries, input),
       searchContents: (input) => transport.request(WS_METHODS.projectsSearchContents, input),
       readFile: (input) => transport.request(WS_METHODS.projectsReadFile, input),
+      transferSource: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferSource,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      listIgnoredFiles: async (input) =>
+        transport.request(
+          WS_METHODS.projectsListIgnoredFiles,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      transferReadFile: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferReadFile,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      transferWriteFile: async (input) =>
+        transport.request(
+          WS_METHODS.projectsTransferWriteFile,
+          input,
+          transferRequestOptions(input.environmentId),
+        ),
+      startClone: async (input) =>
+        transport.request(
+          WS_METHODS.projectCloneStart,
+          input,
+          input.expectedEnvironmentId
+            ? transferRequestOptions(input.expectedEnvironmentId)
+            : undefined,
+        ),
+      onClones: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.subscribeProjectClones,
+          () => ({}),
+          Schema.decodeUnknownSync(ProjectCloneListEvent),
+          callback,
+          onError,
+        ),
       ensureScratch: () => transport.request(WS_METHODS.projectsEnsureScratch, {}),
+      createFromThread: (input) => transport.request(WS_METHODS.projectsCreateFromThread, input),
       writeFile: (input) => transport.request(WS_METHODS.projectsWriteFile, input),
       filesystemBrowse: (input) => transport.request(WS_METHODS.filesystemBrowse, input),
       listEntries: (input) => transport.request(WS_METHODS.projectsListEntries, input),
     },
     filesystem: {
       browse: (input) => transport.request(WS_METHODS.filesystemBrowse, input),
+      getMetadata: (input) => transport.request(WS_METHODS.filesystemGetMetadata, input),
+    },
+    workspace: {
+      listFolders: (input) => transport.request(WS_METHODS.workspaceListFolders, input),
+      scanFolders: (input) => transport.request(WS_METHODS.workspaceScanFolders, input),
+      createTaskFolder: (input) => transport.request(WS_METHODS.workspaceCreateTaskFolder, input),
+      layoutCommands: (input) => transport.request(WS_METHODS.workspaceLayoutCommands, input),
+      approveLayoutCommands: (input) =>
+        transport.request(WS_METHODS.workspaceApproveLayoutCommands, input),
+      addTaskFolderRepository: (input) =>
+        transport.request(WS_METHODS.workspaceAddTaskFolderRepository, input),
+      taskFolder: (input) => transport.request(WS_METHODS.workspaceTaskFolder, input),
     },
     repositories: {
       clone: async (input) => {
@@ -616,6 +807,25 @@ export function createWsNativeApi(options?: {
     },
     maintenance: {
       inspectStorage: () => transport.request("storage.inspect", {}),
+      subscribeStorageCleanupReport: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.serverGetStorageCleanupReport,
+          () => ({}),
+          Schema.decodeUnknownSync(Schema.NullOr(StorageCleanupReport)),
+          callback,
+          onError,
+        ),
+      runStorageCleanup: () =>
+        transport.request(WS_METHODS.serverRunStorageCleanup, {}, { timeoutMs: 300_000 }),
+      subscribeDatabaseStorage: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.serverGetDatabaseStorage,
+          () => ({}),
+          Schema.decodeUnknownSync(Schema.NullOr(DatabaseStorageStatus)),
+          callback,
+          onError,
+        ),
+      reclaimDatabaseSpace: () => transport.request(WS_METHODS.serverReclaimDatabaseSpace, {}),
       cleanStorage: (ids) => transport.request("storage.clean", { ids }),
       inspectWorktrees: (cwd) => transport.request("worktrees.inspect", { cwd }),
       removeWorktree: (cwd, path) =>
@@ -623,6 +833,8 @@ export function createWsNativeApi(options?: {
       cleanupScan: (input) => transport.request("workspaceCleanup.scan", input),
       cleanupApply: (input) =>
         transport.request("workspaceCleanup.apply", input, { timeoutMs: 300_000 }),
+      cleanupThreadWorktree: (input) =>
+        transport.request("workspaceCleanup.threadWorktree", input, { timeoutMs: 120_000 }),
       cleanupHistory: (limit) =>
         transport.request("workspaceCleanup.history", limit === undefined ? {} : { limit }),
     },
@@ -633,6 +845,8 @@ export function createWsNativeApi(options?: {
       diff: (input) => transport.request(WS_METHODS.pullRequestsDiff, input),
       runAction: (input) =>
         transport.request(WS_METHODS.pullRequestsRunAction, input).then(() => undefined),
+      update: (input) =>
+        transport.request(WS_METHODS.pullRequestsUpdate, input).then(() => undefined),
       comment: (input) =>
         transport.request(WS_METHODS.pullRequestsComment, input).then(() => undefined),
       submitReview: (input) =>
@@ -641,6 +855,10 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.pullRequestsReplyToThread, input).then(() => undefined),
       setThreadResolution: (input) =>
         transport.request(WS_METHODS.pullRequestsSetThreadResolution, input).then(() => undefined),
+      requestReviewers: (input) =>
+        transport.request(WS_METHODS.pullRequestsRequestReviewers, input).then(() => undefined),
+      setLabels: (input) =>
+        transport.request(WS_METHODS.pullRequestsSetLabels, input).then(() => undefined),
       authorCandidates: (input) =>
         transport.request(WS_METHODS.pullRequestsAuthorCandidates, input),
       labelCandidates: (input) => transport.request(WS_METHODS.pullRequestsLabelCandidates, input),
@@ -650,6 +868,9 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.pullRequestsReferenceCandidates, input),
       updateComment: (input) =>
         transport.request(WS_METHODS.pullRequestsUpdateComment, input).then(() => undefined),
+      filterOptions: (input) => transport.request(WS_METHODS.pullRequestsFilterOptions, input),
+      getChangeBreakdown: (input) =>
+        transport.request(WS_METHODS.pullRequestsChangeBreakdown, input),
       filesViewed: (input) => transport.request(WS_METHODS.pullRequestsFilesViewed, input),
       setFilesViewed: (input) =>
         transport.request(WS_METHODS.pullRequestsSetFilesViewed, input).then(() => undefined),
@@ -658,6 +879,19 @@ export function createWsNativeApi(options?: {
       preview: (input) => transport.request(WS_METHODS.pullRequestsPreview, input),
       invalidate: (input) =>
         transport.request(WS_METHODS.pullRequestsInvalidate, input).then(() => undefined),
+      linkedThreads: (input) => transport.request(WS_METHODS.pullRequestsLinkedThreads, input),
+      reportState: (input) =>
+        transport.request(WS_METHODS.pullRequestsReportState, input).then(() => undefined),
+      subscribeLinkedThreadRefreshes: (callback) => {
+        linkedThreadRefreshListeners.add(callback);
+        startLinkedThreadRefreshes();
+        return () => {
+          linkedThreadRefreshListeners.delete(callback);
+          if (linkedThreadRefreshListeners.size > 0) return;
+          stopLinkedThreadRefreshes?.();
+          stopLinkedThreadRefreshes = undefined;
+        };
+      },
       reviewGuide: (input) => transport.request(WS_METHODS.pullRequestsReviewGuide, input),
       generateReviewGuide: (input) =>
         transport.request(WS_METHODS.pullRequestsGenerateReviewGuide, input),
@@ -779,8 +1013,73 @@ export function createWsNativeApi(options?: {
         const config = await transport.request<ServerConfig>(WS_METHODS.serverGetConfig, {
           workspaceSnapshotsOnDemand: true,
         });
+        const generation =
+          config.environment.capabilities.projectTransfer === true
+            ? transport.getOpenConnectionGeneration()
+            : null;
+        verifiedTransferConnection =
+          generation !== null
+            ? { environmentId: config.environment.environmentId, generation }
+            : null;
+        const standaloneGeneration =
+          config.environment.capabilities.standaloneServerReleaseTracks === true &&
+          config.environment.capabilities.serverSelfUpdate === "boot-service"
+            ? transport.getOpenConnectionGeneration()
+            : null;
+        verifiedStandaloneServer =
+          standaloneGeneration !== null
+            ? { environmentId: config.environment.environmentId, generation: standaloneGeneration }
+            : null;
+        terminalObservationSupported = config.environment.capabilities.terminalObservation === true;
+        threadFindStreamingSupported = config.environment.capabilities.threadFindStreaming === true;
+        configureLinkedThreadRefreshes(config);
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, config);
         return { ...config, providers: workspaceProviders };
+      },
+      listStandaloneReleaseTracks: async (environmentId) => {
+        const tracks = await transport.request(
+          WS_METHODS.serverListStandaloneReleaseTracks,
+          {},
+          {
+            ...standaloneRequestOptions(environmentId),
+            timeoutMs: 25_000,
+          },
+        );
+        return Schema.decodeUnknownSync(StandaloneServerReleaseTracks)(tracks);
+      },
+      updateStandaloneServer: async (environmentId, input, onProgress) => {
+        let complete: ServerSelfUpdateResult | undefined;
+        try {
+          await transport.request(WS_METHODS.serverUpdateServerWithProgress, input, {
+            ...standaloneRequestOptions(environmentId),
+            timeoutMs: null,
+            onChunk: (values) => {
+              for (const value of values) {
+                const event = Schema.decodeUnknownSync(ServerSelfUpdateProgressEvent)(value);
+                if (event.type === "complete") complete = event.result;
+                else onProgress(event.stage);
+              }
+            },
+          });
+        } catch (cause) {
+          // The verified acknowledgement may arrive just before the server
+          // closes the socket, before the stream's terminal envelope.
+          if (
+            !(
+              complete &&
+              cause instanceof Error &&
+              cause.message === "WebSocket connection closed."
+            )
+          ) {
+            throw cause;
+          }
+        }
+        if (complete?.method !== "boot-service" || complete.targetVersion !== input.targetVersion) {
+          throw new Error(
+            "The server did not acknowledge the requested release. Check its version before retrying.",
+          );
+        }
+        return complete;
       },
       refreshProviders: async (input) => {
         const payload = await transport.request<ServerProviderUpdatedPayload>(
@@ -800,7 +1099,12 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.serverBatchRemoveKeybindings, input),
       removeKeybinding: (input) => transport.request(WS_METHODS.serverRemoveKeybinding, input),
       getSettings: () => transport.request(WS_METHODS.serverGetSettings),
+      answerAgentFeedbackRequest: (input) =>
+        transport.request(WS_METHODS.agentFeedbackAnswerRequest, input),
       updateSettings: (patch) => transport.request(WS_METHODS.serverUpdateSettings, { patch }),
+      listTextGeneratorModels: (input) =>
+        transport.request(WS_METHODS.serverListTextGeneratorModels, input),
+      checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
       mutateProviderInstance: (providerInstanceMutation) =>
         transport.request(WS_METHODS.serverUpdateSettings, {
           patch: {},
@@ -817,6 +1121,7 @@ export function createWsNativeApi(options?: {
       cloneRepository: (input) => transport.request(WS_METHODS.serverCloneRepository, input),
       lookupRepository: (input) => transport.request(WS_METHODS.serverLookupRepository, input),
       updateProvider: (input) => transport.request(WS_METHODS.serverUpdateProvider, input),
+      prepareTriage: () => transport.request(WS_METHODS.serverPrepareTriage, {}),
       getTraceDiagnostics: () => transport.request(WS_METHODS.serverGetTraceDiagnostics),
       getProcessDiagnostics: () => transport.request(WS_METHODS.serverGetProcessDiagnostics),
       getProcessResourceHistory: (input) =>
@@ -921,6 +1226,36 @@ export function createWsNativeApi(options?: {
       setSoul: (input) => transport.request(WS_METHODS.teammatesSoulSet, input),
       generateProfile: (input) => transport.request(WS_METHODS.teammatesProfileGenerate, input),
     },
+    mcpApps: {
+      initialState: (input) => transport.request(WS_METHODS.mcpAppsInitialState, input),
+      toolInfo: (input) => transport.request(WS_METHODS.mcpAppsToolInfo, input),
+      callTool: (input) => transport.request(WS_METHODS.mcpAppsCallTool, input),
+      readResource: (input) => transport.request(WS_METHODS.mcpAppsReadResource, input),
+      updateModelContext: (input) => transport.request(WS_METHODS.mcpAppsUpdateModelContext, input),
+    },
+    providerMcpSignIn: {
+      start: (input) => transport.request(WS_METHODS.providerMcpSignInStart, input),
+      complete: (input) => transport.request(WS_METHODS.providerMcpSignInComplete, input),
+    },
+    workflows: {
+      subscribe: (callback, onError) =>
+        transport.subscribeRpc(
+          WS_METHODS.workflowsSubscribe,
+          () => ({ changes: true }),
+          Schema.decodeUnknownSync(WorkflowRunsUpdate),
+          callback,
+          onError,
+        ),
+      get: (input) => transport.request(WS_METHODS.workflowsGet, input),
+      answer: (input) => transport.request(WS_METHODS.workflowsAnswer, input),
+      resume: (input) => transport.request(WS_METHODS.workflowsResume, input),
+      cancel: (input) => transport.request(WS_METHODS.workflowsCancel, input),
+      start: (input) => transport.request(WS_METHODS.workflowsStart, input),
+      hooks: () => transport.request(WS_METHODS.workflowsHooks, {}),
+      getDefinitions: () => transport.request(WS_METHODS.workflowsGetDefinition, {}),
+      saveDefinition: (input) => transport.request(WS_METHODS.workflowsSaveDefinition, input),
+      deleteDefinition: (input) => transport.request(WS_METHODS.workflowsDeleteDefinition, input),
+    },
     scheduledTasks: {
       list: () => transport.request(WS_METHODS.scheduledTasksList, {}),
       subscribe: (callback, onError) =>
@@ -1020,6 +1355,15 @@ export function createWsNativeApi(options?: {
               ? { defaultThreadEnvMode: normalized.defaultThreadEnvMode }
               : {}),
             ...(normalized.scripts !== undefined ? { scripts: normalized.scripts } : {}),
+            ...(normalized.trackedFolders !== undefined
+              ? { trackedFolders: normalized.trackedFolders }
+              : {}),
+            ...(normalized.trackFolders !== undefined
+              ? { trackFolders: normalized.trackFolders }
+              : {}),
+            ...(normalized.untrackFolders !== undefined
+              ? { untrackFolders: normalized.untrackFolders }
+              : {}),
             ...(normalized.force !== undefined ? { force: normalized.force } : {}),
           });
         }
@@ -1036,12 +1380,54 @@ export function createWsNativeApi(options?: {
         ),
       getArchivedShellSnapshot: () =>
         transport.request(ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot, {}),
+      getThreadTitles: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input),
+      getThreadLinkMetadata: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input),
       getThreadFamily: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, input),
       getNativeChildWork: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getNativeChildWork, input),
+      getWorktreeThreadIds: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, input),
       getOlderSettledThreads: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, input),
+      searchThread: async (input, options) => {
+        const onProgress = options?.onProgress;
+        if (!threadFindStreamingSupported || !onProgress)
+          return transport.request(ORCHESTRATION_V2_WS_METHODS.searchThread, input, options);
+
+        const matches: OrchestrationV2ThreadFindMatch[] = [];
+        let counted = 0;
+        let total: number | undefined;
+        await transport.request<void>(ORCHESTRATION_V2_WS_METHODS.searchThreadStream, input, {
+          signal: options?.signal,
+          onChunk: (values) => {
+            for (const value of values) {
+              const event = decodeFindProgress(value);
+              if (total !== undefined) throw new Error("Received matches after search completed.");
+              if (event._tag === "Complete") {
+                total = event.totalMatches;
+              } else {
+                if (matches.length === 0) onProgress({ matches: event.matches, truncated: true });
+                matches.push(...event.matches);
+                counted += event.matches.reduce(
+                  (sum, match) => sum + (match.occurrenceCount ?? 1),
+                  0,
+                );
+              }
+            }
+          },
+        });
+        if (total !== counted) throw new Error("Conversation search returned an incomplete count.");
+        return { matches, truncated: false };
+      },
+      getThreadFindContext: (input, options) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadFindContext, input, options),
+      forceStopThread: (input) =>
+        transport.request(ORCHESTRATION_V2_WS_METHODS.forceStopThread, input),
+      stopWorkflow: (input) => transport.request(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, input),
+      stopSubagent: (input) => transport.request(ORCHESTRATION_V2_WS_METHODS.stopSubagent, input),
       getThreadProjection: async (input) => {
         const complete = (projection: OrchestrationV2ThreadProjection) =>
           !(projection.turnItems ?? []).some(hasOmittedBodies) &&
@@ -1107,6 +1493,22 @@ export function createWsNativeApi(options?: {
           },
         );
       },
+      subscribeCommandOutput: (input, callback, onError) =>
+        transport.subscribeRpc(
+          ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+          () => input,
+          Schema.decodeUnknownSync(OrchestrationV2CommandOutputFrame),
+          callback,
+          onError,
+        ),
+      subscribePromptSuggestion: (input, callback) =>
+        transport.subscribeRpc(
+          ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
+          () => input,
+          Schema.decodeUnknownSync(OrchestrationV2PromptSuggestionUpdate),
+          callback,
+          () => callback({ suggestion: null }),
+        ),
       subscribeThread: (input, callback, options) => {
         let lastSeenSequence: number | undefined =
           "afterSequence" in input && typeof input.afterSequence === "number"
@@ -1291,19 +1693,62 @@ export function createWsNativeApi(options?: {
         );
         return { ...result, relativeUrl: transport.resolveHttpUrl(result.relativeUrl) };
       },
+      createAttachmentUploadUrl: async (input) => {
+        const result = await transport.request<
+          import("@tabs/contracts").AttachmentCreateUploadUrlResult
+        >(WS_METHODS.attachmentsCreateUploadUrl, input);
+        return { ...result, relativeUrl: transport.resolveHttpUrl(result.relativeUrl) };
+      },
+      deletePendingAttachment: (input) => transport.request(WS_METHODS.attachmentsDelete, input),
       persistChatAttachments: (input) =>
         transport.request(WS_METHODS.assetsPersistChatAttachments, input),
     },
+    issueTrackers: {
+      list: () => transport.request(WS_METHODS.issueTrackersList, {}),
+      connect: (input) => transport.request(WS_METHODS.issueTrackersConnect, input),
+      bindProject: (input) => transport.request(WS_METHODS.issueTrackersBindProject, input),
+    },
+    issues: {
+      trackers: (input) => transport.request(WS_METHODS.issuesTrackers, input),
+      connectLinear: (input) => transport.request(WS_METHODS.issuesConnectLinear, input),
+      list: (input) => transport.request(WS_METHODS.issuesList, input),
+      resolveUrl: (input) => transport.request(WS_METHODS.issuesResolveUrl, input),
+      detail: (input) => transport.request(WS_METHODS.issuesDetail, input),
+      linkedThreads: (input) => transport.request(WS_METHODS.issuesLinkedThreads, input),
+      comments: (input) => transport.request(WS_METHODS.issuesComments, input),
+      candidates: (input) => transport.request(WS_METHODS.issuesCandidates, input),
+      templates: (input) => transport.request(WS_METHODS.issuesTemplates, input),
+      create: (input) => transport.request(WS_METHODS.issuesCreate, input),
+      update: (input) => transport.request(WS_METHODS.issuesUpdate, input),
+      comment: (input) => transport.request(WS_METHODS.issuesComment, input),
+      setState: (input) => transport.request(WS_METHODS.issuesSetState, input),
+      setReaction: (input) => transport.request(WS_METHODS.issuesReact, input),
+    },
     sourceControl: {
+      starred: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlStarred, input),
+      star: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlStar, input),
+      signInStart: (input: SourceControlSignInInput) =>
+        transport.request(WS_METHODS.sourceControlSignInStart, input),
+      signInWait: (input: SourceControlSignInFlowInput) =>
+        transport.request(WS_METHODS.sourceControlSignInWait, input, { timeoutMs: null }),
+      signInCancel: (input: SourceControlSignInFlowInput) =>
+        transport.request(WS_METHODS.sourceControlSignInCancel, input),
+      appAccess: (input: SourceControlStarredInput) =>
+        transport.request(WS_METHODS.sourceControlAppAccess, input),
       lookupRepository: async () => {
         throw new Error("Unsupported in web");
       },
       cloneRepository: async () => {
         throw new Error("Unsupported in web");
       },
-      publishRepository: async () => {
-        throw new Error("Unsupported in web");
-      },
+      publishRepository: (input: SourceControlPublishRepositoryInput) =>
+        transport.request<SourceControlPublishRepositoryResult>(
+          WS_METHODS.sourceControlPublishRepository,
+          input,
+          { timeoutMs: 180_000 },
+        ),
     } as any,
     vcs: {
       listRefs: async () => ({ refs: [], activeRef: null }),
@@ -1315,12 +1760,41 @@ export function createWsNativeApi(options?: {
       pull: async () => ({ success: true }),
       refreshStatus: async () => ({ clean: true, changes: [] }),
       onStatus: () => () => {},
-    } as any,
-    review: {
-      getDiffPreview: async () => {
-        throw new Error("Unsupported in web");
+      refreshBranch: async (input: VcsStatusInput) => {
+        if (await supportsBranchStatus())
+          await transport.request(WS_METHODS.vcsRefreshBranch, input);
+      },
+      onBranch: (
+        input: VcsStatusInput,
+        callback: (status: VcsBranchStatus) => void,
+        onError: (error: Error) => void = () => undefined,
+      ) => {
+        let canceled = false;
+        let unsubscribe: (() => void) | undefined;
+        void supportsBranchStatus()
+          .then((supported) => {
+            if (canceled || !supported) return;
+            unsubscribe = transport.subscribeRpc(
+              WS_METHODS.subscribeVcsBranch,
+              () => input,
+              Schema.decodeUnknownSync(VcsBranchStatus),
+              callback,
+              onError,
+            );
+          })
+          .catch((error) => {
+            if (!canceled) onError(error instanceof Error ? error : new Error(String(error)));
+          });
+        return () => {
+          canceled = true;
+          unsubscribe?.();
+        };
       },
     } as any,
+    review: {
+      getDiffPreview: (input) => transport.request(WS_METHODS.reviewGetDiffPreview, input),
+      getBranchCommits: (input) => transport.request(WS_METHODS.reviewGetBranchCommits, input),
+    },
     device: {
       mediaOrigin: () => new URL(transport.resolveHttpUrl("/")).origin,
       authorizeMediaUrl: (url) => transport.authorizeDeviceMedia(url),
@@ -1351,6 +1825,16 @@ export function createWsNativeApi(options?: {
       open: (input) => transport.request(WS_METHODS.previewOpen, input),
       navigate: (input) => transport.request(WS_METHODS.previewNavigate, input),
       resize: (input) => transport.request(WS_METHODS.previewResize, input),
+      adjust: (input) => transport.request(WS_METHODS.previewAdjust, input),
+      clearProfile: async (input) => {
+        const bridge = window.desktopBridge;
+        if (!bridge?.clearBrowserProfileData) {
+          throw new Error("Browser profile data can only be cleared in the desktop app.");
+        }
+        await bridge.clearBrowserProfileData(input);
+      },
+      reportProfiles: (input) => transport.request(WS_METHODS.previewReportProfiles, input),
+      stopLocalServer: (input) => transport.request(WS_METHODS.previewStopLocalServer, input),
       refresh: (input) => transport.request(WS_METHODS.previewRefresh, input),
       close: (input) => transport.request(WS_METHODS.previewClose, input),
       list: (input) => transport.request(WS_METHODS.previewList, input),
@@ -1400,25 +1884,22 @@ export function createWsNativeApi(options?: {
           transport.request(WS_METHODS.previewAutomationAuthorizeDeviceScreenshot, input),
         focusHost: (input) => transport.request(WS_METHODS.previewAutomationFocusHost, input),
       },
-      onEvent: (callback) =>
-        transport.subscribe(WS_CHANNELS.previewEvent, (message) => callback(message.data)),
-      subscribePorts: (callback, options) => {
-        const unsubscribe = transport.subscribe(WS_CHANNELS.discoveredLocalServers, (message) =>
-          callback(message.data),
-        );
-        let subscribedOnce = false;
-        const unsubscribeOpen = transport.onOpen(() => {
-          if (subscribedOnce) options?.onResubscribe?.();
-          subscribedOnce = true;
-          void transport
-            .request(WS_METHODS.subscribeDiscoveredLocalServers, {}, { timeoutMs: null })
-            .catch(() => undefined);
-        });
-        return () => {
-          unsubscribeOpen();
-          unsubscribe();
-        };
-      },
+      onEvent: (callback, options) =>
+        subscribePreviewStream(
+          WS_METHODS.subscribePreviewEvents,
+          () => ({}),
+          Schema.decodeUnknownSync(PreviewEvent),
+          callback,
+          options,
+        ),
+      subscribePorts: (callback, options) =>
+        subscribePreviewStream(
+          WS_METHODS.subscribeDiscoveredLocalServers,
+          () => ({}),
+          Schema.decodeUnknownSync(DiscoveredLocalServerList),
+          callback,
+          options,
+        ),
     },
     agentSessions: {
       scan: () => transport.request(WS_METHODS.agentSessionsScan, {}),

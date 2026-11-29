@@ -61,6 +61,7 @@ import { isElectron } from "~/env";
 import { useWindowControlsInset } from "~/hooks/useWindowControlsInset";
 import { useConfirm } from "~/hooks/useConfirm";
 import { quoteShellArg, resolveAgentCliBinary } from "~/agentCli";
+import { useT } from "~/i18n/I18nProvider";
 
 const isMacDesktop =
   isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
@@ -121,7 +122,7 @@ function NotificationsBadge() {
   const unreadCount = useUnreadNotificationCount();
   if (unreadCount === 0) return null;
   return (
-    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-bold text-primary-foreground tabular-nums">
+    <span className="flex h-4 min-w-4 items-center justify-center rounded-control bg-primary px-1 text-[9px] font-bold text-primary-foreground tabular-nums">
       {unreadCount > 99 ? "99+" : unreadCount}
     </span>
   );
@@ -234,6 +235,7 @@ const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
  * lib/settingsLayerStore.ts). The `/settings` route renders the same screen for deep links.
  */
 export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
+  const t = useT();
   const iconMotion = usePanelAnimationSettings();
   const surfaceMotion = useSurfaceMotionSettings();
   const shellRef = useRef<HTMLDivElement>(null);
@@ -247,7 +249,9 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     if (isAnyDraftDirty) {
       const sourceLabels = dirtySources.map((s) => s.label || s.sourceId).join(", ");
       const shouldDiscard = await confirm(
-        `You have unsaved changes in ${sourceLabels || "Settings"}. Discard these changes and leave Settings?`,
+        t("You have unsaved changes in {sources}. Discard these changes and leave Settings?", {
+          sources: sourceLabels || t("Settings"),
+        }),
       );
       if (!shouldDiscard) {
         return;
@@ -259,7 +263,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     // straight back to where the user was: one navigation, committed at once.
     if (layer) closeSettingsLayer();
     else void navigateUrgently(() => navigate({ href: settingsReturnHref() }));
-  }, [isAnyDraftDirty, dirtySources, confirm, layer, navigate]);
+  }, [isAnyDraftDirty, dirtySources, confirm, layer, navigate, t]);
 
   const serverConfig = useServerConfig();
   const settings = useSettings();
@@ -672,10 +676,15 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     [queryClient],
   );
 
+  const activeSectionLabel = SETTINGS_NAV.find((item) => item.id === activeSettingsSection)?.label;
+  const localizedSectionLabel = activeSectionLabel ? t(activeSectionLabel) : undefined;
+
   if (isPopout) {
     return (
       <SettingsEditorialFrame className="isolate flex h-screen min-h-0 min-w-0 flex-col overflow-y-auto overscroll-y-none bg-background text-foreground">
-        <Suspense fallback={<SettingsLoadingState label="Loading settings" className="h-64" />}>
+        <Suspense
+          fallback={<SettingsLoadingState label={t("Loading settings")} className="h-64" />}
+        >
           {activeSettingsSection === "documentation" ? (
             <div className="mx-auto w-full max-w-7xl p-6">
               <DocumentationSettings />
@@ -707,17 +716,17 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                 onClick={handleBack}
               >
                 <ArrowLeftIcon className="size-3.5" />
-                Back
+                {t("Back")}
               </Button>
               <span
                 data-slot="settings-classic-label"
                 className="text-sm font-medium text-foreground"
               >
-                Settings
+                {t("Settings")}
               </span>
               <SettingsWorkspaceIdentity
                 onBack={handleBack}
-                pageName={SETTINGS_NAV.find((item) => item.id === activeSettingsSection)?.label}
+                pageName={localizedSectionLabel}
                 onSettingsHome={() => setActiveSettingsSection("general")}
               />
               <div id="settings-header-actions" className="ms-auto flex items-center gap-2">
@@ -748,17 +757,17 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
               onClick={handleBack}
             >
               <ArrowLeftIcon className="size-3.5" />
-              Back
+              {t("Back")}
             </Button>
             <span
               data-slot="settings-classic-label"
               className="ml-2 text-xs font-medium tracking-wide text-muted-foreground/70"
             >
-              Settings
+              {t("Settings")}
             </span>
             <SettingsWorkspaceIdentity
               onBack={handleBack}
-              pageName={SETTINGS_NAV.find((item) => item.id === activeSettingsSection)?.label}
+              pageName={localizedSectionLabel}
               onSettingsHome={() => setActiveSettingsSection("general")}
             />
             <div id="settings-header-actions" className="ms-auto flex items-center gap-2">
@@ -793,7 +802,9 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                 <Suspense
                   fallback={
                     <SettingsLoadingState
-                      label={`Loading ${SETTINGS_NAV.find((item) => item.id === activeSettingsSection)?.label ?? "settings"}`}
+                      label={t("Loading {section}", {
+                        section: localizedSectionLabel ?? t("settings"),
+                      })}
                     />
                   }
                 >
@@ -869,8 +880,8 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                   </SettingsSurface>
                 </Suspense>
                 <footer data-slot="settings-footer">
-                  <span>Built around your workflow.</span>
-                  <span>Settings · Experimental layout</span>
+                  <span>{t("Built around your workflow.")}</span>
+                  <span>{t("Settings · Experimental layout")}</span>
                 </footer>
               </div>
             </div>
@@ -911,7 +922,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                           ? `Plugins · ${providerActionSession.providerName}`
                           : `Signing in to ${providerActionSession.providerName}`}
                 </DialogTitle>
-                <code className="min-w-0 truncate rounded-md bg-muted px-2.5 py-0.5 text-[11px] font-mono text-muted-foreground">
+                <code className="min-w-0 truncate rounded-control bg-muted px-2.5 py-0.5 text-[11px] font-mono text-muted-foreground">
                   {providerActionSession.command}
                 </code>
                 <Button
@@ -922,7 +933,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                   aria-label="Close provider action terminal"
                 >
                   <XIcon className="size-3.5" />
-                  Close
+                  {t("Close")}
                 </Button>
               </div>
               <DialogDescription className="sr-only">
@@ -967,7 +978,6 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                   terminalLabels={{
                     [DEFAULT_THREAD_TERMINAL_ID]: providerActionSession.providerName,
                   }}
-                  onSplitTerminal={() => {}}
                   onNewTerminal={() => {}}
                   onActiveTerminalChange={() => {}}
                   onCloseTerminal={closeProviderAction}

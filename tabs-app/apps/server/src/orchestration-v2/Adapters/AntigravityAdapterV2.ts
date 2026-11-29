@@ -41,6 +41,7 @@ import {
   extractAntigravityUserInputQuestion,
   makeAntigravityReadRepair,
   makeAntigravityUserInputResponse,
+  isAntigravityOpenCommand,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import type { IdAllocatorV2 } from "../IdAllocator.ts";
@@ -139,10 +140,10 @@ export function makeAntigravityAcpAdapterFlavor(
   // The attachments dir grant lets the agent read pasted files at the paths
   // the turn text references. It is a leaf directory of uploads. A session
   // without a workspace gets no workspace root rather than the server's cwd.
-  const antigravityClientFileRoots = (cwd: string | null) =>
+  const antigravityClientFileRoots = (cwd: string | null, extraRoots: readonly string[]) =>
     cwd === null
       ? [options.serverConfig.attachmentsDir]
-      : [cwd, options.serverConfig.attachmentsDir];
+      : [cwd, ...extraRoots, options.serverConfig.attachmentsDir];
   const makeRuntime = (input: AcpAdapterV2RuntimeInput) =>
     Effect.gen(function* () {
       // AcpAdapterV2 owns the runtime scope; sign-in and sign-out stop the
@@ -236,18 +237,18 @@ export function makeAntigravityAcpAdapterFlavor(
       }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     clientFileSystem: {
-      readTextFile: (request, cwd) =>
+      readTextFile: (request, cwd, extraRoots) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd),
+          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
           request,
         }),
-      writeTextFile: (request, cwd) =>
+      writeTextFile: (request, cwd, extraRoots) =>
         writeAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd),
+          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
           request,
         }),
     },
@@ -270,6 +271,21 @@ export function makeAntigravityAcpAdapterFlavor(
       };
     },
     normalizeToolCall: normalizeAntigravityToolCall,
+    awaitableBackgroundTool: (tool) => {
+      if (tool.title === "Run schedule" || tool.title === "Running schedule") return "monitor";
+      const command = tool.data.rawInput;
+      if (
+        isAntigravityOpenCommand(tool) &&
+        !(
+          typeof command === "object" &&
+          command !== null &&
+          "IsDaemon" in command &&
+          command.IsDaemon === true
+        )
+      ) {
+        return "command";
+      }
+    },
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     buildAttachmentPrompt: ({
       text,

@@ -17,6 +17,7 @@ import type {
   TurnItemId,
 } from "@tabs/contracts";
 import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@tabs/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { isOrchestrationV2WorkActive } from "@tabs/contracts";
 
@@ -239,7 +240,9 @@ export function delegatedTaskProgress(projection: {
         task.completionDelivery?.state === "pending" ||
         task.completionDelivery?.state === "claimed",
     ) ||
-    projection.providerThreads.some((thread) => (thread.pendingBackgroundTasks?.length ?? 0) > 0);
+    projection.providerThreads.some((thread) =>
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
+    );
   const resultRun = workRuns
     .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];

@@ -48,6 +48,7 @@ const NOOP = () => {};
  * window is narrow it becomes two slim menus: model, then thinking level.
  */
 export function InstanceModelPicker(props: {
+  readonly environmentId?: string | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly value: ModelSelection | null;
   readonly ariaLabel: string;
@@ -87,6 +88,7 @@ export function InstanceModelPicker(props: {
   if (compact) {
     return (
       <CompactModelPicker
+        environmentId={props.environmentId}
         triggerVariant="outline"
         provider={kind}
         model={model}
@@ -103,6 +105,7 @@ export function InstanceModelPicker(props: {
   }
   return (
     <FusedModelPicker
+      environmentId={props.environmentId}
       provider={kind}
       model={model}
       lockedProvider={null}

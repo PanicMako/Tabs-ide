@@ -29,6 +29,52 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
 
 describe("ThreadPullRequestServiceV2 project guard", () => {
+  it("uses the active task branch and original repository's canonical remote", () => {
+    const input = {
+      checkout: { repositoryPath: "/workspace/web", worktreePath: "/tasks/t1/web" },
+      identity: {
+        canonicalKey: "github.com/acme/web",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/acme/web.git",
+        },
+        provider: "github",
+        displayName: "acme/web",
+        owner: "acme",
+        name: "web",
+      },
+      detected: {
+        repositoryKey: "github.com/acme/web",
+        number: 7,
+        title: "Fix web",
+        url: "https://github.com/acme/web/pull/7",
+        baseRef: "main",
+        headRef: "task",
+        state: "open",
+        updatedAt: null,
+      },
+      branch: "task",
+      localBranch: "task",
+    } as const;
+    expect(ThreadPullRequestService.taskRepositoryPullRequestKey(input)).toEqual({
+      host: "github.com",
+      repository: "acme/web",
+      repositoryPath: "/workspace/web",
+      number: 7,
+      url: "https://github.com/acme/web/pull/7",
+    });
+    expect(
+      ThreadPullRequestService.taskRepositoryPullRequestKey({ ...input, localBranch: "other" }),
+    ).toBeNull();
+    expect(
+      ThreadPullRequestService.taskRepositoryPullRequestKey({
+        ...input,
+        detected: { ...input.detected, repositoryKey: "github.com/acme/other" },
+      }),
+    ).toBeNull();
+  });
+
   it.effect("discovers a repository from a project shell without enrichment", () =>
     Effect.gen(function* () {
       const project: OrchestrationProjectShell = {
@@ -202,7 +248,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             listShells: () => Effect.succeed([]),
           }),
           Layer.mock(GitManager.GitManager)({}),
-          Layer.mock(PullRequestService.PullRequestService)({}),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
           Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
           Layer.succeed(

@@ -10,6 +10,7 @@ import { ensureNativeApi } from "../nativeApi";
 import { appAtomRegistry } from "./atomRegistry";
 import { onUsageUpdated } from "../wsNativeApi";
 import { usageCommandEffect, type UsageCommand, type UsageMetric } from "./usageCommands";
+import { serverSettingsAtom } from "./settings";
 
 export type UsageSubTab = "usage" | "limits";
 export type UsageWindowPreset = "24h" | "7d" | "30d" | "90d" | "all";
@@ -134,7 +135,20 @@ export const usageShownWindowAtom = Atom.make<UsageWindowPreset | null>(null).pi
 
 let summaryRequest = 0;
 const SUMMARY_FRESH_MS = 30_000;
-const summaryCache = new Map<UsageWindowPreset, { fetchedAt: number; value: UsageSummary }>();
+const summaryCache = new Map<
+  UsageWindowPreset,
+  { fetchedAt: number; value: UsageSummary; settingsKey: string }
+>();
+let shownSettingsKey: string | undefined;
+
+function summaryPreferences() {
+  const { usageHistoryRetentionDays, usageModelFilter } = appAtomRegistry.get(serverSettingsAtom);
+  const modelFilter =
+    usageModelFilter?.include !== undefined || usageModelFilter?.exclude?.length
+      ? usageModelFilter
+      : undefined;
+  return { modelFilter, key: JSON.stringify([usageHistoryRetentionDays, modelFilter]) };
+}
 
 function showSummary(preset: UsageWindowPreset, value: UsageSummary, fetchedAt: number) {
   appAtomRegistry.set(usageShownWindowAtom, preset);
@@ -157,7 +171,18 @@ export async function fetchUsageSummary(
 ): Promise<UsageSummary | null> {
   const preset = customPreset ?? appAtomRegistry.get(usageTimeWindowAtom);
   const requestId = ++summaryRequest;
-  const cached = summaryCache.get(preset);
+  const { modelFilter, key } = summaryPreferences();
+  const entry = summaryCache.get(preset);
+  const cached = entry?.settingsKey === key ? entry : undefined;
+  if (shownSettingsKey !== key) {
+    shownSettingsKey = key;
+    appAtomRegistry.set(usageShownWindowAtom, null);
+    appAtomRegistry.update(usageSummaryStateAtom, (prev) => ({
+      ...prev,
+      data: null,
+      lastFetchedAt: null,
+    }));
+  }
   if (cached) showSummary(preset, cached.value, cached.fetchedAt);
   if (cached && !options.force && Date.now() - cached.fetchedAt < SUMMARY_FRESH_MS) {
     appAtomRegistry.update(usageSummaryStateAtom, (prev) => ({ ...prev, loading: false }));
@@ -172,10 +197,13 @@ export async function fetchUsageSummary(
   try {
     const api = ensureNativeApi();
     // Built per request so rolling windows end now, not when the page opened.
-    const result = await api.server.readUsageSummary(presetToSummaryInput(preset));
+    const result = await api.server.readUsageSummary({
+      ...presetToSummaryInput(preset),
+      ...(modelFilter === undefined ? {} : { modelFilter }),
+    });
+    if (summaryPreferences().key !== key) return result;
     const fetchedAt = Date.now();
-    summaryCache.delete(preset);
-    summaryCache.set(preset, { fetchedAt, value: result });
+    summaryCache.set(preset, { fetchedAt, value: result, settingsKey: key });
     if (requestId !== summaryRequest) return result;
     showSummary(preset, result, fetchedAt);
     appAtomRegistry.update(usageSummaryStateAtom, (prev) => ({ ...prev, loading: false }));

@@ -162,6 +162,8 @@ const PersistedDraftThreadState = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   envMode: DraftThreadEnvModeSchema,
+  worktreeRepositoryPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  worktreeBaseRef: Schema.optionalKey(Schema.String),
 });
 type PersistedDraftThreadState = typeof PersistedDraftThreadState.Type;
 
@@ -204,6 +206,8 @@ export interface DraftThreadState {
   branch: string | null;
   worktreePath: string | null;
   envMode: DraftThreadEnvMode;
+  worktreeRepositoryPaths?: ReadonlyArray<string>;
+  worktreeBaseRef?: string;
 }
 
 export interface ProjectDraftThread extends DraftThreadState {
@@ -222,6 +226,8 @@ interface ComposerDraftStoreState {
     projectId: ProjectId,
     threadId: ThreadId,
     options?: {
+      /** Register a separate draft without replacing the project's current draft. */
+      trackAsProjectDraft?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -238,6 +244,8 @@ interface ComposerDraftStoreState {
       projectId?: ProjectId;
       createdAt?: string;
       envMode?: DraftThreadEnvMode;
+      worktreeRepositoryPaths?: ReadonlyArray<string>;
+      worktreeBaseRef?: string;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
     },
@@ -252,7 +260,12 @@ interface ComposerDraftStoreState {
   setPreviewAnnotations: (threadId: ThreadId, annotations: PreviewAnnotationPayload[]) => void;
   removePreviewAnnotation: (threadId: ThreadId, annotationId: string) => void;
   addReviewComment: (threadId: ThreadId, comment: ReviewCommentContext) => void;
-  setReviewComments: (threadId: ThreadId, comments: ReadonlyArray<ReviewCommentContext>) => void;
+  setReviewComments: (
+    threadId: ThreadId,
+    comments:
+      | ReadonlyArray<ReviewCommentContext>
+      | ((current: ReadonlyArray<ReviewCommentContext>) => ReadonlyArray<ReviewCommentContext>),
+  ) => void;
   removeReviewComment: (threadId: ThreadId, commentId: string) => void;
   setModelSelection: (
     threadId: ThreadId,
@@ -480,6 +493,8 @@ function shouldPersistDraftThreadState(
     draftThread.branch !== null ||
     draftThread.worktreePath !== null ||
     draftThread.envMode !== "local" ||
+    draftThread.worktreeRepositoryPaths !== undefined ||
+    draftThread.worktreeBaseRef !== undefined ||
     draftThread.runtimeMode !== DEFAULT_RUNTIME_MODE ||
     draftThread.interactionMode !== DEFAULT_INTERACTION_MODE
   );
@@ -862,6 +877,7 @@ function normalizePersistedDraftThreads(
       const createdAt = candidateDraftThread.createdAt;
       const branch = candidateDraftThread.branch;
       const worktreePath = candidateDraftThread.worktreePath;
+      const { worktreeRepositoryPaths, worktreeBaseRef } = candidateDraftThread;
       const normalizedWorktreePath = typeof worktreePath === "string" ? worktreePath : null;
       if (typeof projectId !== "string" || projectId.length === 0) {
         continue;
@@ -883,6 +899,14 @@ function normalizePersistedDraftThreads(
         branch: typeof branch === "string" ? branch : null,
         worktreePath: normalizedWorktreePath,
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
+        ...(Array.isArray(worktreeRepositoryPaths)
+          ? {
+              worktreeRepositoryPaths: worktreeRepositoryPaths.filter(
+                (path): path is string => typeof path === "string" && path.trim().length > 0,
+              ),
+            }
+          : {}),
+        ...(typeof worktreeBaseRef === "string" ? { worktreeBaseRef } : {}),
       };
     }
   }
@@ -1189,6 +1213,12 @@ function partializeComposerDraftStoreState(
       branch: draftThread.branch,
       worktreePath: draftThread.worktreePath,
       envMode: draftThread.envMode,
+      ...(draftThread.worktreeRepositoryPaths === undefined
+        ? {}
+        : { worktreeRepositoryPaths: [...draftThread.worktreeRepositoryPaths] }),
+      ...(draftThread.worktreeBaseRef === undefined
+        ? {}
+        : { worktreeBaseRef: draftThread.worktreeBaseRef }),
     };
   }
 
@@ -1232,9 +1262,7 @@ function normalizeCurrentPersistedComposerDraftStoreState(
       normalizedPersistedState.draftThreadsByThreadId,
       normalizedPersistedState.projectDraftThreadIdByProjectId,
     );
-  const filteredDraftThreadsByThreadId: DeepMutable<
-    PersistedComposerDraftStoreState["draftThreadsByThreadId"]
-  > = {};
+  const filteredDraftThreadsByThreadId: Record<ThreadId, PersistedDraftThreadState> = {};
   for (const [threadId, draftThread] of Object.entries(draftThreadsByThreadId)) {
     if (
       typeof threadId !== "string" ||
@@ -1498,6 +1526,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               ? (existingThread?.worktreePath ?? null)
               : (options.worktreePath ?? null);
           const nextDraftThread: DraftThreadState = {
+            ...(existingThread?.projectId === projectId ? existingThread : {}),
             projectId,
             createdAt: options?.createdAt ?? existingThread?.createdAt ?? new Date().toISOString(),
             runtimeMode:
@@ -1515,6 +1544,14 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               options?.envMode ??
               (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
           };
+          if (options?.trackAsProjectDraft === false) {
+            return {
+              draftThreadsByThreadId: {
+                ...state.draftThreadsByThreadId,
+                [threadId]: nextDraftThread,
+              },
+            };
+          }
           const hasSameProjectMapping = previousThreadIdForProject === threadId;
           const hasSameDraftThread =
             existingThread &&
@@ -1573,6 +1610,8 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
               ? existing.worktreePath
               : (options.worktreePath ?? null);
           const nextDraftThread: DraftThreadState = {
+            ...(nextProjectId === existing.projectId ? existing : {}),
+            ...options,
             projectId: nextProjectId,
             createdAt:
               options.createdAt === undefined
@@ -1592,18 +1631,19 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             nextDraftThread.interactionMode === existing.interactionMode &&
             nextDraftThread.branch === existing.branch &&
             nextDraftThread.worktreePath === existing.worktreePath &&
-            nextDraftThread.envMode === existing.envMode;
+            nextDraftThread.envMode === existing.envMode &&
+            nextDraftThread.worktreeRepositoryPaths === existing.worktreeRepositoryPaths &&
+            nextDraftThread.worktreeBaseRef === existing.worktreeBaseRef;
           if (isUnchanged) {
             return state;
           }
-          const nextProjectDraftThreadIdByProjectId: Record<ProjectId, ThreadId> = {
-            ...state.projectDraftThreadIdByProjectId,
-            [nextProjectId]: threadId,
-          };
-          if (existing.projectId !== nextProjectId) {
-            if (nextProjectDraftThreadIdByProjectId[existing.projectId] === threadId) {
-              delete nextProjectDraftThreadIdByProjectId[existing.projectId];
-            }
+          const nextProjectDraftThreadIdByProjectId = { ...state.projectDraftThreadIdByProjectId };
+          if (
+            existing.projectId !== nextProjectId &&
+            nextProjectDraftThreadIdByProjectId[existing.projectId] === threadId
+          ) {
+            delete nextProjectDraftThreadIdByProjectId[existing.projectId];
+            nextProjectDraftThreadIdByProjectId[nextProjectId] = threadId;
           }
           return {
             draftThreadsByThreadId: {
@@ -1886,10 +1926,13 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
         if (threadId.length === 0) return;
         set((state) => {
           const existing = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
+          const next =
+            typeof comments === "function" ? comments(existing.reviewComments) : comments;
+          if (next === existing.reviewComments) return state;
           return {
             draftsByThreadId: {
               ...state.draftsByThreadId,
-              [threadId]: { ...existing, reviewComments: [...comments] },
+              [threadId]: { ...existing, reviewComments: [...next] },
             },
           };
         });

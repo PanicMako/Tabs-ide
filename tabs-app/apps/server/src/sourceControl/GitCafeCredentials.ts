@@ -1,13 +1,16 @@
+import { GITCAFE_TOKEN_FIELDS, SettingsSecretUnresolvedError } from "@tabs/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { parseStoredReference } from "@tabs/shared/secretProviders/storedReference";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { SecretResolver } from "../secrets/SecretResolverCore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { gitCafeHost } from "./gitCafeHosts.ts";
+import { gitCafeHost, type GitCafeHost } from "./gitCafeHosts.ts";
 
 const TOKEN_TTL_MS = 5 * 60_000;
 const MISSING_TTL_MS = 10_000;
@@ -49,7 +52,8 @@ export class GitCafeCliFailedError extends Schema.TaggedError<GitCafeCliFailedEr
 export type GitCafeCredentialUnavailableError =
   | GitCafeCliMissingError
   | GitCafeNotSignedInError
-  | GitCafeCliFailedError;
+  | GitCafeCliFailedError
+  | SettingsSecretUnresolvedError;
 
 export class GitCafeCredentials extends Context.Service<
   GitCafeCredentials,
@@ -58,6 +62,9 @@ export class GitCafeCredentials extends Context.Service<
       host: string,
     ) => Effect.Effect<GitCafeCredential, GitCafeCredentialUnavailableError>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
+    readonly cliEnv: (
+      host: string,
+    ) => Effect.Effect<Readonly<Record<string, string>>, SettingsSecretUnresolvedError>;
   }
 >()("tabs/sourceControl/GitCafeCredentials") {}
 
@@ -93,6 +100,20 @@ export const make = Effect.gen(function* () {
     }
   >();
 
+  const fromSettings = (host: GitCafeHost) =>
+    serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.gitcafe[GITCAFE_TOKEN_FIELDS[host]].trim()),
+      Effect.orElseSucceed(() => ""),
+      Effect.flatMap((token) => {
+        const reference = parseStoredReference(token);
+        if (reference === null) return Effect.succeed(token);
+        return Option.isSome(resolver)
+          ? requireSettingsSecret(resolver.value, reference)
+          : Effect.fail(new SettingsSecretUnresolvedError({ provider: reference.provider }));
+      }),
+      Effect.map((token) => token.trim()),
+    );
+
   /** `cafe` has no auth-token command; its credential helper keeps tokens out of argv and logs. */
   const fromCafe = (host: string) =>
     process
@@ -102,7 +123,9 @@ export const make = Effect.gen(function* () {
         args: ["auth", "http", "credential", "--host", `https://${host}/api`, "get"],
         cwd: globalThis.process.cwd(),
         stdin: `protocol=https\nhost=${host}\n\n`,
-        env: { ...globalThis.process.env, CAFE_NO_UPDATE_CHECK: "1" },
+        // lookup already checked CAFE_TOKEN against CAFE_HOST. The helper only
+        // needs the login for the explicitly requested host.
+        env: { CAFE_TOKEN: "", CAFE_NO_UPDATE_CHECK: "1" },
         timeoutMs: 10_000,
       })
       .pipe(
@@ -137,28 +160,15 @@ export const make = Effect.gen(function* () {
 
   return GitCafeCredentials.of({
     get: Effect.fn("GitCafeCredentials.get")(function* (host: string) {
-      const key = host.trim().toLowerCase();
-      // A token saved in settings applies to git.cafe only, and is read on every request so a
-      // change needs no restart.
-      if (key === DEFAULT_HOST) {
-        const saved = yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => settings.gitcafe.token.trim()),
-          Effect.orElseSucceed(() => ""),
-          // A reference is read from its secret provider each time, so a rotated secret applies.
-          Effect.flatMap((token) => {
-            const reference = parseStoredReference(token);
-            if (reference === null) return Effect.succeed(token);
-            return resolver._tag === "Some"
-              ? resolver.value.read([reference]).pipe(Effect.map(([value]) => value?.trim() ?? ""))
-              : Effect.succeed("");
-          }),
-        );
-        if (saved.length > 0)
-          return {
-            host: key,
-            token: Redacted.make(saved),
-            source: "settings",
-          } satisfies GitCafeCredential;
+      const key = gitCafeHost(host);
+      if (key === null) return yield* new GitCafeNotSignedInError({ host });
+      const saved = yield* fromSettings(key);
+      if (saved.length > 0) {
+        return {
+          host: key,
+          token: Redacted.make(saved),
+          source: "settings",
+        } satisfies GitCafeCredential;
       }
       const hit = cache.get(key);
       if (hit && hit.expires > Date.now()) {
@@ -178,6 +188,14 @@ export const make = Effect.gen(function* () {
       Effect.sync(() => {
         cache.delete(host.trim().toLowerCase());
       }),
+    cliEnv: Effect.fn("GitCafeCredentials.cliEnv")(function* (
+      host: string,
+    ): Effect.fn.Return<Readonly<Record<string, string>>, SettingsSecretUnresolvedError> {
+      const key = gitCafeHost(host);
+      if (key === null) return {};
+      const saved = yield* fromSettings(key);
+      return saved === "" ? {} : { CAFE_HOST: `https://${key}/api`, CAFE_TOKEN: saved };
+    }),
   });
 });
 

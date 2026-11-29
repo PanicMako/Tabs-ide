@@ -18,6 +18,8 @@ import { BrowserWindow, WebContentsView, type Session, type Rectangle } from "el
 import * as Schema from "effect/Schema";
 import {
   DeviceComparisonFrame,
+  type DesktopPreviewTunnelTarget,
+  type EnvironmentId,
   type DesktopBrowserSessionState,
   type BrowserWorkflowDefinition,
   type FigmaCanvasApproval,
@@ -96,6 +98,9 @@ export type BrowserSession = {
   projectId: string;
   sessionId: string;
   partition: string;
+  requestedPartition?: string | undefined;
+  remoteEnvironmentId?: EnvironmentId | null | undefined;
+  remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
   profileId?: string | undefined;
   key: string;
   view: WebContentsView;

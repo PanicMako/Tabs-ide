@@ -14,13 +14,16 @@ import {
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
-  it.each(["report.html", "report.HTM", "document#draft.pdf", "reports?old/document.pdf"])(
-    "recognizes browser preview path %s",
-    (path) => {
-      expect(isWorkspaceBrowserPreviewPath(path)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-    },
-  );
+  it.each([
+    "report.html",
+    "report.HTM",
+    "document.XHTML",
+    "document#draft.pdf",
+    "reports?old/document.pdf",
+  ])("recognizes browser preview path %s", (path) => {
+    expect(isWorkspaceBrowserPreviewPath(path)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
 
   it.each([
     "icon.png",
@@ -55,6 +58,7 @@ describe("workspace file previews", () => {
     expect(isWorkspaceAudioPreviewPath("recording.wav.ts")).toBe(false);
     expect(hostPreviewMimeTypeFromExtension(".m4a")).toBe("audio/mp4");
     expect(hostPreviewMimeTypeFromExtension(".mp4")).toBe("video/mp4");
+    expect(hostPreviewMimeTypeFromExtension(".xhtml")).toBe("application/xhtml+xml");
     expect(hostPreviewMimeTypeFromExtension(".txt")).toBeNull();
   });
 });
@@ -91,6 +95,7 @@ describe("attachment preview classification", () => {
     ["component.tsx", "", "text"],
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
+    ["page.xhtml", "application/xhtml+xml", "html"],
     ["recording.mp3", "", "audio"],
     ["payload", "application/problem+json", "text"],
     ["archive.zip", "application/zip", "unsupported"],

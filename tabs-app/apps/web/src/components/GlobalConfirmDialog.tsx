@@ -43,14 +43,14 @@ export function GlobalConfirmDialog() {
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="flex items-center justify-end gap-2 pt-3 border-t border-border/40 bg-transparent">
-          <Button size="sm" variant="ghost" onClick={handleCancel} className="text-xs h-8">
+          <Button size="sm" variant="ghost" onClick={handleCancel} className="text-xs">
             Cancel
           </Button>
           <Button
             size="sm"
             variant="default"
             onClick={handleConfirm}
-            className="text-xs h-8 font-semibold"
+            className="text-xs font-semibold"
           >
             Confirm
           </Button>

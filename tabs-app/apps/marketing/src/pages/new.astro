@@ -1,0 +1,75 @@
+---
+import SiteShell from "../components/lab/SiteShell.astro";
+import "../styles/lab-portal.css";
+---
+
+<SiteShell
+  title="Open a prompt in Tabs"
+  description="Open a shared prompt as a draft in Tabs."
+  path="/new"
+>
+  <div class="v1">
+    <main id="main" class="prompt-link">
+      <h1>Open a prompt in Tabs</h1>
+      <p>Review the draft in Tabs before sending it.</p>
+      <p id="prompt-link-error" role="status"></p>
+      <div class="prompt-actions">
+        <a id="open-prompt" hidden>Open Tabs</a>
+        <a href="/downloads" referrerpolicy="no-referrer">Download Tabs</a>
+      </div>
+    </main>
+  </div>
+</SiteShell>
+
+<script>
+  import {
+    parseNewThreadLink,
+    promptLinkDeepLink,
+    readPromptLinkTarget,
+  } from "@tabs/shared/promptLinks";
+
+  const open = document.querySelector<HTMLAnchorElement>("#open-prompt");
+  const error = document.querySelector("#prompt-link-error");
+  function updateLink() {
+    if (!open || !error) return;
+    const target = readPromptLinkTarget(window.location.href);
+    const result = target?.kind === "new" ? parseNewThreadLink(target.search) : null;
+    if (!target || !result?.ok) {
+      open.hidden = true;
+      open.removeAttribute("href");
+      error.textContent =
+        (result && !result.ok ? result.error : undefined) ?? "Tabs could not read this prompt link.";
+      return;
+    }
+    error.textContent = "";
+    open.href = promptLinkDeepLink(target);
+    open.hidden = false;
+  }
+  window.addEventListener("hashchange", updateLink);
+  updateLink();
+</script>
+
+<style>
+  .prompt-link {
+    width: min(100% - 3rem, 32rem);
+    margin: clamp(4rem, 15vh, 10rem) auto;
+  }
+  .prompt-link h1 {
+    font-size: clamp(2rem, 6vw, 3.5rem);
+    line-height: 1.1;
+    margin-bottom: 1rem;
+  }
+  #prompt-link-error:empty {
+    display: none;
+  }
+  .prompt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    margin-top: 1.5rem;
+  }
+  .prompt-actions a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+</style>

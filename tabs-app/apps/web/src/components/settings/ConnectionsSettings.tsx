@@ -1,13 +1,23 @@
 import { OrbitGroup } from "../ui/orbit-group";
 import type { DesktopSshPasswordPromptRequest } from "@tabs/contracts";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { ConnectionGuideDialog } from "./ConnectionGuideDialog";
 import { RemoteAccessSection } from "./RemoteAccessSettings";
+import { IssueTrackerSettings } from "./IssueTrackerSettings";
+import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
+import { ServerVersionStatus } from "./ServerVersionStatus";
+import { StandaloneReleaseTracks } from "./StandaloneReleaseTracks";
+import { EnvironmentTriageButton } from "./EnvironmentTriageButton";
+import {
+  ConnectedEnvironmentManagedPolicy,
+  PrimaryEnvironmentManagedPolicy,
+} from "./EnvironmentManagedPolicy";
 import { toastManager } from "~/components/ui/toast";
 import { useConfirm } from "~/hooks/useConfirm";
 import {
@@ -73,6 +83,9 @@ export function ConnectionsSettings() {
   const [addMode, setAddMode] = useState<"remote" | "ssh">("remote");
   const [remoteHost, setRemoteHost] = useState("");
   const [pairingCode, setPairingCode] = useState("");
+  const [requestSettingsAccess, setRequestSettingsAccess] = useState(false);
+  const settingsAccessLabelId = useId();
+  const settingsAccessDescriptionId = useId();
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState("22");
   const [savedConnections, setSavedConnections] = useState<readonly SavedManualConnection[]>([]);
@@ -180,8 +193,19 @@ export function ConnectionsSettings() {
     }
   };
 
+  const closeAddEnvironment = () => {
+    setIsAddOpen(false);
+    setPairingCode("");
+    setRequestSettingsAccess(false);
+  };
+
   const handleAddEnvironment = async () => {
-    if (connectionInFlightRef.current) return;
+    if (
+      connectionInFlightRef.current ||
+      connectingEnvironmentId !== null ||
+      removingEnvironmentId !== null
+    )
+      return;
     const validationError =
       addMode === "remote"
         ? validateRemoteHost(remoteHost) || (!pairingCode.trim() ? "Enter the pairing code." : null)
@@ -198,7 +222,15 @@ export function ConnectionsSettings() {
     setIsSavingConnection(true);
     try {
       if (addMode === "remote") {
-        await registerManualRemote({ host: remoteHost, pairingCode });
+        const environmentId = await registerManualRemote({
+          host: remoteHost,
+          pairingCode,
+          requestSettingsAccess,
+        });
+        if (requestSettingsAccess) {
+          disconnectEnvironmentApi(environmentId);
+          setConnectedIds(new Set(connectedEnvironmentIds()));
+        }
       } else {
         const at = sshHost.lastIndexOf("@");
         const hostname = at >= 0 ? sshHost.slice(at + 1) : sshHost;
@@ -213,14 +245,20 @@ export function ConnectionsSettings() {
       setSavedConnections(await listManualConnections());
       toastManager.add({
         type: "success",
-        title: "Environment connected",
-        description: "The remote environment was verified and saved.",
+        title:
+          addMode === "remote" && requestSettingsAccess
+            ? "Settings access saved"
+            : "Environment connected",
+        description:
+          addMode === "remote" && requestSettingsAccess
+            ? "Select Connect on the saved environment to use the new permissions."
+            : "The remote environment was verified and saved.",
       });
-      setIsAddOpen(false);
+      closeAddEnvironment();
       setRemoteHost("");
-      setPairingCode("");
       setSshHost("");
     } catch (error) {
+      if (addMode === "remote") setPairingCode("");
       toastManager.add({
         type: "error",
         title: "Could not connect environment",
@@ -305,19 +343,16 @@ export function ConnectionsSettings() {
             Let other devices in, and connect to machines running Tabs elsewhere.
           </p>
         </div>
-        <div
-          className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-          style={{ background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)" }}
-        />
-        <div
-          className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-          style={{ background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)" }}
-        />
+        <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/60" />
       </div>
 
       <SettingsSection title="This Environment">
+        <div className="space-y-2 px-4 py-4 sm:px-5">
+          <ServerVersionStatus />
+          <PrimaryEnvironmentManagedPolicy />
+        </div>
         {/* Tailscale Row */}
-        <div className="border-t border-border/60 px-4 py-4 first:border-t-0 sm:px-5">
+        <div className="border-t border-border/50 px-4 py-4 first:border-t-0 sm:px-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex min-w-0 items-center gap-2">
@@ -343,7 +378,7 @@ export function ConnectionsSettings() {
                       body: (
                         <>
                           MagicDNS gives each device a stable hostname such as{" "}
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-foreground">
+                          <code className="rounded-small bg-muted px-1.5 py-0.5 font-mono text-[12px] text-foreground">
                             my-server.ts.net
                           </code>
                           , instead of an IP address that changes.
@@ -366,7 +401,7 @@ export function ConnectionsSettings() {
                       ? "Start Tailscale to activate secure HTTPS routing."
                       : "Securely connected to Tailnet via MagicDNS. Domain: "}
                 {tailscaleStatus.running && tailscaleStatus.magicDnsName && (
-                  <code className="text-[11px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded font-mono font-semibold">
+                  <code className="text-[11px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-small font-mono">
                     {tailscaleStatus.magicDnsName}
                   </code>
                 )}
@@ -394,8 +429,8 @@ export function ConnectionsSettings() {
                   Open Tailscale
                 </Button>
               ) : (
-                <span className="text-xs text-success font-semibold flex items-center gap-1 bg-success/10 border border-success/20 px-2.5 py-1 rounded-full">
-                  <ShieldCheckIcon className="size-3.5 text-success" />
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <ShieldCheckIcon className="size-3.5" aria-hidden="true" />
                   Connected
                 </span>
               )}
@@ -404,7 +439,8 @@ export function ConnectionsSettings() {
         </div>
       </SettingsSection>
 
-      <RemoteAccessSection />
+      <RemoteAccessSection isDesktop={isDesktop} />
+      <LinkedEnvironmentsSettings connections={savedConnections} />
 
       <LoadBalancingSettings />
 
@@ -447,293 +483,367 @@ export function ConnectionsSettings() {
         }
       >
         {hasCloudPublicConfig() ? <ManagedCloudConnections /> : null}
-        <div className="px-6 py-12 text-center border-t border-border/60 first:border-t-0">
-          <div className="mx-auto max-w-sm space-y-3">
-            <h3 className="text-sm font-semibold text-foreground">
-              {savedConnections.length === 0
-                ? "No saved remote environments"
-                : `${savedConnections.length} saved environment${savedConnections.length === 1 ? "" : "s"}`}
-            </h3>
-            <p className="text-xs text-muted-foreground/80 leading-relaxed">
-              Connect to remote servers, virtual machines, or other instances of the editor running
-              in different environments.
+        <div className="border-t border-border/50 first:border-t-0">
+          {isLoadingSavedConnections ? (
+            <p
+              className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground sm:px-5"
+              role="status"
+            >
+              <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
+              Loading saved environments…
             </p>
-            {isLoadingSavedConnections ? (
-              <p
-                className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground"
-                role="status"
+          ) : savedConnections.length === 0 ? (
+            <div className="space-y-1 px-4 py-5 sm:px-5">
+              <h3
+                className="text-[13px] font-medium text-foreground"
+                style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
               >
-                <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
-                Loading saved environments…
+                No saved remote environments
+              </h3>
+              <p
+                className="max-w-xl text-xs leading-relaxed text-muted-foreground/80"
+                style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
+              >
+                Connect to remote servers, virtual machines, or other instances of the editor
+                running in different environments.
               </p>
-            ) : savedConnections.length > 0 ? (
-              <div className="space-y-2 pt-2 text-left">
+            </div>
+          ) : (
+            <div>
+              <h3 className="sr-only">
+                {`${savedConnections.length} saved environment${savedConnections.length === 1 ? "" : "s"}`}
+              </h3>
+              <div className="divide-y divide-border/50">
                 {savedConnections.map((connection) => (
-                  <div
-                    key={connection.environmentId}
-                    className="flex items-center gap-3 rounded-lg border border-border/60 bg-background/40 px-3 py-2.5"
-                  >
-                    {connection.kind === "ssh" ? (
-                      <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Link2Icon className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-foreground">
-                        {connection.label}
+                  <div key={connection.environmentId} className="px-4 py-3 sm:px-5">
+                    <div className="flex items-center gap-3">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-2 shrink-0 rounded-full",
+                          connectedIds.has(connection.environmentId)
+                            ? "bg-success"
+                            : "bg-muted-foreground/35",
+                        )}
+                      />
+                      {connection.kind === "ssh" ? (
+                        <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <Link2Icon className="size-4 shrink-0 text-muted-foreground" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="truncate text-[13px] font-medium text-foreground"
+                          style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
+                        >
+                          {connection.label}
+                        </div>
+                        <div
+                          className="truncate text-[11px] text-muted-foreground/80"
+                          style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
+                        >
+                          {connection.kind.toUpperCase()} · {connection.environmentId}
+                        </div>
                       </div>
-                      <div className="truncate text-[11px] text-muted-foreground">
-                        {connection.kind.toUpperCase()} · {connection.environmentId}
-                      </div>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      aria-label={`Connect to ${connection.label}`}
-                      aria-busy={connectingEnvironmentId === connection.environmentId}
-                      disabled={connectingEnvironmentId !== null || removingEnvironmentId !== null}
-                      onClick={async () => {
-                        setConnectingEnvironmentId(connection.environmentId);
-                        try {
-                          await connectEnvironmentApi(connection.environmentId);
-                          setConnectedIds(new Set(connectedEnvironmentIds()));
-                        } catch (error) {
-                          toastManager.add({
-                            title: "Could not connect",
-                            description:
-                              error instanceof Error ? error.message : "Connection failed.",
-                            type: "error",
-                          });
-                        } finally {
-                          setConnectingEnvironmentId(null);
+                      <EnvironmentTriageButton environmentId={connection.environmentId} />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Connect to ${connection.label}`}
+                        aria-busy={connectingEnvironmentId === connection.environmentId}
+                        disabled={
+                          isSavingConnection ||
+                          connectingEnvironmentId !== null ||
+                          removingEnvironmentId !== null
                         }
-                      }}
-                    >
-                      {connectingEnvironmentId === connection.environmentId ? (
-                        <LoaderCircleIcon
-                          className="mr-1 size-3.5 animate-spin"
-                          aria-hidden="true"
+                        onClick={async () => {
+                          setConnectingEnvironmentId(connection.environmentId);
+                          try {
+                            await connectEnvironmentApi(connection.environmentId);
+                            setConnectedIds(new Set(connectedEnvironmentIds()));
+                          } catch (error) {
+                            toastManager.add({
+                              title: "Could not connect",
+                              description:
+                                error instanceof Error ? error.message : "Connection failed.",
+                              type: "error",
+                            });
+                          } finally {
+                            setConnectingEnvironmentId(null);
+                          }
+                        }}
+                      >
+                        {connectingEnvironmentId === connection.environmentId ? (
+                          <LoaderCircleIcon
+                            className="mr-1 size-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        {connectingEnvironmentId === connection.environmentId
+                          ? "Connecting…"
+                          : connectedIds.has(connection.environmentId)
+                            ? "Connected"
+                            : "Connect"}
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={
+                          removingEnvironmentId === connection.environmentId
+                            ? `Removing ${connection.label}`
+                            : `Remove ${connection.label}`
+                        }
+                        aria-busy={removingEnvironmentId === connection.environmentId}
+                        disabled={
+                          isSavingConnection ||
+                          connectingEnvironmentId !== null ||
+                          removingEnvironmentId !== null
+                        }
+                        onClick={async () => {
+                          setRemovingEnvironmentId(connection.environmentId);
+                          try {
+                            disconnectEnvironmentApi(connection.environmentId);
+                            await removeManualConnection(connection.environmentId);
+                            setSavedConnections(await listManualConnections());
+                            setConnectedIds(new Set(connectedEnvironmentIds()));
+                          } catch (error) {
+                            toastManager.add({
+                              title: "Could not remove environment",
+                              description:
+                                error instanceof Error ? error.message : "Try again in a moment.",
+                              type: "error",
+                            });
+                          } finally {
+                            setRemovingEnvironmentId(null);
+                          }
+                        }}
+                      >
+                        {removingEnvironmentId === connection.environmentId ? (
+                          <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2Icon className="size-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </div>
+                    <div className="mt-2 space-y-1.5 pl-[34px]">
+                      <ServerVersionStatus environmentId={connection.environmentId} />
+                      <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
+                      {connection.kind !== "relay" ? (
+                        <StandaloneReleaseTracks
+                          environmentId={connection.environmentId}
+                          label={connection.label}
                         />
                       ) : null}
-                      {connectingEnvironmentId === connection.environmentId
-                        ? "Connecting…"
-                        : connectedIds.has(connection.environmentId)
-                          ? "Connected"
-                          : "Connect"}
-                    </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={
-                        removingEnvironmentId === connection.environmentId
-                          ? `Removing ${connection.label}`
-                          : `Remove ${connection.label}`
-                      }
-                      aria-busy={removingEnvironmentId === connection.environmentId}
-                      disabled={connectingEnvironmentId !== null || removingEnvironmentId !== null}
-                      onClick={async () => {
-                        setRemovingEnvironmentId(connection.environmentId);
-                        try {
-                          disconnectEnvironmentApi(connection.environmentId);
-                          await removeManualConnection(connection.environmentId);
-                          setSavedConnections(await listManualConnections());
-                          setConnectedIds(new Set(connectedEnvironmentIds()));
-                        } catch (error) {
-                          toastManager.add({
-                            title: "Could not remove environment",
-                            description:
-                              error instanceof Error ? error.message : "Try again in a moment.",
-                            type: "error",
-                          });
-                        } finally {
-                          setRemovingEnvironmentId(null);
-                        }
-                      }}
-                    >
-                      {removingEnvironmentId === connection.environmentId ? (
-                        <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Trash2Icon className="size-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
+                    </div>
                   </div>
                 ))}
               </div>
-            ) : null}
-            <div className="pt-2">
-              <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-                <DialogTrigger
-                  render={
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs h-8 gap-1.5 font-semibold"
+            </div>
+          )}
+          <div className="border-t border-border/50 px-4 py-3 first:border-t-0 sm:px-5">
+            <Dialog
+              open={isAddOpen}
+              onOpenChange={(open) => {
+                if (open) setIsAddOpen(true);
+                else closeAddEnvironment();
+              }}
+            >
+              <DialogTrigger
+                render={
+                  <Button size="sm" variant="outline" className="text-xs h-8 gap-1.5 font-semibold">
+                    <PlusIcon className="size-3.5" />
+                    Add environment
+                  </Button>
+                }
+              />
+              <DialogContent className="max-w-[520px]">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-[18px]">
+                    <MonitorIcon className="size-5 text-foreground" />
+                    Add Environment
+                  </DialogTitle>
+                  <DialogDescription className="text-[13px]">
+                    Pair another environment directly or through SSH.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogPanel className="space-y-6 pt-2 pb-3">
+                  <>
+                    {/* Connection Type Toggle */}
+                    <OrbitGroup
+                      className="tabs-segmented grid grid-cols-2 rounded-control w-full"
+                      role="group"
+                      aria-label="Connection type"
                     >
-                      <PlusIcon className="size-3.5" />
-                      Add environment
-                    </Button>
-                  }
-                />
-                <DialogContent className="max-w-[520px]">
-                  <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2 text-[18px]">
-                      <MonitorIcon className="size-5 text-foreground" />
-                      Add Environment
-                    </DialogTitle>
-                    <DialogDescription className="text-[13px]">
-                      Pair another environment directly or through SSH.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <DialogPanel className="space-y-6 pt-2 pb-3">
-                    <>
-                      {/* Connection Type Toggle */}
-                      <OrbitGroup
-                        className="tabs-segmented grid grid-cols-2 rounded-full w-full"
-                        role="group"
-                        aria-label="Connection type"
+                      <button
+                        type="button"
+                        onClick={() => setAddMode("remote")}
+                        aria-pressed={addMode === "remote"}
+                        className={cn(
+                          "flex items-center justify-center gap-2 py-2 px-3 rounded-control text-xs font-semibold transition-all",
+                          addMode === "remote"
+                            ? "font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        <button
-                          type="button"
-                          onClick={() => setAddMode("remote")}
-                          aria-pressed={addMode === "remote"}
-                          className={cn(
-                            "flex items-center justify-center gap-2 py-2 px-3 rounded-full text-xs font-semibold transition-all",
-                            addMode === "remote"
-                              ? "font-semibold"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          <Link2Icon className="size-3.5" />
-                          Remote link
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAddMode("ssh")}
-                          aria-pressed={addMode === "ssh"}
-                          className={cn(
-                            "flex items-center justify-center gap-2 py-2 px-3 rounded-full text-xs font-semibold transition-all",
-                            addMode === "ssh"
-                              ? "font-semibold"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          <TerminalIcon className="size-3.5" />
-                          SSH connection
-                        </button>
-                      </OrbitGroup>
+                        <Link2Icon className="size-3.5" />
+                        Remote link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddMode("ssh")}
+                        aria-pressed={addMode === "ssh"}
+                        className={cn(
+                          "flex items-center justify-center gap-2 py-2 px-3 rounded-control text-xs font-semibold transition-all",
+                          addMode === "ssh"
+                            ? "font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <TerminalIcon className="size-3.5" />
+                        SSH connection
+                      </button>
+                    </OrbitGroup>
 
-                      {/* Fields */}
-                      {addMode === "remote" ? (
-                        <div className="space-y-4 text-left">
-                          <div className="space-y-1">
-                            <label className="text-xs font-semibold text-foreground">
-                              Backend Host Address
-                            </label>
-                            <Input
-                              aria-label="Remote backend address"
-                              aria-required="true"
-                              value={remoteHost}
-                              onChange={(e) => setRemoteHost(e.target.value)}
-                              placeholder="e.g. https://my-server.tailnet.ts.net"
-                              className="text-xs h-9 bg-background/50"
-                            />
-                            <span className="text-[11px] text-muted-foreground block mt-0.5">
-                              Enter the URL or MagicDNS address of your remote editor instance.
-                            </span>
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="text-xs font-semibold text-foreground">
-                              Pairing Code
-                            </label>
-                            <Input
-                              aria-label="Pairing code"
-                              aria-required="true"
-                              type="password"
-                              value={pairingCode}
-                              onChange={(e) => setPairingCode(e.target.value)}
-                              placeholder="Enter pairing verification token"
-                              className="text-xs h-9 bg-background/50"
-                            />
-                            <span className="text-[11px] text-muted-foreground block mt-0.5">
-                              The access token shown in the host environment settings.
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="space-y-4 text-left">
-                          <div className="grid grid-cols-3 gap-3">
-                            <div className="col-span-2 space-y-1">
-                              <label className="text-xs font-semibold text-foreground">
-                                SSH Host / Alias
-                              </label>
-                              <Input
-                                aria-label="SSH host or alias"
-                                aria-required="true"
-                                value={sshHost}
-                                onChange={(e) => setSshHost(e.target.value)}
-                                placeholder="e.g. user@hostname"
-                                className="text-xs h-9 bg-background/50"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-xs font-semibold text-foreground">Port</label>
-                              <Input
-                                aria-label="SSH port"
-                                aria-required="true"
-                                inputMode="numeric"
-                                value={sshPort}
-                                onChange={(event) => setSshPort(event.target.value)}
-                                placeholder="22"
-                                className="text-xs h-9 bg-background/50"
-                              />
-                            </div>
-                          </div>
-                          <span className="text-[11px] text-muted-foreground block">
-                            Uses local SSH config files, credentials, and secure port-forwarding
-                            tunnels.
+                    {/* Fields */}
+                    {addMode === "remote" ? (
+                      <div className="space-y-4 text-left">
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-foreground">
+                            Backend Host Address
+                          </label>
+                          <Input
+                            aria-label="Remote backend address"
+                            aria-required="true"
+                            value={remoteHost}
+                            onChange={(e) => setRemoteHost(e.target.value)}
+                            placeholder="e.g. https://my-server.tailnet.ts.net"
+                            className="text-xs h-9 bg-background/50"
+                          />
+                          <span className="text-[11px] text-muted-foreground block mt-0.5">
+                            Enter the URL or MagicDNS address of your remote editor instance.
                           </span>
                         </div>
-                      )}
 
-                      {/* Footer Actions */}
-                      <div className="flex items-center justify-end gap-2 pt-5 border-t border-border/40">
-                        <DialogClose
-                          render={
-                            <Button size="sm" variant="ghost" className="text-xs h-8">
-                              Cancel
-                            </Button>
-                          }
-                        />
-                        <Button
-                          size="sm"
-                          variant="default"
-                          onClick={handleAddEnvironment}
-                          disabled={
-                            isSavingConnection ||
-                            (addMode === "remote"
-                              ? validateRemoteHost(remoteHost) !== null || !pairingCode.trim()
-                              : validateSshTarget(sshHost) !== null ||
-                                validateSshPort(sshPort) !== null)
-                          }
-                          className="text-xs h-8 font-semibold"
-                        >
-                          {isSavingConnection && (
-                            <LoaderCircleIcon className="mr-1 size-3.5 animate-spin" />
-                          )}
-                          {isSavingConnection ? "Connecting…" : "Add environment"}
-                        </Button>
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-foreground">
+                            Pairing Code
+                          </label>
+                          <Input
+                            aria-label="Pairing code"
+                            aria-required="true"
+                            type="password"
+                            value={pairingCode}
+                            onChange={(e) => setPairingCode(e.target.value)}
+                            placeholder="Enter pairing verification token"
+                            className="text-xs h-9 bg-background/50"
+                          />
+                          <span className="text-[11px] text-muted-foreground block mt-0.5">
+                            The pairing code from the host environment settings.
+                          </span>
+                        </div>
+                        <label className="flex cursor-pointer items-start gap-2.5">
+                          <Checkbox
+                            className="mt-0.5"
+                            aria-labelledby={settingsAccessLabelId}
+                            aria-describedby={settingsAccessDescriptionId}
+                            checked={requestSettingsAccess}
+                            disabled={isSavingConnection}
+                            onCheckedChange={setRequestSettingsAccess}
+                          />
+                          <span className="space-y-1">
+                            <span
+                              id={settingsAccessLabelId}
+                              className="block text-xs font-semibold"
+                            >
+                              Request settings access
+                            </span>
+                            <span
+                              id={settingsAccessDescriptionId}
+                              className="block text-[11px] text-muted-foreground"
+                            >
+                              Allows this device to edit settings, including Linear accounts and
+                              project bindings. Use a code made with settings access on the host.
+                            </span>
+                          </span>
+                        </label>
                       </div>
-                    </>
-                  </DialogPanel>
-                </DialogContent>
-              </Dialog>
-            </div>
+                    ) : (
+                      <div className="space-y-4 text-left">
+                        <div className="grid grid-cols-3 gap-3">
+                          <div className="col-span-2 space-y-1">
+                            <label className="text-xs font-semibold text-foreground">
+                              SSH Host / Alias
+                            </label>
+                            <Input
+                              aria-label="SSH host or alias"
+                              aria-required="true"
+                              value={sshHost}
+                              onChange={(e) => setSshHost(e.target.value)}
+                              placeholder="e.g. user@hostname"
+                              className="text-xs h-9 bg-background/50"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-foreground">Port</label>
+                            <Input
+                              aria-label="SSH port"
+                              aria-required="true"
+                              inputMode="numeric"
+                              value={sshPort}
+                              onChange={(event) => setSshPort(event.target.value)}
+                              placeholder="22"
+                              className="text-xs h-9 bg-background/50"
+                            />
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground block">
+                          Uses local SSH config files, credentials, and secure port-forwarding
+                          tunnels.
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Footer Actions */}
+                    <div className="flex items-center justify-end gap-2 pt-5 border-t border-border/40">
+                      <DialogClose
+                        render={
+                          <Button size="sm" variant="ghost" className="text-xs h-8">
+                            Cancel
+                          </Button>
+                        }
+                      />
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={handleAddEnvironment}
+                        disabled={
+                          isSavingConnection ||
+                          connectingEnvironmentId !== null ||
+                          removingEnvironmentId !== null ||
+                          (addMode === "remote"
+                            ? validateRemoteHost(remoteHost) !== null || !pairingCode.trim()
+                            : validateSshTarget(sshHost) !== null ||
+                              validateSshPort(sshPort) !== null)
+                        }
+                        className="text-xs h-8 font-semibold"
+                      >
+                        {isSavingConnection && (
+                          <LoaderCircleIcon className="mr-1 size-3.5 animate-spin" />
+                        )}
+                        {isSavingConnection ? "Connecting…" : "Add environment"}
+                      </Button>
+                    </div>
+                  </>
+                </DialogPanel>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
       </SettingsSection>
 
-      <p className="text-xs text-muted-foreground/60 px-0.5">
+      <IssueTrackerSettings />
+
+      <p className="px-0.5 text-xs text-muted-foreground/70">
         Remote environments let Tabs connect to other machines, VMs, or instances running the
         editor. Use Tailscale for secure encrypted access without port forwarding.
       </p>

@@ -10,6 +10,7 @@ import {
   type NativeApi,
   type DesktopBridge,
   type PreviewAutomationStreamEvent,
+  type PreviewSessionSnapshot,
 } from "@tabs/contracts";
 import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -64,9 +65,29 @@ it("dispatches the exact environment's browser work and drops events from a reti
   >(async ({ requestId }) =>
     requestId === "checking-screenshot" ? pendingScreenshotAuthorization : true,
   );
+  const openedPreview: PreviewSessionSnapshot = {
+    threadId,
+    tabId: PreviewTabId.make("preview-opened"),
+    navStatus: { _tag: "Idle" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-11-25T00:00:00Z",
+  };
+  let finishPreviewAllocation!: (snapshot: PreviewSessionSnapshot) => void;
+  const pendingPreviewAllocation = new Promise<PreviewSessionSnapshot>((resolve) => {
+    finishPreviewAllocation = resolve;
+  });
+  const open = vi
+    .fn<NativeApi["preview"]["open"]>()
+    .mockResolvedValueOnce(openedPreview)
+    .mockReturnValueOnce(pendingPreviewAllocation);
   readNativeApi.mockReturnValue({
     server: { getConfig: async () => ({ environment: { environmentId } }) },
-    preview: { automation: { connect, respond, authorizeDeviceScreenshot } },
+    preview: {
+      automation: { connect, respond, authorizeDeviceScreenshot },
+      open,
+      reportProfiles: async () => undefined,
+    },
   });
   let finishControlCheck!: (control: { controlEpoch: number }) => void;
   const pendingControl = new Promise<{ controlEpoch: number }>((resolve) => {
@@ -153,7 +174,7 @@ it("dispatches the exact environment's browser work and drops events from a reti
       requestId: "work-attachment",
     });
 
-    receive({
+    const openingRequest = {
       type: "request",
       connectionId: "connection-1",
       request: {
@@ -163,8 +184,14 @@ it("dispatches the exact environment's browser work and drops events from a reti
         timeoutMs: 15000,
         input: { url: "https://qa.example.test" },
       },
+    } satisfies PreviewAutomationStreamEvent;
+    receive(openingRequest);
+    await expect.poll(() => ensureBrowserSession.mock.calls.length).toBe(1);
+    receive({
+      ...openingRequest,
+      request: { ...openingRequest.request, requestId: "allocating-tab" },
     });
-    expect(ensureBrowserSession).toHaveBeenCalledOnce();
+    await expect.poll(() => open.mock.calls.length).toBe(2);
     receive({
       type: "request",
       connectionId: "connection-1",
@@ -185,6 +212,7 @@ it("dispatches the exact environment's browser work and drops events from a reti
     await expect.poll(() => authorizeDeviceScreenshot.mock.calls.length).toBe(2);
     options?.onDisconnect?.();
     finishScreenshotAuthorization(true);
+    finishPreviewAllocation({ ...openedPreview, tabId: PreviewTabId.make("retired-preview") });
     finishOpen();
     finishControlCheck({ controlEpoch: 1 });
     receive(upload("connection-1", "between-connections"));
@@ -199,6 +227,7 @@ it("dispatches the exact environment's browser work and drops events from a reti
         ok: true,
       }),
     );
+    expect(ensureBrowserSession).toHaveBeenCalledOnce();
     expect(activateBrowserSession).not.toHaveBeenCalled();
     expect(runBrowserAutomation.mock.calls.map(([input]) => input.operation)).toEqual([
       "assertControl",

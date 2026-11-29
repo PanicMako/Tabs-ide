@@ -5,7 +5,9 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import {
+  clearStaleDesktopDevEntries,
   createDevRunnerEnv,
+  DESKTOP_DEV_ENTRY_FILES,
   findFirstAvailableOffset,
   matchesLocalProviderServerCommand,
   resolveModePortOffsets,
@@ -13,6 +15,18 @@ import {
 } from "./dev-runner.ts";
 
 it.layer(NodeServices.layer)("dev-runner", (it) => {
+  describe("stale desktop dev entries", () => {
+    it("removes every file dev-electron waits for, so Electron waits for a fresh build", () => {
+      const removed: string[] = [];
+      clearStaleDesktopDevEntries("/repo", (path) => removed.push(path));
+      assert.deepStrictEqual(
+        removed,
+        DESKTOP_DEV_ENTRY_FILES.map((file) => resolve("/repo", file)),
+      );
+      assert.ok(removed.includes(resolve("/repo", "apps/server/dist/index.mjs")));
+    });
+  });
+
   describe("local provider process detection", () => {
     it("recognizes Kilo's launcher and native worker", () => {
       assert.equal(

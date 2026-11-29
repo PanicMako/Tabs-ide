@@ -24,6 +24,7 @@ import * as ServerConfig from "../../config.ts";
 import * as OpenCode2Client from "../../provider/opencode2/OpenCode2Client.ts";
 import * as OpenCode2Server from "../../provider/opencode2/OpenCode2Server.ts";
 import * as IdAllocator from "../IdAllocator.ts";
+import type { ProviderAdapterV2OpenSessionInput } from "../ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "../testkit/ProviderReplayGate.testkit.ts";
 import {
@@ -61,12 +62,30 @@ const operationOf = (
   body: unknown,
 ) => {
   const session = /^\/api\/session\/([^/]+)(\/.*)?$/.exec(path);
+  const shellOutput = /^\/api\/shell\/([^/]+)\/output$/.exec(path);
+  if (method === "GET" && shellOutput !== null) {
+    return { type: "shell.output", input: { id: shellOutput[1], ...query } };
+  }
+  const shell = /^\/api\/shell\/([^/]+)$/.exec(path);
+  if (shell !== null && (method === "GET" || method === "DELETE")) {
+    return {
+      type: method === "GET" ? "shell.get" : "shell.remove",
+      input: { id: shell[1], ...query },
+    };
+  }
   if (method === "GET" && path === "/api/event") return { type: "event.subscribe" };
   if (method === "GET" && path === "/api/model") return { type: "model.list", input: query };
   if (method === "GET" && path === "/api/agent") return { type: "agent.list", input: query };
   if (method === "POST" && path === "/api/session") return { type: "session.create", input: body };
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
+  const rpc = /^\/api\/rpc\/([^/]+)\/([^/]+)$/.exec(path);
+  if (method === "POST" && rpc !== null) {
+    return {
+      type: "rpc.call",
+      input: { rpcID: rpc[1], method: rpc[2], ...query, ...(body as object) },
+    };
+  }
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
   if (mcp !== null && method === "PUT") {
     return { type: "mcp.add", input: { server: mcp[1], ...query, ...(body as object) } };
@@ -294,14 +313,19 @@ function layerRegistry(
  */
 export const openCode2ReplayRuntime = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean; readonly borrowers?: { current: number } },
+  options?: {
+    readonly external?: boolean;
+    readonly borrowers?: { current: number };
+    readonly version?: string;
+    readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
+  },
 ) =>
   Effect.gen(function* () {
     const adapter = yield* makeReplayAdapter(
       {
         provider: OPENCODE_PROVIDER,
         protocol: OPENCODE2_HTTP_PROTOCOL,
-        version: "2.0.18",
+        version: options?.version ?? "2.0.18",
         scenario: "opencode2_adapter",
         entries,
       },
@@ -314,6 +338,9 @@ export const openCode2ReplayRuntime = (
         instanceId: ProviderInstanceId.make("opencode"),
         model: "opencode/big-pickle",
       },
+      ...(options?.publishCommandOutput === undefined
+        ? {}
+        : { publishCommandOutput: options.publishCommandOutput }),
       // Opened where the adapter tests' threads run, as T3 opens a session for its first thread.
       runtimePolicy: {
         runtimeMode: "full-access",

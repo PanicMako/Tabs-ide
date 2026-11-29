@@ -38,17 +38,80 @@ import {
 } from "./baseSchemas.ts";
 import {
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { SecretReference } from "./secretReference.ts";
 import {
-  CloudSpeechApiKey,
+  PEER_LINK_INVITE_PATH,
+  PEER_LINK_ISSUE_CLIENT_PAIRING_PATH,
+  PEER_LINK_NAMES_PATH,
+  PEER_LINK_PAIR_CLIENT_PATH,
+  PEER_LINK_SESSION_END_PATH,
+  PEER_LINK_SESSION_PATH,
+  PEER_LINK_UNLINK_PATH,
+  PEER_LINKS_PATH,
+  PeerLink,
+  PeerLinkClientPairingCredential,
+  PeerLinkClientPairingInput,
+  PeerLinkClientPairingResult,
+  PeerLinkCreateInput,
+  PeerLinkError,
+  PeerLinkInvite,
+  PeerLinkInviteInput,
+  PeerLinkList,
+  PeerLinkName,
+  PeerLinkRemoveInput,
+  PeerLinkRemoveResult,
+  PeerLinkSession,
+} from "./peerLink.ts";
+import {
+  PEER_WORKFLOW_INTERRUPT_PATH,
+  PEER_WORKFLOW_RESULT_PATH,
+  PEER_WORKFLOW_START_PATH,
+  PeerWorkflowError,
+  PeerWorkflowInterruptResult,
+  PeerWorkflowResult,
+  PeerWorkflowStartInput,
+  PeerWorkflowTurn,
+} from "./peerWorkflow.ts";
+import {
+  PEER_RECEIVE_THREAD_ACTION_PATH,
+  PEER_RECEIVE_THREAD_HISTORY_PATH,
+  PEER_RECEIVE_THREAD_ITEM_PATH,
+  PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREAD_STREAM_PATH,
+  PEER_RECEIVE_THREADS_PATH,
+  PEER_THREAD_ACTION_PATH,
+  PEER_THREAD_HISTORY_PATH,
+  PEER_THREAD_ITEM_PATH,
+  PEER_THREAD_PATH,
+  PEER_THREAD_STREAM_PATH,
+  PEER_THREAD_SHARES_PATH,
+  PEER_THREADS_PATH,
+  PeerThreadAction,
+  PeerThreadActionInput,
+  PeerThreadEnvironment,
+  PeerThreadError,
+  PeerThreadHistoryInput,
+  PeerThreadHistoryRef,
+  PeerThreadIds,
+  PeerThreadItemInput,
+  PeerThreadItemRef,
+  PeerThreadManifest,
+  PeerThreadRef,
+  PeerThreadShares,
+  PeerThreadShareChange,
+  PeerThreadSnapshot,
+} from "./peerThread.ts";
+import {
+  CloudSpeechKeyInput,
   CloudSpeechError,
   CloudSpeechKeys,
   CloudSpeechModelId,
+  SpeechModelId,
   CloudSpeechModels,
   CloudSpeechProvider,
   EnvironmentSpeechAccelerationRequest,
@@ -536,6 +599,178 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const PeerLinkOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError] as const;
+
+export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks")
+  .add(
+    HttpApiEndpoint.get("list", PEER_LINKS_PATH, {
+      headers: OptionalBearerHeaders,
+      success: PeerLinkList,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.get("names", PEER_LINK_NAMES_PATH, {
+      headers: OptionalBearerHeaders,
+      success: Schema.Array(PeerLinkName),
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("invite", PEER_LINK_INVITE_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkInviteInput,
+      success: PeerLinkInvite,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("link", PEER_LINKS_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkCreateInput,
+      success: PeerLink,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("unlink", PEER_LINK_UNLINK_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkRemoveInput,
+      success: PeerLinkRemoveResult,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.get("session", PEER_LINK_SESSION_PATH, {
+      headers: OptionalBearerHeaders,
+      success: PeerLinkSession,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("pairClient", PEER_LINK_PAIR_CLIENT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingInput,
+      success: PeerLinkClientPairingResult,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("issueClientPairing", PEER_LINK_ISSUE_CLIENT_PAIRING_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingInput,
+      success: PeerLinkClientPairingCredential,
+      error: PeerLinkOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("endSession", PEER_LINK_SESSION_END_PATH, {
+      headers: OptionalBearerHeaders,
+      success: Schema.Struct({ ended: Schema.Boolean }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
+const PeerWorkflowOperationErrors = [
+  ...EnvironmentScopedOperationErrors,
+  EnvironmentResourceNotFoundError,
+  PeerWorkflowError,
+] as const;
+
+export class EnvironmentPeerWorkflowsHttpApi extends HttpApiGroup.make("peerWorkflows")
+  .add(
+    HttpApiEndpoint.post("start", PEER_WORKFLOW_START_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowStartInput,
+      success: PeerWorkflowTurn,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("result", PEER_WORKFLOW_RESULT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowTurn,
+      success: PeerWorkflowResult,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+    HttpApiEndpoint.post("interrupt", PEER_WORKFLOW_INTERRUPT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: PeerWorkflowTurn,
+      success: PeerWorkflowInterruptResult,
+      error: PeerWorkflowOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
+const PeerThreadOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError, PeerThreadError] as const;
+
+export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThreads").add(
+  HttpApiEndpoint.get("list", PEER_THREADS_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadEnvironment,
+    success: PeerThreadManifest,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("stream", PEER_THREAD_STREAM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadRef,
+    success: HttpApiSchema.StreamUint8Array({ contentType: "application/x-ndjson" }),
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveStream", PEER_RECEIVE_THREAD_STREAM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadIds,
+    success: HttpApiSchema.StreamUint8Array({ contentType: "application/x-ndjson" }),
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("snapshot", PEER_THREAD_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadRef,
+    success: PeerThreadSnapshot,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("history", PEER_THREAD_HISTORY_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadHistoryRef,
+    success: OrchestrationV2ThreadHistoryPage,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("item", PEER_THREAD_ITEM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadItemRef,
+    success: OrchestrationV2GetTurnItemResult,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("action", PEER_THREAD_ACTION_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadActionInput,
+    success: PeerThreadIds,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("shares", PEER_THREAD_SHARES_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadIds,
+    success: PeerThreadShares,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("changeShare", PEER_THREAD_SHARES_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadShareChange,
+    success: Schema.Struct({ updated: Schema.Boolean }),
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveList", PEER_RECEIVE_THREADS_PATH, {
+    headers: OptionalBearerHeaders,
+    success: PeerThreadManifest,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveSnapshot", PEER_RECEIVE_THREAD_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadIds,
+    success: PeerThreadSnapshot,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveHistory", PEER_RECEIVE_THREAD_HISTORY_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadHistoryInput,
+    success: OrchestrationV2ThreadHistoryPage,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("receiveItem", PEER_RECEIVE_THREAD_ITEM_PATH, {
+    headers: OptionalBearerHeaders,
+    query: PeerThreadItemInput,
+    success: OrchestrationV2GetTurnItemResult,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("receiveAction", PEER_RECEIVE_THREAD_ACTION_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerThreadAction,
+    success: PeerThreadIds,
+    error: PeerThreadOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
   threadId: ThreadId,
 });
@@ -723,13 +958,9 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       params: Schema.Struct({ provider: CloudSpeechProvider }),
       // A reference names a secret held by a secret provider, such as a 1Password item, rather than
       // handing the server the key itself.
-      payload: Schema.Struct({
-        key: Schema.NullOr(
-          Schema.Union([Schema.RedactedFromValue(CloudSpeechApiKey), SecretReference]),
-        ),
-      }),
+      payload: CloudSpeechKeyInput,
       success: HttpApiSchema.NoContent,
-      error: EnvironmentScopedOperationErrors,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -744,7 +975,10 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.post("transcribeCloud", "/api/voice/cloud/:provider/transcribe", {
       headers: OptionalBearerHeaders,
       params: Schema.Struct({ provider: CloudSpeechProvider }),
-      query: Schema.Struct({ model: Schema.optionalKey(CloudSpeechModelId) }),
+      query: Schema.Struct({
+        model: Schema.optionalKey(CloudSpeechModelId),
+        expectedModel: Schema.optionalKey(SpeechModelId),
+      }),
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,
       error: [
@@ -837,6 +1071,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
   .add(
     HttpApiEndpoint.post("transcribe", "/api/voice/transcribe", {
       headers: OptionalBearerHeaders,
+      query: { modelId: Schema.optionalKey(SpeechModelId) },
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
@@ -856,6 +1091,9 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
+  .add(EnvironmentPeerLinksHttpApi)
+  .add(EnvironmentPeerWorkflowsHttpApi)
+  .add(EnvironmentPeerThreadsHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)

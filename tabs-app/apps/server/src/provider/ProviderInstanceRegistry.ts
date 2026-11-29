@@ -59,6 +59,7 @@ import {
 import {
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
+  type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ProviderDriverKind,
@@ -75,6 +76,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { disallowedDriverReason } from "../policy/managedProviders.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "./ProviderDriver.ts";
@@ -101,6 +103,8 @@ export class ProviderInstanceRegistry extends Context.Service<
      * directly into `ProviderRegistry` output.
      */
     readonly listUnavailable: Effect.Effect<ReadonlyArray<ServerProvider>>;
+    /** Resolve the policy against the configured driver, including unavailable instances. */
+    readonly policyDenial?: (instanceId: ProviderInstanceId) => Effect.Effect<string | undefined>;
     /**
      * Push notification stream emitted whenever the registry's contents
      * change — instance added, removed, or rebuilt. The payload is `void`
@@ -329,6 +333,7 @@ const makeReconcile = <R>(input: {
   readonly state: RegistryState;
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly parentScope: Scope.Scope;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
 }): ((
   configMap: ProviderInstanceConfigMap,
   options?: { readonly rebuild?: (entry: ProviderInstanceConfig) => boolean },
@@ -386,6 +391,23 @@ const makeReconcile = <R>(input: {
         if (existing !== undefined && !replacedIds.has(instanceId)) {
           // No-op update: keep the existing live entry and scope.
           builtEntries.set(instanceId, existing);
+          continue;
+        }
+
+        const reason = disallowedDriverReason(input.managedPolicy, entry.driver);
+        if (reason !== undefined) {
+          const previous = previousUnavailable.get(instanceId);
+          builtUnavailable.set(
+            instanceId,
+            yield* buildUnavailableProviderSnapshot({
+              driverKind: entry.driver,
+              instanceId,
+              displayName: entry.displayName ?? driversById.get(entry.driver)?.metadata.displayName,
+              accentColor: entry.accentColor,
+              reason,
+              ...(previous === undefined ? {} : { checkedAt: previous.checkedAt }),
+            }),
+          );
           continue;
         }
 
@@ -455,6 +477,7 @@ const makeReconcile = <R>(input: {
 export const makeProviderInstanceRegistry = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
   readonly configMap: ProviderInstanceConfigMap;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
 }): Effect.Effect<
   {
     readonly registry: ProviderInstanceRegistry["Service"];
@@ -487,7 +510,12 @@ export const makeProviderInstanceRegistry = <R>(input: {
 
     const lastConfigMap = yield* Ref.make<ProviderInstanceConfigMap>({});
     const state: RegistryState = { entries, unavailable, changes, lastConfigMap };
-    const reconcileWithR = makeReconcile({ state, driversById, parentScope });
+    const reconcileWithR = makeReconcile({
+      state,
+      driversById,
+      parentScope,
+      managedPolicy: input.managedPolicy,
+    });
     const reconcile: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["reconcile"] =
       (configMap) => reconcileWithR(configMap).pipe(Effect.provideContext(driverContext));
     const refreshSecret: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["refreshSecret"] =
@@ -518,6 +546,12 @@ export const makeProviderInstanceRegistry = <R>(input: {
     yield* reconcile(input.configMap);
 
     const registry: ProviderInstanceRegistry["Service"] = {
+      policyDenial: (id) =>
+        Ref.get(lastConfigMap).pipe(
+          Effect.map((entries) =>
+            disallowedDriverReason(input.managedPolicy, entries[id]?.driver ?? id),
+          ),
+        ),
       getInstance: (id) => Ref.get(entries).pipe(Effect.map((map) => map.get(id)?.instance)),
       listInstances: Ref.get(entries).pipe(
         Effect.map(
@@ -562,6 +596,7 @@ export const makeProviderInstanceRegistry = <R>(input: {
 export const layer = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
   readonly configMap: ProviderInstanceConfigMap;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
 }): Layer.Layer<
   ProviderInstanceRegistry | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
   never,

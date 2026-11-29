@@ -8,6 +8,8 @@ import {
   ClientSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  resolveClaudeIdleCompaction,
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
@@ -64,11 +66,31 @@ describe("thread confirmation settings", () => {
   });
 });
 
+describe("sidebar density settings", () => {
+  it("preserves the existing sidebar for older settings snapshots", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      boringSidebarEnabled: false,
+      boringSidebarMultilineRows: false,
+    });
+  });
+
+  it("retains the two-line preference when switching off the project folder layout", () => {
+    const multiline = decodeClientSettingsPatch({ boringSidebarMultilineRows: true });
+    const disableFolder = decodeClientSettingsPatch({ boringSidebarEnabled: false });
+    expect(disableFolder).toEqual({ boringSidebarEnabled: false });
+    expect(
+      encodeClientSettings(decodeClientSettings({ ...multiline, ...disableFolder })),
+    ).toMatchObject({ boringSidebarEnabled: false, boringSidebarMultilineRows: true });
+  });
+});
+
 describe("new work defaults", () => {
   it("keeps new threads at full access and the project picker at the system default", () => {
     const settings = decodeServerSettings({});
     expect(settings.defaultRuntimeMode).toBe("full-access");
     expect(settings.addProjectBaseDirectory).toBe("");
+    expect(settings.ghqCloneLayout).toBe(false);
+    expect(decodeServerSettingsPatch({ ghqCloneLayout: true }).ghqCloneLayout).toBe(true);
   });
 });
 
@@ -154,6 +176,31 @@ describe("ServerSettings default permissions", () => {
       decodeServerSettingsPatch({
         projectSettingsOverrides: { project: { defaultRuntimeMode: "unsupported" } },
       }),
+    ).toThrow();
+  });
+});
+
+describe("ServerSettings usage history", () => {
+  it("supplies a 92-day retention and no filter for old settings", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      usageHistoryRetentionDays: 92,
+      usageModelFilter: {},
+    });
+  });
+
+  it("round-trips unlimited retention and combined model rules", () => {
+    const patch = {
+      usageHistoryRetentionDays: "unlimited",
+      usageModelFilter: {
+        include: [{ model: "model-1" }],
+        exclude: [{ provider: "codex", model: "model-2" }],
+      },
+    };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
+    expect(() => decodeServerSettingsPatch({ usageHistoryRetentionDays: 0 })).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ usageModelFilter: { include: [{ model: "" }] } }),
     ).toThrow();
   });
 });
@@ -366,6 +413,23 @@ describe("ClientSettings chat width", () => {
   it("rejects unsupported widths", () => {
     expect(() => decodeClientSettings({ chatWidth: "huge" })).toThrow();
     expect(() => decodeClientSettingsPatch({ chatWidth: "huge" })).toThrow();
+  });
+});
+
+describe("ClientSettings HTML preview width", () => {
+  it("defaults to the chat width for existing settings without a saved width", () => {
+    expect(decodeClientSettings({}).htmlPreviewWidth).toBe("chat");
+  });
+
+  it.each(["chat", "wide", "full"])("round-trips the %s width", (htmlPreviewWidth) => {
+    const settings = decodeClientSettings({ htmlPreviewWidth });
+    expect(encodeClientSettings(settings).htmlPreviewWidth).toBe(htmlPreviewWidth);
+    expect(decodeClientSettingsPatch({ htmlPreviewWidth }).htmlPreviewWidth).toBe(htmlPreviewWidth);
+  });
+
+  it("rejects unsupported widths", () => {
+    expect(() => decodeClientSettings({ htmlPreviewWidth: "huge" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ htmlPreviewWidth: "huge" })).toThrow();
   });
 });
 
@@ -692,8 +756,8 @@ describe("ClientSettings send shortcut", () => {
 });
 
 describe("ClientSettings follow-up behavior", () => {
-  it("defaults to queue and accepts either behavior", () => {
-    expect(decodeClientSettings({}).followUpBehavior).toBe("queue");
+  it("defaults to steer and accepts either behavior", () => {
+    expect(decodeClientSettings({}).followUpBehavior).toBe("steer");
     for (const followUpBehavior of ["queue", "steer"]) {
       expect(decodeClientSettings({ followUpBehavior }).followUpBehavior).toBe(followUpBehavior);
       expect(decodeClientSettingsPatch({ followUpBehavior }).followUpBehavior).toBe(
@@ -702,6 +766,20 @@ describe("ClientSettings follow-up behavior", () => {
     }
     expect(() => decodeClientSettingsPatch({ followUpBehavior: "invalid" })).toThrow();
   });
+});
+
+it("defaults the Working shelf on and preserves an explicit opt-out", () => {
+  expect(decodeClientSettings({}).sidebarWorkingShelfEnabled).toBe(true);
+  expect(
+    decodeClientSettings({ sidebarWorkingShelfEnabled: false }).sidebarWorkingShelfEnabled,
+  ).toBe(false);
+});
+
+it("defaults math rendering off and keeps a saved opt-in", () => {
+  const enabled = { mathRenderingEnabled: true };
+  expect(decodeClientSettings({}).mathRenderingEnabled).toBe(false);
+  expect(decodeClientSettings(enabled)).toMatchObject(enabled);
+  expect(decodeClientSettingsPatch(enabled)).toMatchObject(enabled);
 });
 
 describe("ClientSettings composer collapse", () => {
@@ -1140,5 +1218,85 @@ describe("ServerSettings.removeAgentCreditsOnMerge", () => {
         projectSettingsOverrides: { project: { removeAgentCreditsOnMerge: true } },
       }).projectSettingsOverrides["project" as ProjectId]?.removeAgentCreditsOnMerge,
     ).toBe(true);
+  });
+});
+
+describe("ServerSettings default appearance", () => {
+  it("defaults defaultAppearance and defaultAppearanceSetAt to empty strings", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      defaultTheme: "",
+      defaultThemeSetAt: "",
+      defaultAppearance: "",
+      defaultAppearanceSetAt: "",
+    });
+  });
+
+  it("round-trips defaultAppearance and defaultAppearanceSetAt", () => {
+    const decoded = decodeServerSettings({
+      defaultTheme: "dracula",
+      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
+    });
+    expect(encodeServerSettings(decoded)).toMatchObject({
+      defaultTheme: "dracula",
+      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
+    });
+  });
+
+  it("rejects unknown defaultAppearance values", () => {
+    expect(() => decodeServerSettings({ defaultAppearance: "midnight" })).toThrow();
+  });
+});
+
+describe("ClientSettings.language", () => {
+  it("defaults to English and accepts system, known locales, and forward-compatible tags", () => {
+    expect(decodeClientSettings({}).language).toBe("en");
+    expect(decodeClientSettings({ language: "system" }).language).toBe("system");
+    expect(decodeClientSettings({ language: "pt-BR" }).language).toBe("pt-BR");
+    expect(decodeClientSettings({ language: "future-xx" }).language).toBe("future-xx");
+    expect(decodeClientSettingsPatch({ language: "ja" }).language).toBe("ja");
+  });
+});
+
+describe("Claude idle compaction settings", () => {
+  it("honors a Claude instance override and falls back to the environment", () => {
+    const settings = decodeServerSettings({
+      idleCompaction: "beforeCacheExpires",
+      providerInstances: {
+        work: { driver: "claudeAgent", config: { idleCompaction: "off" } },
+        personal: { driver: "claudeAgent", config: {} },
+        codexWork: { driver: "codex" },
+      },
+    });
+    expect(resolveClaudeIdleCompaction(settings, "work")).toBe("off");
+    expect(resolveClaudeIdleCompaction(settings, "personal")).toBe("beforeCacheExpires");
+    expect(resolveClaudeIdleCompaction(settings, "claudeAgent")).toBe("beforeCacheExpires");
+    expect(resolveClaudeIdleCompaction(settings, "codexWork")).toBe("off");
+  });
+
+  it("decodes legacy settings and accepts a built-in Claude override patch", () => {
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: true }))).toBe(
+      "beforeCacheExpires",
+    );
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: false }))).toBe(
+      "onReturn",
+    );
+    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: "off" }))).toBe("off");
+    expect(
+      resolveClaudeIdleCompaction(
+        decodeServerSettings({
+          providers: { claudeAgent: { idleCompaction: "off" } },
+        }),
+        "claudeAgent",
+      ),
+    ).toBe("off");
+    expect(
+      decodeServerSettingsPatch({
+        providers: { claudeAgent: { idleCompaction: "default" } },
+      }),
+    ).toEqual({ providers: { claudeAgent: { idleCompaction: "default" } } });
   });
 });

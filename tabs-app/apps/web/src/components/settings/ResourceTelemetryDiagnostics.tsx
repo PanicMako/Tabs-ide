@@ -176,7 +176,7 @@ export function SourceStatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em]",
+        "inline-flex items-center gap-1.5 rounded-small border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em]",
         isNeutral && "border-border/70 bg-muted/45 text-muted-foreground",
         !isNeutral &&
           isHealthy &&
@@ -289,8 +289,8 @@ export function IconStat({
   return (
     <div
       className={cn(
-        "group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-3.5 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "group relative flex flex-col justify-between overflow-hidden rounded-surface border border-border/60 bg-card/85 p-3.5 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
       )}
     >
       <div>
@@ -340,8 +340,8 @@ export function AggregateCard({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "relative overflow-hidden rounded-surface border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200 hover:border-border hover:shadow-xs",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
       )}
     >
       <div className="flex items-center justify-between gap-3">
@@ -349,7 +349,7 @@ export function AggregateCard({
           <span className={cn("size-2 rounded-full", accentClass)} />
           <div className="text-[13px] font-semibold text-foreground tracking-tight">{label}</div>
         </div>
-        <div className="rounded-full bg-muted/60 border border-border/40 px-2 py-0.5 font-mono text-[9.5px] font-medium tabular-nums text-muted-foreground">
+        <div className="rounded-small bg-muted/60 border border-border/40 px-2 py-0.5 font-mono text-[9.5px] font-medium tabular-nums text-muted-foreground">
           {aggregate.processCount} {aggregate.processCount === 1 ? "proc" : "procs"}
         </div>
       </div>
@@ -448,7 +448,7 @@ export function HistoryWindowSelector({
 }) {
   return (
     <OrbitGroup
-      className="tabs-segmented inline-flex items-center select-none rounded-full"
+      className="tabs-segmented inline-flex items-center select-none rounded-control"
       role="group"
       aria-label="History window"
     >
@@ -459,7 +459,7 @@ export function HistoryWindowSelector({
           onClick={() => onSelect(option.windowMs)}
           aria-pressed={selectedWindowMs === option.windowMs}
           className={cn(
-            "font-semibold rounded-full transition-all px-2.5 py-1 text-xs cursor-pointer",
+            "font-semibold rounded-control transition-all px-2.5 py-1 text-xs cursor-pointer",
             selectedWindowMs === option.windowMs
               ? "bg-background text-foreground shadow-xs border border-foreground/20 dark:bg-accent"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
@@ -493,7 +493,7 @@ export function ResourceHistoryChart({
           <span className="h-1.5 w-3 rounded-full bg-amber-500/80" /> I/O writes
         </span>
       </div>
-      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/10 px-2 pt-3 pb-2">
+      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-control border border-border/40 bg-muted/10 px-2 pt-3 pb-2">
         {buckets.map((bucket, index) => {
           const cpuHeight = resourceHistoryBarHeight({
             value: bucket.avgCpuPercent,
@@ -516,15 +516,15 @@ export function ResourceHistoryChart({
                 render={
                   <div className="grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px">
                     <span
-                      className="block rounded-t-xs bg-foreground/65"
+                      className="block rounded-t-small bg-foreground/65"
                       style={{ height: `${cpuHeight}%` }}
                     />
                     <span
-                      className="block rounded-t-xs bg-sky-500/70"
+                      className="block rounded-t-small bg-sky-500/70"
                       style={{ height: `${readHeight}%` }}
                     />
                     <span
-                      className="block rounded-t-xs bg-amber-500/80"
+                      className="block rounded-t-small bg-amber-500/80"
                       style={{ height: `${writeHeight}%` }}
                     />
                   </div>
@@ -565,7 +565,7 @@ export function ProcessTreeName({
         <button
           type="button"
           onClick={() => onToggle(process)}
-          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-small text-muted-foreground hover:text-foreground"
           aria-label={collapsed ? `Expand ${name}` : `Collapse ${name}`}
         >
           <ChevronIcon className="size-3.5" />
@@ -603,7 +603,7 @@ export function ProcessActions({
           render={
             <button
               type="button"
-              className="cursor-pointer rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground/80 hover:border-border hover:bg-muted hover:text-foreground active:scale-95 transition"
+              className="cursor-pointer rounded-small border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground/80 hover:border-border hover:bg-muted hover:text-foreground active:scale-95 transition"
               onClick={() => onSignal(process, "SIGINT")}
             >
               INT
@@ -619,7 +619,7 @@ export function ProcessActions({
           render={
             <button
               type="button"
-              className="cursor-pointer rounded border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-destructive hover:border-destructive/40 hover:bg-destructive/20 active:scale-95 transition"
+              className="cursor-pointer rounded-small border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-destructive hover:border-destructive/40 hover:bg-destructive/20 active:scale-95 transition"
               onClick={() => onSignal(process, "SIGKILL")}
             >
               KILL
@@ -707,7 +707,7 @@ export function ProcessTable({
                 />
               </td>
               <td className="truncate px-3 py-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                <span className="inline-flex items-center gap-1.5 rounded-small border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-foreground/80">
                   <span
                     className={cn("size-1.5 rounded-full", categoryDotClass(process.category))}
                   />
@@ -815,7 +815,7 @@ export function HistoryProcessTable({
                 </Tooltip>
               </td>
               <td className="truncate px-3 py-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                <span className="inline-flex items-center gap-1.5 rounded-small border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-foreground/80">
                   <span
                     className={cn("size-1.5 rounded-full", categoryDotClass(process.category))}
                   />
@@ -948,7 +948,7 @@ export function ResourceMonitorHeaderSection({
     >
       <div className="space-y-4 p-4">
         {/* Footprint sampling indicator strip */}
-        <div className="flex flex-col gap-2.5 rounded-2xl border border-border/50 bg-card/60 backdrop-blur-xs px-4 py-3 sm:flex-row sm:items-center sm:justify-between shadow-xs">
+        <div className="flex flex-col gap-2.5 rounded-surface border border-border/50 bg-card/60 backdrop-blur-xs px-4 py-3 sm:flex-row sm:items-center sm:justify-between shadow-xs">
           <div className="flex items-center gap-2.5">
             <span className="relative flex size-2.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -957,7 +957,7 @@ export function ResourceMonitorHeaderSection({
             <span className="text-xs font-semibold text-foreground tracking-tight">
               Tabs System Footprint
             </span>
-            <span className="rounded-full bg-muted/70 border border-border/40 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+            <span className="rounded-small bg-muted/70 border border-border/40 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
               Live telemetry
             </span>
           </div>
@@ -1099,8 +1099,8 @@ export function HostAndCollectionSection({
         {/* Host state card */}
         <div
           className={cn(
-            "relative overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200",
-            "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "relative overflow-hidden rounded-surface border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200",
+            "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
           )}
         >
           <div className="mb-3 flex items-center justify-between">
@@ -1114,7 +1114,7 @@ export function HostAndCollectionSection({
               </span>
             </div>
             {snapshot ? (
-              <span className="rounded-full bg-muted/60 border border-border/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded-small bg-muted/60 border border-border/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                 macOS Host
               </span>
             ) : null}
@@ -1169,7 +1169,7 @@ export function HostAndCollectionSection({
               />
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-4 py-5">
+            <div className="rounded-surface border border-dashed border-border/70 bg-muted/20 px-4 py-5">
               <div className="text-[13px] font-medium text-foreground">
                 Desktop host signals not connected
               </div>
@@ -1184,8 +1184,8 @@ export function HostAndCollectionSection({
         {/* Collection health card */}
         <div
           className={cn(
-            "relative overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200",
-            "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "relative overflow-hidden rounded-surface border border-border/60 bg-card/85 p-4 shadow-xs/5 transition duration-200",
+            "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
           )}
         >
           <div className="mb-3 flex items-center justify-between">

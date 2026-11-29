@@ -1,5 +1,17 @@
-import type { PullRequestRef } from "@tabs/contracts";
+import type { ProjectId, PullRequestRef } from "@tabs/contracts";
 import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
+
+export function pullRequestRefFromUrl(
+  projectId: ProjectId | null | undefined,
+  url: string,
+  number: number,
+): PullRequestRef | null {
+  if (!projectId) return null;
+  const parsed = parseChangeRequestUrl(url);
+  return parsed?.number === number
+    ? { projectId, host: parsed.host, repository: parsed.repository, number }
+    : null;
+}
 
 /**
  * The reference a hover card can ask the host about, for a link that names a pull request of the

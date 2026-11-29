@@ -1,6 +1,9 @@
 import { NativeWindowUnavailableError, requestNativeWindowAttach } from "~/lib/nativeWindowHandoff";
 import { openSurfaceAttachment, SURFACE_ATTACHMENT_TYPE } from "~/lib/threadSurfaceAttachment";
 import { toastManager } from "../ui/toast";
+import type { AgentFeedbackCard as AgentFeedbackCardData } from "@tabs/contracts";
+import "./conversation-cards.css";
+import { AgentFeedbackCard } from "./AgentFeedbackCard";
 import { UserMessageImages } from "./UserMessageImages";
 import { AssistantMessageBorder } from "./AssistantMessageBorder";
 import { resolveProviderIcon } from "../providerIcons";
@@ -12,6 +15,7 @@ import {
   ProjectId,
   type EnvironmentId,
   type MessageId,
+  type ServerProviderSkill,
   type TurnId,
   type AssistantCitation,
   type BrowserQuickActionRequestRef,
@@ -36,10 +40,17 @@ import {
 } from "react";
 import { deriveTimelineEntries, formatElapsed } from "../../session-logic";
 import { isScrollContainerNearBottom } from "../../chat-scroll";
+import {
+  checkpointFileRelativePath,
+  groupCheckpointFiles,
+} from "../../lib/checkpointRepositoryGroups";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./timelineScrollAnchoring";
 import { TaskProgressCard } from "./TaskProgressCard";
 import { WorkLogGroup } from "./WorkLogGroup";
+import { HtmlRenderPreview } from "./HtmlRenderPreview";
+import type { HtmlRenderReference } from "@tabs/shared/htmlRender";
+import type { CodexArtifactTemplate } from "@tabs/client-runtime/codex-artifact-templates";
 import { type TurnDiffSummary } from "../../types";
 import { summarizeTurnDiffStats } from "../../lib/turnDiffTree";
 import ChatMarkdown from "../ChatMarkdown";
@@ -61,6 +72,7 @@ import {
   FileTextIcon,
   GlobeIcon,
   HammerIcon,
+  LinkIcon,
   NetworkIcon,
   type LucideIcon,
   SquarePenIcon,
@@ -75,6 +87,8 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ChangedFilesTree } from "./ChangedFilesTree";
 import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { copyPromptLink, sentPromptLink } from "../promptLinks/copyPromptLink";
+import { useT } from "~/i18n/I18nProvider";
 import { UserReadReceipt, seenUserMessageIds } from "./UserReadReceipt";
 import {
   browserWorkflowResultSupersedes,
@@ -82,13 +96,14 @@ import {
   normalizeCompactToolLabel,
 } from "./MessagesTimeline.logic";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";
+import { renderInlineSkillText } from "./SkillInlineText";
 import { useTimelineRowEntrance } from "./useTimelineRowEntrance";
 import {
   deriveDisplayedUserMessageState,
   type ParsedTerminalContextEntry,
 } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
-import { type TimestampFormat } from "@tabs/contracts/settings";
+import { type HtmlPreviewWidth, type TimestampFormat } from "@tabs/contracts/settings";
 import { formatChatTimestampTooltip, formatTimestamp } from "../../timestampFormat";
 import {
   buildInlineTerminalContextText,
@@ -143,6 +158,7 @@ interface MessagesTimelineProps {
   activeTurnStartedAt: string | null;
   scrollContainer: HTMLDivElement | null;
   timelineEntries: ReturnType<typeof deriveTimelineEntries>;
+  findActive?: boolean;
   completionDividerBeforeEntryId: string | null;
   completionSummary: string | null;
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
@@ -158,15 +174,18 @@ interface MessagesTimelineProps {
   onOpenBrowserWorkflow?: ((result: BrowserWorkflowResultRef) => void) | undefined;
   onOpenFigmaCanvasResult?: ((result: FigmaCanvasResultRef) => void) | undefined;
   terminalInputEnvironmentId?: EnvironmentId | undefined;
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   markdownCwd: string | undefined;
+  skills?: readonly ServerProviderSkill[] | undefined;
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   environmentId?: EnvironmentId | undefined;
+  htmlPreviewWidth?: HtmlPreviewWidth;
   latestTaskDescription: string | null;
   /** Provider instanceId for the active thread (e.g. "claudeAgent", "codex", "grok") */
   providerInstanceId?: string;
@@ -189,6 +208,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   activeTurnStartedAt,
   scrollContainer,
   timelineEntries,
+  findActive = false,
   completionDividerBeforeEntryId,
   completionSummary,
   turnDiffSummaryByAssistantMessageId,
@@ -204,15 +224,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onOpenBrowserWorkflow,
   onOpenFigmaCanvasResult,
   terminalInputEnvironmentId,
+  onUseArtifactTemplate,
   revertTurnCountByUserMessageId,
   onRevertUserMessage,
   isRevertingCheckpoint,
   onImageExpand,
   markdownCwd,
+  skills,
   resolvedTheme,
   timestampFormat,
   workspaceRoot,
   environmentId,
+  htmlPreviewWidth = "chat",
   latestTaskDescription,
   providerInstanceId,
   providerDriverKind,
@@ -222,6 +245,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   projectId,
   routeThreadKey,
 }: MessagesTimelineProps) {
+  const t = useT();
   const citationThreadRef = useMemo(() => {
     if (routeThreadKey) return parseScopedThreadKey(routeThreadKey);
     if (environmentId && threadId) return { environmentId, threadId };
@@ -263,11 +287,35 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
 
       if (timelineEntry.kind === "work") {
+        if (timelineEntry.entry.agentFeedback) {
+          nextRows.push({
+            kind: "agent-feedback",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            feedback: timelineEntry.entry.agentFeedback,
+          });
+          continue;
+        }
+        if (environmentId && timelineEntry.entry.htmlRender) {
+          nextRows.push({
+            kind: "html-render",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            reference: timelineEntry.entry.htmlRender,
+          });
+          continue;
+        }
         const groupedEntries = [timelineEntry.entry];
         let cursor = index + 1;
         while (cursor < timelineEntries.length) {
           const nextEntry = timelineEntries[cursor];
-          if (!nextEntry || nextEntry.kind !== "work") break;
+          if (
+            !nextEntry ||
+            nextEntry.kind !== "work" ||
+            nextEntry.entry.agentFeedback ||
+            (environmentId && nextEntry.entry.htmlRender)
+          )
+            break;
           groupedEntries.push(nextEntry.entry);
           cursor += 1;
         }
@@ -436,6 +484,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     isWorking,
     activeTurnStartedAt,
     observedBrowserWorkflowResults,
+    environmentId,
   ]);
 
   const seenPromptIds = useMemo(() => seenUserMessageIds(rows), [rows]);
@@ -513,6 +562,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       className="pb-4"
       data-timeline-row-kind={row.kind}
       data-message-id={row.kind === "message" ? row.message.id : undefined}
+      data-plan-id={row.kind === "proposed-plan" ? row.proposedPlan.id : undefined}
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
       {row.kind === "work" &&
@@ -531,6 +581,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               {steps.length > 0 && (
                 <WorkLogGroup
                   entries={steps}
+                  environmentId={environmentId}
+                  conversationThreadId={threadId}
                   expanded={expandedWorkGroups[row.id] ?? false}
                   onToggle={() => onToggleWorkGroup(row.id)}
                   active={isWorking && rows.at(-1)?.id === row.id}
@@ -682,6 +734,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
       {row.kind === "tasks" && <TaskProgressCard tasks={row.tasks} />}
 
+      {row.kind === "agent-feedback" && (
+        <AgentFeedbackCard
+          key={row.id}
+          feedback={row.feedback}
+          environmentId={environmentId}
+          threadId={threadId}
+        />
+      )}
+
+      {row.kind === "html-render" && environmentId && (
+        <HtmlRenderPreview
+          key={`${environmentId}:${row.reference.attachmentId}`}
+          environmentId={environmentId}
+          reference={row.reference}
+        />
+      )}
+
+      {row.kind === "message" && row.message.freshContext && (
+        <p className="mb-3 text-center text-xs text-muted-foreground">Fresh session started</p>
+      )}
       {row.kind === "message" &&
         row.message.role === "user" &&
         (() => {
@@ -698,6 +770,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           );
           const displayedUserMessage = deriveDisplayedUserMessageState(row.message.text);
           const terminalContexts = displayedUserMessage.contexts;
+          const promptLink = sentPromptLink(displayedUserMessage.copyText);
           const canRevertAgentWork = revertTurnCountByUserMessageId.has(row.message.id);
           return (
             <UserMessageLayout
@@ -713,6 +786,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         size="icon-xs"
                       />
                     )}
+                    {promptLink && (
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={t("Copy prompt link")}
+                        title={t("Copy prompt link")}
+                        className="text-muted-foreground/50 hover:text-foreground motion-reduce:transition-none"
+                        onClick={() => void copyPromptLink(promptLink, t)}
+                      >
+                        <LinkIcon className="size-3" aria-hidden="true" />
+                      </Button>
+                    )}
                     {canRevertAgentWork && (
                       <button
                         type="button"
@@ -721,7 +807,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         title="Revert to this message"
                         aria-label="Revert to this message"
                         className={cn(
-                          "relative flex size-6 items-center justify-center rounded-md transition-colors",
+                          "relative flex size-6 items-center justify-center rounded-small transition-colors",
                           "text-muted-foreground/40 hover:bg-muted/60 hover:text-foreground/70",
                           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                           "pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11",
@@ -733,7 +819,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </button>
                     )}
                   </div>
-                  <p className="text-right text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
+                  <p className="conv-meta text-right text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
                     {formatTimestamp(row.message.createdAt, timestampFormat)}
                   </p>
                 </>
@@ -753,7 +839,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       {userFiles.map((file) => (
                         <div
                           key={file.id}
-                          className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
+                          className="flex min-w-0 max-w-full items-center gap-2 rounded-control border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
                         >
                           <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                           {file.mimeType === SURFACE_ATTACHMENT_TYPE && threadId && projectId ? (
@@ -814,6 +900,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <UserMessageBody
                   text={displayedUserMessage.visibleText}
                   terminalContexts={terminalContexts}
+                  skills={skills}
+                  environmentId={environmentId}
                   workspaceRoot={workspaceRoot}
                   resolvedTheme={resolvedTheme}
                   markdownCwd={markdownCwd}
@@ -835,7 +923,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               {row.showCompletionDivider && (
                 <div className="my-3 flex items-center gap-3">
                   <span className="h-px flex-1 bg-border" />
-                  <span className="rounded-full border border-border bg-background px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-muted-foreground/80">
+                  <span className="conv-meta text-[11px] text-muted-foreground">
                     {completionSummary ? `Response • ${completionSummary}` : "Response"}
                   </span>
                   <span className="h-px flex-1 bg-border" />
@@ -853,7 +941,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   <span className="font-mono text-[10px]">{providerLabel}</span>
                 </div>
                 {/* Body text */}
-                <div className="text-base font-sans leading-relaxed text-foreground/85">
+                <div
+                  data-chat-find-text
+                  className="text-base font-sans leading-relaxed text-foreground/85"
+                >
                   <AssistantCitationSource
                     messageId={row.message.id}
                     {...(citationThreadRef ? { threadRef: citationThreadRef } : {})}
@@ -862,7 +953,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   >
                     <ChatMarkdown
                       text={messageText}
+                      assistantFileChips
+                      skills={skills}
+                      onUseArtifactTemplate={onUseArtifactTemplate}
                       cwd={markdownCwd}
+                      environmentId={environmentId}
                       isStreaming={Boolean(row.message.streaming)}
                     />
                   </AssistantCitationSource>
@@ -873,7 +968,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   className="-ml-1.5 mt-1 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none"
                 >
                   <MessageCopyButton text={messageText} variant="ghost" size="icon-xs" />
-                  <p className="text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
+                  <p className="conv-meta text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
                     {formatMessageMeta(
                       row.message.createdAt,
                       row.message.streaming
@@ -892,6 +987,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <div className="min-w-0 px-1 py-0.5">
           <ProposedPlanCard
             planMarkdown={row.proposedPlan.planMarkdown}
+            findActive={findActive}
             cwd={markdownCwd}
             workspaceRoot={workspaceRoot}
             environmentId={environmentId}
@@ -934,9 +1030,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     const allDirectoriesExpanded = allDirectoriesExpandedByTurnId[turnSummary.turnId] ?? true;
     return (
       <div className="pb-4">
-        <div className="rounded-lg border border-border/80 bg-card/45 p-2.5">
+        <div className="rounded-surface border border-border/70 bg-card/45 p-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground/65">
+            <p className="conv-meta text-[11.5px] text-muted-foreground">
               <span>Changed files ({changedFileCountLabel})</span>
               {hasNonZeroStat(summaryStat) && (
                 <>
@@ -967,14 +1063,36 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               </Button>
             </div>
           </div>
-          <ChangedFilesTree
-            key={`changed-files-tree:${turnSummary.turnId}`}
-            turnId={turnSummary.turnId}
-            files={checkpointFiles}
-            allDirectoriesExpanded={allDirectoriesExpanded}
-            resolvedTheme={resolvedTheme}
-            onOpenTurnDiff={onOpenTurnDiff}
-          />
+          {groupCheckpointFiles(checkpointFiles, turnSummary.repositories, (file) => file.path).map(
+            ({ repository, files }) => (
+              <div key={repository?.checkoutPath ?? "ungrouped"}>
+                {repository && (
+                  <p className="mt-2 truncate px-2 text-xs font-medium text-foreground">
+                    {repository.name}
+                  </p>
+                )}
+                <ChangedFilesTree
+                  turnId={turnSummary.turnId}
+                  files={
+                    repository?.pathPrefix
+                      ? files.map((file) => ({
+                          ...file,
+                          path: checkpointFileRelativePath(file.path, repository),
+                        }))
+                      : files
+                  }
+                  allDirectoriesExpanded={allDirectoriesExpanded}
+                  resolvedTheme={resolvedTheme}
+                  onOpenTurnDiff={(turnId, file) =>
+                    onOpenTurnDiff(
+                      turnId,
+                      repository?.pathPrefix && file ? `${repository.pathPrefix}/${file}` : file,
+                    )
+                  }
+                />
+              </div>
+            ),
+          )}
         </div>
       </div>
     );
@@ -1022,7 +1140,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       ref={timelineRootRef}
       data-timeline-root="true"
       data-assistant-citation-viewport="true"
-      className="mx-auto w-full min-w-0 max-w-(--chat-column-width) overflow-x-hidden"
+      className="mx-auto w-full min-w-0 overflow-x-hidden"
     >
       {onCiteAssistantText && citationThreadRef ? (
         <AssistantSelectionToolbar
@@ -1035,7 +1153,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <RenderErrorBoundary
           key={`timeline-row-boundary:${row.id}`}
           fallback={
-            <div className="my-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <div className="my-2 rounded-surface border border-border/70 bg-card/45 px-4 py-2.5 text-xs text-destructive">
               Failed to render message.
             </div>
           }
@@ -1046,9 +1164,24 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           ]}
         >
           <div key={`timeline-row-group:${row.id}`} data-timeline-row-id={row.id}>
-            <div key={`timeline-row:${row.id}`}>{renderRowContent(row)}</div>
+            <div
+              key={`timeline-row:${row.id}`}
+              className={cn(
+                "mx-auto w-full min-w-0",
+                row.kind !== "html-render" || htmlPreviewWidth === "chat"
+                  ? "max-w-(--chat-column-width)"
+                  : htmlPreviewWidth === "wide" && "max-w-6xl",
+              )}
+            >
+              {renderRowContent(row)}
+            </div>
             {changedFilesMapByIndex.get(index)?.map((msgId) => (
-              <div key={`changed-files-for:${msgId}`}>{renderChangedFilesForMessage(msgId)}</div>
+              <div
+                key={`changed-files-for:${msgId}`}
+                className="mx-auto w-full max-w-(--chat-column-width)"
+              >
+                {renderChangedFilesForMessage(msgId)}
+              </div>
             ))}
           </div>
         </RenderErrorBoundary>
@@ -1093,6 +1226,8 @@ type TimelineRow =
       proposedPlan: TimelineProposedPlan;
     }
   | { kind: "tasks"; id: string; createdAt: string; tasks: TimelineTasks }
+  | { kind: "agent-feedback"; id: string; createdAt: string; feedback: AgentFeedbackCardData }
+  | { kind: "html-render"; id: string; createdAt: string; reference: HtmlRenderReference }
   | { kind: "working"; id: string; createdAt: string | null };
 
 export function placeTaskRowsAtTurnEnds(rows: ReadonlyArray<TimelineRow>): TimelineRow[] {
@@ -1169,7 +1304,7 @@ function UserMessageReviewCommentCard(props: {
   );
 
   return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 text-left">
+    <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3.5 text-left">
       <div className="space-y-1">
         <div className="text-foreground text-xs font-medium">
           {formatWorkspaceRelativePath(comment.filePath, workspaceRoot)}
@@ -1205,7 +1340,7 @@ function UserMessageReviewCommentCard(props: {
         </DiffWorkerPoolProvider>
       )}
       {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
+        <pre data-chat-find-ignore className="overflow-x-auto rounded-control bg-muted/40 px-3 py-2 text-xs">
           {renderablePatch.text}
         </pre>
       )}
@@ -1213,21 +1348,30 @@ function UserMessageReviewCommentCard(props: {
   );
 }
 
-const UserMessageBody = memo(function UserMessageBody(props: {
+export const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   terminalContexts: ParsedTerminalContextEntry[];
+  skills?: readonly ServerProviderSkill[] | undefined;
+  environmentId?: string | undefined;
   workspaceRoot?: string | undefined;
   resolvedTheme?: "light" | "dark" | undefined;
   markdownCwd?: string | undefined;
 }) {
+  const { skills, environmentId } = props;
+  const rendering = { skills, environmentId };
   const reviewCommentSegments = parseReviewCommentMessageSegments(props.text);
   if (reviewCommentSegments.some((segment) => segment.kind === "review-comment")) {
     return (
-      <div className="space-y-3 text-left">
+      <div data-chat-find-text className="space-y-3 text-left">
         {reviewCommentSegments.map((segment) =>
           segment.kind === "text" ? (
             segment.text.trim().length > 0 ? (
-              <UserPromptText key={segment.id} text={segment.text.trim()} />
+              <UserPromptText
+                key={segment.id}
+                text={segment.text.trim()}
+                skills={skills}
+                environmentId={environmentId}
+              />
             ) : null
           ) : (
             <UserMessageReviewCommentCard
@@ -1264,7 +1408,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
         if (matchIndex > cursor) {
           inlineNodes.push(
             <span key={`user-terminal-context-inline-before:${context.header}:${cursor}`}>
-              {props.text.slice(cursor, matchIndex)}
+              {renderInlineSkillText(props.text.slice(cursor, matchIndex), rendering, true)}
             </span>,
           );
         }
@@ -1281,13 +1425,16 @@ const UserMessageBody = memo(function UserMessageBody(props: {
         if (cursor < props.text.length) {
           inlineNodes.push(
             <span key={`user-message-terminal-context-inline-rest:${cursor}`}>
-              {props.text.slice(cursor)}
+              {renderInlineSkillText(props.text.slice(cursor), rendering, true)}
             </span>,
           );
         }
 
         return (
-          <div className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground">
+          <div
+            data-chat-find-text
+            className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground"
+          >
             {inlineNodes}
           </div>
         );
@@ -1301,21 +1448,24 @@ const UserMessageBody = memo(function UserMessageBody(props: {
           context={context}
         />,
       );
-      inlineNodes.push(
-        <span key={`user-terminal-context-inline-space:${context.header}`} aria-hidden="true">
-          {" "}
-        </span>,
-      );
+      inlineNodes.push(<span key={`user-terminal-context-inline-space:${context.header}`}> </span>);
     }
 
     if (props.text.length > 0) {
-      inlineNodes.push(<span key="user-message-terminal-context-inline-text">{props.text}</span>);
+      inlineNodes.push(
+        <span key="user-message-terminal-context-inline-text">
+          {renderInlineSkillText(props.text, rendering, true)}
+        </span>,
+      );
     } else if (inlinePrefix.length === 0) {
       return null;
     }
 
     return (
-      <div className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground">
+      <div
+        data-chat-find-text
+        className="wrap-break-word whitespace-pre-wrap font-sans text-base leading-relaxed text-foreground"
+      >
         {inlineNodes}
       </div>
     );
@@ -1325,7 +1475,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     return null;
   }
 
-  return <UserPromptText text={props.text} />;
+  return <UserPromptText text={props.text} skills={skills} environmentId={environmentId} />;
 });
 
 function workToneIcon(tone: TimelineWorkEntry["tone"]): {
@@ -1429,7 +1579,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
   const previewIsChangedFiles = hasChangedFiles && !workEntry.command && !workEntry.detail;
 
   return (
-    <div className="rounded-lg px-1 py-1">
+    <div className="rounded-control px-1 py-1">
       <div className="flex items-center gap-2 transition-[opacity,translate] duration-200">
         <span
           className={cn("flex size-5 shrink-0 items-center justify-center", iconConfig.className)}
@@ -1457,7 +1607,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           {workEntry.changedFiles?.slice(0, 4).map((filePath) => (
             <span
               key={`${workEntry.id}:${filePath}`}
-              className="rounded-md border border-border/55 bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground/75"
+              className="rounded-small border border-border/55 bg-background/75 px-2 py-0.5 font-mono text-[10px] text-muted-foreground/75"
               title={filePath}
             >
               {filePath}

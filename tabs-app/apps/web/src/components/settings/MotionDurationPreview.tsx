@@ -49,7 +49,7 @@ export function MotionDurationPreview({ durationMs }: { durationMs: number }) {
 
   return (
     <span
-      className="relative inline-block overflow-hidden rounded-[var(--radius-control)] border border-border bg-muted/50"
+      className="relative inline-block overflow-hidden rounded-control border border-border bg-muted/50"
       style={{ width: PREVIEW_W, height: PREVIEW_H }}
       data-slot="motion-duration-preview"
       aria-hidden="true"

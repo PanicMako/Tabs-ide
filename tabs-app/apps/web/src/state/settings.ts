@@ -13,16 +13,28 @@ import {
   DEFAULT_CLIENT_SETTINGS,
 } from "@tabs/contracts/settings";
 import { Atom } from "@tabs/client-runtime/state";
+import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { setEnvironmentThemes, refreshTheme } from "../hooks/useTheme";
+import { adoptDefaultThemeFromServerConfig } from "../hooks/useDefaultTheme";
 import { applyUserTheme } from "../userTheme";
 import { ensureNativeApi } from "../nativeApi";
+import { isSystemDefaultDeviceId } from "../speech/microphoneOrder";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@tabs/shared/keybindings";
 import { appAtomRegistry } from "./atomRegistry";
+import {
+  LEGACY_WORKSPACE_DETAILS_STORAGE_KEY,
+  migrateWorkspaceDetailItems,
+  resolveWorkspaceDetailsVisibility,
+} from "../components/chat/workspaceDetails";
 
 const CLIENT_SETTINGS_STORAGE_KEY = "tabs:client-settings:v1";
+const StoredClientSettings = ClientSettingsSchema.mapFields((fields) => ({
+  ...fields,
+  voiceMicrophone: Schema.optionalKey(Schema.Unknown),
+}));
 
 export const serverConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
   Atom.withLabel("tabs-server-config"),
@@ -61,6 +73,14 @@ export const clientSettingsAtom = Atom.make<ClientSettings>(DEFAULT_CLIENT_SETTI
   Atom.keepAlive,
 );
 
+const workspaceDetailsVisibilityAtom = Atom.make((get) =>
+  resolveWorkspaceDetailsVisibility(get(clientSettingsAtom)),
+);
+
+export function useWorkspaceDetailsVisibility() {
+  return useAtomValue(workspaceDetailsVisibilityAtom);
+}
+
 let clientSettingsHydrated = false;
 let refreshServerConfigPromise: Promise<ServerConfig | null> | null = null;
 
@@ -68,22 +88,27 @@ export function setServerConfig(config: ServerConfig) {
   appAtomRegistry.set(serverConfigAtom, config);
   setEnvironmentThemes(config.environmentThemes ?? []);
   applyUserTheme(config.settings?.userTheme);
+  adoptDefaultThemeFromServerConfig(config);
 }
 
 export function applyServerConfigUpdate(payload: ServerConfigUpdatedPayload) {
   if (payload.environmentThemes) setEnvironmentThemes(payload.environmentThemes);
   if (payload.settings) applyUserTheme(payload.settings.userTheme);
-  appAtomRegistry.update(serverConfigAtom, (config) =>
-    config === null
-      ? config
-      : {
-          ...config,
-          providers: payload.providers,
-          ...(payload.settings ? { settings: payload.settings } : {}),
-          ...(payload.environmentThemes ? { environmentThemes: payload.environmentThemes } : {}),
-          ...(payload.usageLimitSources ? { usageLimitSources: payload.usageLimitSources } : {}),
-        },
-  );
+  let nextConfig: ServerConfig | null = null;
+  appAtomRegistry.update(serverConfigAtom, (config) => {
+    if (config === null) return config;
+    nextConfig = {
+      ...config,
+      providers: payload.providers,
+      ...(payload.settings ? { settings: payload.settings } : {}),
+      ...(payload.environmentThemes ? { environmentThemes: payload.environmentThemes } : {}),
+      ...(payload.usageLimitSources ? { usageLimitSources: payload.usageLimitSources } : {}),
+    };
+    return nextConfig;
+  });
+  if (nextConfig) {
+    adoptDefaultThemeFromServerConfig(nextConfig);
+  }
 }
 
 export function patchServerSettings(
@@ -101,11 +126,19 @@ export function rollbackServerSettings(previousSettings: ServerSettings) {
   );
 }
 
+function syncDesktopLanguagePreference(language: string): void {
+  if (typeof window === "undefined") return;
+  void Promise.resolve(window.desktopBridge?.setLanguagePreference?.(language)).catch(
+    () => undefined,
+  );
+}
+
 export function rollbackClientSettings(previousSettings: ClientSettings) {
   appAtomRegistry.set(clientSettingsAtom, previousSettings);
   if (typeof document !== "undefined" && document.documentElement) {
     document.documentElement.dataset.diffColorScheme = previousSettings.diffColorScheme;
   }
+  syncDesktopLanguagePreference(previousSettings.language);
   try {
     setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, previousSettings, ClientSettingsSchema);
   } catch (error) {
@@ -153,8 +186,46 @@ export function hydrateClientSettings(force = false) {
   if (clientSettingsHydrated && !force) return;
   clientSettingsHydrated = true;
   try {
-    const persisted = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
-    const settings = persisted ?? DEFAULT_CLIENT_SETTINGS;
+    const stored = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
+    const { voiceMicrophone, ...persisted } = stored ?? {
+      ...DEFAULT_CLIENT_SETTINGS,
+      voiceMicrophone: undefined,
+    };
+    let settings = persisted;
+    if (settings.voiceMicrophones.length === 0 && typeof voiceMicrophone === "string") {
+      const deviceId = voiceMicrophone.trim();
+      if (!isSystemDefaultDeviceId(deviceId)) {
+        settings = {
+          ...settings,
+          voiceMicrophones: [{ kind: "device", deviceId, label: "" }, { kind: "default" }],
+        };
+      }
+    }
+    if (typeof window !== "undefined") {
+      if (settings.threadDetailsItems === undefined) {
+        try {
+          const legacy = window.localStorage.getItem(LEGACY_WORKSPACE_DETAILS_STORAGE_KEY);
+          if (legacy !== null) {
+            const threadDetailsItems = migrateWorkspaceDetailItems(settings, JSON.parse(legacy));
+            if (threadDetailsItems !== undefined) {
+              settings = { ...settings, threadDetailsItems };
+              setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+            }
+          }
+        } catch (error) {
+          console.error("[CLIENT_SETTINGS] workspace details migration failed", error);
+        }
+      }
+      const desktopLanguage = window.desktopBridge?.getLanguagePreference?.();
+      if (typeof desktopLanguage === "string" && desktopLanguage.trim().length > 0) {
+        if (settings.language !== desktopLanguage) {
+          settings = { ...settings, language: desktopLanguage };
+          setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+        }
+      } else if (stored?.language) {
+        syncDesktopLanguagePreference(stored.language);
+      }
+    }
     appAtomRegistry.set(clientSettingsAtom, settings);
     if (typeof document !== "undefined" && document.documentElement) {
       document.documentElement.dataset.diffColorScheme = settings.diffColorScheme;
@@ -177,6 +248,9 @@ export function updateClientSettings(update: (current: ClientSettings) => Client
     }
     if (next.diffColorScheme && next.diffColorScheme !== current.diffColorScheme) {
       refreshTheme();
+    }
+    if (next.language !== current.language) {
+      syncDesktopLanguagePreference(next.language);
     }
     if (
       next.aiProvider &&

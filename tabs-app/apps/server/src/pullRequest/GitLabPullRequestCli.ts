@@ -1,3 +1,4 @@
+import type { ProviderFileStats } from "./PullRequestProvider.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,7 @@ import type {
   PullRequestCommit,
   PullRequestInvolvement,
   PullRequestListState,
+  PullRequestLabel,
   PullRequestMergeCapabilities,
   PullRequestActor,
   PullRequestMergeMethod,
@@ -23,6 +25,7 @@ import type {
   PullRequestReviewerCandidateList,
 } from "@tabs/contracts";
 
+import { decodeJsonResult } from "@tabs/shared/schemaJson";
 import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import {
   AWARD_EMOJI_GRAPHQL_QUERY,
@@ -33,6 +36,8 @@ import {
   decodeDiscussionsJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
+  decodeMergeRequestFileStats,
+  MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY,
   decodeMergeRequestListJson,
   decodeNotesJson,
   decodeOwnAwardIdJson,
@@ -191,6 +196,10 @@ export type GitLabPullRequestCliError =
   | GitLabViewerUnavailableError;
 
 /** GitLab's own ceiling on `per_page`, so a larger page has to be walked. */
+const decodeProjectLabelsJson = decodeJsonResult(
+  Schema.Array(Schema.Struct({ name: Schema.String, color: Schema.NullOr(Schema.String) })),
+);
+
 const MAX_PAGE_SIZE = 100;
 /** Commit history is read one page deep; the rest of a long history stays on GitLab. */
 const COMMIT_PAGE_SIZE = 100;
@@ -259,6 +268,21 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly number: number;
     }) => Effect.Effect<ReadonlyArray<PullRequestCommit>, GitLabPullRequestCliError>;
+
+    readonly listRepositoryLabels: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly query?: string | undefined;
+    }) => Effect.Effect<
+      { readonly items: ReadonlyArray<PullRequestLabel>; readonly truncated: boolean },
+      GitLabPullRequestCliError
+    >;
+
+    readonly getMergeRequestFileStats: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<ProviderFileStats, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDiff: (input: {
       readonly cwd: string;
@@ -1254,6 +1278,66 @@ export const make = Effect.gen(function* () {
               );
         }),
       ),
+
+    listRepositoryLabels: Effect.fn("GitLabPullRequestCli.listRepositoryLabels")(function* (input) {
+      const result = yield* api({
+        cwd: input.cwd,
+        path: `projects/${projectPath(input.repository)}/labels?${query([
+          ["per_page", String(MAX_PAGE_SIZE)],
+          ["include_ancestor_groups", "true"],
+          ...searchParams(input.query),
+        ])}`,
+      });
+      const decoded = decodeProjectLabelsJson(result.stdout.trim());
+      if (!Result.isSuccess(decoded)) {
+        return yield* new GitLabMergeRequestReadError({
+          command: "glab",
+          cwd: input.cwd,
+          operation: "listRepositoryLabels",
+          cause: decoded.failure,
+        });
+      }
+      return {
+        items: decoded.success.flatMap(({ name, color }) =>
+          name.trim() ? [{ name: name.trim(), color }] : [],
+        ),
+        truncated: decoded.success.length >= MAX_PAGE_SIZE,
+      };
+    }),
+
+    getMergeRequestFileStats: Effect.fn("GitLabPullRequestCli.getMergeRequestFileStats")(
+      function* (input) {
+        const result = yield* api({
+          cwd: input.cwd,
+          path: "graphql",
+          method: "POST",
+          stdin: JSON.stringify({
+            query: MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY,
+            variables: { fullPath: input.repository, iid: String(input.number) },
+          }),
+        });
+        if (result.stdoutTruncated) return { files: [], truncated: true };
+        const decoded = decodeMergeRequestFileStats(result.stdout.trim());
+        if (!Result.isSuccess(decoded)) {
+          return yield* new GitLabMergeRequestReadError({
+            command: "glab",
+            cwd: input.cwd,
+            operation: "getMergeRequestFileStats",
+            cause: decoded.failure,
+          });
+        }
+        const mergeRequest = decoded.success.data?.project?.mergeRequest;
+        const files = mergeRequest?.diffStats ?? [];
+        return {
+          files,
+          truncated:
+            Boolean(decoded.success.errors?.length) ||
+            mergeRequest?.diffStats == null ||
+            mergeRequest.diffStatsSummary?.fileCount !== files.length ||
+            new Set(files.map((file) => file.path)).size !== files.length,
+        };
+      },
+    ),
 
     getMergeRequestDiff: (input) => {
       if (input.commit !== undefined && !isCommitSha(input.commit)) {

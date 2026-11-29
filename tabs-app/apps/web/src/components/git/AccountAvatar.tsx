@@ -33,7 +33,7 @@ export function AccountAvatar({
         alt={login}
         onError={() => setHasError(true)}
         className={cn(
-          "rounded-full object-cover shrink-0 ring-1 ring-border/70",
+          "rounded-control object-cover shrink-0 ring-1 ring-border/70",
           sizeClass,
           className,
         )}
@@ -44,7 +44,7 @@ export function AccountAvatar({
   return (
     <div
       className={cn(
-        "rounded-full bg-muted border border-border/80 flex items-center justify-center font-mono font-bold text-foreground shrink-0 select-none",
+        "rounded-control bg-muted border border-border/80 flex items-center justify-center font-mono font-bold text-foreground shrink-0 select-none",
         sizeClass,
         className,
       )}

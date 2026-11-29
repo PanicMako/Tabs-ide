@@ -255,3 +255,16 @@ export function markActiveThreadPath<T extends TreeThread>(
     return { selected, familyBar, elbowLit, railLit };
   };
 }
+
+export function resolveAdjacentThreadId<Id>(
+  threadIds: ReadonlyArray<Id>,
+  currentId: Id | null,
+  direction: "previous" | "next",
+): Id | null {
+  if (currentId === null) {
+    return (direction === "previous" ? threadIds.at(-1) : threadIds[0]) ?? null;
+  }
+  const index = threadIds.indexOf(currentId);
+  if (index === -1) return null;
+  return threadIds[index + (direction === "previous" ? -1 : 1)] ?? null;
+}

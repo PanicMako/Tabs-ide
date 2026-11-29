@@ -31,6 +31,8 @@ interface SubscribeOptions {
 export interface RequestOptions {
   readonly timeoutMs?: number | null | undefined;
   readonly coalesceKey?: string | undefined;
+  /** Only send on the already verified socket. */
+  readonly connectionGeneration?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onChunk?: ((values: readonly unknown[]) => void) | undefined;
   readonly connectedOnly?: boolean | undefined;
@@ -91,6 +93,16 @@ const decodeRpcEnvelope = decodeUnknownJsonResult(
   ]),
 );
 const rpcError = (value: unknown, fallback: string): Error => {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "_tag" in value &&
+    value._tag === "SourceControlRepositoryError" &&
+    "detail" in value &&
+    typeof value.detail === "string"
+  ) {
+    return Object.assign(new Error(value.detail), value);
+  }
   if (
     typeof value === "object" &&
     value !== null &&
@@ -155,8 +167,10 @@ export class WsTransport {
   private readonly listeners = new Map<string, Set<(message: WsPush) => void>>();
   private readonly latestPushByChannel = new Map<string, WsPush>();
   private readonly openListeners = new Set<() => void>();
+  private readonly closeListeners = new Set<() => void>();
   private readonly outboundQueue: QueuedOutboundMessage[] = [];
   private reconnectAttempt = 0;
+  private connectionGeneration = 0;
   private readonly connectionStartedAt = Date.now();
   private hasOpened = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -272,6 +286,16 @@ export class WsTransport {
       throw new Error("WebSocket is disconnected. Reconnect and try again.");
     }
 
+    const connection = options?.connectionGeneration === undefined ? null : this.ws;
+    if (
+      options?.connectionGeneration !== undefined &&
+      this.getOpenConnectionGeneration() !== options.connectionGeneration
+    ) {
+      throw new Error(
+        "The verified connection was interrupted. Check the connection and try again.",
+      );
+    }
+
     const id = String(this.nextId++);
     const body = params != null ? { ...params, _tag: method } : { _tag: method };
     const message =
@@ -324,16 +348,19 @@ export class WsTransport {
         trackRpcRequest(id, method, () => (pendingEntry.sentAt ? "in-flight" : "transport-queued"));
       }
 
-      if (socket) {
+      const pinned = socket ?? connection;
+      if (pinned) {
+        // Sensitive and connected-only payloads stay on the socket that was checked.
+        // The normal queue may retry a send on a different socket.
         try {
           pendingEntry.sentAt = Date.now();
-          socket.send(encoded);
+          pinned.send(encoded);
         } catch (cause) {
           if (timeout !== null) clearTimeout(timeout);
           pendingEntry.onAbort?.();
           this.pending.delete(id);
           acknowledgeRpcRequest(id);
-          reject(asError(cause, "Failed to send WebSocket request."));
+          reject(asError(cause, "Could not send on the verified connection."));
         }
         return;
       }
@@ -440,6 +467,12 @@ export class WsTransport {
     return latest ? (latest as WsPushMessage<C>) : null;
   }
 
+  getOpenConnectionGeneration(): number | null {
+    return this.state === "open" && this.ws?.readyState === WebSocket.OPEN
+      ? this.connectionGeneration
+      : null;
+  }
+
   getState(): TransportState {
     return this.state;
   }
@@ -448,6 +481,11 @@ export class WsTransport {
     this.openListeners.add(listener);
     if (this.state === "open") listener();
     return () => this.openListeners.delete(listener);
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
   }
 
   reconnectAfterSystemResume(): void {
@@ -476,6 +514,8 @@ export class WsTransport {
   dispose() {
     this.disposed = true;
     this.state = "disposed";
+    for (const listener of this.closeListeners) listener();
+    this.closeListeners.clear();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -601,6 +641,7 @@ export class WsTransport {
       this.ws = ws;
       this.state = "open";
       this.hasOpened = true;
+      this.connectionGeneration += 1;
       this.reconnectAttempt = 0;
       this.flushQueue();
       for (const listener of this.openListeners) listener();
@@ -618,6 +659,7 @@ export class WsTransport {
       }
       if (this.ws === ws) {
         this.ws = null;
+        for (const listener of this.closeListeners) listener();
         this.outboundQueue.length = 0;
         this.disconnectRpcSubscriptions();
         for (const [id, pending] of this.pending.entries()) {

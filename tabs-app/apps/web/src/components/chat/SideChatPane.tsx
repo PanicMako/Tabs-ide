@@ -23,8 +23,15 @@ export default function SideChatPane(props: {
 }) {
   const { environmentId, parentThreadId, threadId } = props;
   const threads = useAtomValue(threadsAtom);
-  const sideChat = threads.find((thread) => thread.id === threadId);
-  const parent = threads.find((thread) => thread.id === parentThreadId);
+  const findThread = (id: ThreadId) =>
+    threads.find(
+      (thread) =>
+        thread.id === id &&
+        (thread.environmentId === undefined || thread.environmentId === environmentId),
+    );
+  const sideChat = findThread(threadId);
+  const isSideChat = sideChat?.isSideChat === true;
+  const parent = findThread(parentThreadId);
   const [bringingBack, setBringingBack] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -93,24 +100,26 @@ export default function SideChatPane(props: {
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
           {sideChat?.title ?? "Side chat"}
         </span>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-disabled={blocked !== null || bringingBack || undefined}
-                onClick={() => void bringBack()}
-              >
-                Bring back
-              </Button>
-            }
-          />
-          <TooltipPopup side="bottom">
-            {blocked ?? "Adds this side chat to the main thread's next message."}
-          </TooltipPopup>
-        </Tooltip>
-        {used && (
+        {isSideChat && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-disabled={blocked !== null || bringingBack || undefined}
+                  onClick={() => void bringBack()}
+                >
+                  Bring back
+                </Button>
+              }
+            />
+            <TooltipPopup side="bottom">
+              {blocked ?? "Adds this side chat to the main thread's next message."}
+            </TooltipPopup>
+          </Tooltip>
+        )}
+        {isSideChat && used && (
           <Button
             variant="ghost"
             size="icon-xs"
@@ -123,9 +132,9 @@ export default function SideChatPane(props: {
         )}
       </div>
       {sideChat === undefined ? (
-        <p className="p-3 text-xs text-muted-foreground">This side chat was deleted.</p>
+        <p className="p-3 text-xs text-muted-foreground">This conversation is unavailable.</p>
       ) : (
-        <ChatView compact environmentId={environmentId} threadId={threadId} />
+        <ChatView compact hostedSideThread environmentId={environmentId} threadId={threadId} />
       )}
     </div>
   );

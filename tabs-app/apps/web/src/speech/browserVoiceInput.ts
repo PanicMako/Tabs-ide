@@ -14,13 +14,21 @@ import type { PreparedConnection } from "@tabs/client-runtime/connection";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
+  EnvironmentSpeechStatus,
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { appAtomRegistry } from "../state/atomRegistry";
+import { clientSettingsAtom } from "../state/settings";
+import { prepareAppleSpeechVoiceInput } from "./appleSpeechVoiceInput";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
+import {
+  bindVoiceRecordingDestination,
+  prepareRemoteVoiceConnection,
+} from "./remoteVoiceDestination";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -38,53 +46,110 @@ export function createBrowserVoiceInputPlatform(input: {
     readonly provider: CloudSpeechProvider;
     readonly model: CloudSpeechModelId | null;
   } | null;
+  readonly getAppleSpeechEnabled?: () => boolean;
+  readonly getStreamingEnabled: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onDurationLimit: () => void;
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string) => void;
+  readonly onDestinationInvalidated?: () => void;
 }) {
-  const canSend = () => true;
-  return createBrowserPcmCapture(input, async (options) => {
+  return createBrowserPcmCapture(input, async ({ signal }) => {
+    const binding = bindVoiceRecordingDestination();
+    const { destination, connection } = binding;
+    const options = binding.watch(signal, () => {
+      if (input.onDestinationInvalidated) input.onDestinationInvalidated();
+      else input.onError("The transcription destination changed or disconnected.");
+    });
     const recordingOptions = input.getTranscriptionOptions();
-    const cloud = input.getCloudProvider?.() ?? null;
+    const appleSpeechEnabled =
+      input.getAppleSpeechEnabled ??
+      (() => appAtomRegistry.get(clientSettingsAtom).voiceAppleSpeechEnabled);
+
+    if (destination === null && appleSpeechEnabled()) {
+      return prepareAppleSpeechVoiceInput({
+        binding,
+        signal: options.signal,
+        speechLanguage: recordingOptions.speechLanguage,
+        enabled: appleSpeechEnabled,
+      });
+    }
+
+    const prepared =
+      destination && connection
+        ? await prepareRemoteVoiceConnection(destination.environmentId, connection, options.signal)
+        : input.prepared;
+    const remoteModel = destination?.model;
+    const streamingEnabled = input.getStreamingEnabled();
+    const cloud = remoteModel
+      ? remoteModel.provider === "local"
+        ? null
+        : {
+            provider: remoteModel.provider,
+            model: remoteModel.provider === "openrouter" ? remoteModel.model : null,
+          }
+      : (input.getCloudProvider?.() ?? null);
+    const localModelId = remoteModel?.provider === "local" ? remoteModel.model : undefined;
+    let modelMatchesGrant = true;
+    const canSend = () => binding.isCurrent() && modelMatchesGrant;
+    const checkPinnedModel = (status: EnvironmentSpeechStatus) => {
+      if (localModelId === undefined) return;
+      if (status.supported && status.modelId === localModelId && status.state !== "missing-model")
+        return;
+      modelMatchesGrant = false;
+      throw new VoiceTranscriptionError({
+        code: "unavailable",
+        message: "Review the model on the transcription environment in Voice settings.",
+      });
+    };
     const transcribe = async (uri: string, { signal }: VoiceTranscriptionOptions) => {
+      const upload = binding.watch(signal);
       try {
-        const response = await fetch(uri, { signal });
+        throwIfVoiceTranscriptionAborted(upload.signal);
+        if (localModelId)
+          checkPinnedModel(await runSpeech(getEnvironmentSpeechStatus(prepared), upload));
+        const response = await fetch(uri, { signal: upload.signal });
         const pcm = new Uint8Array(await response.arrayBuffer());
         const result = await runSpeech(
           cloud
             ? transcribeCloudPcm(
-                input.prepared,
+                prepared,
                 cloud.provider,
                 pcm,
                 recordingOptions,
                 canSend,
                 cloud.model ?? undefined,
+                remoteModel?.model,
               )
-            : transcribeEnvironmentPcm(input.prepared, pcm, recordingOptions, canSend),
-          { signal },
+            : transcribeEnvironmentPcm(prepared, pcm, recordingOptions, canSend, localModelId),
+          { signal: upload.signal },
         );
-        throwIfVoiceTranscriptionAborted(signal);
+        throwIfVoiceTranscriptionAborted(upload.signal);
+        if (!canSend())
+          throw new DOMException("The transcription destination changed.", "AbortError");
         return result.text;
       } catch (cause) {
-        throwIfVoiceTranscriptionAborted(signal);
+        throwIfVoiceTranscriptionAborted(upload.signal);
         if (isVoiceTranscriptionError(cause)) throw cause;
         throw new VoiceTranscriptionError({
           code: "transcription-failed",
           message: "Voice transcription failed. Check Settings → Labs → Voice input.",
           cause,
         });
+      } finally {
+        upload.release();
       }
     };
+    const batch = { transcribe, canRetry: canSend };
     if (cloud) {
       if (cloud.provider === "openrouter" && !cloud.model)
         throw new VoiceTranscriptionError({
           code: "unavailable",
           message: "Choose an OpenRouter model in Settings → Labs → Voice input.",
         });
-      const keys = await runSpeech(getCloudSpeechKeys(input.prepared), options);
+      const keys = await runSpeech(getCloudSpeechKeys(prepared), options);
       throwIfVoiceTranscriptionAborted(options.signal);
       if (!keys[cloud.provider])
         throw new VoiceTranscriptionError({
@@ -93,13 +158,14 @@ export function createBrowserVoiceInputPlatform(input: {
         });
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
-        transcribe,
+        ...batch,
       };
     }
-    const status = await runSpeech(getEnvironmentSpeechStatus(input.prepared), options);
+    const status = await runSpeech(getEnvironmentSpeechStatus(prepared), options);
     throwIfVoiceTranscriptionAborted(options.signal);
     if (!status.supported)
       throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
+    checkPinnedModel(status);
     const language = status.languages
       ? effectiveSpeechLanguage(
           {
@@ -109,19 +175,20 @@ export function createBrowserVoiceInputPlatform(input: {
           recordingOptions.speechLanguage,
         )
       : "auto";
-    const locale =
-      !status.supportsStreaming &&
-      status.supportsTranslation &&
-      recordingOptions.speechTranslateToEnglish
-        ? "en"
-        : language;
-    if (!status.supportsStreaming && !status.supportsBufferedStreaming) {
-      return { locale, transcribe };
+    const nativeStreaming = status.supportsStreaming && streamingEnabled;
+    const batchLocale =
+      status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
+    // Remote requests pin the model on the batch endpoint.
+    if (
+      destination ||
+      (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
+    ) {
+      return { locale: batchLocale, ...batch };
     }
-    const url = await runSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
+    const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), options);
     return {
-      locale,
-      transcribe,
+      locale: nativeStreaming ? language : batchLocale,
+      ...batch,
       streaming: openSpeechStream({
         url,
         canSend,

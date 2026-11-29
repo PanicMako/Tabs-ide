@@ -14,6 +14,7 @@ import type { ProviderInstanceRegistryShape } from "../provider/Services/Provide
 import type { TextGenerationShape } from "./TextGeneration";
 
 import { makeTextGenerationFromRegistry } from "./TextGeneration";
+import type * as TextGenerators from "./TextGenerators";
 
 const makeStubTextGeneration = (overrides: Partial<TextGenerationShape>): TextGenerationShape => ({
   generateCommitMessage: () =>
@@ -198,6 +199,57 @@ describe("makeTextGenerationFromRegistry", () => {
       expect(Result.isFailure(result)).toBe(true);
       expect(called).toBe(false);
       if (Result.isFailure(result)) expect(result.failure.detail).toContain("not changed");
+    }),
+  );
+
+  it.effect("routes ordinary writing operations to configured text generators", () =>
+    Effect.gen(function* () {
+      const generatorId = ProviderInstanceId.make("ollama-local");
+      const stubGenerators: TextGenerators.TextGenerators["Service"] = {
+        runner: (id) =>
+          Effect.succeed(
+            id === generatorId
+              ? (req) =>
+                  Effect.succeed(
+                    req.operation === "generateThreadTitle"
+                      ? { title: "Local title" }
+                      : { subject: "feat: local commit", body: "" },
+                  )
+              : undefined,
+          ),
+        listModels: () => Effect.die("unused"),
+      };
+      const tg = makeTextGenerationFromRegistry(makeStubRegistry([]), stubGenerators);
+      const title = yield* tg.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "hello",
+        modelSelection: createModelSelection(generatorId, "qwen3:1.7b"),
+      });
+      expect(title).toEqual({ title: "Local title" });
+
+      const commit = yield* tg.generateCommitMessage({
+        cwd: process.cwd(),
+        branch: "main",
+        stagedSummary: "1 file changed",
+        stagedPatch: "+hello",
+        modelSelection: createModelSelection(generatorId, "qwen3:1.7b"),
+      });
+      expect(commit).toEqual({ subject: "feat: local commit", body: "" });
+
+      const guideResult = yield* tg.generateReviewGuide!({
+        cwd: process.cwd(),
+        number: 1,
+        title: "PR",
+        description: "",
+        baseBranch: "main",
+        headBranch: "feat",
+        files: [],
+        patch: "",
+        settledReview: "",
+        instructions: "",
+        modelSelection: createModelSelection(generatorId, "qwen3:1.7b"),
+      }).pipe(Effect.result);
+      expect(Result.isFailure(guideResult)).toBe(true);
     }),
   );
 });

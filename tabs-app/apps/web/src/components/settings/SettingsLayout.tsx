@@ -1,10 +1,14 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { ManagedPolicySummary } from "@tabs/contracts";
+import { LockIcon } from "lucide-react";
+import { ManagedPolicyNotice } from "./ManagedPolicyNotice";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
 import { useTheme } from "../../hooks/useTheme";
 import { getActiveFontCombo, getFontComboPageHeading } from "../../lib/themes";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { interfaceStudyAccent } from "../../lib/interfaceStudy";
+import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -112,7 +116,7 @@ export function SettingsSection({
       <div
         data-slot="settings-section-panel"
         className={cn(
-          "relative overflow-hidden rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+          "relative overflow-hidden rounded-surface border border-border/60 bg-card text-card-foreground",
           contentClassName,
         )}
       >
@@ -126,6 +130,7 @@ export function SettingsRow({
   title,
   description,
   status,
+  managedPolicy,
   resetAction,
   titleAccessory,
   control,
@@ -134,21 +139,29 @@ export function SettingsRow({
   title: string;
   description: string;
   status?: ReactNode;
+  managedPolicy?: ManagedPolicySummary | undefined;
   resetAction?: ReactNode;
   /** A small live preview that sits on the title line, after the reset button. */
   titleAccessory?: ReactNode;
   control?: ReactNode;
+  /** Content rendered full-width beneath the row (lists, editors, forms), inside the same row. */
   children?: ReactNode;
 }) {
+  const titleId = useId();
+  const policyId = useId();
   return (
     <div
-      className="border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
+      className="border-t border-border/50 px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
+      role={managedPolicy ? "group" : undefined}
+      aria-labelledby={managedPolicy ? titleId : undefined}
+      aria-describedby={managedPolicy ? policyId : undefined}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3
+              id={managedPolicy ? titleId : undefined}
               className="text-[14.5px] font-medium text-foreground flex items-center gap-2 tracking-[0.035em]"
               style={{
                 fontFamily: "var(--font-row, var(--font-sans))",
@@ -157,23 +170,34 @@ export function SettingsRow({
               }}
             >
               {title}
+              {managedPolicy ? (
+                <LockIcon
+                  aria-hidden="true"
+                  data-slot="managed-policy-lock"
+                  className="size-3 shrink-0 text-muted-foreground/70"
+                />
+              ) : null}
             </h3>
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-              {resetAction}
+              {managedPolicy ? null : resetAction}
             </span>
             {titleAccessory ? (
               <span className="ml-1 inline-flex items-center">{titleAccessory}</span>
             ) : null}
           </div>
-          <p
-            className="text-xs text-muted-foreground/80 leading-relaxed font-normal"
-            style={{
-              fontFamily: "var(--font-supporting, var(--font-sans))",
-              fontWeight: "var(--font-supporting-weight, 400)" as React.CSSProperties["fontWeight"],
-            }}
-          >
-            {description}
-          </p>
+          {description ? (
+            <p
+              className="text-xs text-muted-foreground/80 leading-relaxed font-normal"
+              style={{
+                fontFamily: "var(--font-supporting, var(--font-sans))",
+                fontWeight:
+                  "var(--font-supporting-weight, 400)" as React.CSSProperties["fontWeight"],
+              }}
+            >
+              {description}
+            </p>
+          ) : null}
+          {managedPolicy ? <ManagedPolicyNotice id={policyId} policy={managedPolicy} /> : null}
           {status ? (
             <div
               className="pt-1 text-[11px] text-muted-foreground/80 font-normal"
@@ -199,6 +223,7 @@ export function SettingsRow({
 }
 
 export function SettingResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useT();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -206,14 +231,14 @@ export function SettingResetButton({ label, onClick }: { label: string; onClick:
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={`Reset ${label} to default`}
+            aria-label={t("Reset {label} to default", { label })}
             className="size-5 rounded-full p-0 text-muted-foreground hover:text-foreground cursor-pointer"
             onClick={(event) => {
               event.stopPropagation();
               onClick();
             }}
           >
-            <span className="sr-only">Reset {label}</span>
+            <span className="sr-only">{t("Reset {label}", { label })}</span>
             <svg
               className="size-3"
               viewBox="0 0 24 24"
@@ -229,7 +254,7 @@ export function SettingResetButton({ label, onClick }: { label: string; onClick:
           </Button>
         }
       />
-      <TooltipPopup side="top">Reset to default</TooltipPopup>
+      <TooltipPopup side="top">{t("Reset to default")}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -277,6 +302,10 @@ export function SettingsSectionHeader({
   preTitle?: ReactNode;
 }) {
   const editorial = useSettingsLabsStore((state) => state.editorialSettings);
+  const t = useT();
+  const editorialSummary = Object.entries(SETTINGS_PAGE_SUMMARIES).find(
+    ([key]) => key === title || t(key) === title,
+  )?.[1];
 
   return (
     <div data-slot="settings-page-header">
@@ -296,22 +325,9 @@ export function SettingsSectionHeader({
           fontStyle: "var(--font-supporting-style)" as React.CSSProperties["fontStyle"],
         }}
       >
-        {editorial ? (SETTINGS_PAGE_SUMMARIES[title] ?? description) : description}
+        {editorial && editorialSummary ? t(editorialSummary) : description}
       </p>
-      <div
-        data-slot="settings-divider"
-        className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-        style={{
-          background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)",
-        }}
-      />
-      <div
-        data-slot="settings-divider"
-        className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-        style={{
-          background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)",
-        }}
-      />
+      <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/60" />
     </div>
   );
 }

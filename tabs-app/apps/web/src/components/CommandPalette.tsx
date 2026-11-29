@@ -1,7 +1,10 @@
 import {
   DEFAULT_MODEL,
+  EnvironmentId,
+  ThreadId,
   type FilesystemBrowseEntry,
   type ResolvedKeybindingsConfig,
+  type SourceControlRepositoryInfo,
 } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { goToSettings } from "~/lib/settingsLayerStore";
@@ -19,6 +22,7 @@ import {
   LinkIcon,
   PuzzleIcon,
   BrushCleaningIcon,
+  BugIcon,
   XIcon,
   PaletteIcon,
   SquareTerminalIcon,
@@ -31,6 +35,7 @@ import { extensionPaletteCommands, summarizePaletteResult } from "~/extensionPal
 import { useWorkspaceShellStore } from "~/workspaceShellStore";
 import { requestOpenExtensionTool } from "~/extensionToolRequests";
 import { useSettings } from "~/hooks/useSettings";
+import { useStartEnvironmentTriage, useTriageEnvironment } from "~/hooks/useStartEnvironmentTriage";
 import { openSessionSearch } from "./session-search/sessionSearchStore";
 import {
   openNewTeammate,
@@ -55,7 +60,16 @@ import {
 } from "react";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
-import { GitHubIcon, GitLabIcon, AzureDevOpsIcon, BitbucketIcon } from "~/components/Icons";
+import {
+  GitHubIcon,
+  GitLabIcon,
+  AzureDevOpsIcon,
+  BitbucketIcon,
+  ForgejoIcon,
+  GitCafeIcon,
+  CursorOriginIcon,
+  TanStackSourceIcon,
+} from "~/components/Icons";
 import {
   CommandPaletteOpenContext,
   OpenAddProjectCommandPaletteProvider,
@@ -63,12 +77,18 @@ import {
 } from "../commandPaletteContext";
 import { environmentApi } from "../connection/environmentApiRegistry";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { composerDraftsAtom, scopedComposerThreadId } from "../state/composerDrafts";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
-import { useSourceControlDiscovery } from "~/lib/sourceControlReactQuery";
+import {
+  useSourceControlDiscovery,
+  useSourceControlEnvironmentConfig,
+} from "~/lib/sourceControlReactQuery";
 import { listManualConnections } from "~/connection/manualConnections";
+import { listPeerLinkNames, openLinkedThread } from "~/connection/peerLinks";
 import { readNativeApi } from "../nativeApi";
 import { readModelStateAtom } from "../state/readModel";
-import { useKeybindings } from "../state/settings";
+import { tagVisibleThreadsAtom } from "../state/threadVisibility";
+import { useKeybindings, useServerConfig } from "../state/settings";
 import { useThreadTerminalState } from "../state/terminal";
 import { cn, newCommandId, newProjectId } from "../lib/utils";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -85,6 +105,9 @@ import {
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
+  isProjectCloneProviderOffered,
+  PROJECT_CLONE_PROVIDERS,
+  type ProjectCloneProvider,
   RECENT_THREAD_LIMIT,
   reduceCommandPaletteUiState,
   resolveCommandPaletteWorkspaceContext,
@@ -97,13 +120,28 @@ import {
   buildThemeSubmenuItem,
 } from "./CommandPalette.logic";
 import { useTheme } from "../hooks/useTheme";
-import { PICKABLE_THEME_DEFINITIONS, type ThemePreference } from "../lib/themes";
+import { useT } from "../i18n/I18nProvider";
+import {
+  PICKABLE_THEME_DEFINITIONS,
+  THEME_DEFINITIONS,
+  type ThemeId,
+  type ThemePreference,
+} from "../lib/themes";
 import { CommandPaletteResults } from "./CommandPaletteResults";
-import { validateCloneSource } from "./cloneRepositoryValidation";
+import {
+  defaultCloneParent,
+  suggestCloneDestination,
+  validateCloneSource,
+} from "./cloneRepositoryValidation";
 import "./project-source-picker.css";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { ProjectFavicon } from "./Sidebar";
+import {
+  copyPromptLink,
+  draftPromptLinks,
+  openCopiedPromptLink,
+} from "./promptLinks/copyPromptLink";
 import {
   Command,
   CommandDialog,
@@ -112,17 +150,6 @@ import {
   CommandPanel,
   CommandFooter,
 } from "./ui/command";
-
-function getCloneFolderName(remote: string): string {
-  let path = remote;
-  if (URL.canParse(remote) && remote.includes("://")) path = new URL(remote).pathname;
-  const name = path
-    .replace(/[/\\]+$/, "")
-    .split(/[/\\:]/)
-    .at(-1)
-    ?.replace(/\.git$/, "");
-  return name && name !== "." && name !== ".." ? name : "cloned-repo";
-}
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reduceCommandPaletteUiState, {
@@ -217,6 +244,7 @@ function CommandPaletteDialog(props: {
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
 }) {
+  const t = useT();
   if (!props.open) {
     return null;
   }
@@ -224,7 +252,7 @@ function CommandPaletteDialog(props: {
   if (props.mode === "files") {
     return (
       <CommandDialogPopup
-        aria-label="File picker"
+        aria-label={t("File picker")}
         className="overflow-hidden p-0"
         data-command-palette="true"
         data-palette-mode="files"
@@ -238,7 +266,7 @@ function CommandPaletteDialog(props: {
   if (props.mode === "content") {
     return (
       <CommandDialogPopup
-        aria-label="Search project contents"
+        aria-label={t("Search project contents")}
         className="h-105 overflow-hidden p-0"
         data-command-palette="true"
         data-palette-mode="content"
@@ -259,14 +287,76 @@ function CommandPaletteDialog(props: {
   );
 }
 
+const PROJECT_CLONE_PROVIDER_DETAILS = {
+  github: {
+    name: "GitHub",
+    searchTerms: ["github", "gh", "clone"],
+    description: "Clone GitHub owner/repo",
+    Icon: GitHubIcon,
+  },
+  "azure-devops": {
+    name: "Azure DevOps",
+    searchTerms: ["azure", "devops", "az", "clone"],
+    description: "Clone Azure DevOps project/repository",
+    Icon: AzureDevOpsIcon,
+  },
+  bitbucket: {
+    name: "Bitbucket",
+    searchTerms: ["bitbucket", "clone"],
+    description: "Clone Bitbucket workspace/repository",
+    Icon: BitbucketIcon,
+  },
+  gitlab: {
+    name: "GitLab",
+    searchTerms: ["gitlab", "glab", "clone"],
+    description: "Clone GitLab group/project",
+    Icon: GitLabIcon,
+  },
+  forgejo: {
+    name: "Forgejo / Gitea",
+    searchTerms: ["forgejo", "gitea", "clone"],
+    description: "Clone Forgejo or Gitea owner/repo",
+    Icon: ForgejoIcon,
+  },
+  gitcafe: {
+    name: "GitCafe",
+    searchTerms: ["gitcafe", "clone"],
+    description: "Clone GitCafe owner/repo",
+    Icon: GitCafeIcon,
+  },
+  "cursor-origin": {
+    name: "Cursor Origin",
+    searchTerms: ["cursor", "origin", "clone"],
+    description: "Clone Cursor Origin owner/repo",
+    Icon: CursorOriginIcon,
+  },
+  "tanstack-source": {
+    name: "TanStack Source",
+    searchTerms: ["tanstack", "source", "clone"],
+    description: "Clone TanStack Source @owner/repo",
+    Icon: TanStackSourceIcon,
+  },
+} as const satisfies Record<
+  ProjectCloneProvider,
+  {
+    readonly name: string;
+    readonly searchTerms: readonly string[];
+    readonly description: string;
+    readonly Icon: typeof GitHubIcon;
+  }
+>;
+
 function OpenCommandPaletteDialog(props: {
   readonly openIntent: CommandPaletteOpenIntent | null;
   readonly setOpen: (open: boolean) => void;
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
+  const primaryConfig = useServerConfig();
+  const peerLinksEnabled = primaryConfig?.environment.capabilities.peerLinks === true;
   const teammatesEnabled = useSettings((settings) => settings.teammatesEnabled);
   const { active: activeTeammate } = useTeammatesData();
   const teammateAvatarHidden = useTeammatesUiStore((state) => state.cornerHidden);
@@ -274,30 +364,51 @@ function OpenCommandPaletteDialog(props: {
 
   const workspaceSourceActions = useRef<WorkspaceProjectSourceActions | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const { theme: themePreference, setTheme: setThemePreference } = useTheme();
+  const {
+    setTheme: setThemePreference,
+    setAppearanceMode,
+    setThemeHalf,
+    activeThemeId,
+    resolvedTheme,
+  } = useTheme();
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
 
   const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
-  const allThreads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const allThreads = useAtomValue(tagVisibleThreadsAtom);
   const threads = useMemo(
     () => allThreads.filter((thread) => !thread.isSideChat && !thread.isTeammate),
     [allThreads],
   );
 
-  const { handleNewThread } = useHandleNewThread();
+  const { handleNewThread, activeThread, activeDraftThread } = useHandleNewThread();
 
   const [viewStack, setViewStack] = useState<CommandPaletteView[]>([]);
   const currentView = viewStack.at(-1) ?? null;
+  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<string | null>(null);
 
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<{
     step: "repository" | "confirm";
-    provider: "github" | "gitlab" | "azure-devops" | "bitbucket" | "git-url";
+    provider: ProjectCloneProvider | "git-url";
     repositoryInput?: string | undefined;
     remoteUrl?: string | undefined;
-    repository?: any | undefined;
+    repository?: SourceControlRepositoryInfo | undefined;
   } | null>(null);
 
-  const { data: sourceControlDiscovery } = useSourceControlDiscovery();
+  const addProjectConfig = useSourceControlEnvironmentConfig(
+    addProjectEnvironmentId,
+    primaryConfig,
+  );
+  const {
+    offeredSourceControlProviders,
+    addProjectBaseDirectory = "",
+    ghqCloneLayout = false,
+  } = addProjectConfig?.settings ?? {};
+  const { data: sourceControlDiscovery } = useSourceControlDiscovery(
+    addProjectEnvironmentId === primaryConfig?.environment.environmentId
+      ? null
+      : addProjectEnvironmentId,
+    currentView?.addProjectSources === true,
+  );
 
   const getProviderBadge = useCallback(
     (providerKind: string) => {
@@ -326,6 +437,20 @@ function OpenCommandPaletteDialog(props: {
   const params = useParams({ strict: false });
   const currentThreadId = (params as any).threadId ?? null;
   const routeEnvironmentId = (params as any).environmentId ?? null;
+  const promptLinkDraft = useAtomValue(composerDraftsAtom, (state) => {
+    if (!currentThreadId || !routeEnvironmentId || (!activeThread && !activeDraftThread)) {
+      return undefined;
+    }
+    const threadId = ThreadId.makeUnsafe(currentThreadId);
+    const environmentId = EnvironmentId.makeUnsafe(routeEnvironmentId);
+    return (
+      state.draftsByThreadId[scopedComposerThreadId(environmentId, threadId)] ??
+      (environmentId === primaryConfig?.environment.environmentId
+        ? state.draftsByThreadId[threadId]
+        : undefined)
+    );
+  });
+  const promptLinkConfig = useSourceControlEnvironmentConfig(routeEnvironmentId, primaryConfig);
   const { project: currentProject, thread: currentThread } = resolveCommandPaletteWorkspaceContext({
     projects,
     threads,
@@ -335,6 +460,8 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectId = currentThread?.projectId ?? null;
   const currentProjectCwd = currentProject?.cwd ?? null;
   const currentEnvironmentId = currentProject?.environmentId ?? routeEnvironmentId;
+  const triageEnvironment = useTriageEnvironment(currentEnvironmentId, true);
+  const { start: startTriage } = useStartEnvironmentTriage(true);
 
   // Checks if the search query is a local path query
   const isFilesystemBrowseQuery = (val: string): boolean => {
@@ -408,8 +535,8 @@ function OpenCommandPaletteDialog(props: {
   }, [isBrowsing, browseDirectoryPath, currentEnvironmentId, currentProjectCwd]);
 
   const addProjectFromPath = useCallback(
-    async (cwd: string) => {
-      const api = await environmentApi(currentEnvironmentId);
+    async (cwd: string, environmentId = currentEnvironmentId) => {
+      const api = await environmentApi(environmentId);
 
       const projectId = newProjectId();
       const createdAt = new Date().toISOString();
@@ -425,10 +552,9 @@ function OpenCommandPaletteDialog(props: {
           defaultModelSelection: makeAppModelSelection("codex", DEFAULT_MODEL),
           createdAt,
         });
-        await handleNewThread(
-          projectId,
-          currentEnvironmentId ? { environmentId: currentEnvironmentId } : undefined,
-        ).catch(() => undefined);
+        await handleNewThread(projectId, environmentId ? { environmentId } : undefined).catch(
+          () => undefined,
+        );
       } catch (error) {
         console.error("Failed to add project", error);
       }
@@ -576,9 +702,18 @@ function OpenCommandPaletteDialog(props: {
     }
   }, [addProjectFromPath, setOpen]);
 
+  const repositoryLookup = useRef<symbol | null>(null);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+
+  const cancelCloneSource = () => {
+    repositoryLookup.current = null;
+    setIsRemoteProjectLookingUp(false);
+    setAddProjectCloneFlow(null);
+    setLookupError(null);
+    setQuery("");
+  };
 
   const getProviderIcon = (provider: string) => {
     switch (provider) {
@@ -590,6 +725,14 @@ function OpenCommandPaletteDialog(props: {
         return <AzureDevOpsIcon className={ITEM_ICON_CLASS} />;
       case "bitbucket":
         return <BitbucketIcon className={ITEM_ICON_CLASS} />;
+      case "forgejo":
+        return <ForgejoIcon className={ITEM_ICON_CLASS} />;
+      case "gitcafe":
+        return <GitCafeIcon className={ITEM_ICON_CLASS} />;
+      case "cursor-origin":
+        return <CursorOriginIcon className={ITEM_ICON_CLASS} />;
+      case "tanstack-source":
+        return <TanStackSourceIcon className={ITEM_ICON_CLASS} />;
       default:
         return <FolderIcon className={ITEM_ICON_CLASS} />;
     }
@@ -610,7 +753,7 @@ function OpenCommandPaletteDialog(props: {
     if (
       !addProjectCloneFlow ||
       addProjectCloneFlow.step !== "repository" ||
-      isRemoteProjectLookingUp
+      repositoryLookup.current !== null
     ) {
       return;
     }
@@ -623,70 +766,84 @@ function OpenCommandPaletteDialog(props: {
         setLookupError(validationError);
         return;
       }
-      const repoName = getCloneFolderName(trimmedQuery);
-
       setAddProjectCloneFlow({
         step: "confirm",
         provider: "git-url",
         repositoryInput: trimmedQuery,
         remoteUrl: trimmedQuery,
       });
-      setQuery(`~/projects/${repoName}`);
+      setQuery(
+        suggestCloneDestination(
+          defaultCloneParent(addProjectBaseDirectory),
+          trimmedQuery,
+          ghqCloneLayout,
+        ),
+      );
       setLookupError(null);
       return;
     }
 
-    const api = readNativeApi();
-    if (!api) return;
-
+    const lookup = Symbol();
+    repositoryLookup.current = lookup;
     setIsRemoteProjectLookingUp(true);
     setLookupError(null);
     try {
+      const api = await environmentApi(addProjectEnvironmentId);
       const result = await api.server.lookupRepository({
         provider: addProjectCloneFlow.provider,
         repository: trimmedQuery,
       });
-      setIsRemoteProjectLookingUp(false);
-
-      let repoName = "cloned-repo";
-      const parts = result.nameWithOwner.split("/");
-      repoName = parts.pop() || "cloned-repo";
-
+      if (repositoryLookup.current !== lookup) return;
+      const remoteUrl = result.sshUrl || result.url;
       setAddProjectCloneFlow({
         step: "confirm",
         provider: addProjectCloneFlow.provider,
         repositoryInput: trimmedQuery,
-        remoteUrl: result.sshUrl || result.url,
+        remoteUrl,
         repository: result,
       });
-      setQuery(`~/projects/${repoName}`);
+      setQuery(
+        suggestCloneDestination(
+          defaultCloneParent(addProjectBaseDirectory),
+          remoteUrl,
+          ghqCloneLayout,
+          result.nameWithOwner,
+        ),
+      );
     } catch (err: any) {
-      setIsRemoteProjectLookingUp(false);
+      if (repositoryLookup.current !== lookup) return;
       setLookupError(
         err?.message ||
           "Repository lookup failed. Make sure the repository exists and you are authenticated.",
       );
+    } finally {
+      if (repositoryLookup.current === lookup) {
+        repositoryLookup.current = null;
+        setIsRemoteProjectLookingUp(false);
+      }
     }
-  }, [addProjectCloneFlow, query]);
+  }, [
+    addProjectBaseDirectory,
+    addProjectCloneFlow,
+    addProjectEnvironmentId,
+    ghqCloneLayout,
+    query,
+  ]);
 
   const triggerClone = useCallback(
     async (
-      provider: string,
+      provider: ProjectCloneProvider | "git-url",
       repository: string | undefined,
       destinationPath: string,
       remoteUrl?: string,
     ) => {
       if (isRemoteProjectCloning) return;
-      const api = readNativeApi();
-      if (!api) {
-        setLookupError("Connection to the server is not available.");
-        return;
-      }
       setIsRemoteProjectCloning(true);
       setLookupError(null);
       try {
+        const api = await environmentApi(addProjectEnvironmentId);
         const input = {
-          provider: provider === "git-url" ? ("unknown" as const) : (provider as any),
+          provider: provider === "git-url" ? ("unknown" as const) : provider,
           repository: provider === "git-url" ? undefined : repository,
           remoteUrl: remoteUrl || (provider === "git-url" ? repository : undefined),
           destinationPath,
@@ -694,8 +851,8 @@ function OpenCommandPaletteDialog(props: {
         const result = await api.server.cloneRepository(input);
         if (result && result.cwd) {
           const workspace = workspaceSourceActions.current;
-          if (workspace) await workspace.openClonedProject(result.cwd);
-          else await addProjectFromPath(result.cwd);
+          if (workspace) await workspace.openClonedProject(result.cwd, addProjectEnvironmentId);
+          else await addProjectFromPath(result.cwd, addProjectEnvironmentId);
           setOpen(false);
         }
       } catch (error) {
@@ -705,12 +862,15 @@ function OpenCommandPaletteDialog(props: {
         setIsRemoteProjectCloning(false);
       }
     },
-    [addProjectFromPath, isRemoteProjectCloning, setOpen],
+    [addProjectEnvironmentId, addProjectFromPath, isRemoteProjectCloning, setOpen],
   );
 
   const openAddProjectSourcesView = useCallback(
     (workspace?: WorkspaceProjectSourceActions) => {
       workspaceSourceActions.current = workspace;
+      setAddProjectEnvironmentId(
+        workspace ? (workspace.environmentId ?? null) : currentEnvironmentId,
+      );
       const startItems: CommandPaletteGroup["items"] = [
         ...(workspace
           ? [
@@ -748,77 +908,17 @@ function OpenCommandPaletteDialog(props: {
           },
         },
       ];
-      const hostItems: CommandPaletteGroup["items"] = [
-        {
-          kind: "action" as const,
-          value: "action:add-project:github",
-          searchTerms: ["github", "gh", "clone"],
-          title: workspace ? "GitHub" : "GitHub repository",
-          description: "Clone GitHub owner/repo",
-          icon: <GitHubIcon className={ITEM_ICON_CLASS} />,
-          titleTrailingContent: getProviderBadge("github"),
-          keepOpen: true,
-          run: async () => {
-            setAddProjectCloneFlow({ step: "repository", provider: "github" });
-            setQuery("");
-          },
-        },
-        {
-          kind: "action" as const,
-          value: "action:add-project:azure-devops",
-          searchTerms: ["azure", "devops", "az", "clone"],
-          title: workspace ? "Azure DevOps" : "Azure DevOps repository",
-          description: "Clone Azure DevOps project/repository",
-          icon: <AzureDevOpsIcon className={ITEM_ICON_CLASS} />,
-          titleTrailingContent: getProviderBadge("azure-devops"),
-          keepOpen: true,
-          run: async () => {
-            setAddProjectCloneFlow({ step: "repository", provider: "azure-devops" });
-            setQuery("");
-          },
-        },
-        {
-          kind: "action" as const,
-          value: "action:add-project:bitbucket",
-          searchTerms: ["bitbucket", "clone"],
-          title: workspace ? "Bitbucket" : "Bitbucket repository",
-          description: "Clone Bitbucket workspace/repository",
-          icon: <BitbucketIcon className={ITEM_ICON_CLASS} />,
-          titleTrailingContent: getProviderBadge("bitbucket"),
-          keepOpen: true,
-          run: async () => {
-            setAddProjectCloneFlow({ step: "repository", provider: "bitbucket" });
-            setQuery("");
-          },
-        },
-        {
-          kind: "action" as const,
-          value: "action:add-project:gitlab",
-          searchTerms: ["gitlab", "glab", "clone"],
-          title: workspace ? "GitLab" : "GitLab repository",
-          description: "Clone GitLab group/project",
-          icon: <GitLabIcon className={ITEM_ICON_CLASS} />,
-          titleTrailingContent: getProviderBadge("gitlab"),
-          keepOpen: true,
-          run: async () => {
-            setAddProjectCloneFlow({ step: "repository", provider: "gitlab" });
-            setQuery("");
-          },
-        },
-      ];
       setViewStack((prev) => [
         ...prev,
         {
           addonIcon: <GitBranchIcon className={ADDON_ICON_CLASS} />,
-          groups: [
-            { value: "sources", label: "Start here", items: startItems },
-            { value: "git-hosts", label: "Git hosts", items: hostItems },
-          ],
+          addProjectSources: true,
+          groups: [{ value: "sources", label: "Start here", items: startItems }],
         },
       ]);
       setQuery("");
     },
-    [openAddProjectFlow, getProviderBadge],
+    [currentEnvironmentId, openAddProjectFlow],
   );
 
   useEffect(() => {
@@ -840,6 +940,53 @@ function OpenCommandPaletteDialog(props: {
     return session.activePendingTabId ? null : (session.activeProjectId ?? null);
   };
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+
+  const promptLinkProjectId = activeThread?.projectId ?? activeDraftThread?.projectId;
+  const promptLinks = promptLinkDraft
+    ? draftPromptLinks({
+        draft: promptLinkDraft,
+        project: projects.find(
+          (project) =>
+            project.id === promptLinkProjectId && project.environmentId === routeEnvironmentId,
+        ),
+        thread: activeThread,
+        providers: promptLinkConfig?.providers ?? [],
+        defaultModelSelection: promptLinkConfig?.settings.defaultModelSelection ?? null,
+      })
+    : null;
+  if (promptLinks) {
+    const { plain, contextual } = promptLinks;
+    actionItems.push({
+      kind: "action",
+      value: "action:copy-prompt-link",
+      searchTerms: ["copy", "share", "prompt", "link"],
+      title: t("Copy prompt link"),
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => copyPromptLink(plain, t),
+    });
+    if (contextual) {
+      actionItems.push({
+        kind: "action",
+        value: "action:copy-prompt-link-with-context",
+        searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
+        title: t("Copy prompt link with repo and model"),
+        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+        run: () => copyPromptLink(contextual, t),
+      });
+    }
+  }
+
+  const readClipboardText = window.desktopBridge?.readClipboardText;
+  if (readClipboardText) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-copied-prompt-link",
+      searchTerms: ["open", "paste", "clipboard", "prompt", "link"],
+      title: t("Open copied prompt link"),
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => openCopiedPromptLink(readClipboardText, t),
+    });
+  }
 
   if (projects.length > 0) {
     const activeProject = projects.find((p) => p.id === currentProjectId);
@@ -867,10 +1014,10 @@ function OpenCommandPaletteDialog(props: {
       kind: "submenu",
       value: "action:new-thread-in",
       searchTerms: ["new thread", "project", "pick", "choose", "select"],
-      title: "New thread in...",
+      title: t("New thread in..."),
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: "projects", label: "Projects", items: projectThreadItems }],
+      groups: [{ value: "projects", label: t("Projects"), items: projectThreadItems }],
     });
   }
 
@@ -888,7 +1035,7 @@ function OpenCommandPaletteDialog(props: {
       "repo",
       "git",
     ],
-    title: "Add project",
+    title: t("Add project"),
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     run: async () => {
@@ -903,8 +1050,23 @@ function OpenCommandPaletteDialog(props: {
         name: definition.name,
         description: definition.description,
       })),
-      activeThemeId: themePreference,
-      onSelect: (themeId) => setThemePreference(themeId as ThemePreference),
+      activeThemeId,
+      onSelect: (themeId) => {
+        if (themeId === "system") {
+          setThemePreference("system");
+          return;
+        }
+        const selected = themeId as ThemeId;
+        const half = THEME_DEFINITIONS[selected]?.baseVariant;
+        if (half) {
+          setThemeHalf(half, selected);
+          if (resolvedTheme !== half) {
+            setAppearanceMode(half);
+          }
+          return;
+        }
+        setThemePreference(selected as ThemePreference);
+      },
       icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
       itemIcon: <PaletteIcon className={ITEM_ICON_CLASS} />,
@@ -914,21 +1076,57 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:settings",
-    searchTerms: ["settings", "preferences", "configuration", "keybindings"],
-    title: "Open settings",
+    searchTerms: ["settings", "preferences", "configuration", "keybindings", t("Open settings")],
+    title: t("Open settings"),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       goToSettings(navigate);
     },
   });
 
+  if (triageEnvironment) {
+    actionItems.push({
+      kind: "action",
+      value: "action:triage",
+      searchTerms: ["triage", "bug", "issue", "debug", "help", "support", triageEnvironment.label],
+      title: t("Triage an issue"),
+      description: t("Open a troubleshooting draft on {environment}.", {
+        environment: triageEnvironment.label,
+      }),
+      icon: <BugIcon className={ITEM_ICON_CLASS} />,
+      run: () => startTriage(triageEnvironment.environmentId),
+    });
+  }
+
+  if (peerLinksEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:linked-threads",
+      searchTerms: ["linked", "peer", "environment", "remote", "threads"],
+      title: t("Open linked threads"),
+      icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const links = await listPeerLinkNames();
+        if (links.length > 0) {
+          openLinkedThread({ environmentId: links[0]!.environmentId });
+        } else {
+          toastManager.add({
+            type: "info",
+            title: t("No linked environments"),
+            description: t("Pair another Tabs server in Settings → Connections."),
+          });
+        }
+      },
+    });
+  }
+
   if (sessionSearchEnabled) {
     actionItems.push({
       kind: "action",
       value: "action:session-search",
       searchTerms: ["search", "past", "agent", "sessions", "history", "claude", "codex", "resume"],
-      title: "Search past agent sessions",
-      description: "Claude Code, Codex, Gemini and OpenCode on this machine",
+      title: t("Search past agent sessions"),
+      description: t("Claude Code, Codex, Gemini and OpenCode on this machine"),
       icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openSessionSearch();
@@ -994,8 +1192,8 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:clean-up-worktrees",
     searchTerms: ["clean", "cleanup", "worktree", "worktrees", "stale", "prune", "disk", "remove"],
-    title: "Clean up worktrees",
-    description: "Review and remove finished worktrees",
+    title: t("Clean up worktrees"),
+    description: t("Review and remove finished worktrees"),
     icon: <BrushCleaningIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       goToSettings(navigate, "maintenance");
@@ -1014,7 +1212,9 @@ function OpenCommandPaletteDialog(props: {
       title: "Capture screen to composer",
       icon: <CameraIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await captureDesktopToComposer(currentThreadId);
+        await captureDesktopToComposer(currentThreadId, {
+          environmentId: currentEnvironmentId ?? undefined,
+        });
       },
     });
   }
@@ -1086,6 +1286,31 @@ function OpenCommandPaletteDialog(props: {
     if (addProjectCloneFlow) {
       return [];
     }
+    if (currentView?.addProjectSources) {
+      const workspace = workspaceSourceActions.current;
+      const hostItems = PROJECT_CLONE_PROVIDERS.filter((provider) =>
+        isProjectCloneProviderOffered(provider, offeredSourceControlProviders),
+      ).map((provider): CommandPaletteActionItem => {
+        const host = PROJECT_CLONE_PROVIDER_DETAILS[provider];
+        return {
+          kind: "action",
+          value: `action:add-project:${provider}`,
+          searchTerms: host.searchTerms,
+          title: workspace ? host.name : `${host.name} repository`,
+          description: host.description,
+          icon: <host.Icon className={ITEM_ICON_CLASS} />,
+          titleTrailingContent: getProviderBadge(provider),
+          keepOpen: true,
+          run: async () => {
+            setAddProjectCloneFlow({ step: "repository", provider });
+            setQuery("");
+          },
+        };
+      });
+      return hostItems.length > 0
+        ? [...currentView.groups, { value: "git-hosts", label: "Git hosts", items: hostItems }]
+        : currentView.groups;
+    }
     if (currentView) {
       return currentView.groups;
     }
@@ -1113,6 +1338,8 @@ function OpenCommandPaletteDialog(props: {
     return rootGroups;
   }, [
     currentView,
+    getProviderBadge,
+    offeredSourceControlProviders,
     isBrowsing,
     browseEntries,
     browseFilterQuery,
@@ -1226,8 +1453,7 @@ function OpenCommandPaletteDialog(props: {
           });
           setQuery(addProjectCloneFlow.repositoryInput ?? "");
         } else {
-          setAddProjectCloneFlow(null);
-          setQuery("");
+          cancelCloneSource();
         }
         return;
       }
@@ -1242,12 +1468,16 @@ function OpenCommandPaletteDialog(props: {
 
   const mode = getCommandPaletteMode({ currentView, isBrowsing });
   let placeholder = getCommandPaletteInputPlaceholder(mode);
+  const cloneProviderName =
+    addProjectCloneFlow && addProjectCloneFlow.provider !== "git-url"
+      ? PROJECT_CLONE_PROVIDER_DETAILS[addProjectCloneFlow.provider].name
+      : null;
   if (addProjectCloneFlow) {
     if (addProjectCloneFlow.step === "repository") {
       placeholder =
         addProjectCloneFlow.provider === "git-url"
           ? "Enter Git repository clone URL..."
-          : `Enter repository (e.g. owner/repo) for ${addProjectCloneFlow.provider === "azure-devops" ? "Azure DevOps" : addProjectCloneFlow.provider}...`;
+          : `Enter repository (${addProjectCloneFlow.provider === "tanstack-source" ? "e.g. @owner/repo" : "e.g. owner/repo"}) for ${cloneProviderName ?? addProjectCloneFlow.provider}...`;
     } else if (addProjectCloneFlow.step === "confirm") {
       placeholder = "Enter absolute clone destination path (e.g. ~/projects/my-app)...";
     }
@@ -1265,7 +1495,7 @@ function OpenCommandPaletteDialog(props: {
     <CommandDialogPopup
       data-command-palette
       className={isProjectPicker ? "project-source-picker" : undefined}
-      aria-label={isProjectPicker ? "Project sources" : "Command palette"}
+      aria-label={isProjectPicker ? t("Project sources") : t("Command palette")}
     >
       {isProjectPicker && (
         <header className="project-source-heading">
@@ -1305,9 +1535,7 @@ function OpenCommandPaletteDialog(props: {
                     setQuery(addProjectCloneFlow.repositoryInput ?? "");
                     setLookupError(null);
                   } else {
-                    setAddProjectCloneFlow(null);
-                    setQuery("");
-                    setLookupError(null);
+                    cancelCloneSource();
                   }
                 } else {
                   setViewStack((prev) => prev.slice(0, -1));
@@ -1318,7 +1546,7 @@ function OpenCommandPaletteDialog(props: {
               type="button"
               disabled={isRemoteProjectCloning}
               aria-label="Back"
-              className="mr-2 flex size-6 items-center justify-center rounded-full hover:bg-muted"
+              className="mr-2 flex size-6 items-center justify-center rounded-small text-muted-foreground hover:bg-foreground/7 hover:text-foreground"
             >
               <ArrowLeftIcon className="size-4" />
             </button>
@@ -1345,7 +1573,7 @@ function OpenCommandPaletteDialog(props: {
                     <button
                       type="button"
                       disabled={isRemoteProjectLookingUp}
-                      className="flex items-center gap-1.5 rounded-full bg-accent border border-border/40 px-2 py-1 text-[10px] font-medium text-foreground hover:bg-accent/80 transition-colors pointer-events-auto"
+                      className="flex items-center gap-1.5 rounded-control bg-accent border border-border/40 px-2 py-1 text-[10px] font-medium text-foreground hover:bg-accent/80 transition-colors pointer-events-auto"
                       onClick={() => void handleLookupRepository()}
                     >
                       {isRemoteProjectLookingUp
@@ -1368,16 +1596,16 @@ function OpenCommandPaletteDialog(props: {
         >
           {remoteProjectContext ? (
             <div className="p-2 pb-0">
-              <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
+              <div className="px-2.5 pt-2 pb-1 text-[11px] text-muted-foreground [font-family:var(--font-section,var(--font-display))]">
                 Repository
               </div>
-              <div className="flex min-h-8 items-center gap-2 rounded-lg px-2 py-1.5 bg-accent/30 border border-border/40">
+              <div className="flex min-h-[34px] items-center gap-2.5 rounded-control border border-border/50 px-2.5 py-1.5">
                 {remoteProjectContext.icon}
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-foreground text-sm font-medium">
+                  <span className="cmd-name truncate font-medium">
                     {remoteProjectContext.title}
                   </span>
-                  <span className="truncate text-muted-foreground/70 text-xs">
+                  <span className="cmd-support truncate">
                     {remoteProjectContext.description}
                   </span>
                 </span>
@@ -1389,11 +1617,7 @@ function OpenCommandPaletteDialog(props: {
             <div className="py-12 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
               <span className="animate-spin text-lg">⌛</span>
               <span>
-                Looking up repository on{" "}
-                {addProjectCloneFlow?.provider === "azure-devops"
-                  ? "Azure DevOps"
-                  : addProjectCloneFlow?.provider}
-                ...
+                Looking up repository on {cloneProviderName ?? addProjectCloneFlow?.provider}...
               </span>
             </div>
           ) : isRemoteProjectCloning ? (
@@ -1427,7 +1651,7 @@ function OpenCommandPaletteDialog(props: {
                       emptyStateMessage:
                         addProjectCloneFlow.provider === "git-url"
                           ? "Enter a Git clone URL and press Enter to continue."
-                          : `Enter a repository path (e.g. owner/repo) and press Enter to look it up on ${addProjectCloneFlow.provider === "azure-devops" ? "Azure DevOps" : addProjectCloneFlow.provider}.`,
+                          : `Enter a repository path (${addProjectCloneFlow.provider === "tanstack-source" ? "e.g. @owner/repo" : "e.g. owner/repo"}) and press Enter to look it up on ${cloneProviderName ?? addProjectCloneFlow.provider}.`,
                     }
                   : addProjectCloneFlow?.step === "confirm"
                     ? { emptyStateMessage: "Choose a destination path and press Enter to clone." }
@@ -1446,9 +1670,14 @@ function OpenCommandPaletteDialog(props: {
                   ?.dialogs.pickFolder()
                   .then((folder) => {
                     if (!folder) return;
-                    const name = getCloneFolderName(addProjectCloneFlow.remoteUrl ?? "");
-                    const separator = folder.includes("\\") ? "\\" : "/";
-                    setQuery(folder.replace(/[/\\]+$/, "") + separator + name);
+                    setQuery(
+                      suggestCloneDestination(
+                        folder,
+                        addProjectCloneFlow.remoteUrl ?? "",
+                        ghqCloneLayout,
+                        addProjectCloneFlow.repository?.nameWithOwner,
+                      ),
+                    );
                     setLookupError(null);
                   })
                   .catch(() =>
@@ -1479,24 +1708,24 @@ function OpenCommandPaletteDialog(props: {
         <CommandFooter className={isProjectPicker ? "project-source-footer" : undefined}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="flex items-center gap-1 text-xs">
-              <kbd className="font-sans">↑↓</kbd> Navigate
+              <kbd className="font-sans">↑↓</kbd> {t("Navigate")}
             </span>
             {addProjectCloneFlow?.step === "repository" ? (
               <span className="flex items-center gap-1 text-xs">
                 <kbd className="font-sans">Enter</kbd>{" "}
-                {addProjectCloneFlow.provider === "git-url" ? "Continue" : "Lookup"}
+                {addProjectCloneFlow.provider === "git-url" ? t("Continue") : t("Lookup")}
               </span>
             ) : addProjectCloneFlow?.step === "confirm" ? (
               <span className="flex items-center gap-1 text-xs">
-                <kbd className="font-sans">Enter</kbd> Clone
+                <kbd className="font-sans">Enter</kbd> {t("Clone")}
               </span>
             ) : (
               <span className="flex items-center gap-1 text-xs">
-                <kbd className="font-sans">Enter</kbd> Select
+                <kbd className="font-sans">Enter</kbd> {t("Select")}
               </span>
             )}
             <span className="flex items-center gap-1 text-xs">
-              <kbd className="font-sans">Esc</kbd> Close
+              <kbd className="font-sans">Esc</kbd> {t("Close")}
             </span>
           </div>
         </CommandFooter>

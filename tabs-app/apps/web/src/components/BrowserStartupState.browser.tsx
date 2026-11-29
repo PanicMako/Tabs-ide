@@ -89,7 +89,7 @@ it("keeps a pending native browser in loading state until a genuine startup fail
 function setupSavedWorkBrowser(resumeLastVisitedPage: boolean) {
   const previousBridge = window.desktopBridge;
   const workspace = useWorkspaceShellStore.getState();
-  const environmentId = EnvironmentId.makeUnsafe("saved-result-environment");
+  const environmentId = EnvironmentId.makeUnsafe("primary");
   const project = {
     id: ProjectId.makeUnsafe(`saved-result-project-${resumeLastVisitedPage}`),
     environmentId,
@@ -243,7 +243,7 @@ it("preserves a saved result in the mounted Work browser before its native event
   } = browser;
   try {
     await browser.mount();
-    const address = page.getByRole("textbox", { name: "Work URL" });
+    const address = page.getByRole("textbox", { name: "Work search or address" });
     await expect.element(address).toHaveValue(olderUrl);
     // Wait for the previous native URL to become the debounced writeback value.
     await expect.poll(storedUrl).toBe(olderUrl);
@@ -251,6 +251,8 @@ it("preserves a saved result in the mounted Work browser before its native event
       ...target,
       initialUrl: olderUrl,
       partition,
+      remoteEnvironmentId: null,
+      remoteTarget: null,
       waitForLoad: false,
     });
     expect(getBrowserSessionState).toHaveBeenCalledExactlyOnceWith(target);
@@ -303,7 +305,9 @@ it("adopts the verified Work result on mount after an empty startup snapshot wit
       .mockResolvedValueOnce(emptyBrowserState(target.projectId, target.sessionId));
     await browser.mount();
 
-    await expect.element(page.getByRole("textbox", { name: "Work URL" })).toHaveValue(savedUrl);
+    await expect
+      .element(page.getByRole("textbox", { name: "Work search or address" }))
+      .toHaveValue(savedUrl);
     expect(browser.storedUrl()).toBe(savedUrl);
     expect(getBrowserSessionState.mock.calls).toEqual([[target], [target]]);
     expect(ensureBrowserSession).toHaveBeenCalledExactlyOnceWith(
@@ -394,7 +398,7 @@ it("keeps takeover, return, and Stop keyboard accessible with collapsed private 
       .element(page.getByRole("button", { name: "Show Private QA controls" }))
       .toBeVisible();
     await expect
-      .element(page.getByRole("textbox", { name: "Private QA URL" }))
+      .element(page.getByRole("textbox", { name: "Private QA search or address" }))
       .not.toBeInTheDocument();
     await expect
       .element(page.getByRole("status"))
@@ -408,6 +412,8 @@ it("keeps takeover, return, and Stop keyboard accessible with collapsed private 
       ...target,
       initialUrl: "https://private.test/",
       partition: "persist:tabs-browser:profile:work",
+      remoteEnvironmentId: null,
+      remoteTarget: null,
       waitForLoad: false,
     });
     expect(navigateBrowserSession).not.toHaveBeenCalled();

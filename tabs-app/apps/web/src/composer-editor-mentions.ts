@@ -8,6 +8,10 @@ import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
 } from "@tabs/shared/composerInlineTokens";
+import { markdownCodeContains, markdownCodeRanges } from "@tabs/shared/markdownCodeRanges";
+import { collectComposerModelMentions } from "./components/chat/composerModelMentions";
+import { composerThreadReferences } from "./lib/composerThreadReference";
+import { inlineReviewComments } from "./reviewCommentContext";
 
 export type ComposerPromptSegment =
   | {
@@ -17,6 +21,17 @@ export type ComposerPromptSegment =
   | {
       type: "mention";
       path: string;
+      source: string;
+    }
+  | {
+      type: "thread" | "review-comment";
+      title: string;
+      source: string;
+    }
+  | {
+      type: "model";
+      instanceId: string;
+      model: string;
       source: string;
     }
   | {
@@ -118,8 +133,11 @@ function forEachMentionMatch(
     promptOffset: number,
   ) => boolean | void,
 ): boolean {
+  const code = markdownCodeRanges(prompt);
   return forEachPromptTextSlice(prompt, (text, promptOffset) => {
-    for (const match of collectComposerPromptInlineTokens(text)) {
+    for (const match of collectComposerPromptInlineTokens(text, (offset) =>
+      markdownCodeContains(code, promptOffset + offset),
+    )) {
       if (match.type !== "mention") {
         continue;
       }
@@ -131,28 +149,68 @@ function forEachMentionMatch(
   });
 }
 
-export function collectComposerPromptInlineTokens(text: string) {
-  const tokens = collectComposerInlineTokens(text);
-  const citations = collectAssistantCitations(text);
-  if (citations.length === 0) return tokens;
+export function collectComposerPromptInlineTokens(
+  text: string,
+  isLiteral?: (offset: number) => boolean,
+) {
+  const code = isLiteral ? [] : markdownCodeRanges(text);
+  const literal = isLiteral ?? ((offset: number) => markdownCodeContains(code, offset));
+  const tokens = collectComposerInlineTokens(text).filter((token) => !literal(token.start));
+  const citations = collectAssistantCitations(text).filter((match) => !literal(match.start));
+  const contexts = [
+    ...Array.from(composerThreadReferences(text), (reference) => ({
+      ...reference,
+      type: "thread" as const,
+    })),
+    ...Array.from(inlineReviewComments(text), (reference) => ({
+      ...reference,
+      type: "review-comment" as const,
+    })),
+  ].filter(
+    (reference) =>
+      !literal(reference.start) &&
+      !citations.some(
+        (citation) => reference.start < citation.end && reference.end > citation.start,
+      ),
+  );
+  const models = collectComposerModelMentions(text)
+    .filter(
+      (mention) =>
+        /\s/.test(text[mention.end] ?? "") &&
+        !literal(mention.start) &&
+        !tokens.some((token) => mention.start < token.end && mention.end > token.start) &&
+        !contexts.some((context) => mention.start < context.end && mention.end > context.start) &&
+        !citations.some((citation) => mention.start < citation.end && mention.end > citation.start),
+    )
+    .map((mention) => ({ ...mention, type: "model" as const }));
+  if (citations.length === 0 && contexts.length === 0 && models.length === 0) return tokens;
 
-  // An unfinished @ mention can otherwise consume the start of a citation's label.
+  // A mention or skill can appear in the label of a citation or conversation.
+  const references = [
+    ...contexts,
+    ...models,
+    ...citations.map((match) => ({ ...match, type: "citation" as const })),
+  ];
   return [
     ...tokens.filter(
       (token) =>
-        !citations.some((citation) => token.start < citation.end && token.end > citation.start),
+        !references.some((reference) => token.start < reference.end && token.end > reference.start),
     ),
-    ...citations.map((match) => ({ ...match, type: "citation" as const })),
+    ...references,
   ].sort((left, right) => left.start - right.start);
 }
 
-function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegment[] {
+function splitPromptTextIntoComposerSegments(
+  text: string,
+  preserveSkillText = false,
+  isLiteral?: (offset: number) => boolean,
+): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
   }
 
-  const tokenMatches = collectComposerPromptInlineTokens(text);
+  const tokenMatches = collectComposerPromptInlineTokens(text, isLiteral);
   let cursor = 0;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
@@ -165,12 +223,23 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
 
     if (match.type === "citation") {
       segments.push({ type: "citation", citation: match.citation, source: match.source });
+    } else if (match.type === "thread" || match.type === "review-comment") {
+      segments.push({ type: match.type, title: match.title, source: match.source });
+    } else if (match.type === "model") {
+      segments.push({
+        type: "model",
+        instanceId: match.instanceId,
+        model: match.model,
+        source: match.source,
+      });
     } else if (match.type === "mention") {
       segments.push({
         type: "mention",
         path: match.value,
         source: match.source,
       });
+    } else if (preserveSkillText) {
+      pushTextSegment(segments, match.source);
     } else {
       segments.push({ type: "skill", name: match.value });
     }
@@ -221,7 +290,7 @@ export function selectionTouchesMentionBoundary(
 
 export function splitPastedPromptIntoComposerSegments(text: string): ComposerPromptSegment[] {
   if (!text) return [];
-  const segments = splitPromptTextIntoComposerSegments(`${text} `);
+  const segments = splitPromptTextIntoComposerSegments(`${text} `, true);
   const last = segments.at(-1);
   if (last?.type === "text") {
     last.text = last.text.slice(0, -1);
@@ -239,10 +308,15 @@ export function splitPromptIntoComposerSegments(
   }
 
   const segments: ComposerPromptSegment[] = [];
+  const code = markdownCodeRanges(prompt);
   let terminalContextIndex = 0;
   forEachPromptSegmentSlice(prompt, (slice) => {
     if (slice.type === "text") {
-      segments.push(...splitPromptTextIntoComposerSegments(slice.text));
+      segments.push(
+        ...splitPromptTextIntoComposerSegments(slice.text, false, (offset) =>
+          markdownCodeContains(code, slice.promptOffset + offset),
+        ),
+      );
       return false;
     }
 

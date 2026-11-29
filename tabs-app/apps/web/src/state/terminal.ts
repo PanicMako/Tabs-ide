@@ -3,7 +3,7 @@ import type { ThreadId } from "@tabs/contracts";
 import { Atom } from "@tabs/client-runtime/state";
 
 import { appAtomRegistry } from "./atomRegistry";
-import { DEFAULT_THREAD_TERMINAL_ID } from "../types";
+import { DEFAULT_THREAD_TERMINAL_ID, type TerminalSplitDirection } from "../types";
 import {
   closeThreadTerminal,
   createDefaultThreadTerminalState,
@@ -106,8 +106,8 @@ export const terminalActions = {
     updateThread(threadId, (state) => setThreadTerminalHeight(state, height)),
   setOpen: (threadId: ThreadId, open: boolean) =>
     updateThread(threadId, (state) => setThreadTerminalOpen(state, open)),
-  split: (threadId: ThreadId, terminalId: string) =>
-    updateThread(threadId, (state) => splitThreadTerminal(state, terminalId)),
+  split: (threadId: ThreadId, terminalId: string, direction?: TerminalSplitDirection) =>
+    updateThread(threadId, (state) => splitThreadTerminal(state, terminalId, direction)),
   removeOrphans(activeThreadIds: Set<ThreadId>) {
     appAtomRegistry.update(terminalStateAtom, (state) => {
       const terminalStateByThreadId = Object.fromEntries(

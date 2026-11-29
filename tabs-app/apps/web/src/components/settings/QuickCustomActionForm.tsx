@@ -97,7 +97,7 @@ export function QuickCustomActionForm({
                 aria-pressed={draft.icon === icon}
                 onClick={() => setDraft({ ...draft, icon })}
                 className={cn(
-                  "flex size-8 items-center justify-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                  "flex size-8 items-center justify-center rounded-control border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
                   draft.icon === icon && "border-ring/50 bg-accent text-foreground",
                 )}
               >

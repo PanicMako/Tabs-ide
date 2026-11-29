@@ -27,10 +27,13 @@ export class ProviderAdapterRegistryLookupError extends Schema.TaggedError<Provi
   "ProviderAdapterRegistryLookupError",
   {
     instanceId: ProviderInstanceId,
+    policyReason: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return `No orchestration provider adapter is registered for ${this.instanceId}.`;
+    return (
+      this.policyReason ?? `No orchestration provider adapter is registered for ${this.instanceId}.`
+    );
   }
 }
 
@@ -50,6 +53,7 @@ export interface ProviderAdapterRegistryV2Shape {
   readonly get: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2Shape, ProviderAdapterRegistryV2Error>;
+  readonly policyDenial?: (instanceId: ProviderInstanceId) => Effect.Effect<string | undefined>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
@@ -80,12 +84,26 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   ProviderAdapterRegistryV2,
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const policyDenial = instances.policyDenial;
+    const lookupError = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+      const policyReason = yield* policyDenial?.(instanceId) ?? Effect.succeed(undefined);
+      return yield* new ProviderAdapterRegistryLookupError({
+        instanceId,
+        ...(policyReason === undefined ? {} : { policyReason }),
+      });
+    });
     return ProviderAdapterRegistryV2.of({
+      ...(policyDenial === undefined ? {} : { policyDenial }),
       get: (instanceId) =>
-        instances.getInstance(instanceId).pipe(
+        (policyDenial?.(instanceId) ?? Effect.succeed(undefined)).pipe(
+          Effect.flatMap((policyReason) =>
+            policyReason === undefined
+              ? instances.getInstance(instanceId)
+              : Effect.fail(new ProviderAdapterRegistryLookupError({ instanceId, policyReason })),
+          ),
           Effect.flatMap((instance) => {
             if (instance === undefined || instance.orchestrationAdapter === undefined)
-              return new ProviderAdapterRegistryLookupError({ instanceId });
+              return lookupError(instanceId);
             const adapter = instance.orchestrationAdapter;
             const auth = instance.auth;
             if (!auth) return Effect.succeed(adapter);
@@ -146,7 +164,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
         Effect.gen(function* () {
           const instance = yield* instances.getInstance(instanceId);
           if (instance === undefined || instance.orchestrationAdapter === undefined) {
-            return yield* new ProviderAdapterRegistryLookupError({ instanceId });
+            return yield* lookupError(instanceId);
           }
           const capabilities = yield* instance.orchestrationAdapter
             .getCapabilities()

@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode, useState } from "react";
 import { ScopedPortalContext } from "../../lib/scopedPortal";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { useTheme } from "../../hooks/useTheme";
+import { useT } from "../../i18n/I18nProvider";
 import "./settings-editorial.css";
 
 const SettingsStudyAppearanceContext = createContext<"dark" | "light" | null>(null);
@@ -48,28 +49,29 @@ export function SettingsWorkspaceIdentity({
   pageName?: string | undefined;
   onSettingsHome?: () => void;
 }) {
+  const t = useT();
   return (
     <>
       <button data-slot="settings-study-back" type="button" className="no-drag" onClick={onBack}>
-        <ArrowLeftIcon aria-hidden="true" className="size-3.5" /> Back
+        <ArrowLeftIcon aria-hidden="true" className="size-3.5" /> {t("Back")}
       </button>
       <button
         data-slot="settings-wordmark"
         type="button"
         className="no-drag"
         onClick={onBack}
-        aria-label="Back to workspace"
+        aria-label={t("Back to workspace")}
       >
         <span>Tabs</span>
         <span data-slot="settings-wordmark-ide">IDE</span>
       </button>
-      <nav data-slot="settings-breadcrumb" aria-label="Breadcrumb">
+      <nav data-slot="settings-breadcrumb" aria-label={t("Breadcrumb")}>
         <button type="button" className="no-drag" onClick={onBack}>
-          Workspace
+          {t("Workspace")}
         </button>
         <span aria-hidden="true">/</span>
         <button type="button" className="no-drag" onClick={onSettingsHome}>
-          Settings
+          {t("Settings")}
         </button>
         {pageName && (
           <>
@@ -84,7 +86,7 @@ export function SettingsWorkspaceIdentity({
         className="no-drag"
         onClick={onBack}
       >
-        Personal workspace <span aria-hidden="true">↗</span>
+        {t("Personal workspace")} <span aria-hidden="true">↗</span>
       </button>
     </>
   );

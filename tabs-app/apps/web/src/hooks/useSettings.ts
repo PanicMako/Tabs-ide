@@ -13,7 +13,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ServerSettings,
   ServerSettingsPatch,
+  ModelFavorites,
   ModelSelection,
+  ProviderModelPreferences,
   ThreadEnvMode,
 } from "@tabs/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@tabs/contracts";
@@ -29,11 +31,13 @@ import {
 } from "@tabs/contracts/settings";
 import { ensureNativeApi } from "~/nativeApi";
 import { makeAppModelSelection, normalizeCustomModelSlugs } from "~/modelSelection";
-import { Predicate, Schema, Struct } from "effect";
-import { DeepMutable } from "effect/Types";
+import { Option, Predicate, Schema, Struct } from "effect";
+import type { DeepMutable, Mutable } from "effect/Types";
 import { deepMerge } from "@tabs/shared/Struct";
+import { applyServerSettingsPatch, resolveModelPreferences } from "@tabs/shared/serverSettings";
 import {
   clientSettingsAtom,
+  hydrateClientSettings,
   patchServerSettings,
   refreshServerConfig,
   rollbackClientSettings,
@@ -64,15 +68,46 @@ function mergeServerSettingsPatch(
   const {
     usageLimitSources: usageLimitSourcesPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
+    usageModelFilter: usageModelFilterPatch,
+    projectSettingsOverrides: projectSettingsOverridesPatch,
     ...restPatch
   } = patch;
   let next = deepMerge(current, restPatch as any);
+  if (
+    patch.offeredSourceControlProviders &&
+    Object.keys(patch.offeredSourceControlProviders).length === 0
+  ) {
+    next = { ...next, offeredSourceControlProviders: {} };
+  }
   // The server replaces the user theme whole; merging would keep colors the user removed.
   if (patch.userTheme) next = { ...next, userTheme: patch.userTheme };
   if (patch.subagentModels) next = { ...next, subagentModels: patch.subagentModels };
   // Arrays replace whole: deepMerge would keep a deleted command's tail.
   if (patch.terminalQuickCommands)
     next = { ...next, terminalQuickCommands: patch.terminalQuickCommands };
+  if (patch.hiddenThreadTags) next = { ...next, hiddenThreadTags: patch.hiddenThreadTags };
+  if (patch.favorites !== undefined) next = { ...next, favorites: patch.favorites };
+  if (patch.providerModelPreferences !== undefined)
+    next = { ...next, providerModelPreferences: patch.providerModelPreferences };
+  if (usageModelFilterPatch !== undefined)
+    next = { ...next, usageModelFilter: usageModelFilterPatch };
+
+  if (projectSettingsOverridesPatch) {
+    // Project override entries replace the whole entry, including when clearing one key.
+    const {
+      projectSettingsOverrides,
+      projectAgentBrowserAccessOverrides,
+      projectAutoPullOverrides,
+      projectScriptOverrides,
+    } = applyServerSettingsPatch(current, patch);
+    next = {
+      ...next,
+      projectSettingsOverrides,
+      projectAgentBrowserAccessOverrides,
+      projectAutoPullOverrides,
+      projectScriptOverrides,
+    };
+  }
 
   if (usageLimitSourcesPatch) {
     const updatedSources = { ...next.usageLimitSources };
@@ -178,6 +213,7 @@ export function useSettings<T = UnifiedSettings>(selector?: (s: UnifiedSettings)
     () => ({
       ...clientSettings,
       ...serverSettings,
+      ...resolveModelPreferences(serverSettings, clientSettings),
     }),
     [serverSettings, clientSettings],
   );
@@ -657,17 +693,22 @@ export function buildLegacyServerSettingsMigrationPatch(
     );
   }
 
-  if (Array.isArray(legacySettings.favorites)) {
-    (patch as any).favorites = legacySettings.favorites;
-  }
-
   return patch;
 }
 
 export function buildLegacyClientSettingsMigrationPatch(
   legacySettings: Record<string, unknown>,
-): Partial<DeepMutable<ClientSettings>> {
-  const patch: Partial<DeepMutable<ClientSettings>> = {};
+): Partial<ClientSettings> {
+  const patch: Partial<Mutable<ClientSettings>> = {};
+  const favorites = Option.getOrUndefined(
+    Schema.decodeUnknownOption(ModelFavorites)(legacySettings.favorites),
+  );
+  const providerModelPreferences = Option.getOrUndefined(
+    Schema.decodeUnknownOption(ProviderModelPreferences)(legacySettings.providerModelPreferences),
+  );
+  if (favorites !== undefined) patch.favorites = favorites;
+  if (providerModelPreferences !== undefined)
+    patch.providerModelPreferences = providerModelPreferences;
 
   if (Predicate.isBoolean(legacySettings.confirmThreadDelete)) {
     patch.confirmThreadDelete = legacySettings.confirmThreadDelete;
@@ -724,11 +765,20 @@ export function migrateLocalSettingsToServer(): void {
     const clientPatch = buildLegacyClientSettingsMigrationPatch(old);
     if (Object.keys(clientPatch).length > 0) {
       const existing = localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
-      const current = existing ? (JSON.parse(existing) as Record<string, unknown>) : {};
+      const parsed: unknown = existing ? JSON.parse(existing) : null;
+      const current = Predicate.isObject(parsed) ? (parsed as Record<string, unknown>) : {};
       localStorage.setItem(
         CLIENT_SETTINGS_STORAGE_KEY,
-        JSON.stringify({ ...current, ...clientPatch }),
+        JSON.stringify({
+          ...current,
+          ...clientPatch,
+          ...(Object.hasOwn(current, "favorites") ? { favorites: current.favorites } : {}),
+          ...(Object.hasOwn(current, "providerModelPreferences")
+            ? { providerModelPreferences: current.providerModelPreferences }
+            : {}),
+        }),
       );
+      hydrateClientSettings(true);
     }
   } catch (error) {
     console.error("[MIGRATION] Error migrating local settings:", error);

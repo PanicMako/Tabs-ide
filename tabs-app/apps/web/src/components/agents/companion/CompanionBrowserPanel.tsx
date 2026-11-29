@@ -1,3 +1,4 @@
+import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
 import type {
   EnvironmentId,
   ThreadId,
@@ -7,6 +8,14 @@ import type {
   PreviewAnnotationPayload,
 } from "@tabs/contracts";
 import { BrowserFindBar } from "./BrowserFindBar";
+import { useBrowserShortcuts } from "~/hooks/useBrowserShortcuts";
+import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { useThreadTerminalState } from "~/state/terminal";
+import {
+  BROWSER_ZOOM_MIN,
+  BROWSER_ZOOM_MAX,
+  stepBrowserZoom,
+} from "../../browser/browserViewportPresets";
 import { PREVIEW_FIND_EVENT } from "~/lib/previewFind";
 import {
   ArrowLeft,
@@ -52,8 +61,8 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
 } from "~/components/ui/menu";
-import { PreviewAnnotationEditor } from "~/components/PreviewAnnotationEditor";
 import { BrowserHandoffControls } from "~/components/browser/BrowserHandoffControls";
+import { BrowserAnnotationDraft } from "~/components/BrowserAnnotationDraft";
 import { BrowserComparisonView } from "~/components/browser/BrowserComparisonView";
 import {
   BrowserSelectionReview,
@@ -76,7 +85,13 @@ import {
 } from "~/lib/browserSelectionDrag";
 import { showCustomConfirm } from "~/lib/customConfirm";
 import { environmentApi, isPrimaryEnvironment } from "~/connection/environmentApiRegistry";
+import {
+  desktopHtmlGrantAt,
+  desktopHtmlGrantUrl,
+  getDesktopHtmlGrant,
+} from "../../desktop/desktopBrowserLinks";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionState } from "./CompanionState";
 import { CompanionBrowserSession, emptyBrowserState } from "./browserSession";
 import { BrowserStartPage } from "./BrowserStartPage";
 import { displayAddress, resolveOmniboxInput } from "./browserOmnibox";
@@ -142,17 +157,24 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   scope: string;
 }) {
   const threadTarget = useActiveProjectTarget(threadId, panelEnvironmentId);
+  const terminalOpen = useThreadTerminalState(threadId ?? null)?.terminalOpen ?? false;
   // When no thread-specific target is found (e.g. new-thread view) but the
   // surface has an external URL (e.g. a PR link), fall back to the globally
   // active project so we can still spin up a BrowserView.
   const fallbackProjectId = useWorkspaceActiveProjectId();
   const allProjects = useAtomValue(projectsAtom);
-  const fallbackProject =
-    !threadTarget && surface.url && fallbackProjectId
-      ? allProjects.find((p) => p.id === fallbackProjectId)
+  const desktopScratch = surface.desktopScratchProject;
+  const fallbackProject = desktopScratch
+    ? allProjects.find(
+        (project) =>
+          project.id === desktopScratch.projectId &&
+          project.environmentId === desktopScratch.environmentId,
+      )
+    : !threadTarget && surface.url && fallbackProjectId
+      ? allProjects.find((project) => project.id === fallbackProjectId)
       : undefined;
   const target =
-    threadTarget ??
+    (!desktopScratch && threadTarget) ||
     (fallbackProject
       ? {
           environmentId: fallbackProject.environmentId ?? null,
@@ -160,18 +182,20 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           cwd: fallbackProject.cwd,
           projectCwd: fallbackProject.cwd,
           projectName: fallbackProject.name,
-          threadId: null,
+          threadId: threadId ?? null,
         }
       : null);
   const settings = useProjectWorkspaceSettings(target?.projectId ?? null);
+  const desktopHtml = surface.desktopHtml;
   const bridge = window.desktopBridge;
   const sessionId = `agents-surface-${surface.id}`;
   const initialUrl = useRef(
-    surface.url ?? settings?.browser.defaultUrl ?? "https://www.google.com",
+    surface.url ?? (desktopHtml ? "" : (settings?.browser.defaultUrl ?? "https://www.google.com")),
   );
   // Only a tab that had no page when it appeared starts with the default zoom and appearance;
   // a restored tab keeps whatever it already had.
-  const startedAsNewTab = useRef(!surface.url);
+  const startedAsNewTab = useRef(!surface.url && !desktopHtml);
+  const searchTemplate = useSettings(resolveSearchUrlTemplate);
   const defaultZoom = useSettings((s) => s.browserDefaultZoomFactor);
   const defaultAppearance = useSettings((s) => s.browserDefaultAppearance);
   const defaultProfileId = useSettings((s) => s.browserDefaultProfileId);
@@ -192,12 +216,16 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     emptyBrowserState(target?.projectId ?? "", sessionId),
   );
   // A new tab opens on a start page instead of loading a default site.
-  const [started, setStarted] = useState(() => Boolean(surface.url));
+  const [started, setStarted] = useState(() => Boolean(surface.url || desktopHtml));
   const [addressFocused, setAddressFocused] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState(initialUrl.current || "https://www.google.com");
-  const [annotation, setAnnotation] = useState<PreviewAnnotationPayload | null>(null);
+  const [annotation, setAnnotation] = useState<{
+    payload: PreviewAnnotationPayload;
+    projectId: string;
+    sessionId: string;
+  } | null>(null);
   const [picking, setPicking] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findTick, setFindTick] = useState(0);
@@ -217,6 +245,8 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   );
   const editing = useRef(false);
   const controller = useRef<CompanionBrowserSession | null>(null);
+  const nativeUrlRef = useRef<string | null>(null);
+  const retryHtmlStart = useRef<(() => Promise<void>) | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const surfaces = useCompanionSurfaceStore((store) => store.workspaces[scope]?.tabs);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -355,6 +385,8 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     }
   }
   const restoredProfileId = useRef(surface.profileId);
+  const root = useRef<HTMLDivElement>(null);
+  const addressField = useRef<HTMLInputElement>(null);
   const update = useCompanionSurfaceStore((store) => store.update);
   const command = useCallback((operation: () => Promise<unknown> | undefined) => {
     editing.current = false;
@@ -370,16 +402,19 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   useEffect(() => {
     if (!bridge || !target || !started) return;
     let disposed = false;
+    nativeUrlRef.current = null;
     const session = new CompanionBrowserSession(bridge, target.projectId, sessionId, (next) => {
       if (disposed) return;
       if (selectionRequest.current && !matchesSelectionPage(next, selectionRequest.current))
         closeSelectionReview();
       setState(next);
+      nativeUrlRef.current = next.currentUrl;
       if (next.currentUrl && !next.loading) {
         if (!editing.current) setAddress(next.currentUrl);
+        const asset = desktopHtmlGrantAt(desktopHtml, next.currentUrl);
         update(scope, surface.id, {
-          url: next.currentUrl,
-          title: next.pageTitle ?? "Browser",
+          url: asset ? undefined : next.currentUrl,
+          title: (asset ? desktopHtml?.filePath.split("/").at(-1) : next.pageTitle) ?? "Browser",
           profileId: next.profileId,
           pageRef: next.pageRef,
           browserInstanceId: next.instanceId,
@@ -387,8 +422,16 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
       }
     });
     controller.current = session;
-    void session
-      .start(initialUrl.current || "https://www.google.com", {
+    const start = async () => {
+      if (desktopHtml && target.environmentId !== desktopHtml.environmentId) {
+        throw new Error("This HTML file belongs to the local environment.");
+      }
+      const asset =
+        desktopHtml && !initialUrl.current
+          ? await getDesktopHtmlGrant(desktopHtml, target.environmentId)
+          : undefined;
+      if (disposed) return;
+      await session.start(asset?.url ?? (initialUrl.current || "https://www.google.com"), {
         profileId:
           restoredProfileId.current ??
           newTabProfileId({
@@ -396,46 +439,56 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
             defaultProfileId: browserDefaults.current.profileId,
             profileIds: browserDefaults.current.profileIds,
           }),
-      })
-      .then(() => {
-        if (disposed) return;
-        const defaults = browserDefaultsToApply({
-          isNewTab: startedAsNewTab.current,
-          zoomFactor: browserDefaults.current.zoom,
-          appearance: browserDefaults.current.appearance,
-        });
-        startedAsNewTab.current = false;
-        const control = { projectId: target.projectId, sessionId };
-        if (defaults.zoomFactor !== undefined) {
-          void bridge
-            .setBrowserZoomFactor({ ...control, zoomFactor: defaults.zoomFactor })
-            .catch(() => undefined);
-        }
-        if (defaults.colorScheme !== undefined) {
-          void bridge
-            .setBrowserColorScheme({ ...control, colorScheme: defaults.colorScheme })
-            .catch(() => undefined);
-        }
-        setReady(true);
-      })
-      .catch((failure: unknown) => {
-        if (!disposed) setError(failure instanceof Error ? failure.message : String(failure));
       });
+      if (disposed) return;
+      // A native tab can survive remounts with an expired address in its history.
+      const nativeUrl = nativeUrlRef.current;
+      const previousAsset = desktopHtmlGrantAt(desktopHtml, nativeUrl);
+      if (asset && previousAsset && previousAsset !== asset && nativeUrl) {
+        await session.navigate(desktopHtmlGrantUrl(asset, nativeUrl));
+        if (disposed) return;
+      }
+      const defaults = browserDefaultsToApply({
+        isNewTab: startedAsNewTab.current,
+        zoomFactor: browserDefaults.current.zoom,
+        appearance: browserDefaults.current.appearance,
+      });
+      startedAsNewTab.current = false;
+      const control = { projectId: target.projectId, sessionId };
+      if (defaults.zoomFactor !== undefined) {
+        void bridge
+          .setBrowserZoomFactor({ ...control, zoomFactor: defaults.zoomFactor })
+          .catch(() => undefined);
+      }
+      if (defaults.colorScheme !== undefined) {
+        void bridge
+          .setBrowserColorScheme({ ...control, colorScheme: defaults.colorScheme })
+          .catch(() => undefined);
+      }
+      setReady(true);
+    };
+    if (desktopHtml) retryHtmlStart.current = start;
+    void start().catch((failure: unknown) => {
+      if (!disposed) setError(failure instanceof Error ? failure.message : String(failure));
+    });
     return () => {
       disposed = true;
       controller.current = null;
       if (selectionRequest.current) closeSelectionReview();
+      retryHtmlStart.current = null;
       session.dispose();
     };
   }, [
     bridge,
     target?.projectId,
+    target?.environmentId,
     sessionId,
     scope,
     surface.id,
     update,
     started,
     closeSelectionReview,
+    desktopHtml,
   ]);
   useLayoutEffect(() => {
     if (
@@ -718,18 +771,64 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
   const closeFind = () => {
     setFindOpen(false);
     void bridge?.stopFindInBrowser?.(args);
+    addressField.current?.focus({ preventScroll: true });
   };
-  // Cmd/Ctrl+Alt+F asks the browser tab that is on screen to open its find bar.
-  useEffect(() => {
-    const open = () => {
-      if (!host.current || host.current.offsetParent === null) return;
-      setFindOpen(true);
-      setFindTick((tick) => tick + 1);
-    };
-    window.addEventListener(PREVIEW_FIND_EVENT, open);
-    return () => window.removeEventListener(PREVIEW_FIND_EVENT, open);
+  const openFind = useCallback(() => {
+    if (!host.current?.getClientRects().length) return;
+    setFindOpen(true);
+    setFindTick((tick) => tick + 1);
   }, []);
+  useEffect(() => {
+    window.addEventListener(PREVIEW_FIND_EVENT, openFind);
+    return () => window.removeEventListener(PREVIEW_FIND_EVENT, openFind);
+  }, [openFind]);
+
+  const reload = () =>
+    command(async () => {
+      const session = controller.current;
+      const url = state.currentUrl;
+      const asset = desktopHtmlGrantAt(desktopHtml, url);
+      if (desktopHtml && target && asset && url && asset.expiresAt <= Date.now()) {
+        const renewed = await getDesktopHtmlGrant(desktopHtml, target.environmentId);
+        if (session && controller.current === session && nativeUrlRef.current === url) {
+          await session.navigate(desktopHtmlGrantUrl(renewed, url));
+        }
+        return;
+      }
+      await bridge?.reloadBrowserSession(args);
+    });
+  const zoom = (direction: -1 | 0 | 1) =>
+    command(() =>
+      bridge?.setBrowserZoomFactor({
+        ...args,
+        zoomFactor: direction === 0 ? 1 : stepBrowserZoom(state.zoomFactor, direction),
+      }),
+    );
+  const onKeyDown = useBrowserShortcuts({
+    root,
+    projectId: target?.projectId,
+    sessionId,
+    terminalOpen,
+    handle: (shortcut) => {
+      if (shortcut === "preview.toggle") {
+        useRightPanelStore.getState().closePanel();
+      } else if (shortcut === "preview.focusUrl") {
+        const input = addressField.current;
+        input?.focus({ preventScroll: true });
+        input?.select();
+      } else if (bridge && ready) {
+        if (shortcut === "preview.refresh") reload();
+        if (shortcut === "preview.zoomIn") zoom(1);
+        if (shortcut === "preview.zoomOut") zoom(-1);
+        if (shortcut === "preview.resetZoom") zoom(0);
+        if (shortcut === "preview.find" && bridge.findInBrowser) openFind();
+      }
+      return true;
+    },
+  });
+  const currentHtml = desktopHtmlGrantAt(desktopHtml, state.currentUrl);
   const external = async () => {
+    if (currentHtml) return;
     const api = await environmentApi(target?.environmentId ?? null);
     await api.shell.openExternal(state.currentUrl ?? address);
   };
@@ -741,11 +840,17 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     );
   if (!started)
     return (
-      <div className="companion-workspace">
+      <div
+        ref={root}
+        className="companion-workspace"
+        data-companion-browser-scope={scope}
+        onKeyDown={onKeyDown}
+      >
         <BrowserStartPage
           surfaceId={surface.id}
           projectName={target.projectName}
           homeUrl={settings?.browser.defaultUrl}
+          addressField={addressField}
           onStart={(url) => {
             initialUrl.current = url;
             setAddress(url);
@@ -757,7 +862,12 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
     );
   const failure = error ?? state.lastError ?? state.transientError;
   return (
-    <div className="companion-workspace">
+    <div
+      ref={root}
+      className="companion-workspace"
+      data-companion-browser-scope={scope}
+      onKeyDown={onKeyDown}
+    >
       <div className="companion-toolbar companion-browser-toolbar" aria-label="Browser navigation">
         <button
           type="button"
@@ -782,7 +892,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           className="companion-icon-button"
           aria-label="Reload page"
           disabled={!ready}
-          onClick={() => command(() => bridge?.reloadBrowserSession(args))}
+          onClick={reload}
         >
           <RotateCcw
             size={15}
@@ -790,14 +900,17 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           />
         </button>
         <form
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-card px-2.5"
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control border border-border bg-card px-2.5"
           onSubmit={(event) => {
             event.preventDefault();
-            command(() => controller.current?.navigate(resolveOmniboxInput(address)));
+            command(() =>
+              controller.current?.navigate(resolveOmniboxInput(address, searchTemplate)),
+            );
           }}
         >
           <Globe size={13} className="shrink-0 text-muted-foreground" />
           <input
+            ref={addressField}
             aria-label="Browser URL"
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none"
@@ -855,7 +968,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                   <MenuRadioItem
                     key={label}
                     value={String(width)}
-                    className="min-w-0 flex-1 grid-cols-[0.75rem_1fr] gap-1 rounded-lg px-1.5 py-1 text-xs sm:text-xs data-checked:bg-muted data-checked:text-foreground [&_svg]:size-3 sm:[&_svg]:size-3"
+                    className="min-w-0 flex-1 grid-cols-[0.75rem_1fr] gap-1 rounded-control px-1.5 py-1 text-xs sm:text-xs data-checked:bg-muted data-checked:text-foreground [&_svg]:size-3 sm:[&_svg]:size-3"
                   >
                     {label}
                   </MenuRadioItem>
@@ -869,38 +982,19 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                 <MenuItem
                   aria-label="Zoom out"
                   className="companion-icon-button"
-                  disabled={!ready || state.zoomFactor <= 0.3}
-                  onClick={() =>
-                    command(() =>
-                      bridge?.setBrowserZoomFactor({
-                        ...args,
-                        zoomFactor: Math.max(0.25, state.zoomFactor - 0.1),
-                      }),
-                    )
-                  }
+                  disabled={!ready || state.zoomFactor <= BROWSER_ZOOM_MIN}
+                  onClick={() => zoom(-1)}
                 >
                   −
                 </MenuItem>
-                <MenuItem
-                  aria-label="Reset browser zoom"
-                  onClick={() =>
-                    command(() => bridge?.setBrowserZoomFactor({ ...args, zoomFactor: 1 }))
-                  }
-                >
+                <MenuItem aria-label="Reset browser zoom" onClick={() => zoom(0)}>
                   {Math.round(state.zoomFactor * 100)}%
                 </MenuItem>
                 <MenuItem
                   aria-label="Zoom in"
                   className="companion-icon-button"
-                  disabled={!ready || state.zoomFactor >= 3}
-                  onClick={() =>
-                    command(() =>
-                      bridge?.setBrowserZoomFactor({
-                        ...args,
-                        zoomFactor: Math.min(3, state.zoomFactor + 0.1),
-                      }),
-                    )
-                  }
+                  disabled={!ready || state.zoomFactor >= BROWSER_ZOOM_MAX}
+                  onClick={() => zoom(1)}
                 >
                   +
                 </MenuItem>
@@ -932,7 +1026,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
             >
               <Camera size={15} /> Save screenshot
             </MenuItem>
-            <MenuItem onClick={() => command(external)}>
+            <MenuItem disabled={Boolean(currentHtml)} onClick={() => command(external)}>
               <ExternalLink size={15} /> Open in external browser
             </MenuItem>
             <MenuItem onClick={() => command(() => bridge?.toggleBrowserDevTools(args))}>
@@ -946,7 +1040,8 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                   if (!bridge) return;
                   setPicking(true);
                   try {
-                    setAnnotation(await bridge.pickBrowserElement(args));
+                    const payload = await bridge.pickBrowserElement(args);
+                    setAnnotation(payload ? { payload, ...args } : null);
                   } finally {
                     setPicking(false);
                   }
@@ -1235,21 +1330,23 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
               {failure}
             </CompanionEmpty>
             <Button
-              onClick={() =>
-                command(() =>
-                  ready
-                    ? bridge.reloadBrowserSession(args)
-                    : controller.current?.start(address).then(() => setReady(true)),
-                )
-              }
+              onClick={() => {
+                if (ready) {
+                  reload();
+                  return;
+                }
+                command(
+                  () =>
+                    retryHtmlStart.current?.() ??
+                    controller.current?.start(address).then(() => setReady(true)),
+                );
+              }}
             >
               Retry
             </Button>
           </div>
         ) : !ready ? (
-          <p role="status" className="p-6 text-sm text-muted-foreground">
-            Starting browser...
-          </p>
+          <CompanionState kind="loading">Starting browser...</CompanionState>
         ) : null}
       </div>
       {isPrimaryEnvironment(target.environmentId ?? undefined) && (
@@ -1260,10 +1357,12 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           className="companion-note"
         />
       )}
-      {annotation && (
-        <PreviewAnnotationEditor
-          key={annotation.id}
-          annotation={annotation}
+      {annotation?.projectId === args.projectId && annotation.sessionId === args.sessionId && (
+        <BrowserAnnotationDraft
+          key={annotation.payload.id}
+          projectId={annotation.projectId}
+          sessionId={annotation.sessionId}
+          annotation={annotation.payload}
           onCancel={() => setAnnotation(null)}
           onAttach={(next) => {
             window.dispatchEvent(

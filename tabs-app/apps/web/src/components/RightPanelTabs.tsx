@@ -11,6 +11,7 @@ import {
 } from "~/lib/threadSurfaceAttachment";
 import { showCustomConfirm } from "~/lib/customConfirm";
 import { isElectron } from "~/env";
+import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { threadsAtom } from "~/state/threads";
 import { usePromptStashStore } from "~/promptStashStore";
@@ -23,6 +24,8 @@ import { CompanionFilesPanel } from "./agents/companion/CompanionFilesPanel";
 import { CompanionTerminalPanel } from "./agents/companion/CompanionTerminalPanel";
 import { CompanionDevicePanel, closeDeviceTab } from "./device/DevicePanel";
 import { DeviceComparisonResultPanel } from "./device/DeviceComparisonPanel";
+import type { PullRequestLinkTarget } from "../lib/openPullRequestLink";
+import { LinkedPullRequestPanel } from "./git/LinkedPullRequestPanel";
 import { CompanionPRPanel } from "./agents/companion/CompanionPRPanel";
 import type { DiffPanelMode } from "./DiffPanelShell";
 import {
@@ -49,6 +52,8 @@ export interface RightPanelTabsProps {
   environmentId?: EnvironmentId | null | undefined;
   onClose: () => void;
   visible?: boolean;
+  linkedPullRequest?: PullRequestLinkTarget | null;
+  onClearLinkedPullRequest?: () => void;
 }
 
 export const RightPanelTabs = memo(function RightPanelTabs({
@@ -57,7 +62,10 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   environmentId,
   onClose,
   visible = true,
+  linkedPullRequest,
+  onClearLinkedPullRequest,
 }: RightPanelTabsProps) {
+  const navigate = useNavigate();
   const maximized = useRightPanelStore((state) => state.maximized);
   const setMaximized = useRightPanelStore((state) => state.setMaximized);
   const choosing = useRightPanelStore((state) => state.choosingSurface);
@@ -121,13 +129,20 @@ export const RightPanelTabs = memo(function RightPanelTabs({
           });
           return;
         }
-        // Starting one forks the thread, so it opens as a tab once the fork reached this client.
+        // Open the new conversation once the fork reaches this client.
         const parentThreadId = threadId ?? null;
         const resolvedEnvironmentId = environmentId ?? target?.environmentId ?? undefined;
         void startSideChat({
           environmentId: resolvedEnvironmentId,
           parentThreadId,
           settings: readSideChatSettings(scope),
+          navigate: (childId) => {
+            if (resolvedEnvironmentId)
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: { environmentId: resolvedEnvironmentId, threadId: childId },
+              });
+          },
           onError: (description) =>
             toastManager.add({ type: "error", title: "Could not start a side chat", description }),
         });
@@ -138,6 +153,7 @@ export const RightPanelTabs = memo(function RightPanelTabs({
       setChoosing(false);
     },
     [
+      navigate,
       scope,
       setActiveTab,
       setChoosing,
@@ -182,12 +198,13 @@ export const RightPanelTabs = memo(function RightPanelTabs({
       // Closing a side chat nobody wrote in deletes it; a used one stays, listed in thread details.
       const sideChat = threads.find((item) => item.id === tab.sideChatThreadId);
       const owner = environmentId ?? target?.environmentId;
-      if (owner && sideChat && isUnusedSideChat(sideChat)) {
+      if (owner && sideChat?.isSideChat && isUnusedSideChat(sideChat)) {
         void deleteSideChatThread(owner, sideChat.id).catch(() => undefined);
       }
     }
     if (tab?.kind === "device")
       void closeDeviceTab(environmentId ?? target?.environmentId, tab, threadId);
+    if (tab?.kind === "pr") onClearLinkedPullRequest?.();
     useCompanionSurfaceStore.getState().close(scope, id);
     // Closing a tab stays with its kind: the next browser page, the next terminal. When the last
     // one of that kind closes, the panel goes home rather than jumping to an unrelated surface.
@@ -252,7 +269,13 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   ) : active.kind === "terminal" ? (
     <CompanionTerminalPanel threadId={threadId} environmentId={environmentId} />
   ) : active.kind === "pr" ? (
-    <CompanionPRPanel key={threadId} threadId={threadId} />
+    linkedPullRequest ? (
+      <div className="companion-workspace overflow-auto">
+        <LinkedPullRequestPanel target={linkedPullRequest} onBack={onClearLinkedPullRequest} />
+      </div>
+    ) : (
+      <CompanionPRPanel key={threadId} threadId={threadId} />
+    )
   ) : active.kind === "sidechat" ? (
     threadId && (environmentId ?? target?.environmentId) && active.sideChatThreadId ? (
       <SideChatPane

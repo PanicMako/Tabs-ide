@@ -314,6 +314,7 @@ export const AcpRegistryOperationErrorReason = Schema.Literals([
   "download_failed",
   "install_failed",
   "instance_not_found",
+  "provider_disabled",
   "logout_unsupported",
   "logout_failed",
   "probe_failed",

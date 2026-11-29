@@ -25,15 +25,23 @@ type Capture = {
  * Records a few seconds and plays them back. Nothing leaves this device, so a silent take
  * means the microphone is muted or the wrong one is selected, not that transcription failed.
  */
-export function MicrophoneTest({ microphoneId }: { microphoneId: string }) {
+export function MicrophoneTest({
+  microphoneId,
+  onMicrophoneAccess,
+}: {
+  microphoneId: string;
+  onMicrophoneAccess?: () => void;
+}) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [level, setLevel] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const capture = useRef<Capture | null>(null);
+  const pendingCapture = useRef<object | null>(null);
   const url = useRef<string | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
 
   const release = () => {
+    pendingCapture.current = null;
     const current = capture.current;
     if (!current) return;
     capture.current = null;
@@ -59,15 +67,25 @@ export function MicrophoneTest({ microphoneId }: { microphoneId: string }) {
 
   const start = async () => {
     release();
+    const request = {};
+    pendingCapture.current = request;
     forgetTake();
     setNote(null);
     setLevel(0);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      pendingCapture.current = null;
       setNote("Microphone testing is not available here.");
       return;
     }
+    let stream: MediaStream | undefined;
     try {
-      const stream = await openMicrophone(microphoneId === "default" ? "" : microphoneId);
+      stream = await openMicrophone(microphoneId === "default" ? "" : microphoneId);
+      if (pendingCapture.current !== request) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      pendingCapture.current = null;
+      onMicrophoneAccess?.();
       const context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 512;
@@ -87,13 +105,21 @@ export function MicrophoneTest({ microphoneId }: { microphoneId: string }) {
           current.peak = Math.max(current.peak, peak);
           setLevel(Math.min(1, peak * 2.2));
         }, 70),
-        stopTimer: setTimeout(() => release(), TEST_SECONDS * 1_000),
+        stopTimer: setTimeout(() => {
+          if (capture.current === current && recorder.state !== "inactive") recorder.stop();
+        }, TEST_SECONDS * 1_000),
       };
       capture.current = current;
       recorder.addEventListener("dataavailable", ({ data }) => {
         if (data.size) chunks.push(data);
       });
       recorder.addEventListener("stop", () => {
+        if (capture.current !== current) return;
+        capture.current = null;
+        clearInterval(current.meter);
+        clearTimeout(current.stopTimer);
+        current.stream.getTracks().forEach((track) => track.stop());
+        void current.context.close().catch(() => undefined);
         setLevel(0);
         if (current.peak < SILENCE_PEAK || chunks.length === 0) {
           setNote("That was silent. Is the microphone muted, or is another one selected?");
@@ -109,6 +135,10 @@ export function MicrophoneTest({ microphoneId }: { microphoneId: string }) {
       recorder.start();
       setPhase("recording");
     } catch (error) {
+      if (pendingCapture.current !== request && !capture.current) {
+        stream?.getTracks().forEach((track) => track.stop());
+        return;
+      }
       release();
       setPhase("idle");
       const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
@@ -155,7 +185,14 @@ export function MicrophoneTest({ microphoneId }: { microphoneId: string }) {
           </Button>
         ) : null}
         {phase === "recording" ? (
-          <Button variant="outline" size="sm" onClick={release}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const recorder = capture.current?.recorder;
+              if (recorder && recorder.state !== "inactive") recorder.stop();
+            }}
+          >
             <SquareIcon className="size-3.5 mr-2" />
             Stop
           </Button>

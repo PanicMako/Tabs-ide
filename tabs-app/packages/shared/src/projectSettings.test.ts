@@ -1,9 +1,12 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  isNullableProjectSettingsOverride,
   ProjectId,
   ProviderInstanceId,
+  ServerSettingsPatch,
 } from "@tabs/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { createModelSelection } from "./model.ts";
 import {
@@ -88,6 +91,62 @@ describe("resolveProjectSettings", () => {
       settings.textGenerationModelSelection,
     );
     expect(resolved.sources.textGenerationModelSelection).toBe("environment");
+  });
+
+  it("decodes explicit review guide clearing and restores inheritance when the keys are removed", () => {
+    const environmentModel = createModelSelection(ProviderInstanceId.make("codex"), "env-guide");
+    const settings = applyServerSettingsPatch(
+      DEFAULT_SERVER_SETTINGS,
+      Schema.decodeUnknownSync(ServerSettingsPatch)({
+        reviewGuideModelSelection: environmentModel,
+        reviewGuideInstructions: "Show the tests first",
+        projectSettingsOverrides: {
+          [projectId]: {
+            defaultAutoPull: true,
+            reviewGuideModelSelection: null,
+            reviewGuideInstructions: "  ",
+          },
+        },
+      }),
+    );
+
+    expect(isNullableProjectSettingsOverride("reviewGuideModelSelection")).toBe(true);
+    expect(isNullableProjectSettingsOverride("reviewGuideInstructions")).toBe(false);
+    const cleared = resolveProjectSettings(settings, projectId);
+    expect(cleared.settings.reviewGuideModelSelection).toBeNull();
+    expect(cleared.settings.reviewGuideInstructions).toBe("");
+    expect(cleared.sources.reviewGuideModelSelection).toBe("project");
+    expect(cleared.sources.reviewGuideInstructions).toBe("project");
+    expect(
+      resolveProjectSettings(settings, otherProjectId).settings.reviewGuideModelSelection,
+    ).toEqual(environmentModel);
+
+    const entry = clearProjectSettingsOverrides(settings, projectId, [
+      "reviewGuideModelSelection",
+      "reviewGuideInstructions",
+    ]);
+    expect(entry).toEqual({ defaultAutoPull: true });
+    const reset = applyServerSettingsPatch(settings, {
+      projectSettingsOverrides: { [projectId]: entry },
+    });
+    expect(resolveProjectSettings(reset, projectId).settings).toMatchObject({
+      reviewGuideModelSelection: environmentModel,
+      reviewGuideInstructions: "Show the tests first",
+    });
+  });
+
+  it("inherits the dedicated environment guide model when the project's provider is disabled", () => {
+    const environmentModel = createModelSelection(ProviderInstanceId.make("codex"), "env-guide");
+    const disabledModel = createModelSelection(ProviderInstanceId.make("claudeAgent"), "opus");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      providers: { claudeAgent: { enabled: false } },
+      reviewGuideModelSelection: environmentModel,
+      projectSettingsOverrides: { [projectId]: { reviewGuideModelSelection: disabledModel } },
+    });
+
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.settings.reviewGuideModelSelection).toEqual(environmentModel);
+    expect(resolved.sources.reviewGuideModelSelection).toBe("environment");
   });
 
   it("honours the aggregate's own fields only until the server has folded them", () => {

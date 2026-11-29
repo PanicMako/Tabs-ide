@@ -15,6 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CONTINUE_PROMPT,
@@ -38,6 +39,7 @@ const sessionId = ProviderSessionId.make("session:restart");
 const attemptId = RunAttemptId.make("attempt:restart");
 // "No project" threads belong to the environment's Scratch project.
 const scratchProjectId = ProjectId.make("project:scratch");
+const now = DateTime.makeUnsafe("2026-11-28T00:00:00Z");
 
 function makeProjection() {
   return {
@@ -93,7 +95,7 @@ function makeProjection() {
 
 it("requires matching saved native state for an unfinished root run", () => {
   const projection = makeProjection();
-  assert.equal(restartContinuationRun(projection)?.id, runId);
+  assert.equal(restartContinuationRun(projection, now)?.id, runId);
   for (const invalid of [
     { ...projection, thread: { ...projection.thread, archivedAt: {} } },
     { ...projection, thread: { ...projection.thread, deletedAt: {} } },
@@ -126,7 +128,7 @@ it("requires matching saved native state for an unfinished root run", () => {
       "interrupted",
     ].map((status) => ({ ...projection, runs: [{ ...projection.runs[0]!, status }] })),
   ])
-    assert.isUndefined(restartContinuationRun(invalid as OrchestrationV2ThreadProjection));
+    assert.isUndefined(restartContinuationRun(invalid as OrchestrationV2ThreadProjection, now));
 });
 
 it("continues a live turn whose session the adapter never marked running", () => {
@@ -138,9 +140,9 @@ it("continues a live turn whose session the adapter never marked running", () =>
       providerSessions: [{ ...projection.providerSessions[0]!, status }],
     }) as OrchestrationV2ThreadProjection;
   for (const status of ["starting", "ready", "running", "waiting"])
-    assert.equal(restartContinuationRun(withSessionStatus(status))?.id, runId, status);
+    assert.equal(restartContinuationRun(withSessionStatus(status), now)?.id, runId, status);
   for (const status of ["stopped", "error"])
-    assert.isUndefined(restartContinuationRun(withSessionStatus(status)), status);
+    assert.isUndefined(restartContinuationRun(withSessionStatus(status), now), status);
 });
 
 it("recovers an admitted continuation after another crash before provider start", () => {
@@ -158,7 +160,7 @@ it("recovers an admitted continuation after another crash before provider start"
     providerSessions: [{ ...projection.providerSessions[0]!, status: "stopped" as const }],
     providerTurns: [],
   };
-  assert.equal(restartContinuationRun(starting)?.id, runId);
+  assert.equal(restartContinuationRun(starting, now)?.id, runId);
 });
 
 it("does not continue settled root runs with restart-cancelled background work", () => {
@@ -179,11 +181,14 @@ it("does not continue settled root runs with restart-cancelled background work",
   for (const projectId of [scratchProjectId, projection.thread.projectId])
     for (const status of ["completed", "waiting"] as const)
       assert.isUndefined(
-        restartContinuationRun({
-          ...settled,
-          thread: { ...settled.thread, projectId },
-          runs: [{ ...settled.runs[0]!, status }],
-        }),
+        restartContinuationRun(
+          {
+            ...settled,
+            thread: { ...settled.thread, projectId },
+            runs: [{ ...settled.runs[0]!, status }],
+          },
+          now,
+        ),
       );
 });
 
@@ -312,6 +317,7 @@ it.effect.each([
         assert.deepEqual(committed!.effects[0]?.request, {
           type: "provider-runtime.continue",
           sourceRunId: runId,
+          processLossCount: 1,
         });
     }),
 );
@@ -421,7 +427,7 @@ it.effect("prepares no continuation for background work another provider thread 
     );
     yield* recovery.prepareForShutdown;
     assert.lengthOf(writes, 0);
-    // Work on the settled run's own provider thread must not wake it either.
+    // A native subagent on the settled run's own provider can wake it.
     const ownWork = {
       ...projection,
       turnItems: [{ ...projection.turnItems[0]!, providerThreadId }],
@@ -448,7 +454,11 @@ it.effect("prepares no continuation for background work another provider thread 
       ),
     );
     yield* ownRecovery.prepareForShutdown;
-    assert.lengthOf(writes, 0);
+    assert.deepEqual(writes[0]?.effects[0]?.request, {
+      type: "provider-runtime.continue",
+      sourceRunId: runId,
+      processLossCount: 0,
+    });
   }),
 );
 
@@ -458,7 +468,7 @@ it.effect.each([
   ["waiting", scratchProjectId],
   ["waiting", ProjectId.make("restart-project")],
 ] as const)(
-  "cleans up background work without waking a %s run in project %s",
+  "records a lost native subagent and prepares to wake a %s run in project %s",
   ([status, projectId]) =>
     Effect.gen(function* () {
       const base = makeProjection();
@@ -476,6 +486,7 @@ it.effect.each([
             providerInstanceId: instanceId,
             type: "subagent",
             subagentId: "subagent:background",
+            origin: "provider_native",
             title: "Background reviewer",
             status: "running",
           },
@@ -526,9 +537,18 @@ it.effect.each([
         );
         if (trigger === "shutdown") yield* recovery.prepareForShutdown;
         yield* recovery.reconcile(trigger);
-        assert.lengthOf(writes, 0);
         assert.lengthOf(commits, 1);
-        assert.lengthOf(commits[0]!.effects, 0);
+        const effects = [...writes.flatMap((write) => write.effects), ...commits[0]!.effects];
+        assert.deepEqual(
+          effects.map(({ request }) => request),
+          [
+            {
+              type: "provider-runtime.continue",
+              sourceRunId: runId,
+              processLossCount: trigger === "startup" ? 1 : 0,
+            },
+          ],
+        );
         const events = commits[0]!.events;
         for (const type of ["turn-item.updated", "subagent.updated"] as const)
           assert.isTrue(
@@ -610,10 +630,13 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
   }),
 );
 
-const continuationTexts = (projection: OrchestrationV2ThreadProjection) =>
+const continuationTexts = (
+  projection: OrchestrationV2ThreadProjection,
+  processLossCount?: number,
+) =>
   Effect.gen(function* () {
     const texts: Array<string> = [];
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+    yield* continueRestartedRun({ threadId, sourceRunId: runId, processLossCount }).pipe(
       Effect.provide(
         Layer.merge(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -647,6 +670,59 @@ const cutMidTurn = (extra: Record<string, unknown> = {}) => {
   } as unknown as OrchestrationV2ThreadProjection;
 };
 
+it.effect("wakes a settled owner for awaited work and sends the lost-work note as its prompt", () =>
+  Effect.gen(function* () {
+    const projection = makeProjection();
+    const [providerThread] = projection.providerThreads;
+    const [run] = projection.runs;
+    const settled = {
+      ...projection,
+      runs: [{ ...run!, status: "completed" as const }],
+      providerTurns: [{ ...projection.providerTurns[0]!, status: "completed" as const }],
+    };
+    const command = { kind: "command" as const, taskId: "shell:checks", description: "Run checks" };
+    assert.isUndefined(
+      restartContinuationRun(
+        {
+          ...settled,
+          providerThreads: [{ ...providerThread!, pendingBackgroundTasks: [command] }],
+        },
+        now,
+      ),
+    );
+    assert.equal(
+      restartContinuationRun(
+        {
+          ...settled,
+          providerThreads: [
+            {
+              ...providerThread!,
+              pendingBackgroundTasks: [{ ...command, awaited: true }],
+            },
+          ],
+        },
+        now,
+      )?.id,
+      runId,
+    );
+    const continued = {
+      ...settled,
+      runs: [
+        {
+          ...settled.runs[0]!,
+          restartCancelledBackgroundWork: [
+            { kind: "shell" as const, label: "Run checks", awaited: true as const },
+          ],
+        },
+      ],
+    };
+    const texts = yield* continuationTexts(continued);
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "Run checks");
+    assert.notInclude(texts[0]!, CONTINUE_PROMPT);
+  }),
+);
+
 const queuedFollowUp = {
   id: RunId.make("run:queued"),
   ordinal: 2,
@@ -660,10 +736,13 @@ it.effect("continues a cut run past queued follow-ups, which stay held", () =>
   Effect.gen(function* () {
     const live = makeProjection();
     assert.equal(
-      restartContinuationRun({
-        ...live,
-        runs: [...live.runs, queuedFollowUp],
-      } as unknown as OrchestrationV2ThreadProjection)?.id,
+      restartContinuationRun(
+        {
+          ...live,
+          runs: [...live.runs, queuedFollowUp],
+        } as unknown as OrchestrationV2ThreadProjection,
+        now,
+      )?.id,
       runId,
     );
     const cut = cutMidTurn();
@@ -672,6 +751,27 @@ it.effect("continues a cut run past queued follow-ups, which stay held", () =>
       runs: [...cut.runs, queuedFollowUp],
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, [CONTINUE_PROMPT]);
+  }),
+);
+
+it.effect("continues after a newer held message is cancelled before it ever starts", () =>
+  Effect.gen(function* () {
+    const cut = cutMidTurn({ startedAt: now, completedAt: now });
+    const newer = {
+      ...queuedFollowUp,
+      status: "cancelled" as const,
+      startedAt: null,
+      completedAt: DateTime.add(now, { seconds: 1 }),
+    } as unknown as OrchestrationV2ThreadProjection["runs"][number];
+    assert.deepEqual(yield* continuationTexts({ ...cut, runs: [...cut.runs, newer] }), [
+      CONTINUE_PROMPT,
+    ]);
+    for (const superseding of [
+      { ...newer, startedAt: now },
+      { ...newer, restartContinuationOfRunId: runId },
+    ]) {
+      assert.deepEqual(yield* continuationTexts({ ...cut, runs: [...cut.runs, superseding] }), []);
+    }
   }),
 );
 
@@ -689,10 +789,13 @@ it.effect("continues a resumed queued run that ran after an earlier continuation
     };
     const live = makeProjection();
     assert.equal(
-      restartContinuationRun({
-        ...live,
-        runs: [...live.runs, finishedContinuation],
-      } as unknown as OrchestrationV2ThreadProjection)?.id,
+      restartContinuationRun(
+        {
+          ...live,
+          runs: [...live.runs, finishedContinuation],
+        } as unknown as OrchestrationV2ThreadProjection,
+        now,
+      )?.id,
       runId,
     );
     const cut = cutMidTurn({ completedAt: DateTime.makeUnsafe("2026-10-03T10:05:00.000Z") });
@@ -701,6 +804,84 @@ it.effect("continues a resumed queued run that ran after an earlier continuation
       runs: [...cut.runs, finishedContinuation],
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, [CONTINUE_PROMPT]);
+  }),
+);
+
+it.effect("holds settled and snoozed threads through restart recovery", () =>
+  Effect.gen(function* () {
+    const time = yield* DateTime.now;
+    const live = makeProjection();
+    const cut = cutMidTurn();
+    for (const hold of [
+      { settledOverride: "settled" as const },
+      { snoozedUntil: DateTime.add(time, { minutes: 1 }) },
+    ]) {
+      assert.isUndefined(
+        restartContinuationRun({ ...live, thread: { ...live.thread, ...hold } }, time),
+      );
+      assert.deepEqual(
+        yield* continuationTexts({ ...cut, thread: { ...cut.thread, ...hold } }),
+        [],
+      );
+    }
+    const elapsed = { snoozedUntil: DateTime.subtract(time, { minutes: 1 }) };
+    assert.equal(
+      restartContinuationRun({ ...live, thread: { ...live.thread, ...elapsed } }, time)?.id,
+      runId,
+    );
+    assert.deepEqual(yield* continuationTexts({ ...cut, thread: { ...cut.thread, ...elapsed } }), [
+      CONTINUE_PROMPT,
+    ]);
+  }),
+);
+
+it.effect("holds a run whose interactive provider request was cut by the restart", () =>
+  Effect.gen(function* () {
+    const live = makeProjection();
+    const cut = cutMidTurn();
+    const pending = {
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "live", providerSessionId: sessionId },
+      providerTurnId: live.providerTurns[0]!.id,
+    };
+    assert.isUndefined(
+      restartContinuationRun({ ...live, runtimeRequests: [pending as never] }, now),
+    );
+    const expired = {
+      ...pending,
+      status: "expired",
+      responseCapability: { type: "not_resumable", reason: "Interrupted by restart" },
+    };
+    assert.deepEqual(yield* continuationTexts({ ...cut, runtimeRequests: [expired as never] }), []);
+    assert.deepEqual(
+      yield* continuationTexts({
+        ...cut,
+        runtimeRequests: [
+          { ...expired, providerTurnId: ProviderTurnId.make("turn:earlier") } as never,
+          { ...pending, responseCapability: { type: "message" } } as never,
+        ],
+      }),
+      [CONTINUE_PROMPT],
+    );
+  }),
+);
+
+it.effect("holds a run whose secret request was closed by the restart", () =>
+  Effect.gen(function* () {
+    const live = makeProjection();
+    const pending = { type: "secret_request", runId, secretStatus: "pending" };
+    assert.isUndefined(restartContinuationRun({ ...live, turnItems: [pending as never] }, now));
+    const cut = cutMidTurn({ completedAt: now });
+    const closed = { ...pending, secretStatus: "cancelled", completedAt: now };
+    assert.deepEqual(yield* continuationTexts({ ...cut, turnItems: [closed as never] }), []);
+    assert.deepEqual(
+      yield* continuationTexts({
+        ...cut,
+        turnItems: [{ ...closed, completedAt: DateTime.subtract(now, { seconds: 1 }) } as never],
+      }),
+      [CONTINUE_PROMPT],
+    );
   }),
 );
 
@@ -816,12 +997,12 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
     yield* recovery.prepareForShutdown;
     assert.deepEqual(
       writes.map((write) => write.effects[0]?.request),
-      [{ type: "provider-runtime.continue", sourceRunId: runId }],
+      [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 0 }],
     );
   }),
 );
 
-it.effect("stops continuing a run the server keeps crashing on", () =>
+it.effect("uses the process-loss count and retains the retry limit for legacy requests", () =>
   Effect.gen(function* () {
     const cut = cutMidTurn();
     const [source] = cut.runs;
@@ -851,6 +1032,12 @@ it.effect("stops continuing a run the server keeps crashing on", () =>
       runs: chained,
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, []);
+    const preparedUpgrade = yield* continuationTexts({ ...cut, runs: chained }, 0);
+    assert.deepEqual(preparedUpgrade, [CONTINUE_PROMPT]);
+    const thirdProcessLoss = yield* continuationTexts(cut, 3);
+    const fourthProcessLoss = yield* continuationTexts(cut, 4);
+    assert.deepEqual(thirdProcessLoss, [CONTINUE_PROMPT]);
+    assert.deepEqual(fourthProcessLoss, []);
     // The same shape with a shorter chain still continues, so the empty result is the guard.
     const shortChain = yield* continuationTexts({
       ...cut,
@@ -861,5 +1048,57 @@ it.effect("stops continuing a run the server keeps crashing on", () =>
         ),
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(shortChain, [CONTINUE_PROMPT]);
+  }),
+);
+
+it.effect("startup carries the prior process-loss count into a persisted continuation", () =>
+  Effect.gen(function* () {
+    const priorRunId = RunId.make("run:prior-cut");
+    const projection = makeProjection();
+    const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () =>
+              Effect.succeed({
+                ...projection,
+                runs: [{ ...projection.runs[0]!, restartContinuationOfRunId: priorRunId }],
+              }),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) =>
+              Effect.sync(() => {
+                commits.push(input);
+                return { committed: true, cancelledEffectCount: 0 } as never;
+              }),
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            get: (effectId) => {
+              assert.equal(effectId, `effect:restart-continuation:${priorRunId}`);
+              return Effect.succeed(
+                Option.some({
+                  request: {
+                    type: "provider-runtime.continue",
+                    sourceRunId: priorRunId,
+                    processLossCount: 2,
+                  },
+                } as EffectOutbox.OrchestrationEffectV2),
+              );
+            },
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+    yield* recovery.reconcile("startup");
+    assert.deepEqual(commits[0]?.effects[0]?.request, {
+      type: "provider-runtime.continue",
+      sourceRunId: runId,
+      processLossCount: 3,
+    });
   }),
 );

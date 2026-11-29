@@ -70,9 +70,9 @@ export function ProviderInstallProgress({
   }[state.phase];
   return (
     <div className="border-t border-border/60 px-4 py-4 sm:px-5" aria-busy={active}>
-      <div className="rounded-xl border border-border/60 bg-muted/15 p-4 space-y-3">
+      <div className="rounded-surface border border-border/60 bg-muted/15 p-4 space-y-3">
         <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background/70">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-surface border border-border/60 bg-background/70">
             {state.phase === "succeeded" ? (
               <CheckCircle2Icon className="size-4 text-emerald-500" />
             ) : state.phase === "failed" ? (
@@ -101,7 +101,7 @@ export function ProviderInstallProgress({
             {["downloading", "extracting", "verifying"].map((phase, index) => (
               <div
                 key={phase}
-                className={`rounded-md px-2 py-1.5 text-center text-[11px] ${state.phase === phase ? "bg-primary/10 text-primary font-medium" : "bg-background/40 text-muted-foreground"}`}
+                className={`rounded-control px-2 py-1.5 text-center text-[11px] ${state.phase === phase ? "bg-primary/10 text-primary font-medium" : "bg-background/40 text-muted-foreground"}`}
               >
                 {["Download", "Extract", "Verify"][index]}
               </div>

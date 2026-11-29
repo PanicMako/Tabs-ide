@@ -10,6 +10,10 @@
  * fail an in-progress `navigate()`).
  */
 import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  findBrowserProfile,
+  resolveBrowserProfiles,
+  type PreviewAdjustInput,
   type PreviewCloseInput,
   type PreviewEvent,
   type PreviewError,
@@ -19,6 +23,7 @@ import {
   type PreviewNavigateInput,
   type PreviewOpenInput,
   type PreviewRefreshInput,
+  type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   FILL_PREVIEW_VIEWPORT,
@@ -44,13 +49,21 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 export class PreviewManager extends Context.Service<
   PreviewManager,
   {
-    readonly open: (input: PreviewOpenInput) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
+    readonly open: (
+      input: PreviewOpenInput,
+      report?: PreviewReportProfilesInput,
+      ownerId?: string,
+    ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly navigate: (
       input: PreviewNavigateInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly reportStatus: (input: PreviewReportStatusInput) => Effect.Effect<void, PreviewError>;
     readonly resize: (
       input: PreviewResizeInput,
+    ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
+    readonly adjust: (
+      input: PreviewAdjustInput,
+      ownerId?: string,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly refresh: (input: PreviewRefreshInput) => Effect.Effect<void, PreviewError>;
     readonly close: (input: PreviewCloseInput) => Effect.Effect<void, PreviewError>;
@@ -63,6 +76,7 @@ export class PreviewManager extends Context.Service<
 interface PreviewSessionState {
   readonly threadId: string;
   readonly tabId: string;
+  readonly ownerId: string | undefined;
   readonly snapshot: PreviewSessionSnapshot;
 }
 
@@ -215,14 +229,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   };
 
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
-    function* (input) {
+    function* (input, report, ownerId) {
       const tabId = newPreviewTabId();
       const updatedAt = yield* currentIsoTimestamp;
       // Clients with a configured default send the viewport up front so the
       // session is born at the right size; older clients omit it and keep the
       // historical fill-panel behaviour.
       const viewport = input.viewport ?? FILL_PREVIEW_VIEWPORT;
-      const snapshot = input.url
+      const initialSnapshot = input.url
         ? buildLoadingSnapshot({
             threadId: input.threadId,
             tabId,
@@ -232,6 +246,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             updatedAt,
           })
         : buildIdleSnapshot({ threadId: input.threadId, tabId, viewport, updatedAt });
+      const profileId =
+        input.profileId ??
+        (report
+          ? (findBrowserProfile(resolveBrowserProfiles(report.profiles), report.defaultProfileId)
+              ?.id ?? DEFAULT_BROWSER_PROFILE_ID)
+          : undefined);
+      const snapshot = {
+        ...initialSnapshot,
+        ...(profileId === undefined ? {} : { profileId }),
+      };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
         Effect.gen(function* () {
           const revision = state.revision + 1;
@@ -239,6 +263,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           sessions.set(compositeKey(input.threadId, tabId), {
             threadId: input.threadId,
             tabId,
+            ownerId,
             snapshot,
           });
           yield* PubSub.publish(eventsPubSub, {
@@ -269,8 +294,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             session.snapshot.navStatus._tag === "Idle" ? "" : session.snapshot.navStatus.title;
           const resolvedTitle = input.resolvedTitle ?? previousTitle;
           const snapshot: PreviewSessionSnapshot = {
-            threadId: session.threadId,
-            tabId: session.tabId,
+            ...session.snapshot,
             navStatus: { _tag: "Success", url, title: resolvedTitle },
             canGoBack: session.snapshot.canGoBack,
             canGoForward: session.snapshot.canGoForward,
@@ -302,8 +326,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       Effect.fn("PreviewManager.reportSessionStatus")(function* (session) {
         const updatedAt = yield* currentIsoTimestamp;
         const snapshot: PreviewSessionSnapshot = {
-          threadId: session.threadId,
-          tabId: session.tabId,
+          ...session.snapshot,
           navStatus: input.navStatus,
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
@@ -364,6 +387,43 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         }),
       );
     },
+  );
+
+  const adjust: PreviewManager["Service"]["adjust"] = Effect.fn("PreviewManager.adjust")(
+    (input, ownerId) =>
+      mutateExistingSession(
+        input.threadId,
+        input.tabId,
+        Effect.fn("PreviewManager.adjustSession")(function* (session) {
+          if (input.clear && (ownerId === undefined || session.ownerId !== ownerId)) {
+            return yield* new PreviewSessionLookupError(input);
+          }
+          const updatedAt = yield* currentIsoTimestamp;
+          const snapshot = {
+            ...session.snapshot,
+            ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
+            ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
+            updatedAt,
+          };
+          return {
+            next: { ...session, snapshot },
+            emit: {
+              type: "resized",
+              threadId: session.threadId,
+              tabId: session.tabId,
+              createdAt: updatedAt,
+              snapshot,
+              request: {
+                colorScheme: input.colorScheme,
+                zoomFactor: input.zoomFactor,
+                hardReload: input.hardReload,
+                clear: input.clear,
+              },
+            },
+            result: snapshot,
+          };
+        }),
+      ),
   );
 
   const refresh: PreviewManager["Service"]["refresh"] = Effect.fn("PreviewManager.refresh")(
@@ -434,6 +494,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     navigate,
     reportStatus,
     resize,
+    adjust,
     refresh,
     close,
     list,

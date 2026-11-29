@@ -147,6 +147,8 @@ import { resolveProviderAttachmentPath } from "../providerAttachmentPaths.ts";
 import { ServerConfig } from "../../config.ts";
 import { buildFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadClaudeAgentSdk } from "../claudeAgentSdk.ts";
+import { parseCliArgs } from "@tabs/shared/cliArgs";
+import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import { buildClaudeProcessEnv } from "../claudeProcessEnv.ts";
 import {
   CLAUDE_CONTEXT_WINDOW_MAX_TOKENS,
@@ -1800,8 +1802,14 @@ export function makeClaudeAdapter(
       claudeSettingsOrOptions &&
       typeof claudeSettingsOrOptions === "object" &&
       "homePath" in claudeSettingsOrOptions
-        ? (claudeSettingsOrOptions as Pick<ClaudeSettings, "homePath">)
+        ? (claudeSettingsOrOptions as Pick<ClaudeSettings, "homePath"> &
+            Partial<Pick<ClaudeSettings, "binaryPath" | "launchArgs">>)
         : { homePath: "" };
+    const launchFlags = parseCliArgs(claudeSettings.launchArgs ?? "").flags;
+    // The adapter owns its permission-request handling.
+    delete launchFlags["permission-mode"];
+    delete launchFlags["dangerously-skip-permissions"];
+    const launchOptions = Object.keys(launchFlags).length > 0 ? { extraArgs: launchFlags } : {};
     // Optional so adapter tests can run without the gateway layer; when
     // present, every session gets the synara_* MCP tools.
     const agentGatewayCredentials = Option.getOrUndefined(
@@ -1934,9 +1942,16 @@ export function makeClaudeAdapter(
         : rawClaudeConfig.homePath
       : ((serverConfig as any).homeDir ?? (serverConfig as any).cwd ?? OS.homedir());
 
-    const resolveClaudeSdkEnv = Effect.sync(() =>
-      buildClaudeProcessEnv({ homeDir: effectiveHomeDir }),
-    );
+    const resolveClaudeSdkEnv =
+      options?.environment === undefined
+        ? Effect.sync(() => buildClaudeProcessEnv({ homeDir: effectiveHomeDir }))
+        : makeClaudeEnvironment(
+            { homePath: claudeSettings.homePath ?? "" },
+            options.environment,
+          ).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.map((env) => buildClaudeProcessEnv({ env })),
+          );
 
     const bindClaudeProcessOwner =
       (owner: ClaudeProcessOwner) =>
@@ -5220,7 +5235,7 @@ export function makeClaudeAdapter(
         const claudeSubagents = buildClaudeSdkSubagents();
         const claudeSdkEnv = yield* resolveClaudeSdkEnv;
         if ((input.runtimeMode as any) === "auto") {
-          const binaryPath = providerOptions?.binaryPath ?? "claude";
+          const binaryPath = claudeSettings.binaryPath || (providerOptions?.binaryPath ?? "claude");
           const installedVersion = yield* Effect.tryPromise({
             try: () =>
               readClaudeCliVersion({
@@ -5270,7 +5285,9 @@ export function makeClaudeAdapter(
           // Keep Claude context-window selection model-driven so session start
           // and in-session switches both use the same API model contract.
           ...(apiModelId ? { model: apiModelId } : {}),
-          pathToClaudeCodeExecutable: providerOptions?.binaryPath ?? "claude",
+          pathToClaudeCodeExecutable:
+            claudeSettings.binaryPath || (providerOptions?.binaryPath ?? "claude"),
+          ...launchOptions,
           settingSources: [...CLAUDE_SETTING_SOURCES],
           systemPrompt: {
             type: "preset",
@@ -6222,7 +6239,8 @@ export function makeClaudeAdapter(
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
-            pathToClaudeCodeExecutable: binaryPath,
+            pathToClaudeCodeExecutable: claudeSettings.binaryPath || binaryPath,
+            ...launchOptions,
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
             persistSession: false,

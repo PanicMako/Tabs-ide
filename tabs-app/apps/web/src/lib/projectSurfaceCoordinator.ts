@@ -1,7 +1,7 @@
-import type { ProjectId, ThreadId } from "@tabs/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@tabs/contracts";
 import type { Project, Thread } from "../types";
 import type { ProjectWorkspaceSettings as ProjectWorkspaceSettingsType } from "@tabs/contracts/settings";
-import { composerDraftActions } from "~/state/composerDrafts";
+import { composerDraftActions, createScopedComposerDraftActions } from "~/state/composerDrafts";
 import {
   createDefaultProjectWorkspaceSettings,
   resolveActiveToolId,
@@ -60,14 +60,18 @@ export function resolveProjectAgentThreadId(
   projectId: ProjectId,
   threads: ReadonlyArray<Thread>,
   rememberedThreadId: ThreadId | null,
+  environmentId?: EnvironmentId,
 ): ThreadId | null {
+  const drafts = environmentId
+    ? createScopedComposerDraftActions(environmentId)
+    : composerDraftActions;
   if (rememberedThreadId) {
-    const draft = composerDraftActions.getDraftThread(rememberedThreadId);
+    const draft = drafts.getDraftThread(rememberedThreadId);
     if (draft && draft.projectId === projectId) {
       return rememberedThreadId;
     }
   }
-  const projectDraft = composerDraftActions.getDraftThreadByProjectId(projectId);
+  const projectDraft = drafts.getDraftThreadByProjectId(projectId);
   if (projectDraft) {
     return projectDraft.threadId;
   }
@@ -138,7 +142,18 @@ export function resolveProjectTargetSurface(
               input.projectId
             ] ?? null);
 
-    const threadId = resolveProjectAgentThreadId(input.projectId, input.threads, candidateThreadId);
+    const environmentId = targetProject?.environmentId;
+    const threads = environmentId
+      ? input.threads.filter(
+          (thread) => !thread.environmentId || thread.environmentId === environmentId,
+        )
+      : input.threads;
+    const threadId = resolveProjectAgentThreadId(
+      input.projectId,
+      threads,
+      candidateThreadId,
+      environmentId,
+    );
 
     if (threadId && targetProject?.environmentId) {
       return {

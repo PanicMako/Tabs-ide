@@ -5,10 +5,12 @@ import type {
   ThreadId,
 } from "@tabs/contracts";
 import { openLink } from "../browserLinkTarget";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, CloudUploadIcon, GitCommitIcon, InfoIcon } from "lucide-react";
 import { GitHubIcon } from "./Icons";
+import { PublishRepositoryDialog, usePublishRepositoryTarget } from "./PublishRepositoryDialog";
+import type { PublishTarget } from "./PublishRepositoryDialog.logic";
 import {
   buildGitActionProgressStages,
   buildMenuItems,
@@ -40,11 +42,9 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { openInPreferredEditor } from "~/editorPreferences";
 import {
-  gitBranchesQueryOptions,
   gitInitMutationOptions,
   gitPullMutationOptions,
   gitRunStackedActionMutationOptions,
-  gitStatusQueryOptions,
   invalidateGitQueries,
 } from "~/lib/gitReactQuery";
 import { randomUUID } from "~/lib/utils";
@@ -203,6 +203,8 @@ function GitActionItemIcon({ icon }: { icon: GitActionIconName }) {
 
 function GitQuickActionIcon({ quickAction }: { quickAction: GitQuickAction }) {
   const iconClassName = "size-3.5";
+  if (quickAction.kind === "open_publish")
+    return <CloudUploadIcon aria-hidden="true" className={iconClassName} />;
   if (quickAction.kind === "open_pr") return <GitHubIcon className={iconClassName} />;
   if (quickAction.kind === "run_pull") return <InfoIcon className={iconClassName} />;
   if (quickAction.kind === "run_action") {
@@ -225,6 +227,8 @@ export default function GitActionsControl({
   );
   const queryClient = useQueryClient();
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  const [publishDialogTarget, setPublishDialogTarget] = useState<PublishTarget | null>(null);
+  const gitOptionsButton = useRef<HTMLButtonElement>(null);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [isEditingFiles, setIsEditingFiles] = useState(false);
@@ -287,7 +291,21 @@ export default function GitActionsControl({
   const isRunStackedActionRunning =
     useIsMutating({ mutationKey: runStackedActionOptions.mutationKey }) > 0;
   const isPullRunning = useIsMutating({ mutationKey: pullOptions.mutationKey }) > 0;
+  const {
+    target: publishTarget,
+    environmentId: publishEnvironmentId,
+    offered: offeredPublishProviders,
+    pending: isPublishRunning,
+  } = usePublishRepositoryTarget(environmentId, gitCwd, gitStatusForActions, branchList);
+  useEffect(() => {
+    setPublishDialogTarget((previous) =>
+      previous && previous.cwd === gitCwd && previous.environmentId === publishEnvironmentId
+        ? previous
+        : null,
+    );
+  }, [gitCwd, publishEnvironmentId]);
   const isGitActionRunning = isRunStackedActionRunning || isPullRunning;
+  const isBusy = isGitActionRunning || isPublishRunning;
   const isDefaultBranch = useMemo(() => {
     const branchName = gitStatusForActions?.branch;
     if (!branchName) return false;
@@ -296,13 +314,19 @@ export default function GitActionsControl({
   }, [branchList?.branches, gitStatusForActions?.branch]);
 
   const gitActionMenuItems = useMemo(
-    () => buildMenuItems(gitStatusForActions, isGitActionRunning, hasOriginRemote),
-    [gitStatusForActions, hasOriginRemote, isGitActionRunning],
+    () => buildMenuItems(gitStatusForActions, isBusy, hasOriginRemote),
+    [gitStatusForActions, hasOriginRemote, isBusy],
   );
   const quickAction = useMemo(
     () =>
-      resolveQuickAction(gitStatusForActions, isGitActionRunning, isDefaultBranch, hasOriginRemote),
-    [gitStatusForActions, hasOriginRemote, isDefaultBranch, isGitActionRunning],
+      resolveQuickAction(
+        gitStatusForActions,
+        isBusy,
+        isDefaultBranch,
+        hasOriginRemote,
+        !!publishTarget,
+      ),
+    [gitStatusForActions, hasOriginRemote, isDefaultBranch, isBusy, publishTarget],
   );
   const quickActionDisabledReason = quickAction.disabled
     ? (quickAction.hint ?? "This action is currently unavailable.")
@@ -651,6 +675,10 @@ export default function GitActionsControl({
   }, [allSelected, isCommitDialogOpen, dialogCommitMessage, selectedFiles]);
 
   const runQuickAction = useCallback(() => {
+    if (quickAction.kind === "open_publish") {
+      if (publishTarget && !isBusy) setPublishDialogTarget(publishTarget);
+      return;
+    }
     if (quickAction.kind === "open_pr") {
       void openExistingPr();
       return;
@@ -688,7 +716,7 @@ export default function GitActionsControl({
     if (quickAction.action) {
       void runGitActionWithToast({ action: quickAction.action });
     }
-  }, [openExistingPr, pullMutation, quickAction, threadToastData]);
+  }, [isBusy, openExistingPr, publishTarget, pullMutation, quickAction, threadToastData]);
 
   const openDialogForMenuItem = useCallback(
     (item: GitActionMenuItem) => {
@@ -761,12 +789,22 @@ export default function GitActionsControl({
 
   return (
     <>
+      {publishDialogTarget &&
+        publishDialogTarget.cwd === gitCwd &&
+        publishDialogTarget.environmentId === publishEnvironmentId && (
+          <PublishRepositoryDialog
+            target={publishDialogTarget}
+            offered={offeredPublishProviders}
+            finalFocus={gitOptionsButton}
+            onClose={() => setPublishDialogTarget(null)}
+          />
+        )}
       {!isRepo ? (
         <button
           type="button"
           disabled={initMutation.isPending}
           onClick={() => initMutation.mutate()}
-          className="flex h-8 w-full items-center justify-center rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent/40 hover:border-border transition-colors disabled:opacity-50 shadow-2xs"
+          className="flex h-8 w-full items-center justify-center rounded-control border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent/40 hover:border-border transition-colors disabled:opacity-50 shadow-2xs"
         >
           {initMutation.isPending ? "Initializing..." : "Initialize Git"}
         </button>
@@ -775,7 +813,7 @@ export default function GitActionsControl({
           data-slot="joined-control"
           role="group"
           aria-label="Git actions"
-          className="flex h-8 w-full items-center rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border transition-colors shadow-2xs text-foreground"
+          className="flex h-8 w-full items-center rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border transition-colors shadow-2xs text-foreground"
         >
           {quickActionDisabledReason ? (
             <Popover>
@@ -786,7 +824,7 @@ export default function GitActionsControl({
                     type="button"
                     aria-disabled="true"
                     aria-label={`Git: ${quickAction.label}`}
-                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-lg px-3 text-xs font-medium text-muted-foreground/60 cursor-not-allowed opacity-60 focus-visible:outline-none"
+                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-control px-3 text-xs font-medium text-muted-foreground/60 cursor-not-allowed opacity-60 focus-visible:outline-none"
                   />
                 }
               >
@@ -807,7 +845,7 @@ export default function GitActionsControl({
                     onClick={runQuickAction}
                     aria-label={`Git: ${quickAction.label}`}
                     title={`Git: ${quickAction.label}`}
-                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-lg px-3 text-xs font-medium text-foreground hover:bg-accent/60 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-control px-3 text-xs font-medium text-foreground hover:bg-accent/60 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 }
               >
@@ -827,9 +865,10 @@ export default function GitActionsControl({
               render={
                 <button
                   type="button"
+                  ref={gitOptionsButton}
                   aria-label="Git action options"
                   disabled={isGitActionRunning}
-                  className="flex h-full w-5 items-center justify-center rounded-r-lg text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/40 data-[popup-open]:text-foreground disabled:opacity-40 disabled:pointer-events-none"
+                  className="flex h-full w-5 items-center justify-center rounded-r-control text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/40 data-[popup-open]:text-foreground disabled:opacity-40 disabled:pointer-events-none"
                 />
               }
             >
@@ -839,11 +878,17 @@ export default function GitActionsControl({
               />
             </MenuTrigger>
             <MenuPopup align="end" className="w-56">
+              {publishTarget && (
+                <MenuItem disabled={isBusy} onClick={() => setPublishDialogTarget(publishTarget)}>
+                  <CloudUploadIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
+                  Publish repository…
+                </MenuItem>
+              )}
               {gitActionMenuItems.map((item) => {
                 const disabledReason = getMenuActionDisabledReason({
                   item,
                   gitStatus: gitStatusForActions,
-                  isBusy: isGitActionRunning,
+                  isBusy,
                   hasOriginRemote,
                 });
                 if (item.disabled && disabledReason) {
@@ -923,7 +968,7 @@ export default function GitActionsControl({
             <DialogDescription>{COMMIT_DIALOG_DESCRIPTION}</DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-4">
-            <div className="space-y-3 rounded-lg border border-input bg-muted/40 p-3 text-xs">
+            <div className="space-y-3 rounded-surface border border-border/60 p-3 text-xs">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">Branch</span>
                 <span className="flex items-center justify-between gap-2">
@@ -970,14 +1015,14 @@ export default function GitActionsControl({
                   <p className="font-medium">none</p>
                 ) : (
                   <div className="space-y-2">
-                    <ScrollArea className="h-44 rounded-md border border-input bg-background">
+                    <ScrollArea className="h-44 rounded-surface border border-border/60 bg-background">
                       <div className="space-y-1 p-1">
                         {allFiles.map((file) => {
                           const isExcluded = excludedFiles.has(file.path);
                           return (
                             <div
                               key={file.path}
-                              className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
+                              className="flex w-full items-center gap-2 rounded-control px-2 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
                             >
                               {isEditingFiles && (
                                 <Checkbox

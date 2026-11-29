@@ -25,11 +25,13 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 export interface CaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
 }
 
 export interface RestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly excludedPaths?: readonly string[];
   readonly fallbackToHead?: boolean;
 }
 
@@ -40,6 +42,7 @@ export interface DiffCheckpointsInput {
   readonly fallbackFromToHead?: boolean;
   readonly ignoreWhitespace: boolean;
   readonly format?: "patch" | "numstat";
+  readonly pathPrefix?: string;
 }
 
 export interface DeleteCheckpointRefsInput {

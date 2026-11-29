@@ -4,7 +4,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { describe } from "vitest";
 
-import type { PullRequestRef, PullRequestReviewGuide } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  type PullRequestRef,
+  type PullRequestReviewGuide,
+  type ServerSettings as Settings,
+} from "@tabs/contracts";
 
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -41,10 +47,12 @@ const input = {
   host: "github.com",
 } as PullRequestRef;
 const key = { host: "github.com", repository: "o/r", number: 7 };
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "m" };
 
 function harness(options: {
   generate?: TextGeneration.TextGenerationShape["generateReviewGuide"];
   model?: boolean;
+  settings?: Partial<Settings>;
 }) {
   const stored = new Map<string, PullRequestReviewGuide>();
   const repository = PullRequestReviewGuides.PullRequestReviewGuideRepository.of({
@@ -73,8 +81,11 @@ function harness(options: {
   } as unknown as ProjectService.ProjectService["Service"];
   const settings = {
     getSettings: Effect.succeed({
-      textGenerationModelSelection:
-        options.model === false ? null : { instanceId: "codex", model: "m" },
+      ...DEFAULT_SERVER_SETTINGS,
+      reviewGuidesEnabled: true,
+      reviewGuideInstructions: "Focus on error handling",
+      textGenerationModelSelection: options.model === false ? null : modelSelection,
+      ...options.settings,
     }),
   } as unknown as ServerSettings.ServerSettingsService["Service"];
   const textGeneration = {
@@ -108,6 +119,8 @@ describe("PullRequestReviewGuideService", () => {
         generate: (request) =>
           Effect.sync(() => {
             assert.strictEqual(request.cwd, "/repo");
+            assert.strictEqual(request.instructions, "Focus on error handling");
+            assert.deepStrictEqual(request.modelSelection, modelSelection);
             assert.deepStrictEqual([...request.files].sort(), ["src/a.ts", "src/b.ts"]);
             return {
               stops: [
@@ -156,6 +169,86 @@ describe("PullRequestReviewGuideService", () => {
       const failed = yield* settle(service);
       assert.strictEqual(failed.run?._tag, "Failed");
       assert.strictEqual(failed.guide, null);
+    }).pipe(Effect.provide(testLayer));
+  });
+
+  const environmentModel = { ...modelSelection, model: "environment-guide" };
+  const projectModel = { ...modelSelection, model: "project-guide" };
+  for (const { name, override, expectedModel, instructions } of [
+    {
+      name: "inherits the environment's dedicated model and instructions",
+      override: {},
+      expectedModel: environmentModel,
+      instructions: "Focus on error handling",
+    },
+    {
+      name: "uses the project's dedicated model and instructions",
+      override: {
+        reviewGuideModelSelection: projectModel,
+        reviewGuideInstructions: "Start with the tests",
+      },
+      expectedModel: projectModel,
+      instructions: "Start with the tests",
+    },
+    {
+      name: "uses the project's text generation model and clears inherited instructions",
+      override: {
+        textGenerationModelSelection: { ...modelSelection, model: "project-writer" },
+        reviewGuideModelSelection: null,
+        reviewGuideInstructions: "",
+      },
+      expectedModel: { ...modelSelection, model: "project-writer" },
+      instructions: "",
+    },
+  ]) {
+    it.live(name, () => {
+      const { layer: testLayer } = harness({
+        settings: {
+          reviewGuideModelSelection: environmentModel,
+          projectSettingsOverrides: { [input.projectId]: override },
+        },
+        generate: (request) =>
+          Effect.sync(() => {
+            assert.deepStrictEqual(request.modelSelection, expectedModel);
+            assert.strictEqual(request.instructions, instructions);
+            return { stops: [] };
+          }),
+      });
+      return Effect.gen(function* () {
+        const service = yield* PullRequestReviewGuideService;
+        yield* service.generate(input, key);
+        const result = yield* settle(service);
+        assert.strictEqual(result.run, null);
+        assert.deepStrictEqual(result.guide?.modelSelection, expectedModel);
+      }).pipe(Effect.provide(testLayer));
+    });
+  }
+
+  it.live("keeps guides off when the environment disables them", () => {
+    let generated = false;
+    const { layer: testLayer } = harness({
+      settings: {
+        reviewGuidesEnabled: false,
+        projectSettingsOverrides: {
+          [input.projectId]: {
+            reviewGuideModelSelection: projectModel,
+            reviewGuideInstructions: "Start with the tests",
+          },
+        },
+      },
+      generate: () =>
+        Effect.sync(() => {
+          generated = true;
+          return { stops: [] };
+        }),
+    });
+    return Effect.gen(function* () {
+      const service = yield* PullRequestReviewGuideService;
+      yield* service.generate(input, key);
+      const { guide, run } = yield* settle(service);
+      assert.strictEqual(generated, false);
+      assert.strictEqual(guide, null);
+      assert.match(run && "detail" in run ? run.detail : "", /turned off/);
     }).pipe(Effect.provide(testLayer));
   });
 

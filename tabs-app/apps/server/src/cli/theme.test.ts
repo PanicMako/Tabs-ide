@@ -343,6 +343,48 @@ describe("t3 theme", () => {
     }),
   );
 
+  it.effect("sets and clears default appearance independently of the theme", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, {
+        defaultTheme: "ocean",
+        defaultThemeSetAt: "theme-generation",
+        keep: true,
+      });
+
+      yield* runCli(["theme", "appearance", "set", "dark", "--base-dir", baseDir]);
+      const set = readSettings(baseDir);
+      assert.equal(set.defaultAppearance, "dark");
+      assert.equal(typeof set.defaultAppearanceSetAt, "string");
+      assert.equal(set.defaultTheme, "ocean");
+      assert.equal(set.defaultThemeSetAt, "theme-generation");
+      assert.equal(set.keep, true);
+
+      yield* runCli(["theme", "appearance", "clear", "--base-dir", baseDir]);
+      const cleared = readSettings(baseDir);
+      assert.equal(Object.hasOwn(cleared, "defaultAppearance"), false);
+      assert.equal(Object.hasOwn(cleared, "defaultAppearanceSetAt"), false);
+      assert.equal(cleared.defaultTheme, "ocean");
+      assert.equal(cleared.keep, true);
+    }),
+  );
+
+  it.effect("rejects an invalid default appearance", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const failure = yield* runCli([
+        "theme",
+        "appearance",
+        "set",
+        "sepia",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.flip);
+      assert.include(String(failure), "not a valid appearance");
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
+    }),
+  );
+
   it.effect("honors T3CODE_HOME like the rest of the CLI", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();

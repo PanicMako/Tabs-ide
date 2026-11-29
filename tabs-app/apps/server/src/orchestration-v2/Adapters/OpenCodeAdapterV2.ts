@@ -58,6 +58,7 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { openCodeWorkspacePatterns } from "../../provider/openCodeWorkspacePermissions.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
@@ -334,6 +335,8 @@ interface ActiveOpenCodeTurn {
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
+  /** The last preview for a running Bash call, or null once the call has ended. */
+  readonly shellPreviews: Map<string, string | null>;
   mcpServerNames?: ReadonlyArray<string>;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   nextItemOrdinal: number;
@@ -767,6 +770,10 @@ export function openCodePermissionRules(
     }
   }
 
+  for (const pattern of openCodeWorkspacePatterns(runtimePolicy.extraRoots)) {
+    rules.push({ permission: "external_directory", pattern, action: "allow" });
+  }
+
   return rules;
 }
 
@@ -844,6 +851,41 @@ function toolOutput(part: ToolPart): string | undefined {
   if (part.state.status === "completed") return part.state.output;
   if (part.state.status === "error") return part.state.error;
   return undefined;
+}
+
+const SHELL_PREVIEW_CHARS = 30_000;
+const SHELL_PREVIEW_PREFIX = "...\n\n";
+
+function clippedShellPreview(preview: string): boolean {
+  return (
+    preview.length === SHELL_PREVIEW_CHARS + SHELL_PREVIEW_PREFIX.length &&
+    preview.startsWith(SHELL_PREVIEW_PREFIX)
+  );
+}
+
+/** OpenCode 1.x replaces Bash metadata with its cumulative text or a 30,000-character tail. */
+function openCodeShellDelta(previous: string, next: string): string | undefined {
+  if (previous === next) return "";
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  if (!clippedShellPreview(next)) return undefined;
+
+  const tail = next.slice(SHELL_PREVIEW_PREFIX.length);
+  const before = clippedShellPreview(previous)
+    ? previous.slice(SHELL_PREVIEW_PREFIX.length)
+    : previous;
+  // Build a prefix table so a long run of repeated output can be matched in linear time.
+  const prefixes = new Uint32Array(tail.length);
+  for (let index = 1, matched = 0; index < tail.length; index++) {
+    while (matched > 0 && tail[index] !== tail[matched]) matched = prefixes[matched - 1]!;
+    if (tail[index] === tail[matched]) matched++;
+    prefixes[index] = matched;
+  }
+  let overlap = 0;
+  for (let index = 0; index < before.length; index++) {
+    while (overlap > 0 && before[index] !== tail[overlap]) overlap = prefixes[overlap - 1]!;
+    if (before[index] === tail[overlap]) overlap++;
+  }
+  return overlap === 0 ? next : tail.slice(overlap);
 }
 
 function toolStartedAt(part: ToolPart, now: DateTime.Utc): DateTime.Utc {
@@ -1045,6 +1087,7 @@ export function makeOpenCodeAdapterV2(
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     openSession: Effect.fn("OpenCodeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+        const publishCommandOutput = input.publishCommandOutput;
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? serverConfig.cwd;
         const connection = yield* runtime.connectToOpenCodeServer({
@@ -1675,6 +1718,20 @@ export function makeOpenCodeAdapterV2(
           // question.asked carries the respondable semantic item. Projecting
           // the implementation tool as well would duplicate it in the UI.
           if (normalizedTool === "question") return;
+          const streamShell = normalizedTool === "bash" && publishCommandOutput !== undefined;
+          const previous = streamShell ? turn.shellPreviews.get(part.id) : undefined;
+          if (previous === null) return;
+          let chunk: string | undefined;
+          if (streamShell && part.state.status === "running") {
+            const preview = part.state.metadata?.["output"];
+            if (typeof preview === "string") {
+              chunk = openCodeShellDelta(previous ?? "", preview);
+              if (chunk !== undefined) turn.shellPreviews.set(part.id, preview);
+            }
+          }
+          if (streamShell && (part.state.status === "completed" || part.state.status === "error")) {
+            turn.shellPreviews.set(part.id, null);
+          }
           const now = yield* DateTime.now;
           const status = toolStatus(part);
           const startedAt = toolStartedAt(part, now);
@@ -1721,7 +1778,11 @@ export function makeOpenCodeAdapterV2(
             | "updatedAt"
           >;
           const input = toolInput(part);
-          const output = toolOutput(part);
+          let output = toolOutput(part);
+          if (previous) {
+            if (part.state.status === "completed") output ||= previous;
+            if (part.state.status === "error") output = `${previous}\n\n${part.state.error}`;
+          }
           const isNativeTool = part.tool === "code_search" || part.tool === "apply_patch";
           if (!isNativeTool && part.tool.includes("_") && turn.mcpServerNames === undefined) {
             const serverNames = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.status", (signal) =>
@@ -1788,6 +1849,9 @@ export function makeOpenCodeAdapterV2(
             driver: OPENCODE_PROVIDER,
             turnItem,
           });
+          if (chunk && publishCommandOutput !== undefined) {
+            yield* publishCommandOutput(turn.threadId, turnItemId, chunk);
+          }
         });
 
         const emitTodo = Effect.fnUntraced(function* (
@@ -2399,6 +2463,7 @@ export function makeOpenCodeAdapterV2(
             parts: new Map(),
             partIdsByMessage: new Map(),
             toolNamesByCallId: new Map(),
+            shellPreviews: new Map(),
             providerTurn,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
@@ -3450,6 +3515,7 @@ export function makeOpenCodeAdapterV2(
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),
+                shellPreviews: new Map(),
                 providerTurn,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,

@@ -7,7 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import {
+  EnvironmentId,
   PreviewTabId,
+  ThreadId,
+  type DesktopBrowserAnnotationOpen,
   type BrowserQuickAction,
   type BrowserQuickActionResult,
   type BrowserQuickActionTarget,
@@ -24,6 +27,15 @@ import {
   type PreviewAutomationSnapshot,
 } from "@tabs/contracts";
 import { BROWSER_SELECTION_DRAG_MIME } from "@tabs/shared/preview";
+import type { WebContents, WebFrameMain } from "electron";
+import {
+  BROWSER_ANNOTATION_EVENT,
+  BROWSER_ANNOTATION_GUEST_CLOSE,
+  BROWSER_ANNOTATION_GUEST_OPEN,
+  BROWSER_ANNOTATION_GUEST_UPDATE,
+} from "./browserAnnotationChannels";
+import { BrowserAnnotationEditor } from "./browserAnnotationEditor";
+import { BrowserInputGuard } from "./browserInputGuard";
 
 const electronMocks = vi.hoisted(() => ({
   fromPartition: vi.fn(),
@@ -798,7 +810,7 @@ describe("BrowserHostManager artifacts", () => {
 
   it("returns structured element context with a real page capture", async () => {
     const manager = new BrowserHostManager(() => null);
-    const executeJavaScript = vi.fn().mockResolvedValue({
+    const executeJavaScriptInIsolatedWorld = vi.fn().mockResolvedValue({
       pageUrl: "https://example.com/settings",
       pageTitle: "Settings",
       tagName: "button",
@@ -822,7 +834,8 @@ describe("BrowserHostManager artifacts", () => {
       view: {
         webContents: {
           isDestroyed: () => false,
-          executeJavaScript,
+          getURL: () => "https://example.com/settings",
+          executeJavaScriptInIsolatedWorld,
           capturePage: vi.fn().mockResolvedValue({
             getSize: () => ({ width: 1024, height: 768 }),
             toPNG: () => Buffer.from("real-png-bytes"),
@@ -847,11 +860,25 @@ describe("BrowserHostManager artifacts", () => {
         height: 768,
       },
     });
-    expect(executeJavaScript).toHaveBeenCalledOnce();
+    expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
     // Parse the actual injected source: template escapes must remain valid JavaScript.
-    expect(() => new Function(executeJavaScript.mock.calls[0]?.[0] as string)).not.toThrow();
+    const [world, scripts] = executeJavaScriptInIsolatedWorld.mock.calls[0] as unknown as [
+      number,
+      Array<{ code: string }>,
+    ];
+    expect(world).toBeGreaterThan(999);
+    expect(() => new Function(scripts[0]?.code ?? "")).not.toThrow();
+    expect(scripts[0]?.code).toContain("event.isTrusted");
   });
 });
+
+function mockPermissionSession() {
+  return {
+    cookies: { on: vi.fn(), flushStore: vi.fn(async () => undefined) },
+    setPermissionRequestHandler: vi.fn(),
+    setPermissionCheckHandler: vi.fn(),
+  };
+}
 
 describe("configurePartitionSession", () => {
   it("configures a partition once without forging Chromium client hints", () => {
@@ -909,6 +936,33 @@ describe("configurePartitionSession", () => {
     } finally {
       defaultPermissionMediator.revokeDecision("default", origin, "geolocation");
       defaultPermissionMediator.revokeDecision(first, origin, "geolocation");
+    }
+  });
+
+  it("keeps remote guest and popup permissions independent of local approval decisions", () => {
+    const local = mockPermissionSession();
+    const remote = mockPermissionSession();
+    const origin = "http://localhost:4000";
+    defaultPermissionMediator.recordDecision(origin, "camera", true, "default");
+    try {
+      configurePartitionSession(local as never);
+      configurePartitionSession(remote as never, undefined, true);
+      const localCheck = local.setPermissionCheckHandler.mock.calls[0]![0];
+      const remoteCheck = remote.setPermissionCheckHandler.mock.calls[0]![0];
+      const remoteRequest = remote.setPermissionRequestHandler.mock.calls[0]![0];
+      const decision = vi.fn();
+
+      expect(localCheck(undefined, "camera", origin)).toBe(true);
+      expect(remoteCheck(undefined, "camera", origin)).toBe(false);
+      remoteRequest({ id: 991 }, "camera", decision, { requestingUrl: origin });
+      expect(decision).toHaveBeenLastCalledWith(false);
+      remoteRequest(undefined, "clipboard-sanitized-write", decision, { requestingUrl: origin });
+      expect(decision).toHaveBeenLastCalledWith(true);
+      expect(() => configurePartitionSession(remote as never)).toThrow(
+        "different permission scope",
+      );
+    } finally {
+      defaultPermissionMediator.revokeDecision("default", origin, "camera");
     }
   });
 });
@@ -9592,10 +9646,10 @@ describe("reliable browser tabs and agent control", () => {
       internals.sessions.set(session.key, session);
       internals.registerSessionEvents(session);
       manager.takeControl({ projectId: "project-1", sessionId: "tab-1" });
-      const listener = (webContents.on.mock.calls as unknown as Array<[string, () => void]>).find(
-        (call) => call[0] === "before-input-event",
-      )?.[1] as unknown as () => void;
-      listener();
+      const listener = webContents.on.mock.calls.find(
+        ([name]) => name === "before-input-event",
+      )?.[1];
+      listener?.({ preventDefault: vi.fn() }, { type: "keyDown", key: "a", code: "KeyA" });
       await vi.advanceTimersByTimeAsync(1000);
       expect(session.controller).toBe("human");
       manager.resumeAgent({ projectId: "project-1", sessionId: "tab-1" });
@@ -9603,6 +9657,66 @@ describe("reliable browser tabs and agent control", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("forwards human shortcuts even during takeover and ignores guarded input", async () => {
+    const inputGuard = new BrowserInputGuard();
+    const { session, webContents } = createMockSession({ inputGuard });
+    Object.assign(webContents, { setWindowOpenHandler: vi.fn() });
+    const send = vi.fn();
+    const window = {
+      isDestroyed: () => false,
+      webContents: { focus: vi.fn(), send },
+      contentView: { children: [session.view] },
+    };
+    const manager = new BrowserHostManager(() => window as any);
+    manager.setShortcuts(
+      [
+        {
+          command: "preview.find",
+          shortcut: {
+            key: "f",
+            metaKey: false,
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            modKey: true,
+          },
+        },
+      ],
+      false,
+    );
+    const internals = manager as any;
+    internals.sessions.set(session.key, session);
+    internals.registerSessionEvents(session);
+    await manager.activateSession({ projectId: "project-1", sessionId: "tab-1" });
+    manager.takeControl({ projectId: "project-1", sessionId: "tab-1" });
+    send.mockClear();
+    const event = { preventDefault: vi.fn() };
+    const input = {
+      type: "keyDown",
+      key: "f",
+      code: "KeyF",
+      meta: process.platform === "darwin",
+      control: process.platform !== "darwin",
+      alt: false,
+      shift: false,
+    };
+    const emitInput = () => {
+      for (const [name, listener] of webContents.on.mock.calls) {
+        if (name === "before-input-event") listener(event, input);
+      }
+    };
+    inputGuard.expect({ type: "keyDown", key: "f" });
+    emitInput();
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    emitInput();
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("desktop:browser-host:shortcut", {
+      command: "preview.find",
+      projectId: "project-1",
+      sessionId: "tab-1",
+    });
   });
 
   it("does not publish late activity from a closed tab after its replacement opens", async () => {
@@ -10308,7 +10422,7 @@ describe("browser partition shutdown flushing", () => {
 });
 
 describe("opening a browser that is shown on screen", () => {
-  function managerWithView() {
+  function managerWithView(tunnel?: ConstructorParameters<typeof BrowserHostManager>[2]) {
     const webContents = {
       id: 7,
       isDestroyed: () => false,
@@ -10317,6 +10431,7 @@ describe("opening a browser that is shown on screen", () => {
       getTitle: () => "",
       canGoBack: () => false,
       canGoForward: () => false,
+      close: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       loadURL: vi.fn(async () => undefined),
       debugger: { on: vi.fn(), isAttached: () => false },
@@ -10344,9 +10459,8 @@ describe("opening a browser that is shown on screen", () => {
         setBounds: vi.fn(),
       } as never;
     });
-    const manager = new BrowserHostManager(() => null);
+    const manager = new BrowserHostManager(() => null, undefined, tunnel);
     for (const method of [
-      "registerSessionEvents",
       "observeAutomationNetwork",
       "observeProfileSession",
       "recordPartition",
@@ -10357,8 +10471,163 @@ describe("opening a browser that is shown on screen", () => {
     const loadUrl = vi
       .spyOn(manager as any, "loadUrl")
       .mockImplementation(() => new Promise<void>((resolve) => (finishLoad = resolve)));
-    return { manager, loadUrl, finish: () => finishLoad?.() };
+    return { manager, loadUrl, webContents, finish: () => finishLoad?.() };
   }
+
+  const environmentId = EnvironmentId.make("ssh:remote");
+  const remoteTarget = {
+    environmentId,
+    threadId: ThreadId.make("remote-thread"),
+    terminalId: "remote-terminal",
+    port: 4000,
+  };
+  const localInput = { projectId: "p", initialUrl: "", waitForLoad: false };
+
+  it("reuses one guest when local session requests arrive together", async () => {
+    const { manager } = managerWithView();
+    const viewCount = vi.mocked(WebContentsView).mock.calls.length;
+    await Promise.all([manager.ensureSession(localInput), manager.ensureSession(localInput)]);
+    expect(vi.mocked(WebContentsView).mock.calls).toHaveLength(viewCount + 1);
+  });
+
+  it("keeps the remote namespace unavailable to caller-selected partitions", async () => {
+    const { manager, loadUrl, webContents } = managerWithView();
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        partition: "tabs-remote-browser:some-partition",
+      }),
+    ).rejects.toThrow("assigned by the desktop host");
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        partition: "persist:tabs-remote-browser:some-partition",
+      }),
+    ).rejects.toThrow("assigned by the desktop host");
+    expect(loadUrl).not.toHaveBeenCalled();
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+    await manager.ensureSession({ ...localInput, profileId: "work" });
+    expect(vi.mocked(WebContentsView).mock.lastCall?.[0]?.webPreferences?.partition).toBe(
+      "persist:tabs-browser:profile:work",
+    );
+    expect(webContents.loadURL).toHaveBeenLastCalledWith("about:blank");
+  });
+
+  it("requires a valid remote binding and tunnel before allowing any remote navigation", async () => {
+    const { manager, loadUrl, webContents } = managerWithView();
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        remoteEnvironmentId: EnvironmentId.make("ssh:different"),
+        remoteTarget,
+      }),
+    ).rejects.toThrow("different environment");
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        initialUrl: "http://localhost:4000/",
+        remoteEnvironmentId: environmentId,
+        remoteTarget,
+      }),
+    ).rejects.toThrow("tunnel is unavailable");
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+
+    await manager.ensureSession(localInput);
+    await expect(
+      manager.navigate({
+        projectId: "p",
+        remoteTarget,
+        url: "http://localhost:4000/",
+      }),
+    ).rejects.toThrow("tunnel is unavailable");
+    expect(loadUrl).not.toHaveBeenCalled();
+  });
+
+  it("waits for the remote tunnel and closes an unconfigured view if setup fails", async () => {
+    const bind = vi.fn(async () => {
+      throw new Error("Proxy setup failed");
+    });
+    const { manager, loadUrl, webContents } = managerWithView({
+      configureRemotePartition: bind,
+    } as never);
+    await expect(
+      manager.ensureSession({
+        ...localInput,
+        initialUrl: "http://localhost:4000/",
+        remoteEnvironmentId: environmentId,
+        remoteTarget,
+      }),
+    ).rejects.toThrow("Proxy setup failed");
+    expect(bind).toHaveBeenCalledWith(
+      webContents.session,
+      expect.stringMatching(/^tabs-remote-browser:/u),
+      { environmentId, target: remoteTarget },
+    );
+    expect(webContents.close).toHaveBeenCalledWith({ waitForBeforeUnload: false });
+    expect(loadUrl).not.toHaveBeenCalled();
+    expect(webContents.loadURL).not.toHaveBeenCalled();
+  });
+
+  it("preserves the active tab when preparing a replacement remote view fails", async () => {
+    const bind = vi.fn().mockRejectedValue(new Error("Proxy setup failed"));
+    const { manager, loadUrl, webContents, finish } = managerWithView({
+      configureRemotePartition: bind,
+    } as never);
+    await manager.ensureSession(localInput);
+    const replacement = {
+      ...webContents,
+      close: vi.fn(),
+      loadURL: vi.fn(),
+      session: { ...webContents.session },
+    };
+    vi.mocked(WebContentsView).mockImplementationOnce(function ReplacementView() {
+      return { webContents: replacement } as never;
+    });
+
+    await expect(
+      manager.navigate({ projectId: "p", remoteTarget, url: "http://localhost:4000/" }),
+    ).rejects.toThrow("Proxy setup failed");
+
+    expect(bind).toHaveBeenCalledOnce();
+    expect(replacement.close).toHaveBeenCalledOnce();
+    expect(replacement.loadURL).not.toHaveBeenCalled();
+    expect(webContents.close).not.toHaveBeenCalled();
+    expect(loadUrl).not.toHaveBeenCalled();
+    const localUrl = "https://example.test/";
+    const navigation = manager.navigate({ projectId: "p", url: localUrl });
+    finish();
+    await navigation;
+    expect(loadUrl).toHaveBeenCalledExactlyOnceWith(expect.any(Object), localUrl);
+  });
+
+  it("keeps OAuth popups in the tab's verified remote partition", async () => {
+    const bind = vi.fn(async () => undefined);
+    const { manager, webContents } = managerWithView({ configureRemotePartition: bind } as never);
+    await manager.ensureSession({
+      ...localInput,
+      remoteEnvironmentId: environmentId,
+      remoteTarget,
+    });
+    const partition = vi.mocked(WebContentsView).mock.lastCall?.[0]?.webPreferences?.partition;
+    expect(partition).toMatch(/^tabs-remote-browser:/u);
+    expect(bind).toHaveBeenCalledWith(webContents.session, partition, {
+      environmentId,
+      target: remoteTarget,
+    });
+    expect(bind.mock.invocationCallOrder[0]).toBeLessThan(
+      webContents.loadURL.mock.invocationCallOrder[0]!,
+    );
+    const decideWindow = webContents.setWindowOpenHandler.mock.calls[0]![0];
+    expect(
+      decideWindow({
+        disposition: "new-window",
+        url: "https://github.com/login/oauth/authorize?client_id=test",
+      }),
+    ).toMatchObject({
+      action: "allow",
+      overrideBrowserWindowOptions: { webPreferences: { partition, sandbox: true } },
+    });
+  });
 
   it("is ready to attach before a slow first page finishes loading", async () => {
     const { manager, loadUrl, finish } = managerWithView();
@@ -10429,5 +10698,155 @@ describe("opening a browser that is shown on screen", () => {
       "Open the user’s browser tab",
     );
     expect(options).toHaveBeenCalledTimes(created);
+  });
+});
+
+const nativeAnnotationInput: DesktopBrowserAnnotationOpen = {
+  projectId: "project",
+  sessionId: "selected-tab",
+  annotationId: "explicitly-picked",
+  keybindings: [],
+  controlRadius: 4,
+  surfaceRadius: 6,
+  labels: {
+    title: "Annotate",
+    comment: "Comment",
+    placeholder: "",
+    attach: "Attach",
+    edit: "Open full editor",
+    cancel: "Cancel",
+    dictate: "Dictate",
+    stopDictation: "Stop",
+    cancelDictation: "Cancel dictation",
+    skipCleanup: "Use original transcript",
+  },
+};
+
+const nativeAnnotationFocusEvent = {
+  annotationId: nativeAnnotationInput.annotationId,
+  action: "focus",
+  draft: { text: "", start: 0, end: 0 },
+};
+
+function annotationSurface() {
+  const frame = { send: vi.fn() };
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: frame,
+    send: vi.fn(),
+    focus: vi.fn(),
+    isFocused: vi.fn(() => true),
+    isDestroyed: vi.fn(() => false),
+  });
+  return {
+    raw: contents,
+    contents: contents as unknown as WebContents,
+    frame: frame as unknown as WebFrameMain,
+  };
+}
+
+describe("BrowserAnnotationEditor", () => {
+  it("binds opening, drafts and completion to the original pick, frame and renderer", async () => {
+    const editor = new BrowserAnnotationEditor();
+    const guest = annotationSurface();
+    const owner = annotationSurface();
+    const outsider = annotationSurface();
+    await expect(
+      editor.open(guest.contents, owner.contents, nativeAnnotationInput),
+    ).resolves.toBeNull();
+    editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+    await expect(
+      editor.open(guest.contents, outsider.contents, nativeAnnotationInput),
+    ).resolves.toBeNull();
+    const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+    expect(guest.raw.focus).toHaveBeenCalledOnce();
+    expect(guest.frame.send).toHaveBeenCalledWith(
+      BROWSER_ANNOTATION_GUEST_OPEN,
+      nativeAnnotationInput,
+    );
+
+    editor.receive(outsider.contents, outsider.frame, nativeAnnotationFocusEvent);
+    editor.receive(guest.contents, outsider.frame, nativeAnnotationFocusEvent);
+    editor.receive(guest.contents, guest.frame, {
+      ...nativeAnnotationFocusEvent,
+      annotationId: "stale",
+    });
+    editor.receive(guest.contents, guest.frame, {
+      ...nativeAnnotationFocusEvent,
+      draft: { text: "x".repeat(20_001) },
+    });
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "start" });
+    expect(owner.raw.send).not.toHaveBeenCalled();
+    editor.receive(guest.contents, guest.frame, nativeAnnotationFocusEvent);
+    expect(owner.raw.send).toHaveBeenCalledExactlyOnceWith(
+      BROWSER_ANNOTATION_EVENT,
+      nativeAnnotationFocusEvent,
+    );
+
+    const state = {
+      ...nativeAnnotationInput,
+      available: true,
+      phase: "idle" as const,
+      status: null,
+      shortcutLabel: null,
+    };
+    editor.update(guest.contents, outsider.contents, state);
+    expect(guest.frame.send).toHaveBeenCalledTimes(1);
+    editor.update(guest.contents, owner.contents, state);
+    expect(guest.frame.send).toHaveBeenLastCalledWith(BROWSER_ANNOTATION_GUEST_UPDATE, state);
+    editor.complete(guest.contents, outsider.contents, nativeAnnotationInput.annotationId, null);
+    expect(editor.isOpen(guest.contents)).toBe(true);
+    editor.complete(guest.contents, owner.contents, nativeAnnotationInput.annotationId, {
+      action: "attach",
+      text: "comment",
+    });
+    await expect(result).resolves.toEqual({ action: "attach", text: "comment" });
+    expect(guest.frame.send).toHaveBeenLastCalledWith(
+      BROWSER_ANNOTATION_GUEST_CLOSE,
+      nativeAnnotationInput.annotationId,
+    );
+    expect(owner.raw.listenerCount("destroyed")).toBe(0);
+  });
+
+  it("stops a focused guest from sending new dictation gestures after losing focus", async () => {
+    const editor = new BrowserAnnotationEditor();
+    const guest = annotationSurface();
+    const owner = annotationSurface();
+    editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+    const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+    editor.receive(guest.contents, guest.frame, nativeAnnotationFocusEvent);
+    guest.raw.isFocused.mockReturnValue(false);
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "start" });
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "blur" });
+    expect(owner.raw.send).toHaveBeenCalledTimes(2);
+    expect(owner.raw.send).toHaveBeenLastCalledWith(BROWSER_ANNOTATION_EVENT, {
+      ...nativeAnnotationFocusEvent,
+      action: "blur",
+    });
+    guest.raw.mainFrame = annotationSurface().raw.mainFrame;
+    editor.receive(guest.contents, guest.frame, { ...nativeAnnotationFocusEvent, action: "blur" });
+    expect(owner.raw.send).toHaveBeenCalledTimes(2);
+
+    owner.raw.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    await expect(result).resolves.toBeNull();
+    expect(editor.isOpen(guest.contents)).toBe(false);
+  });
+
+  it("uses the full editor when the guest never acknowledges the draft", async () => {
+    vi.useFakeTimers();
+    try {
+      const editor = new BrowserAnnotationEditor();
+      const guest = annotationSurface();
+      const owner = annotationSurface();
+      editor.selected(guest.contents, owner.contents, nativeAnnotationInput.annotationId);
+      const result = editor.open(guest.contents, owner.contents, nativeAnnotationInput);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(result).resolves.toEqual({ action: "edit", text: "" });
+      editor.cancel(guest.contents);
+      await expect(
+        editor.open(guest.contents, owner.contents, nativeAnnotationInput),
+      ).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

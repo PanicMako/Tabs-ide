@@ -288,7 +288,11 @@ export class VoiceInputController {
       const abortController = new AbortController();
       this.transcriptionAbortController = abortController;
 
-      if (this.retryRecording && this.retryRecording.ownerKey !== initiatingDraft.ownerKey) {
+      if (
+        this.retryRecording &&
+        (this.retryRecording.ownerKey !== initiatingDraft.ownerKey ||
+          this.retryRecording.transcription.canRetry?.() === false)
+      ) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
       }
@@ -519,6 +523,7 @@ export class VoiceInputController {
             this.dependencies.retryFailedRecording &&
             !this.liveTranscription &&
             !transcription.streaming &&
+            transcription.canRetry?.() !== false &&
             recordingUri
           ) {
             this.retryRecording = {

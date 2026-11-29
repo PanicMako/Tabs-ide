@@ -24,5 +24,9 @@ it.effect("persists one stable environment identity and advertises capabilities"
     expect(first.label.length).toBeGreaterThan(0);
     expect(first.capabilities.repositoryIdentity).toBe(true);
     expect(first.capabilities.connectionProbe).toBe(true);
+    expect(first.capabilities.issueTrackerAccounts).toBe(true);
+    expect(first.capabilities.fastWorktreeCheckout).toBe(
+      process.platform === "darwin" ? true : undefined,
+    );
   }).pipe(Effect.provide(makeLayer())),
 );

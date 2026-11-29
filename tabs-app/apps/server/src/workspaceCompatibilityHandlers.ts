@@ -11,6 +11,8 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { WorkspaceCompatibilityError, WorkspaceCompatibilityRpcGroup } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import { makeGitCore } from "./git/Layers/GitCore.ts";
+import { ServerSettingsService } from "./serverSettings.ts";
+import { GitVcsDriver } from "./vcs/GitVcsDriver.ts";
 import { GitEnvironment } from "./git/Services/GitEnvironment.ts";
 import { GitEnvironmentLive } from "./git/Layers/GitEnvironment.ts";
 import { makeGitManager as makeLegacyGitManager } from "./git/Layers/GitManager.ts";
@@ -33,7 +35,17 @@ export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
     typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
       ? gitWorkflow.invalidateStatus(input.cwd)
       : Effect.void;
-  const legacyGit = yield* makeGitCore();
+  const driver = yield* GitVcsDriver;
+  const serverSettings = yield* ServerSettingsService;
+  const legacyGit = yield* makeGitCore({
+    worktreeCheckout: {
+      checkout: driver.checkoutWorktree,
+      enabled: serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.fastWorktreeCheckout),
+        Effect.orElseSucceed(() => false),
+      ),
+    },
+  });
   const legacyGitEnvironment = yield* GitEnvironment.pipe(Effect.provide(GitEnvironmentLive));
   const legacyPrManager = yield* makeLegacyGitManager.pipe(
     Effect.provideService(LegacyGitCore, legacyGit),
@@ -129,6 +141,7 @@ export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
       ).pipe(Effect.mapError(maintenanceError)),
     "workspaceCleanup.scan": cleanup.scan,
     "workspaceCleanup.apply": cleanup.apply,
+    "workspaceCleanup.threadWorktree": cleanup.threadWorktree,
     "workspaceCleanup.history": cleanup.history,
     "terminal.list": () => terminalManager.list(),
     "git.fetch": (input) =>

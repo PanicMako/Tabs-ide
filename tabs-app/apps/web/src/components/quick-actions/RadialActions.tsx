@@ -32,6 +32,7 @@ import {
   Coffee,
   ToggleRight,
   ChevronDown,
+  ListTodo,
 } from "lucide-react";
 import { describeRelayIntent, isRelayMessage, parseRelayCommand } from "@tabs/shared/relayCommand";
 import type { Project } from "~/types";
@@ -76,6 +77,7 @@ export const QUICK_ACTION_ICONS: Record<QuickAction["icon"], RadialIconComponent
   usage: CircleGauge,
   settings: Settings2,
   clipboard: Clipboard,
+  issues: ListTodo,
   inbox: Inbox,
   away: Coffee,
   toggles: ToggleRight,
@@ -130,6 +132,7 @@ const SHORT_LABELS: Record<QuickActionId, string> = {
   usage: "Usage",
   customize: "Customize",
   clipboard: "Clipboard",
+  issues: "Issues",
   "extension-tool": "Extension",
   "open-thread": "Open",
   "terminal-quick-command": "Command",

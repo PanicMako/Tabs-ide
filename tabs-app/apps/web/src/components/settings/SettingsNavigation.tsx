@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useT } from "../../i18n/I18nProvider";
 import { SettingsNavIcon, type SettingsNavIconKind } from "./SettingsNavIcon";
 import "./SettingsNavigation.css";
 
@@ -70,11 +71,12 @@ export function SettingsNavigation({
   reducedMotion: boolean;
   notificationBadge?: ReactNode;
 }) {
+  const t = useT();
   return (
     <nav
       data-slot="settings-nav"
       data-settings-icon-motion={reducedMotion ? "off" : "on"}
-      aria-label="Settings pages"
+      aria-label={t("Settings pages")}
       className="settings-navigation"
     >
       {SETTINGS_NAV_GROUPS.map((group) => (
@@ -85,7 +87,7 @@ export function SettingsNavigation({
           aria-labelledby={`settings-nav-${group.id}`}
         >
           <h2 id={`settings-nav-${group.id}`} className="settings-navigation-heading">
-            {group.label}
+            {t(group.label)}
           </h2>
           <ul className="settings-navigation-items">
             {group.items.map((item) => (
@@ -97,7 +99,7 @@ export function SettingsNavigation({
                   onClick={() => onSelect(item.id)}
                 >
                   <SettingsNavIcon kind={item.id} className="size-5 shrink-0" />
-                  <span className="settings-navigation-label">{item.label}</span>
+                  <span className="settings-navigation-label">{t(item.label)}</span>
                   {item.id === "notifications" && activeSection !== item.id
                     ? notificationBadge
                     : null}

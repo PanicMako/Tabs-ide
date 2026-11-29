@@ -1,7 +1,11 @@
-import type { ThreadPullRequestLink } from "@tabs/contracts";
+import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@tabs/contracts";
 import { describe, expect, it } from "vitest";
 
-import { resolveThreadReferenceCopyTarget } from "./threadReference.ts";
+import {
+  composerThreadReference,
+  parseMarkdownConversationLink,
+  resolveThreadReferenceCopyTarget,
+} from "./threadReference.ts";
 
 const crossRepositoryPullRequest: ThreadPullRequestLink = {
   host: "github.com",
@@ -114,5 +118,50 @@ describe("resolveThreadReferenceCopyTarget", () => {
       successTitle: "Thread ID copied",
       failureTitle: "Failed to copy thread ID",
     });
+  });
+});
+
+describe("parseMarkdownConversationLink", () => {
+  it("accepts v1 and v2 links and keeps literal percent escapes ahead of a decoded candidate", () => {
+    expect(parseMarkdownConversationLink("t3-thread://v1/driver%2F123")).toEqual({
+      environmentId: null,
+      threadIds: ["driver%2F123", "driver/123"],
+    });
+    expect(parseMarkdownConversationLink("t3-thread://v2/owning-env/driver/123")).toEqual({
+      environmentId: "owning-env",
+      threadIds: ["driver/123"],
+    });
+    expect(parseMarkdownConversationLink("t3-thread://v2/owning-env/100%")).toEqual({
+      environmentId: "owning-env",
+      threadIds: ["100%"],
+    });
+  });
+
+  it("round-trips the scoped Tabs clipboard format and decodes its segments once", () => {
+    const markdown = composerThreadReference(
+      EnvironmentId.make("owner"),
+      ThreadId.make("driver/123%3F"),
+      "Project [Draft]",
+    );
+    expect(markdown).toBe("[Project Draft](</owner/driver%2F123%253F#conversation>)");
+    const href = markdown.slice(markdown.indexOf("<") + 1, markdown.indexOf(">"));
+    expect(parseMarkdownConversationLink(href)).toEqual({
+      environmentId: "owner",
+      threadIds: ["driver/123%3F"],
+    });
+  });
+
+  it.each([
+    "t3-thread://v3/thread",
+    "t3-thread://v2//thread",
+    "t3-thread://v2/owner",
+    "t3-thread://v1/",
+    "https://github.com/org/repo/pull/12",
+    "https://example.com/issues/1#conversation",
+    "file:///project/notes.md#conversation",
+    "/owner/%zz#conversation",
+    "/owner/thread#L2",
+  ])("keeps %s outside conversation link handling", (href) => {
+    expect(parseMarkdownConversationLink(href)).toBeNull();
   });
 });

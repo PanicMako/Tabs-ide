@@ -19,6 +19,8 @@ import {
   type VcsCreateRefResult,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type ReviewBranchCommitsInput,
+  type ReviewBranchCommitsResult,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffFileContentsInput,
@@ -148,6 +150,17 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
 }
 
+export interface CheckoutWorktreeInput {
+  readonly cwd: string;
+  readonly worktreePath: string;
+  readonly refName: string;
+  readonly newRefName?: string | undefined;
+  readonly checkoutWorkers?: string;
+  readonly timeoutMs: number;
+  readonly fastCheckout?: boolean | undefined;
+  readonly claim?: Effect.Effect<void>;
+}
+
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
   /**
@@ -158,6 +171,8 @@ export interface CreateWorktreeOptions {
   readonly submodules?: WorktreeSubmodules | null;
   /** The `worktreesDirectory` setting, used when the input has no explicit path. */
   readonly worktreesDirectory?: string;
+  /** Enable the best-effort copy-on-write checkout cache on this host. */
+  readonly fastCheckout?: boolean;
 }
 
 export interface GitCommitProgress {
@@ -336,6 +351,9 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       baseRef: string,
     ) => Effect.Effect<GitRangeContext, GitCommandError>;
+    readonly getReviewBranchCommits: (
+      input: ReviewBranchCommitsInput,
+    ) => Effect.Effect<ReviewBranchCommitsResult, GitCommandError>;
     readonly getReviewDiffPreview: (
       input: ReviewDiffPreviewInput,
     ) => Effect.Effect<ReviewDiffPreviewResult, GitCommandError>;
@@ -354,6 +372,12 @@ export class GitVcsDriver extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /** Let callers retain their stock checkout arguments and post-checkout handling. */
+    readonly checkoutWorktree: <E>(
+      input: CheckoutWorktreeInput,
+      stockCheckout: (branchAlreadyCreated: boolean) => Effect.Effect<void, E>,
+    ) => Effect.Effect<void, GitCommandError | E>;
+    readonly setWorktreeCheckoutCacheEnabled: (enabled: boolean) => Effect.Effect<void>;
     readonly fetchPullRequestBranch: (
       input: GitFetchPullRequestBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -973,7 +997,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ],
             env: commitEnv,
           });
-        yield* stageFiles([]).pipe(
+        const managedExclusions = (input.excludedPaths ?? []).map(
+          (entry) => `:(exclude,literal)${entry}`,
+        );
+        yield* stageFiles(managedExclusions).pipe(
           Effect.catchTags({
             VcsProcessExitError: (error) =>
               Effect.gen(function* () {
@@ -1015,7 +1042,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }
                 }
                 if (exclusions.length === 0) return yield* error;
-                return yield* stageFiles(exclusions);
+                return yield* stageFiles([...managedExclusions, ...exclusions]);
               }).pipe(
                 // One budget covers discovery, queued Git admission, probes, and the staging retry.
                 Effect.timeoutOrElse({
@@ -1087,17 +1114,57 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return false;
       }
 
+      // A file at an ancestor of an excluded checkout could still replace its parent directory.
+      const ancestors = new Set<string>();
+      for (const excluded of input.excludedPaths ?? []) {
+        const segments = excluded.split("/");
+        for (let count = 1; count < segments.length; count++) {
+          ancestors.add(segments.slice(0, count).join("/"));
+        }
+      }
+      if (ancestors.size > 0) {
+        const files = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "ls-files",
+            "--cached",
+            `--with-tree=${commitOid}`,
+            "-z",
+            "--",
+            ...[...ancestors].map((entry) => `:(literal)${entry}`),
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+        });
+        if (
+          files.stdoutTruncated ||
+          splitNullSeparatedGitStdoutPaths(files).some((entry) => ancestors.has(entry))
+        ) {
+          return yield* new VcsProcessExitError({
+            operation,
+            command: "git restore",
+            cwd: input.cwd,
+            exitCode: 0,
+            detail: "A tracked file may overlap a nested checkout.",
+          });
+        }
+      }
+
+      const scope = [
+        ".",
+        ...(input.excludedPaths ?? []).map((entry) => `:(exclude,literal)${entry}`),
+      ];
       const tracked = yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", "."],
+        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
       });
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", "."],
+          args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", ...scope],
         });
       }
       // Restoring away the last tracked file can remove a nested workspace directory.
@@ -1113,10 +1180,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
         ),
       );
+      const cleanExclusions: string[] = [];
+      if (input.excludedPaths?.length) {
+        const { stdout } = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: ["rev-parse", "--show-prefix"],
+        });
+        const prefix = stdout.replace(/\r?\n$/, "");
+        for (const entry of input.excludedPaths) {
+          const literal = `${prefix}${entry}`.replace(/[\\*?[\] ]/g, "\\$&");
+          // A pathspec exclusion alone can let clean remove an untracked parent directory.
+          cleanExclusions.push("-e", `/${literal}`);
+        }
+      }
       const cleaned = yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["clean", "-fd", "--", "."],
+        args: ["clean", "-fd", ...cleanExclusions, "--", ...scope],
         allowNonZeroExit: true,
       });
       if (cleaned.exitCode !== 0) {
@@ -1143,7 +1224,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: ["reset", "--quiet", "--", "."],
+          args: ["reset", "--quiet", "--", ...scope],
         });
       }
 
@@ -1193,7 +1274,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
-          ...PATCH_RENDER_PREFIX_ARGS,
+          ...(input.pathPrefix
+            ? [`--src-prefix=a/${input.pathPrefix}/`, `--dst-prefix=b/${input.pathPrefix}/`]
+            : PATCH_RENDER_PREFIX_ARGS),
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
           `${fromRevision}^{commit}`,
           `${input.toCheckpointRef}^{commit}`,

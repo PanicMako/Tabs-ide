@@ -66,6 +66,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           getInstance: (id) =>
             Effect.succeed(id === configured.instanceId ? configured : undefined),
           listInstances: Effect.succeed([configured]),
+          policyDenial: () => Effect.succeed(undefined),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           refreshInstance: () =>

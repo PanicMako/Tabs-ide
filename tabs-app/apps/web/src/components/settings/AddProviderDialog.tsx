@@ -1,4 +1,10 @@
-import type { AcpRegistrySearchAgent, ProviderInstanceConfig } from "@tabs/contracts";
+import "../dialog-parts.css";
+import type {
+  AcpRegistrySearchAgent,
+  ManagedPolicySummary,
+  ProviderInstanceConfig,
+} from "@tabs/contracts";
+import { managedProviderFields } from "./providerSettings.shared";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -77,7 +83,7 @@ function RegistryIcon(props: { readonly url: string | null; readonly className?:
     <img
       src={props.url}
       alt=""
-      className={`${props.className ?? ""} rounded-[5px] bg-white/90 p-[2px] dark:bg-white`}
+      className={`${props.className ?? ""} rounded-small bg-white/90 p-[2px] dark:bg-white`}
       onError={() => setFailed(true)}
       referrerPolicy="no-referrer"
     />
@@ -90,6 +96,7 @@ function RegistryIcon(props: { readonly url: string | null; readonly className?:
  */
 export function AddProviderDialog(props: {
   readonly open: boolean;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly takenIds: ReadonlySet<string>;
@@ -112,6 +119,8 @@ export function AddProviderDialog(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const allowedDrivers = props.managedPolicy?.limits?.providers?.allowedDrivers;
+  const acpAllowed = allowedDrivers?.some((driver) => driver === "acpRegistry") ?? true;
   const added = useMemo(() => configuredRegistryAgentIds(props.instances), [props.instances]);
 
   const reset = () => {
@@ -128,7 +137,7 @@ export function AddProviderDialog(props: {
 
   // Searches the registry as the user types; an empty box lists what is available.
   useEffect(() => {
-    if (!props.open || choice !== null) return;
+    if (!props.open || choice !== null || !acpAllowed) return;
     let cancelled = false;
     setSearching(true);
     const timer = window.setTimeout(() => {
@@ -152,12 +161,17 @@ export function AddProviderDialog(props: {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [props.open, choice, query]);
+  }, [props.open, choice, query, acpAllowed]);
 
   const needle = query.trim().toLowerCase();
-  const builtIns = BUILT_IN_CHOICES.filter((entry) => entry.label.toLowerCase().includes(needle));
+  const builtIns = BUILT_IN_CHOICES.filter(
+    (entry) =>
+      (allowedDrivers?.some((driver) => driver === entry.driver) ?? true) &&
+      entry.label.toLowerCase().includes(needle),
+  );
   const showLocal =
-    needle === "" || "local command acp custom".split(" ").some((word) => word.includes(needle));
+    acpAllowed &&
+    (needle === "" || "local command acp custom".split(" ").some((word) => word.includes(needle)));
 
   const startBuiltIn = (entry: BuiltInChoice) => {
     const existing = props.labelsByDriver[entry.driver] ?? [];
@@ -190,6 +204,11 @@ export function AddProviderDialog(props: {
 
   const driver = choice?.kind === "builtIn" ? choice.choice.driver : "acpRegistry";
   const instanceId = availableInstanceId(driver, name, props.takenIds);
+  const fields = managedProviderFields(props.managedPolicy, driver);
+  const binaryManaged = fields.includes("config.binaryPath");
+  const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
+  const folderManaged =
+    folderField !== undefined && fields.includes(`config.${folderField.configKey}`);
   const nameError = name.trim().length === 0 ? "Give this account a name." : null;
   const idError = nameError ?? validateInstanceId(instanceId, new Set());
   const localInvalid = choice?.kind === "local" && command.trim().length === 0;
@@ -198,7 +217,12 @@ export function AddProviderDialog(props: {
     if (!choice || idError || localInvalid) return;
     const instance =
       choice.kind === "builtIn"
-        ? buildBuiltInInstance({ driver, label: name, accountFolder, binaryPath })
+        ? buildBuiltInInstance({
+            driver,
+            label: name,
+            accountFolder: folderManaged ? "" : accountFolder,
+            binaryPath: binaryManaged ? "" : binaryPath,
+          })
         : choice.kind === "registry"
           ? buildRegistryInstance({
               agentId: choice.agent.id,
@@ -215,7 +239,6 @@ export function AddProviderDialog(props: {
       .finally(() => setSaving(false));
   };
 
-  const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
   const hasAccount = choice?.kind === "builtIn" && props.hasSignedInAccount(driver);
 
   return (
@@ -239,28 +262,29 @@ export function AddProviderDialog(props: {
           </DialogTitle>
           <DialogDescription>
             {choice === null
-              ? "Pick a provider, add another account, or find any agent in the ACP registry."
+              ? allowedDrivers === undefined
+                ? "Pick a provider, add another account, or find any agent in the ACP registry."
+                : `${props.managedPolicy?.organization} limits which providers you can add.`
               : "Choose a name. You can change or remove it later."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
           {choice === null ? (
             <>
-              <label className="flex items-center gap-2 rounded-md border border-border/70 px-3 py-2 text-sm">
+              <label className="dlg-search">
                 <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <input
                   autoFocus
                   aria-label="Find a provider or agent"
                   placeholder="Search providers and agents…"
-                  className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
               {builtIns.length > 0 ? (
-                <section className="space-y-2">
-                  <h3 className="text-xs font-medium text-muted-foreground">Providers</h3>
-                  <div className="grid grid-cols-2 gap-2">
+                <section className="space-y-1">
+                  <h3 className="dlg-label">Providers</h3>
+                  <div className="dlg-pick-list">
                     {builtIns.map((entry) => {
                       const Icon = entry.icon;
                       const count = props.labelsByDriver[entry.driver]?.length ?? 0;
@@ -269,18 +293,16 @@ export function AddProviderDialog(props: {
                           key={entry.driver}
                           type="button"
                           onClick={() => startBuiltIn(entry)}
-                          className="flex items-center gap-2.5 rounded-md border border-border/70 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
+                          className="dlg-pick"
                         >
                           <Icon className="provider-brand-icon size-4 shrink-0" />
-                          <span className="flex-1 truncate font-medium">{entry.label}</span>
+                          <span className="dlg-pick-text dlg-pick-name">{entry.label}</span>
                           {count > 0 ? (
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="dlg-pick-aside">
                               {count} {count === 1 ? "account" : "accounts"}
                             </span>
                           ) : entry.badge ? (
-                            <span className="rounded-full border border-border/70 px-1.5 text-[10px] text-muted-foreground">
-                              {entry.badge}
-                            </span>
+                            <span className="dlg-pick-aside">{entry.badge}</span>
                           ) : null}
                         </button>
                       );
@@ -288,8 +310,8 @@ export function AddProviderDialog(props: {
                   </div>
                 </section>
               ) : null}
-              <section className="space-y-2">
-                <h3 className="text-xs font-medium text-muted-foreground">
+              <section hidden={!acpAllowed} className="space-y-1">
+                <h3 className="dlg-label">
                   ACP registry
                   {searching ? (
                     <LoaderCircleIcon className="ml-1.5 inline size-3 animate-spin" aria-hidden />
@@ -301,25 +323,23 @@ export function AddProviderDialog(props: {
                   </Alert>
                 ) : null}
                 {searchError ? (
-                  <p role="status" className="text-xs text-muted-foreground">
+                  <p role="status" className="dlg-state-line">
                     {searchError} Built-in providers and local commands still work.
                   </p>
                 ) : agents.length === 0 && !searching ? (
-                  <p role="status" className="text-xs text-muted-foreground">
+                  <p role="status" className="dlg-state-line">
                     No registry agents match “{query.trim()}”.
                   </p>
                 ) : (
-                  <ul className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70">
+                  <ul className="dlg-pick-list max-h-56 overflow-y-auto">
                     {agents.map((agent) => {
                       const isAdded = added.has(agent.id);
                       return (
-                        <li key={agent.id} className="flex items-center gap-3 px-3 py-2.5">
+                        <li key={agent.id} className="dlg-pick">
                           <RegistryIcon url={agent.icon} className="size-5 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium">{agent.name}</div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {agent.description}
-                            </div>
+                          <div className="dlg-pick-text">
+                            <div className="dlg-pick-name">{agent.name}</div>
+                            <div className="dlg-pick-sub">{agent.description}</div>
                           </div>
                           <Button
                             size="xs"
@@ -342,23 +362,25 @@ export function AddProviderDialog(props: {
                 )}
               </section>
               {showLocal ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setName("");
-                    setChoice({ kind: "local" });
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-md border border-border/70 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
-                >
-                  <TerminalSquareIcon className="size-4 shrink-0" />
-                  <span className="flex-1">
-                    <span className="font-medium">Use your own command</span>
-                    <span className="block text-xs text-muted-foreground">
-                      Any agent already installed that speaks the Agent Client Protocol.
+                <div className="dlg-pick-list">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName("");
+                      setChoice({ kind: "local" });
+                    }}
+                    className="dlg-pick"
+                  >
+                    <TerminalSquareIcon className="size-4 shrink-0" />
+                    <span className="dlg-pick-text">
+                      <span className="dlg-pick-name">Use your own command</span>
+                      <span className="dlg-pick-sub">
+                        Any agent already installed that speaks the Agent Client Protocol.
+                      </span>
                     </span>
-                  </span>
-                  <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden />
-                </button>
+                    <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden />
+                  </button>
+                </div>
               ) : null}
             </>
           ) : (
@@ -372,9 +394,7 @@ export function AddProviderDialog(props: {
                   placeholder={choice.kind === "local" ? "My agent" : undefined}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">
-                  This is how it appears in the model picker.
-                </p>
+                <p className="dlg-state-line">This is how it appears in the model picker.</p>
               </div>
               {hasAccount && (driver === "codex" || driver === "claudeAgent") ? (
                 <Alert variant="warning" role="note">
@@ -400,40 +420,56 @@ export function AddProviderDialog(props: {
                   <Label htmlFor="provider-folder">{folderField.label}</Label>
                   <Input
                     id="provider-folder"
-                    value={accountFolder}
+                    value={folderManaged ? "" : accountFolder}
+                    placeholder={
+                      folderManaged ? `Managed by ${props.managedPolicy?.organization}` : undefined
+                    }
+                    disabled={folderManaged}
                     onChange={(event) => setAccountFolder(event.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">{folderField.hint}</p>
+                  <p className="dlg-state-line">
+                    {folderManaged
+                      ? `Managed by ${props.managedPolicy?.organization}.`
+                      : folderField.hint}
+                  </p>
                 </div>
               ) : null}
               {choice.kind === "builtIn" && driver === "antigravity" ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="dlg-state-line">
                   Each Antigravity account keeps its own Google sign-in. After adding it, use Sign
                   in on its row.
                 </p>
               ) : null}
               {choice.kind === "builtIn" && sharesLoginAcrossInstances(driver) ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="dlg-state-line">
                   {choice.choice.label} keeps one login per computer, so extra instances share it.
                   Use another instance for a different binary or settings.
                 </p>
               ) : null}
               {choice.kind === "builtIn" ? (
                 <Details className="text-xs">
-                  <Summary className="cursor-pointer text-muted-foreground">Advanced</Summary>
+                  <Summary className="cursor-pointer text-xs text-muted-foreground">
+                    Advanced
+                  </Summary>
                   <div className="mt-2 space-y-1.5">
                     <Label htmlFor="provider-binary">Binary path</Label>
                     <Input
                       id="provider-binary"
                       placeholder="Detected automatically"
-                      value={binaryPath}
+                      value={binaryManaged ? "" : binaryPath}
+                      disabled={binaryManaged}
                       onChange={(event) => setBinaryPath(event.target.value)}
                     />
+                    {binaryManaged ? (
+                      <p className="dlg-state-line">
+                        Managed by {props.managedPolicy?.organization}.
+                      </p>
+                    ) : null}
                   </div>
                 </Details>
               ) : null}
               {choice.kind === "registry" ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="dlg-state-line">
                   {choice.agent.name} {choice.agent.version} is ready. Tabs checks it after you add
                   it and shows what is needed to sign in.
                 </p>

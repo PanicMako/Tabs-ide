@@ -4,8 +4,8 @@
  * macOS/Linux: parses `lsof -iTCP -sTCP:LISTEN -P -n -F pcn` (-F output is a
  * stable line-prefixed field format).
  *
- * Windows / lsof missing: checks a curated list of common dev ports through
- * the shared Net service, or queries PowerShell Get-NetTCPConnection.
+ * Windows: discovers IPv4 and IPv6 listeners through netstat, with
+ * PowerShell and common development port fallbacks.
  *
  * Listening ports are published only after a bounded HTTP(S) probe finds a
  * successful HTML document or a redirect to one.
@@ -18,10 +18,12 @@
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
+  PreviewStopLocalServerError,
+  type PreviewStopLocalServerInput,
   ThreadId,
   type DiscoveredLocalServer,
 } from "@tabs/contracts";
-import { HostProcessPlatform } from "@tabs/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as Net from "@tabs/shared/Net";
 import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@tabs/shared/preview";
 import * as Cause from "effect/Cause";
@@ -46,7 +48,16 @@ export interface ProcessRunnerShape {
     readonly timeout?: Duration.Input | undefined;
     readonly maxOutputBytes?: number | undefined;
     readonly outputMode?: "error" | "truncate" | undefined;
-  }) => Effect.Effect<{ readonly stdout: string; readonly stderr: string }>;
+  }) => Effect.Effect<
+    {
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly code?: number | null;
+      readonly timedOut?: boolean;
+      readonly stdoutTruncated?: boolean | undefined;
+    },
+    unknown
+  >;
 }
 
 export class PortDiscoveryProcessRunner extends Context.Service<
@@ -56,20 +67,30 @@ export class PortDiscoveryProcessRunner extends Context.Service<
 
 export const defaultProcessRunnerLive = Layer.succeed(PortDiscoveryProcessRunner, {
   run: (input) =>
-    Effect.promise(async () => {
+    Effect.tryPromise(async (signal) => {
       const timeoutMs =
         input.timeout !== undefined
           ? Duration.toMillis(Duration.fromInputUnsafe(input.timeout))
           : undefined;
       const result = await runProcess(input.command, input.args, {
+        signal,
         timeoutMs,
         maxBufferBytes: input.maxOutputBytes,
         outputMode: input.outputMode,
         allowNonZeroExit: true,
       });
-      return { stdout: result.stdout, stderr: result.stderr };
+      return result;
     }),
 });
+
+export type PreviewTunnelHost = "127.0.0.1" | "::1";
+
+export interface PreviewTunnelListener {
+  readonly threadId: string;
+  readonly terminalId: string;
+  readonly pid: number;
+  readonly port: number;
+}
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
@@ -85,10 +106,18 @@ export class PortDiscovery extends Context.Service<
       listener: (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly retain: Effect.Effect<void, never, Scope.Scope>;
+    readonly verifyTunnelListener: (
+      listener: PreviewTunnelListener,
+      connection?: { readonly host: PreviewTunnelHost; readonly clientPort: number },
+    ) => Effect.Effect<PreviewTunnelHost | null>;
+    readonly stopServer: (
+      input: PreviewStopLocalServerInput,
+    ) => Effect.Effect<void, PreviewStopLocalServerError>;
     readonly registerTerminalProcesses: (input: {
       readonly threadId: string;
       readonly terminalId: string;
       readonly processIds: ReadonlyArray<number>;
+      readonly terminalPid?: number | undefined;
     }) => Effect.Effect<void>;
     readonly unregisterTerminal: (input: {
       readonly threadId: string;
@@ -104,6 +133,8 @@ export const COMMON_DEV_PORTS: ReadonlyArray<number> = Object.freeze([
 const POLL_INTERVAL = Duration.seconds(3);
 const LSOF_TIMEOUT_MS = 5_000;
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
+const WINDOWS_NETSTAT_MAX_OUTPUT = 16 * 1024 * 1024;
+const WINDOWS_PROCESS_NAME_MAX_OUTPUT = 2 * 1024 * 1024;
 const WEB_PROBE_TIMEOUT = Duration.seconds(1);
 const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
 const WEB_PROBE_CONCURRENCY = 16;
@@ -123,6 +154,7 @@ interface ScannerState {
     {
       readonly owner: TerminalProcessOwner;
       readonly processIds: ReadonlySet<number>;
+      readonly terminalPid: number | undefined;
     }
   >;
   readonly retainCount: number;
@@ -213,9 +245,86 @@ const projectWebProbeSnapshot = (
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
 
+function parseTunnelLsofOutput(
+  raw: string,
+  listener: PreviewTunnelListener,
+  connection: { readonly host: PreviewTunnelHost; readonly clientPort: number } | undefined,
+): PreviewTunnelHost | null {
+  let pid: number | null = null;
+  let family: string | null = null;
+  const hosts = new Set<PreviewTunnelHost>();
+  for (const line of raw.split("\n")) {
+    const field = line.slice(1).trim();
+    switch (line[0]) {
+      case "p":
+        pid = Number(field);
+        family = null;
+        break;
+      case "f":
+        family = null;
+        break;
+      case "t":
+        family = field;
+        break;
+      case "n": {
+        if (pid !== listener.pid) break;
+        if (connection) {
+          const name = field.replace(/\[::ffff:(127\.0\.0\.1)\]/gi, "$1");
+          const ip = connection.host === "::1" ? "[::1]" : connection.host;
+          if (name === `${ip}:${listener.port}->${ip}:${connection.clientPort}`) {
+            return connection.host;
+          }
+          break;
+        }
+        if (
+          family === "IPv4" &&
+          [`*:${listener.port}`, `0.0.0.0:${listener.port}`, `127.0.0.1:${listener.port}`].includes(
+            field,
+          )
+        ) {
+          hosts.add("127.0.0.1");
+        }
+        if (
+          family === "IPv6" &&
+          [`*:${listener.port}`, `[::]:${listener.port}`, `[::1]:${listener.port}`].includes(field)
+        ) {
+          hosts.add("::1");
+        }
+        break;
+      }
+    }
+  }
+  if (hosts.has("127.0.0.1")) return "127.0.0.1";
+  return hosts.has("::1") ? "::1" : null;
+}
+
+function parsePosixProcessParents(raw: string): ReadonlyMap<number, number> {
+  const parents = new Map<number, number>();
+  for (const line of raw.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match) parents.set(Number(match[1]), Number(match[2]));
+  }
+  return parents;
+}
+
+function hasLocalTerminalAncestor(
+  parents: ReadonlyMap<number, number>,
+  childPid: number,
+  terminalPid: number,
+): boolean {
+  const seen = new Set<number>();
+  let child: number | undefined = childPid;
+  while (child !== undefined && child !== terminalPid && !seen.has(child)) {
+    seen.add(child);
+    child = parents.get(child);
+  }
+  return child === terminalPid && parents.get(terminalPid) === process.pid;
+}
+
 export const parseLsofOutput = (
   raw: string,
   terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner> = new Map(),
+  stoppablePids: ReadonlySet<number> = new Set(),
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<string, DiscoveredLocalServer>();
   let pid: number | null = null;
@@ -248,6 +357,7 @@ export const parseLsofOutput = (
         processName,
         pid,
         terminal: pid === null ? null : (terminalByProcessId.get(pid) ?? null),
+        ...(pid !== null && stoppablePids.has(pid) ? { canStop: true } : {}),
       });
     }
   }
@@ -271,6 +381,7 @@ export const parsePortFromLsofName = (name: string): number | null => {
 export const parseWindowsListenerOutput = (
   raw: string,
   terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner> = new Map(),
+  stoppablePids: ReadonlySet<number> = new Set(),
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
   for (const line of raw.split(/\r?\n/g)) {
@@ -289,10 +400,77 @@ export const parseWindowsListenerOutput = (
       processName: processNameRaw?.trim() || null,
       pid: normalizedPid,
       terminal: normalizedPid === null ? null : (terminalByProcessId.get(normalizedPid) ?? null),
+      ...(normalizedPid !== null && stoppablePids.has(normalizedPid) ? { canStop: true } : {}),
     });
   }
   return [...seen.values()].toSorted((left, right) => left.port - right.port);
 };
+
+/** The foreign port of a listening TCP socket is zero in every Windows locale. */
+export function parseWindowsNetstatListeners(
+  raw: string,
+  terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner> = new Map(),
+  stoppablePids: ReadonlySet<number> = new Set(),
+): ReadonlyArray<DiscoveredLocalServer> {
+  const listeners = raw.split(/\r?\n/).flatMap((line) => {
+    const fields = line.trim().split(/\s+/);
+    const [protocol, local, foreign] = fields;
+    if (protocol?.toUpperCase() !== "TCP" || !local || !foreign?.endsWith(":0")) return [];
+    const colon = local.lastIndexOf(":");
+    if (colon <= 0) return [];
+    const host = local.slice(0, colon);
+    const port = Number(local.slice(colon + 1));
+    if (
+      (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") ||
+      !Number.isInteger(port) ||
+      port <= 0 ||
+      port >= 65536
+    )
+      return [];
+    const pid = Number(fields.at(-1));
+    return [{ port, pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null }];
+  });
+  const byPort = new Map<number, DiscoveredLocalServer>();
+  for (const { port, pid } of listeners) {
+    const existing = byPort.get(port);
+    if (existing) {
+      // A different process on the same IPv4/IPv6 port makes ownership ambiguous.
+      if (existing.pid !== pid) {
+        const { canStop: _canStop, ...rest } = existing;
+        byPort.set(port, { ...rest, pid: null, terminal: null });
+      }
+      continue;
+    }
+    byPort.set(port, {
+      host: "localhost",
+      port,
+      url: `http://localhost:${port}`,
+      processName: null,
+      pid,
+      terminal: pid === null ? null : (terminalByProcessId.get(pid) ?? null),
+      ...(pid !== null && stoppablePids.has(pid) ? { canStop: true } : {}),
+    });
+  }
+  return [...byPort.values()].toSorted((left, right) => left.port - right.port);
+}
+
+function windowsSystem32Path(environment: NodeJS.ProcessEnv, name: string) {
+  const root =
+    environment.SystemRoot ||
+    environment.SYSTEMROOT ||
+    environment.windir ||
+    String.raw`C:\Windows`;
+  return `${root}\\System32\\${name}`;
+}
+
+function windowsProcessNames(raw: string) {
+  const names = new Map<number, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const result = /^"([^"]+)","(\d+)"/.exec(line.trim());
+    if (result?.[1] && result[2]) names.set(Number(result[2]), result[1].replace(/\.exe$/i, ""));
+  }
+  return names;
+}
 
 const serversEqual = (
   left: ReadonlyArray<DiscoveredLocalServer>,
@@ -309,6 +487,7 @@ const serversEqual = (
       a.url !== b.url ||
       a.processName !== b.processName ||
       a.pid !== b.pid ||
+      a.canStop !== b.canStop ||
       a.terminal?.threadId !== b.terminal?.threadId ||
       a.terminal?.terminalId !== b.terminal?.terminalId
     ) {
@@ -322,6 +501,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const net = yield* Net.NetService;
   const processRunner = yield* PortDiscoveryProcessRunner;
   const hostPlatform = yield* HostProcessPlatform;
+  const hostEnvironment = yield* HostProcessEnvironment;
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const stateRef = yield* Ref.make<ScannerState>({
     listeners: new Map(),
@@ -498,29 +678,106 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return { discovered, configured } satisfies WebProbeSnapshot;
   });
 
+  const completeWindowsResult = (result: {
+    readonly code?: number | null;
+    readonly timedOut?: boolean;
+    readonly stdoutTruncated?: boolean | undefined;
+  }) =>
+    (result.code === undefined || result.code === 0) && !result.timedOut && !result.stdoutTruncated;
+
+  const scanWindowsListeners = Effect.fn("PortDiscovery.scanWindowsListeners")(function* (
+    terminalByProcessId: ReadonlyMap<number, TerminalProcessOwner>,
+    stoppablePids: ReadonlySet<number> = new Set(),
+  ) {
+    const scan = (protocol: "tcp" | "tcpv6") =>
+      processRunner.run({
+        command: windowsSystem32Path(hostEnvironment, "netstat.exe"),
+        args: ["-ano", "-p", protocol],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: WINDOWS_NETSTAT_MAX_OUTPUT,
+      });
+    const listeners = yield* Effect.all([scan("tcp"), scan("tcpv6")], { concurrency: 2 }).pipe(
+      Effect.option,
+    );
+    if (
+      Option.isNone(listeners) ||
+      listeners.value.some((result) => !completeWindowsResult(result))
+    ) {
+      return null;
+    }
+    return parseWindowsNetstatListeners(
+      listeners.value.map((result) => result.stdout).join("\n"),
+      terminalByProcessId,
+      stoppablePids,
+    );
+  });
+
+  const addWindowsProcessNames = Effect.fn("PortDiscovery.addWindowsProcessNames")(function* (
+    snapshot: WebProbeSnapshot,
+  ) {
+    const rows = [...snapshot.discovered, ...snapshot.configured.values()];
+    if (!rows.some((row) => row.pid !== null && row.processName === null)) return snapshot;
+    const result = yield* processRunner
+      .run({
+        command: windowsSystem32Path(hostEnvironment, "tasklist.exe"),
+        args: ["/FO", "CSV", "/NH"],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: WINDOWS_PROCESS_NAME_MAX_OUTPUT,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(result) || !completeWindowsResult(result.value)) return snapshot;
+    const names = windowsProcessNames(result.value.stdout);
+    const enrich = (row: DiscoveredLocalServer) =>
+      row.pid === null || row.processName !== null
+        ? row
+        : { ...row, processName: names.get(row.pid) ?? null };
+    return {
+      discovered: snapshot.discovered.map(enrich),
+      configured: new Map([...snapshot.configured].map(([key, row]) => [key, enrich(row)])),
+    } satisfies WebProbeSnapshot;
+  });
+
   const scanUnlocked = Effect.fn("PortDiscovery.scanUnlocked")(function* (
     configuredUrls: ReadonlyArray<string>,
   ) {
     const state = yield* Ref.get(stateRef);
     const terminalByProcessId = new Map<number, TerminalProcessOwner>();
+    const stoppablePids = new Set<number>();
     for (const registration of state.terminalProcesses.values()) {
       for (const processId of registration.processIds) {
         terminalByProcessId.set(processId, registration.owner);
+        if (registration.terminalPid !== undefined && processId !== registration.terminalPid) {
+          stoppablePids.add(processId);
+        }
       }
     }
     if (hostPlatform === "win32") {
+      const native = yield* scanWindowsListeners(terminalByProcessId, stoppablePids);
+      if (native !== null) {
+        return yield* probeWebServers(native, configuredUrls).pipe(
+          Effect.flatMap(addWindowsProcessNames),
+        );
+      }
+
       const command =
         'Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object { $processName = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName; Write-Output "$($_.LocalAddress)|$($_.LocalPort)|$($_.OwningProcess)|$processName" }';
       const listeners = yield* processRunner
         .run({
-          command: "powershell.exe",
+          command: windowsSystem32Path(
+            hostEnvironment,
+            String.raw`WindowsPowerShell\v1.0\powershell.exe`,
+          ),
           args: ["-NoProfile", "-NonInteractive", "-Command", command],
           timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
           maxOutputBytes: 1024 * 1024,
           outputMode: "truncate",
         })
         .pipe(
-          Effect.map((result) => parseWindowsListenerOutput(result.stdout, terminalByProcessId)),
+          Effect.map((result) =>
+            completeWindowsResult(result)
+              ? parseWindowsListenerOutput(result.stdout, terminalByProcessId, stoppablePids)
+              : null,
+          ),
           Effect.orElseSucceed(() => null),
         );
       if (listeners !== null) return yield* probeWebServers(listeners, configuredUrls);
@@ -536,7 +793,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         outputMode: "truncate",
       })
       .pipe(
-        Effect.map((result) => parseLsofOutput(result.stdout, terminalByProcessId)),
+        Effect.map((result) => parseLsofOutput(result.stdout, terminalByProcessId, stoppablePids)),
         Effect.orElseSucceed(() => null),
       );
     if (lsofResult !== null) return yield* probeWebServers(lsofResult, configuredUrls);
@@ -640,7 +897,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         if (processIds.size === 0) {
           terminalProcesses.delete(key);
         } else {
-          terminalProcesses.set(key, { owner, processIds });
+          terminalProcesses.set(key, { owner, processIds, terminalPid: input.terminalPid });
         }
         return { ...state, terminalProcesses };
       });
@@ -656,7 +913,241 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     });
   });
 
+  const verifyTunnelListener: PortDiscovery["Service"]["verifyTunnelListener"] = Effect.fn(
+    "PortDiscovery.verifyTunnelListener",
+  )(function* (listener, connection) {
+    if (hostPlatform !== "darwin" && hostPlatform !== "linux") return null;
+    if (!Number.isSafeInteger(listener.pid) || listener.pid <= 1 || listener.pid === process.pid) {
+      return null;
+    }
+
+    const ownerKey = terminalOwnerKey(listener);
+    const registration = (yield* Ref.get(stateRef)).terminalProcesses.get(ownerKey);
+    if (registration?.terminalPid === undefined || !registration.processIds.has(listener.pid)) {
+      return null;
+    }
+
+    const findOwnedSocket = processRunner
+      .run({
+        command: "lsof",
+        args: [
+          "-a",
+          "-p",
+          String(listener.pid),
+          `-iTCP:${listener.port}`,
+          connection ? "-sTCP:ESTABLISHED" : "-sTCP:LISTEN",
+          "-P",
+          "-n",
+          "-F",
+          "pftn",
+        ],
+        timeout: Duration.seconds(1),
+        maxOutputBytes: 64 * 1024,
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.map((output) =>
+          output.code !== 0 || output.timedOut || output.stdoutTruncated
+            ? null
+            : parseTunnelLsofOutput(output.stdout, listener, connection),
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+    let host = yield* findOwnedSocket;
+    if (!host && connection) {
+      // TCP connect can finish just before the listener accepts and owns its end.
+      yield* Effect.sleep(Duration.millis(40));
+      host = yield* findOwnedSocket;
+    }
+    if (!host) return null;
+
+    // Confirm fresh ancestry once the other end of the actual connection is identified.
+    if (connection) {
+      const processTable = yield* processRunner
+        .run({
+          command: "ps",
+          args: ["-axo", "pid=,ppid="],
+          timeout: Duration.seconds(1),
+          maxOutputBytes: 1024 * 1024,
+          outputMode: "truncate",
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        !processTable ||
+        processTable.code !== 0 ||
+        processTable.timedOut ||
+        processTable.stdoutTruncated ||
+        !hasLocalTerminalAncestor(
+          parsePosixProcessParents(processTable.stdout),
+          listener.pid,
+          registration.terminalPid,
+        )
+      ) {
+        return null;
+      }
+    }
+
+    const current = (yield* Ref.get(stateRef)).terminalProcesses.get(ownerKey);
+    return current?.terminalPid === registration.terminalPid && current.processIds.has(listener.pid)
+      ? host
+      : null;
+  });
+
+  const verifyPosixListenerAndParents = Effect.fn("PortDiscovery.verifyPosixListenerAndParents")(
+    function* (input: PreviewStopLocalServerInput) {
+      // Recheck socket ownership without probing HTTP or accepting fallback ports.
+      const socketLookup = yield* Effect.tryPromise({
+        try: (signal) =>
+          runProcess(
+            "lsof",
+            [
+              "-a",
+              "-p",
+              String(input.pid),
+              `-iTCP:${input.port}`,
+              "-sTCP:LISTEN",
+              "-P",
+              "-n",
+              "-F",
+              "pn",
+            ],
+            {
+              signal,
+              timeoutMs: LSOF_TIMEOUT_MS,
+              maxBufferBytes: 64 * 1024,
+              allowNonZeroExit: true,
+            },
+          ),
+        catch: () => new PreviewStopLocalServerError({ reason: "unsupported" }),
+      });
+      if (
+        socketLookup.code !== 0 ||
+        socketLookup.timedOut ||
+        socketLookup.stdoutTruncated ||
+        !parseLsofOutput(socketLookup.stdout).some(
+          (listener) => listener.pid === input.pid && listener.port === input.port,
+        )
+      ) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      // The registration is only a hint. Check current ancestry all the way to
+      // this Tabs backend before sending one positive-PID signal.
+      const processTable = yield* Effect.tryPromise({
+        try: (signal) =>
+          runProcess("ps", ["-axo", "pid=,ppid="], {
+            signal,
+            timeoutMs: 1_000,
+            maxBufferBytes: 1024 * 1024,
+          }),
+        catch: () => new PreviewStopLocalServerError({ reason: "unsupported" }),
+      });
+      if (processTable.code !== 0 || processTable.timedOut || processTable.stdoutTruncated) {
+        return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+      }
+      return parsePosixProcessParents(processTable.stdout);
+    },
+  );
+
+  const verifyWindowsListenerAndParents = Effect.fn(
+    "PortDiscovery.verifyWindowsListenerAndParents",
+  )(function* (input: PreviewStopLocalServerInput) {
+    // Recheck socket ownership via netstat without probing HTTP or accepting fallback ports.
+    const listeners = yield* scanWindowsListeners(new Map());
+    if (listeners === null) {
+      return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+    }
+    if (!listeners.some((listener) => listener.pid === input.pid && listener.port === input.port)) {
+      return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+    }
+
+    const command =
+      'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { Write-Output "$($_.ProcessId)|$($_.ParentProcessId)" }';
+    const processTable = yield* processRunner
+      .run({
+        command: windowsSystem32Path(
+          hostEnvironment,
+          String.raw`WindowsPowerShell\v1.0\powershell.exe`,
+        ),
+        args: ["-NoProfile", "-NonInteractive", "-Command", command],
+        timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+        maxOutputBytes: 1024 * 1024,
+        outputMode: "truncate",
+      })
+      .pipe(Effect.mapError(() => new PreviewStopLocalServerError({ reason: "unsupported" })));
+    if (!completeWindowsResult(processTable)) {
+      return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+    }
+    const parents = new Map<number, number>();
+    for (const line of processTable.stdout.split(/\r?\n/g)) {
+      const [pidRaw, ppidRaw] = line.trim().split("|", 2);
+      const pid = Number(pidRaw);
+      const ppid = Number(ppidRaw);
+      if (Number.isInteger(pid) && pid > 0 && Number.isInteger(ppid) && ppid >= 0) {
+        parents.set(pid, ppid);
+      }
+    }
+    return parents;
+  });
+
+  const stopServer: PortDiscovery["Service"]["stopServer"] = Effect.fn("PortDiscovery.stopServer")(
+    function* (input) {
+      if (hostPlatform !== "darwin" && hostPlatform !== "linux" && hostPlatform !== "win32") {
+        return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
+      }
+      if (!Number.isSafeInteger(input.pid) || input.pid <= 1 || input.pid === process.pid) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      const ownedListener = ({ terminalProcesses }: ScannerState) =>
+        [...terminalProcesses.values()].find(
+          (registration) =>
+            registration.owner.threadId === input.threadId &&
+            registration.terminalPid !== undefined &&
+            registration.terminalPid !== input.pid &&
+            registration.processIds.has(input.pid),
+        );
+
+      const registration = ownedListener(yield* Ref.get(stateRef));
+      if (registration?.terminalPid === undefined) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      const parents =
+        hostPlatform === "win32"
+          ? yield* verifyWindowsListenerAndParents(input)
+          : yield* verifyPosixListenerAndParents(input);
+
+      if (!hasLocalTerminalAncestor(parents, input.pid, registration.terminalPid)) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      const current = ownedListener(yield* Ref.get(stateRef));
+      if (
+        !current ||
+        current.terminalPid !== registration.terminalPid ||
+        current.owner.terminalId !== registration.owner.terminalId
+      ) {
+        return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+      }
+
+      yield* Effect.try({
+        try: () => {
+          try {
+            process.kill(input.pid, "SIGTERM");
+          } catch (cause) {
+            if ((cause as NodeJS.ErrnoException).code !== "ESRCH") throw cause;
+          }
+        },
+        catch: () => new PreviewStopLocalServerError({ reason: "signal-failed" }),
+      });
+      yield* pollTick();
+    },
+  );
+
   return PortDiscovery.of({
+    stopServer,
+    verifyTunnelListener,
     scan: scanOnce,
     subscribe,
     retain,

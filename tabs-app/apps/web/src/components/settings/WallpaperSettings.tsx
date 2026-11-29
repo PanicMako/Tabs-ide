@@ -65,7 +65,7 @@ function PrintStylePreview({
   return (
     <div
       aria-hidden="true"
-      className="relative aspect-video w-full overflow-hidden rounded-lg bg-neutral-900 bg-cover bg-center"
+      className="relative aspect-video w-full overflow-hidden rounded-control bg-neutral-900 bg-cover bg-center"
       style={{ backgroundImage: `url(${wallpaperUrl})` }}
     >
       <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,7,12,.1),rgba(5,7,12,.6))]" />
@@ -187,10 +187,10 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
 
       <section
         aria-labelledby="wallpaper-current-heading"
-        className="@container rounded-[var(--radius-surface)] border border-border bg-card p-4 sm:p-5"
+        className="@container rounded-surface border border-border bg-card p-4 sm:p-5"
       >
         <div className="grid gap-5 @xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @xl:items-center">
-          <div className="aspect-video overflow-hidden rounded-xl bg-muted">
+          <div className="aspect-video overflow-hidden rounded-surface bg-muted">
             <img src={activeWallpaper.url} alt="" className="size-full object-cover" />
           </div>
           <div className="grid min-w-0 content-center gap-4 @xl:px-2">
@@ -242,7 +242,7 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
                       saveWallpaperPrintStyle(option.id);
                     }}
                     className={cn(
-                      "grid w-full cursor-pointer gap-2 rounded-xl p-1.5 text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
+                      "grid w-full cursor-pointer gap-2 rounded-surface p-1.5 text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
                       selected ? "ring-2 ring-ring" : "hover:bg-accent/60",
                     )}
                   >
@@ -267,7 +267,7 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
           <div
             role="radiogroup"
             aria-label="Print strength"
-            className="inline-flex w-fit rounded-full border border-border p-0.5"
+            className="inline-flex w-fit rounded-control border border-border p-0.5"
           >
             {STRENGTH_OPTIONS.map((option) => (
               <button
@@ -280,7 +280,7 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
                   saveWallpaperPrintStrength(option.value);
                 }}
                 className={cn(
-                  "cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors",
+                  "cursor-pointer rounded-control px-3.5 py-1 text-xs font-medium transition-colors",
                   printStrength === option.value
                     ? "bg-foreground text-background"
                     : "text-muted-foreground hover:text-foreground",
@@ -341,7 +341,7 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
                     aria-pressed={selected}
                     onClick={() => handleSelect(wallpaper)}
                     className={cn(
-                      "relative aspect-video cursor-pointer overflow-hidden rounded-xl bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
+                      "relative aspect-video cursor-pointer overflow-hidden rounded-surface bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
                       selected && "ring-2 ring-ring ring-offset-2 ring-offset-background",
                     )}
                   >
@@ -405,7 +405,7 @@ export default function WallpaperSettings({ onBack }: { onBack?: () => void } = 
                     className="flex items-center justify-between gap-3 border border-border/70 bg-card/40 p-3 hover:border-border transition-colors"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="relative aspect-video w-16 overflow-hidden rounded-lg border border-border shrink-0 bg-neutral-900">
+                      <div className="relative aspect-video w-16 overflow-hidden rounded-control border border-border shrink-0 bg-neutral-900">
                         <img src={url} alt="" className="size-full object-cover" />
                       </div>
                       <div className="flex flex-col min-w-0">

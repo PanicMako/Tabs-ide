@@ -1,4 +1,13 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@tabs/contracts";
+import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@tabs/shared/promptLinks";
 import { describe, expect, it, vi } from "vitest";
+import {
+  copyPromptLink,
+  draftPromptLinks,
+  openCopiedPromptLink,
+  sentPromptLink,
+} from "./promptLinks/copyPromptLink";
+import { finishPromptLink, readPendingPromptLink } from "./promptLinks/promptLinkInbox";
 
 import type { Project, Thread } from "../types";
 import {
@@ -7,7 +16,31 @@ import {
   buildThreadActionItems,
   resolveCommandPaletteWorkspaceContext,
   resolveEnvironmentLabel,
+  isProjectCloneProviderOffered,
+  LEGACY_PROJECT_CLONE_PROVIDERS,
+  PROJECT_CLONE_PROVIDERS,
 } from "./CommandPalette.logic";
+
+describe("project clone provider visibility", () => {
+  it("preserves legacy hosts and keeps newer hosts off by default for old servers and default settings", () => {
+    for (const provider of PROJECT_CLONE_PROVIDERS) {
+      const expected = (LEGACY_PROJECT_CLONE_PROVIDERS as readonly string[]).includes(provider);
+      expect(isProjectCloneProviderOffered(provider, undefined)).toBe(expected);
+      expect(isProjectCloneProviderOffered(provider, {})).toBe(expected);
+    }
+  });
+
+  it("applies only the owning environment's explicit overrides", () => {
+    const local = { github: false, bitbucket: true, forgejo: true, "tanstack-source": true };
+    const remote = { bitbucket: false, gitlab: false, "cursor-origin": true, "another-host": true };
+    expect(
+      PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, local)),
+    ).toEqual(["azure-devops", "bitbucket", "gitlab", "forgejo", "tanstack-source"]);
+    expect(
+      PROJECT_CLONE_PROVIDERS.filter((provider) => isProjectCloneProviderOffered(provider, remote)),
+    ).toEqual(["github", "azure-devops", "cursor-origin"]);
+  });
+});
 
 describe("resolveCommandPaletteWorkspaceContext", () => {
   it("does not select a same-id thread or project from another environment", () => {
@@ -318,5 +351,151 @@ describe("buildThreadActionItems environment disambiguation", () => {
     expect(item2?.searchTerms).toContain("#242");
     expect(item2?.searchTerms).toContain("#241");
     expect(item2?.description).toContain("#242 (2 in stack)");
+  });
+});
+
+describe("prompt link copy actions", () => {
+  const instanceId = ProviderInstanceId.makeUnsafe("company-claude");
+  const selection = { instanceId, model: "claude-model" };
+  const draft = {
+    prompt: "  Review & summarize\uFFFC  ",
+    activeProvider: instanceId,
+    modelSelectionByProvider: { [instanceId]: selection },
+  };
+  const project = {
+    repositoryIdentity: {
+      canonicalKey: "github.com/upstream/widgets",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "git@github.com:upstream/widgets.git",
+      },
+      origin: { canonicalKey: "github.com/fork-owner/widgets" },
+    },
+    defaultModelSelection: null,
+  } satisfies Pick<Project, "repositoryIdentity" | "defaultModelSelection">;
+  const config = {
+    draft,
+    project,
+    thread: undefined,
+    providers: [{ instanceId, driver: ProviderDriverKind.makeUnsafe("claudeAgent") }],
+    defaultModelSelection: null,
+  } satisfies Parameters<typeof draftPromptLinks>[0];
+
+  it("puts only text in the plain link and uses the fork and portable driver in the contextual link", () => {
+    const { plain, contextual } = draftPromptLinks(config)!;
+    const plainUrl = new URL(plain);
+    expect(plainUrl.origin + plainUrl.pathname).toBe("https://buildwithtabs.com/new");
+    expect(Object.fromEntries(new URLSearchParams(plainUrl.hash.slice(1)))).toEqual({
+      prompt: "Review & summarize",
+    });
+
+    const contextualUrl = new URL(contextual!);
+    expect(Object.fromEntries(new URLSearchParams(contextualUrl.hash.slice(1)))).toEqual({
+      prompt: "Review & summarize",
+      repo: "fork-owner/widgets",
+      provider: "claudeAgent",
+      model: "claude-model",
+    });
+  });
+
+  it("requires a GitHub repository and a model from the owning environment", () => {
+    expect(draftPromptLinks({ ...config, providers: [] })?.contextual).toBeNull();
+    expect(draftPromptLinks({ ...config, project: undefined })?.contextual).toBeNull();
+    const gitlabProject = {
+      ...project,
+      repositoryIdentity: {
+        canonicalKey: "gitlab.com/team/widgets",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@gitlab.com:team/widgets.git",
+        },
+      },
+    } satisfies Pick<Project, "repositoryIdentity" | "defaultModelSelection">;
+    expect(draftPromptLinks({ ...config, project: gitlabProject })?.contextual).toBeNull();
+  });
+
+  it("keeps a started thread on its provider when the draft has a different active provider", () => {
+    const lockedInstanceId = ProviderInstanceId.makeUnsafe("company-codex");
+    const link = draftPromptLinks({
+      ...config,
+      thread: {
+        session: null,
+        latestTurn: null,
+        visibleItemCount: 2,
+        messages: [],
+        modelSelection: { instanceId: lockedInstanceId, model: "codex-model" },
+      },
+      providers: [
+        ...config.providers,
+        { instanceId: lockedInstanceId, driver: ProviderDriverKind.makeUnsafe("codex") },
+      ],
+    })?.contextual;
+    const params = new URLSearchParams(new URL(link!).hash.slice(1));
+    expect(params.get("provider")).toBe("codex");
+    expect(params.get("model")).toBe("codex-model");
+  });
+
+  it("copies the generated link through the native clipboard fallback", async () => {
+    const writeClipboardText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("Clipboard denied")) },
+    });
+    vi.stubGlobal("window", { desktopBridge: { writeClipboardText } });
+    try {
+      const link = draftPromptLinks(config)!.plain;
+      await copyPromptLink(link, (message) => message);
+      expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(link);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["  ", "\uFFFC", "\u200B", "x".repeat(PROMPT_LINK_MAX_PROMPT_LENGTH + 1)])(
+    "omits an unusable prompt",
+    (prompt) => {
+      expect(draftPromptLinks({ ...config, draft: { ...draft, prompt } })).toBeNull();
+    },
+  );
+
+  it("queues only trusted prompt links from the desktop clipboard", async () => {
+    const t = (message: string) => message;
+    await openCopiedPromptLink(async () => "https://example.com/new?prompt=invalid", t);
+    expect(readPendingPromptLink()).toBeNull();
+
+    const link = draftPromptLinks(config)!.plain;
+    const readClipboardText = vi.fn(async () => ` ${link} `);
+    await openCopiedPromptLink(readClipboardText, t);
+    expect(readClipboardText).toHaveBeenCalledExactlyOnceWith("clipboard");
+    const target = readPendingPromptLink();
+    try {
+      expect(target).toEqual({ kind: "new", search: new URL(link).hash.slice(1) });
+    } finally {
+      if (target) finishPromptLink(target);
+    }
+  });
+
+  it("links the sent prompt without generated terminal or preview context", () => {
+    const sent = [
+      "Check this",
+      "",
+      "<terminal_context>",
+      "- Terminal 1 lines 1-5:",
+      "  private shell output",
+      "</terminal_context>",
+      "",
+      "<preview_annotation>",
+      "private page context",
+      "</preview_annotation>",
+    ].join("\n");
+    const link = sentPromptLink(sent);
+    expect(new URLSearchParams(new URL(link!).hash.slice(1)).get("prompt")).toBe("Check this");
+  });
+
+  it.each(["images", "files"])("omits attachment-only messages for %s", (attachmentType) => {
+    const suffix = attachmentType === "images" ? "image(s)" : "files";
+    const sent = `[User attached one or more ${attachmentType} without additional text. Respond using the conversation context and the attached ${suffix}.]`;
+    expect(sentPromptLink(sent)).toBeNull();
   });
 });

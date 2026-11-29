@@ -85,6 +85,8 @@ export function OverviewPanel({
   onGoToDivergence,
   onOpenSignIn,
   onOpenAddRemote,
+  addRemoteButton,
+  publishAction,
   onOpenCreateBranch,
   onOpenCreatePullRequest,
   onRunInTerminal,
@@ -103,6 +105,8 @@ export function OverviewPanel({
   onGoToDivergence: () => void;
   onOpenSignIn: () => void;
   onOpenAddRemote: () => void;
+  addRemoteButton?: React.RefObject<HTMLButtonElement | null>;
+  publishAction?: { pending: boolean; onOpen: () => void } | undefined;
   onOpenCreateBranch: () => void;
   onOpenCreatePullRequest: () => void;
   onRunInTerminal: (cmd: string) => void;
@@ -440,7 +444,7 @@ export function OverviewPanel({
   if (repoState.kind === "read_only_remote") {
     return (
       <Card className="p-8 text-center max-w-xl mx-auto">
-        <CircleAlert className="mx-auto mb-3" size={32} style={{ color: "var(--sem-amber)" }} />
+        <CircleAlert className="mx-auto mb-3" size={32}  />
         <h3 className="text-base font-semibold text-foreground mb-1">
           Read-only remote repository
         </h3>
@@ -461,6 +465,17 @@ export function OverviewPanel({
     );
   }
 
+  const publishButton = publishAction ? (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={publishAction.pending || isCommitting || isCommittingAndPushing}
+      onClick={publishAction.onOpen}
+    >
+      {publishAction.pending ? "Publishing..." : "Publish repository"}
+    </Button>
+  ) : null;
+
   return (
     <div>
       {/* Dynamic Repo State Banner */}
@@ -479,40 +494,48 @@ export function OverviewPanel({
           }
           actions={
             repoState.primaryAction ? (
-              <Button
-                size="sm"
-                disabled={forking}
-                onClick={() => {
-                  switch (repoState.primaryAction?.actionType) {
-                    case "create_fork":
-                      void handleCreateFork();
-                      break;
-                    case "pull_merge":
-                      void api?.git.pull({ cwd });
-                      break;
-                    case "push":
-                      void api?.git.push({ cwd });
-                      break;
-                    case "init_repo":
-                      onInitRepo();
-                      break;
-                    case "add_remote":
-                      onOpenAddRemote();
-                      break;
-                    case "sign_in_gh":
-                      onOpenSignIn();
-                      break;
-                    case "create_branch":
-                      onOpenCreateBranch();
-                      break;
-                    case "resolve_conflicts":
-                      onGoToChanges();
-                      break;
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  ref={
+                    repoState.primaryAction.actionType === "add_remote"
+                      ? addRemoteButton
+                      : undefined
                   }
-                }}
-              >
-                {repoState.primaryAction.label}
-              </Button>
+                  size="sm"
+                  disabled={forking}
+                  onClick={() => {
+                    switch (repoState.primaryAction?.actionType) {
+                      case "create_fork":
+                        void handleCreateFork();
+                        break;
+                      case "pull_merge":
+                        void api?.git.pull({ cwd });
+                        break;
+                      case "push":
+                        void api?.git.push({ cwd });
+                        break;
+                      case "init_repo":
+                        onInitRepo();
+                        break;
+                      case "add_remote":
+                        onOpenAddRemote();
+                        break;
+                      case "sign_in_gh":
+                        onOpenSignIn();
+                        break;
+                      case "create_branch":
+                        onOpenCreateBranch();
+                        break;
+                      case "resolve_conflicts":
+                        onGoToChanges();
+                        break;
+                    }
+                  }}
+                >
+                  {repoState.primaryAction.label}
+                </Button>
+                {repoState.primaryAction.actionType === "add_remote" && publishButton}
+              </div>
             ) : undefined
           }
         />
@@ -526,9 +549,12 @@ export function OverviewPanel({
           title={notice.message}
           actions={
             notice.actionLabel && notice.actionType === "add_remote" ? (
-              <Button size="sm" onClick={onOpenAddRemote}>
-                {notice.actionLabel}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button ref={addRemoteButton} size="sm" onClick={onOpenAddRemote}>
+                  {notice.actionLabel}
+                </Button>
+                {publishButton}
+              </div>
             ) : notice.actionLabel && notice.actionType === "pull_merge" ? (
               <Button size="sm" onClick={() => void api?.git.pull({ cwd })}>
                 <Download /> {notice.actionLabel}
@@ -577,15 +603,15 @@ export function OverviewPanel({
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground/70 mb-1">
             Sync status
           </div>
-          <div className="text-xs font-mono text-foreground/90 flex items-center gap-2">
+          <div className="text-xs [font-family:var(--font-ui-meta,var(--font-sans))] text-foreground/90 flex items-center gap-2">
             {ahead > 0 && (
-              <span className="flex items-center gap-0.5" style={{ color: "var(--sem-emerald)" }}>
+              <span className="flex items-center gap-0.5" >
                 <ArrowUp size={11} />
                 {ahead}
               </span>
             )}
             {behind > 0 && (
-              <span className="flex items-center gap-0.5" style={{ color: "var(--sem-amber)" }}>
+              <span className="flex items-center gap-0.5" >
                 <ArrowDown size={11} />
                 {behind}
               </span>
@@ -606,7 +632,7 @@ export function OverviewPanel({
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground/70 mb-1">
             Working tree
           </div>
-          <div className="text-xs font-mono text-foreground/90">
+          <div className="text-xs [font-family:var(--font-ui-meta,var(--font-sans))] text-foreground/90">
             {changed === 0 ? (
               <span className="text-[11px] text-muted-foreground/70">Clean</span>
             ) : (
@@ -621,7 +647,7 @@ export function OverviewPanel({
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground/70 mb-1">
             Remote
           </div>
-          <div className="text-xs font-mono text-foreground/90 truncate">
+          <div className="text-xs [font-family:var(--font-ui-meta,var(--font-sans))] text-foreground/90 truncate">
             {hasRemote ? (pushAccess === "read_only" ? "origin (read-only)" : "origin") : "none"}
           </div>
         </Card>
@@ -653,8 +679,7 @@ export function OverviewPanel({
                       {b.isRemote && <Badge variant="secondary">remote</Badge>}
                       {b.behindCount > 0 && (
                         <span
-                          className="flex items-center gap-0.5 text-[11px] font-mono shrink-0"
-                          style={{ color: "var(--sem-amber)" }}
+                          className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0"
                         >
                           <ArrowDown size={11} />
                           {b.behindCount} behind
@@ -662,8 +687,7 @@ export function OverviewPanel({
                       )}
                       {b.aheadCount > 0 && (
                         <span
-                          className="flex items-center gap-0.5 text-[11px] font-mono shrink-0"
-                          style={{ color: "var(--sem-emerald)" }}
+                          className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0"
                         >
                           <ArrowUp size={11} />
                           {b.aheadCount} ahead
@@ -717,7 +741,7 @@ export function OverviewPanel({
             Commit
           </span>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono text-muted-foreground/70">
+            <span className="text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] text-muted-foreground/70">
               {stagedFiles.length} staged
               {unstagedFiles.length > 0 ? `, ${unstagedFiles.length} modified` : ""}
             </span>
@@ -736,7 +760,7 @@ export function OverviewPanel({
                 if (e.key === "Escape") setFileFilter("");
               }}
               placeholder="Search changed files… (press Esc to clear)"
-              className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-md text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
+              className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-control text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
             />
             {fileFilter && (
               <button
@@ -744,7 +768,7 @@ export function OverviewPanel({
                 onClick={() => setFileFilter("")}
                 aria-label="Clear search"
                 title="Clear search (Esc)"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded cursor-pointer transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded-small cursor-pointer transition-colors"
               >
                 <X size={13} />
               </button>
@@ -818,12 +842,12 @@ export function OverviewPanel({
 
                 {files.length === 0 ? (
                   isFiltered ? (
-                    <div className="text-[11px] text-muted-foreground/60 py-2 px-2.5 rounded border border-border/30 bg-muted/10 italic">
+                    <div className="text-[11px] text-muted-foreground/60 py-2 px-2.5 rounded-small border border-border/30 bg-muted/10 italic">
                       No matching {label.toLowerCase()} for "{fileFilter}"
                     </div>
                   ) : null
                 ) : (
-                  <div className="max-h-[420px] overflow-y-auto custom-scrollbar rounded-md border border-border/40 bg-muted/10">
+                  <div className="max-h-[420px] overflow-y-auto custom-scrollbar rounded-control border border-border/40 bg-muted/10">
                     {files.map((file) => (
                       <FileRow
                         key={file.path}
@@ -856,7 +880,7 @@ export function OverviewPanel({
           }}
           placeholder="Summarize your change…"
           minRows={2}
-          className="w-full border border-border/60 rounded-lg bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
+          className="w-full border border-border/60 rounded-control bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1009,7 +1033,7 @@ export function OverviewPanel({
           </Button>
         </div>
         {lastPushedAt && (
-          <div className="text-[10px] text-muted-foreground/70 mt-2 font-mono flex items-center gap-1">
+          <div className="text-[10px] text-muted-foreground/70 mt-2 [font-family:var(--font-ui-meta,var(--font-sans))] flex items-center gap-1">
             <RefreshCw size={10} />
             Pushed to origin/{branchName} {Math.round((Date.now() - lastPushedAt) / 1000)}s ago
           </div>
@@ -1020,8 +1044,7 @@ export function OverviewPanel({
           if (pushAccess === "read_only") {
             return (
               <div
-                className="text-[10px] mt-2 font-mono flex items-center gap-1"
-                style={{ color: "var(--sem-amber)" }}
+                className="text-[10px] mt-2 [font-family:var(--font-ui-meta,var(--font-sans))] flex items-center gap-1"
               >
                 <CircleAlert size={10} />
                 Remote is read-only (404 / no write access). Pushing disabled.
@@ -1054,7 +1077,7 @@ export function OverviewPanel({
               style={{ backgroundColor: TONE[tone as keyof typeof TONE].dot }}
             />
             <span className="text-xs text-muted-foreground flex-1">{label}</span>
-            <span className="text-[11px] font-mono text-muted-foreground">{val}</span>
+            <span className="text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">{val}</span>
           </div>
         ))}
       </Card>
@@ -1069,13 +1092,13 @@ export function OverviewPanel({
                 key={c.sha}
                 className="flex items-center gap-3 px-2 py-2 border-b border-border/50 last:border-0"
               >
-                <span className="text-[10px] font-mono text-muted-foreground border border-border rounded px-1.5 py-0.5 bg-muted/50">
+                <span className="text-[11px] font-mono text-muted-foreground">
                   {c.shortSha}
                 </span>
                 <span className="text-xs text-foreground/90 flex-1 truncate leading-snug">
                   {c.subject}
                 </span>
-                <span className="text-[10px] font-mono text-muted-foreground/70 shrink-0">
+                <span className="text-[10px] [font-family:var(--font-ui-meta,var(--font-sans))] text-muted-foreground/70 shrink-0">
                   {c.authoredAt.slice(0, 10)}
                 </span>
               </div>

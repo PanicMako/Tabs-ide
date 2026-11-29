@@ -10,6 +10,7 @@ import {
   DEFAULT_THREAD_TERMINAL_HEIGHT,
   DEFAULT_THREAD_TERMINAL_ID,
   MAX_TERMINALS_PER_GROUP,
+  type TerminalSplitDirection,
   type ThreadTerminalGroup,
 } from "../types";
 
@@ -92,6 +93,7 @@ function normalizeTerminalGroups(
     nextGroups.push({
       id: assignUniqueGroupId(baseGroupId, usedGroupIds),
       terminalIds: groupTerminalIds,
+      ...(group.splitDirection === "vertical" ? { splitDirection: "vertical" as const } : {}),
     });
   }
 
@@ -130,6 +132,7 @@ function terminalGroupsEqual(left: ThreadTerminalGroup[], right: ThreadTerminalG
     const rightGroup = right[index];
     if (!leftGroup || !rightGroup) return false;
     if (leftGroup.id !== rightGroup.id) return false;
+    if (leftGroup.splitDirection !== rightGroup.splitDirection) return false;
     if (!arraysEqual(leftGroup.terminalIds, rightGroup.terminalIds)) return false;
   }
   return true;
@@ -235,7 +238,7 @@ function isValidTerminalId(terminalId: string): boolean {
 
 function copyTerminalGroups(groups: ThreadTerminalGroup[]): ThreadTerminalGroup[] {
   return groups.map((group) => ({
-    id: group.id,
+    ...group,
     terminalIds: [...group.terminalIds],
   }));
 }
@@ -243,7 +246,7 @@ function copyTerminalGroups(groups: ThreadTerminalGroup[]): ThreadTerminalGroup[
 function upsertTerminalIntoGroups(
   state: ThreadTerminalState,
   terminalId: string,
-  mode: "split" | "new",
+  mode: TerminalSplitDirection | "new",
 ): ThreadTerminalState {
   const normalized = normalizeThreadTerminalState(state);
   if (!isValidTerminalId(terminalId)) {
@@ -318,6 +321,12 @@ function upsertTerminalIntoGroups(
     }
   }
 
+  if (mode === "vertical") {
+    destinationGroup.splitDirection = "vertical";
+  } else {
+    delete destinationGroup.splitDirection;
+  }
+
   return normalizeThreadTerminalState({
     ...normalized,
     terminalOpen: true,
@@ -351,8 +360,9 @@ export function setThreadTerminalHeight(
 export function splitThreadTerminal(
   state: ThreadTerminalState,
   terminalId: string,
+  direction: TerminalSplitDirection = "horizontal",
 ): ThreadTerminalState {
-  return upsertTerminalIntoGroups(state, terminalId, "split");
+  return upsertTerminalIntoGroups(state, terminalId, direction);
 }
 
 export function newThreadTerminal(

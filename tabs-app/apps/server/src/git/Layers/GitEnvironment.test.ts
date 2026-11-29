@@ -2,7 +2,8 @@ import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { afterEach, expect, vi } from "vitest";
 
-vi.mock("../../processRunner", () => ({
+vi.mock(import("../../processRunner.ts"), async (importOriginal) => ({
+  ...(await importOriginal()),
   runProcess: vi.fn(),
 }));
 
@@ -80,6 +81,43 @@ layer("GitEnvironmentLive", (it) => {
         }),
     );
   }
+
+  it.effect("reports a failed logout without returning CLI output", () =>
+    Effect.gen(function* () {
+      mockedRunProcess.mockResolvedValue({
+        stdout: "",
+        stderr: "private CLI output",
+        code: 1,
+        signal: null,
+        timedOut: false,
+      });
+      const environment = yield* GitEnvironment;
+      const error = yield* Effect.flip(
+        environment.logout({ host: "ghe.example.com", login: "managed_user" }),
+      );
+      expect(error.detail).toBe("Could not sign out of GitHub CLI.");
+      expect(mockedRunProcess).toHaveBeenCalledWith(
+        "gh",
+        ["auth", "logout", "--hostname", "ghe.example.com", "--user", "managed_user"],
+        expect.anything(),
+      );
+    }),
+  );
+
+  it.effect("validates host and account labels before running account commands", () =>
+    Effect.gen(function* () {
+      const environment = yield* GitEnvironment;
+      const error = yield* Effect.flip(
+        environment.logout({ host: "https://ghe.example.com", login: "user" }),
+      );
+      expect(error.detail).toBe("Invalid GitHub CLI host or account name.");
+      expect(mockedRunProcess).not.toHaveBeenCalledWith(
+        "gh",
+        expect.arrayContaining(["logout"]),
+        expect.anything(),
+      );
+    }),
+  );
 
   it.effect("passes release text as literal process arguments", () =>
     Effect.gen(function* () {

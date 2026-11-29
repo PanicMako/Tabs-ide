@@ -1,3 +1,7 @@
+import {
+  detectComposerTrigger as detectSharedComposerTrigger,
+  type ComposerTrigger,
+} from "@tabs/shared/composerTrigger";
 import type { AssistantCitation } from "@tabs/contracts";
 import {
   serializeAssistantCitation,
@@ -6,29 +10,26 @@ import {
 import { splitClaudeUltrathinkPrefix } from "@tabs/shared/model";
 import { buildOvermindStartMessage } from "@tabs/shared/overmind";
 import {
+  isMarkdownCodeCaret,
+  markdownCodeContains,
+  markdownCodeRanges,
+} from "@tabs/shared/markdownCodeRanges";
+import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
 } from "./composer-editor-mentions";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "./lib/terminalContext";
 
-export type ComposerTriggerKind = "path" | "slash-command" | "slash-model" | "skill";
-export type ComposerSlashCommand = "model" | "plan" | "default" | "overmind" | "side" | "btw";
+export type { ComposerTrigger, ComposerTriggerKind } from "@tabs/shared/composerTrigger";
+export type ComposerSlashCommand =
+  | "model"
+  | "plan"
+  | "default"
+  | "overmind"
+  | "side"
+  | "btw"
+  | "clear";
 
-export interface ComposerTrigger {
-  kind: ComposerTriggerKind;
-  query: string;
-  rangeStart: number;
-  rangeEnd: number;
-}
-
-const SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
-  "model",
-  "plan",
-  "default",
-  "overmind",
-  "side",
-  "btw",
-];
 const isInlineTokenSegment = (segment: ComposerPromptSegment): boolean => segment.type !== "text";
 
 export function formatAssistantCitationForComposer(citation: AssistantCitation, comment = "") {
@@ -50,14 +51,6 @@ function isWhitespace(char: string): boolean {
   );
 }
 
-function tokenStartForCursor(text: string, cursor: number): number {
-  let index = cursor - 1;
-  while (index >= 0 && !isWhitespace(text[index] ?? "")) {
-    index -= 1;
-  }
-  return index + 1;
-}
-
 export function expandCollapsedComposerCursor(text: string, cursorInput: number): number {
   const collapsedCursor = clampCursor(text, cursorInput);
   const segments = splitPromptIntoComposerSegments(text);
@@ -69,7 +62,7 @@ export function expandCollapsedComposerCursor(text: string, cursorInput: number)
   let expandedCursor = 0;
 
   for (const segment of segments) {
-    if (segment.type === "mention" || segment.type === "citation") {
+    if ("source" in segment) {
       const expandedLength = segment.source.length;
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
@@ -146,7 +139,7 @@ export function collapseExpandedComposerCursor(text: string, cursorInput: number
   let collapsedCursor = 0;
 
   for (const segment of segments) {
-    if (segment.type === "mention" || segment.type === "citation") {
+    if ("source" in segment) {
       const expandedLength = segment.source.length;
       if (remaining === 0) {
         return collapsedCursor;
@@ -221,64 +214,16 @@ export function isCollapsedCursorAdjacentToInlineToken(
 export const isCollapsedCursorAdjacentToMention = isCollapsedCursorAdjacentToInlineToken;
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+  const trigger = detectSharedComposerTrigger(text, cursorInput, isWhitespace);
+  if (!trigger) return null;
   const cursor = clampCursor(text, cursorInput);
-  const lineStart = text.lastIndexOf("\n", Math.max(0, cursor - 1)) + 1;
-  const linePrefix = text.slice(lineStart, cursor);
-
-  if (linePrefix.startsWith("/")) {
-    const commandMatch = /^\/(\S*)$/.exec(linePrefix);
-    if (commandMatch) {
-      const commandQuery = commandMatch[1] ?? "";
-      if (commandQuery.toLowerCase() === "model") {
-        return {
-          kind: "slash-model",
-          query: "",
-          rangeStart: lineStart,
-          rangeEnd: cursor,
-        };
-      }
-      if (SLASH_COMMANDS.some((command) => command.startsWith(commandQuery.toLowerCase()))) {
-        return {
-          kind: "slash-command",
-          query: commandQuery,
-          rangeStart: lineStart,
-          rangeEnd: cursor,
-        };
-      }
-      return null;
-    }
-
-    const modelMatch = /^\/model(?:\s+(.*))?$/.exec(linePrefix);
-    if (modelMatch) {
-      return {
-        kind: "slash-model",
-        query: (modelMatch[1] ?? "").trim(),
-        rangeStart: lineStart,
-        rangeEnd: cursor,
-      };
-    }
-  }
-
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("$")) {
-    return {
-      kind: "skill",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
+  if (
+    isMarkdownCodeCaret(text, cursor) ||
+    markdownCodeContains(markdownCodeRanges(text), trigger.rangeStart)
+  ) {
     return null;
   }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return trigger;
 }
 
 /**

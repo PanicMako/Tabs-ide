@@ -10,11 +10,16 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SourceControlRateLimit from "../sourceControl/SourceControlRateLimit.ts";
 import * as GitHubGraphQlBudget from "../sourceControl/githubGraphQlBudget.ts";
 import * as GitHubPullRequestCli from "./GitHubPullRequestCli.ts";
+import { make as makeGitHubPullRequestProvider } from "./GitHubPullRequestProvider.ts";
 import { BASE_COMPARISON_GRAPHQL_QUERY } from "./gitHubPullRequestJson.ts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import * as ServerSettingsService from "../serverSettings.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -2151,7 +2156,7 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("does not approve action-required runs for a same-repository pull request", () =>
+  it.effect("keeps same-repository approvals off for the legacy CLI run list", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
@@ -4554,3 +4559,925 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 });
+
+it.effect(
+  "uses GitHubCredentials for captureVerifiedCredential and refuses disabled hosts before API calls",
+  () =>
+    Effect.gen(function* () {
+      const apiCalls: Array<VcsProcess.VcsProcessInput> = [];
+      const mockVcs = Layer.mock(VcsProcess.VcsProcess)({
+        run: (input) =>
+          Effect.sync(() => {
+            apiCalls.push(input);
+            if (input.args[0] === "auth" && input.args[1] === "token") {
+              return output("gho_from_pin\n");
+            }
+            if (input.args[0] === "api" && input.args[1] === "user") {
+              return output('{"id":42,"login":"pinned-login"}');
+            }
+            return output("");
+          }),
+      });
+      const makeSettings = (github: GitHubCredentials.GitHubSourceControlSettings) =>
+        Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github,
+            },
+          } as ServerSettings),
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+      // Disabled host fails before any API or gh auth token call
+      const disabledCli = yield* GitHubPullRequestCli.make.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provide(mockVcs),
+        Effect.provide(makeSettings({ hosts: { "github.com": { enabled: false } } })),
+        Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcessEnvironment, {}),
+      );
+      const disabledErr = yield* disabledCli
+        .getRoutingIdentity({ cwd: "/repo", host: "github.com" })
+        .pipe(Effect.flip);
+      expect(disabledErr._tag).toBe("GitHubCliHostDisabledError");
+      expect(apiCalls).toEqual([]);
+
+      // Saved token overrides gh auth token and pins /user lookup
+      const savedCli = yield* GitHubPullRequestCli.make.pipe(
+        Effect.provide(GitHubCli.layer),
+        Effect.provide(mockVcs),
+        Effect.provide(makeSettings({ tokens: { "github.com": "ghp_pr_saved" } })),
+        Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcessEnvironment, {}),
+      );
+      const fetch = vi.fn(async (url: string) => {
+        if (url.endsWith("/user")) return Response.json({ id: 42, login: "pinned-login" });
+        if (url.endsWith("/pulls/7")) return new Response(null, { status: 406 });
+        if (url.endsWith("/pulls/7/files?per_page=100&page=1"))
+          return new Response(pullRequestFiles(1, 1));
+        throw new Error("Unexpected GitHub request");
+      });
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const identity = yield* savedCli.getRoutingIdentity({ cwd: "/repo", host: "github.com" });
+        expect(identity).toEqual({ accountId: "42", viewer: "pinned-login" });
+        expect(fetch).toHaveBeenCalledWith(
+          "https://api.github.com/user",
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer ghp_pr_saved" }),
+            redirect: "manual",
+          }),
+        );
+        const diff = yield* savedCli.getPullRequestDiff({
+          cwd: "/repo",
+          host: "github.com",
+          repository: "acme/web",
+          number: 7,
+        });
+        expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+        expect(diff.nextCursor).toBeNull();
+        expect(fetch).toHaveBeenNthCalledWith(
+          2,
+          "https://api.github.com/repos/acme/web/pulls/7",
+          expect.objectContaining({
+            headers: expect.objectContaining({
+              authorization: "bearer ghp_pr_saved",
+              accept: "application/vnd.github.diff",
+            }),
+          }),
+        );
+        expect(fetch).toHaveBeenNthCalledWith(
+          3,
+          "https://api.github.com/repos/acme/web/pulls/7/files?per_page=100&page=1",
+          expect.objectContaining({
+            headers: expect.objectContaining({ authorization: "bearer ghp_pr_saved" }),
+          }),
+        );
+        expect(apiCalls).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+);
+
+it.effect("browses an owning-host token's PRs across equal-time pages without gh", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const timestamp = "2026-07-02T00:00:00Z";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-enterprise",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const node = (number: number, repository = "Acme/Web") => ({
+      number,
+      title: `PR ${number}`,
+      url: `https://${host}/acme/web/pull/${number}`,
+      state: "OPEN",
+      headRefName: "feature",
+      baseRefName: "main",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      additions: 5,
+      deletions: 3,
+      repository: { nameWithOwner: repository },
+    });
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      expect(url).toBe(`https://${host}/api/graphql`);
+      expect(request.headers).toMatchObject({ authorization: "bearer test-enterprise" });
+      expect(request.redirect).toBe("manual");
+      const { query, variables } = JSON.parse(String(request.body));
+      expect(query).toContain("query PullRequestBrowsing");
+      if (variables.owner) {
+        expect(variables).toEqual({ owner: "acme", name: "web", after: null });
+        return Response.json({
+          data: {
+            repository: {
+              pullRequests: {
+                nodes: [node(22)],
+                pageInfo: { hasNextPage: false, endCursor: "end" },
+              },
+            },
+          },
+        });
+      }
+      expect(variables.q).toContain("is:open");
+      expect(variables.q).toContain("sort:updated-desc repo:acme/web");
+      const across = variables.q.includes("repo:acme/api");
+      const fallback = !variables.q.includes("updated:");
+      const initial = variables.after === null;
+      return Response.json({
+        data: {
+          search: {
+            nodes: fallback
+              ? []
+              : initial
+                ? [node(7), node(8)]
+                : across
+                  ? [node(7, "Acme/Api"), node(9)]
+                  : [node(9), node(10)],
+            pageInfo: { hasNextPage: initial && !fallback, endCursor: "boundary" },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = {
+        cwd: "/repo",
+        host,
+        repository: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        limit: 2,
+      } as const;
+      const next = yield* cli.listPullRequests({
+        ...input,
+        cursor: { updatedBefore: timestamp, delivered: 2, seenAt: [7, 8] },
+      });
+      expect(next.items.map((item) => item.number)).toEqual([9, 10]);
+      expect(next.items[0]?.additions).toBe(5);
+      expect(next).toMatchObject({ continues: true, truncated: false });
+      const across = yield* cli.searchPullRequests({
+        ...input,
+        repositories: ["acme/web", "acme/api"],
+        cursor: {
+          updatedBefore: timestamp,
+          delivered: 2,
+          seenAcross: [7, 8].map((number) => ({ repository: "acme/web", number })),
+        },
+      });
+      expect(across.items.map(({ repository, number }) => [repository, number])).toEqual([
+        ["Acme/Api", 7],
+        ["Acme/Web", 9],
+      ]);
+      const unindexed = yield* cli.listPullRequests(input);
+      expect(unindexed.items.map((item) => item.number)).toEqual([22]);
+      expect(unindexed).toMatchObject({ continues: false, truncated: false });
+      expect(fetch).toHaveBeenCalledTimes(6);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect("pages direct PR detail checks and rejects a head change without gh", () =>
+  Effect.gen(function* () {
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, { GH_TOKEN: "test-public" }),
+    );
+    const commits = (name: string, result: string, head: string, hasNextPage: boolean) => ({
+      nodes: [
+        {
+          commit: {
+            oid: head,
+            statusCheckRollup: {
+              contexts: {
+                nodes: [{ __typename: "CheckRun", name, status: "COMPLETED", conclusion: result }],
+                pageInfo: { hasNextPage, endCursor: hasNextPage ? "second-page" : "end" },
+              },
+            },
+          },
+        },
+      ],
+    });
+    let nextHead = "abc123";
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      expect(url).toBe("https://api.github.com/graphql");
+      expect(request.headers).toMatchObject({ authorization: "bearer test-public" });
+      const { query, variables } = JSON.parse(String(request.body));
+      if (!query.includes("query PullRequestChecks")) {
+        expect(variables.headRef).toBe("refs/pull/7/head");
+        expect(query).toContain("isRequired(pullRequestNumber: $number)");
+        return Response.json({
+          ...coreResponse({
+            baseRef: { compare: null },
+            commits: commits("Lint", "SUCCESS", "abc123", true),
+          }),
+          errors: [
+            { type: "NOT_FOUND", path: ["repository", "pullRequest", "baseRef", "compare"] },
+          ],
+        });
+      }
+      expect(variables).toEqual({ owner: "acme", name: "web", number: 7, after: "second-page" });
+      return Response.json({
+        data: {
+          repository: {
+            pullRequest: {
+              headRefOid: nextHead,
+              commits: commits("Build", "FAILURE", nextHead, false),
+            },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = { cwd: "/repo", host: "github.com", repository: "acme/web", number: 7 };
+      const detail = yield* cli.getPullRequestDetail(input);
+      expect(detail.checks.map(({ name }) => name)).toEqual(["Lint", "Build"]);
+      expect(detail).toMatchObject({
+        checksState: "failing",
+        checksTruncated: false,
+        comparison: null,
+      });
+      nextHead = "new-head";
+      const changed = yield* cli.getPullRequestDetail(input).pipe(Effect.flip);
+      expect(changed._tag).toBe("GitHubPullRequestReadError");
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect("reads and merges token-only PR activity and review-thread pages", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const timestamp = "2026-07-02T00:00:00Z";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-enterprise",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const comment = (id: string, createdAt = timestamp) => ({
+      id,
+      createdAt,
+      body: id,
+      author: { login: "reviewer" },
+    });
+    const pageInfo = (cursor: string | null) => ({
+      hasNextPage: cursor !== null,
+      endCursor: cursor,
+    });
+    const rawCommit = (oid: string, parents: number) => ({
+      oid,
+      id: `node-${oid}`,
+      messageHeadline: oid,
+      committedDate: timestamp,
+      parents: { totalCount: parents },
+      authors: { nodes: [{ name: "Author", user: { login: "author" } }] },
+    });
+    const activity = (pullRequest: unknown) =>
+      Response.json({ data: { repository: { pullRequest } } });
+    const fetch = vi.fn(async (url: string, options: RequestInit) => {
+      expect(url).toBe(`https://${host}/api/graphql`);
+      expect(options.headers).toMatchObject({ authorization: "bearer test-enterprise" });
+      const { query, variables } = JSON.parse(String(options.body));
+      if (query.includes("query PullRequestCommitStats")) {
+        expect(variables.ids).toEqual(["node-regular"]);
+        return Response.json({ data: { nodes: [{ oid: "regular", additions: 5, deletions: 2 }] } });
+      }
+      if (query.includes("query PullRequestActivity")) {
+        if (variables.head) {
+          expect(variables).toMatchObject({
+            withComments: true,
+            commentsAfter: null,
+            withReviews: true,
+            reviewsAfter: null,
+          });
+          return activity({
+            author: { login: "author" },
+            commits: {
+              nodes: [{ commit: rawCommit("regular", 1) }, { commit: rawCommit("merge", 2) }],
+            },
+            comments: {
+              nodes: [comment("first"), { ...comment("minimized"), isMinimized: true }],
+              pageInfo: pageInfo("comments-next"),
+            },
+            reviews: {
+              nodes: [{ id: "approved", submittedAt: timestamp, state: "APPROVED" }],
+              pageInfo: pageInfo(null),
+            },
+          });
+        }
+        expect(variables).toMatchObject({
+          withComments: true,
+          commentsAfter: "comments-next",
+          withReviews: false,
+          reviewsAfter: null,
+        });
+        return activity({
+          // A repeated boundary is reported as truncated, without re-reading it indefinitely.
+          comments: {
+            nodes: [comment("second", "2026-07-03T00:00:00Z")],
+            pageInfo: pageInfo("comments-next"),
+          },
+        });
+      }
+      if (query.includes("reviewThreads(first")) {
+        expect(variables.cursor).toBeNull();
+        return activity({
+          reviewThreads: {
+            nodes: [
+              {
+                id: "thread",
+                path: "src/main.ts",
+                line: 7,
+                comments: {
+                  nodes: [comment("inline")],
+                  totalCount: 2,
+                  pageInfo: pageInfo("inline-next"),
+                },
+              },
+            ],
+            pageInfo: pageInfo(null),
+          },
+          commits: {
+            nodes: [{ commit: rawCommit("regular", 1) }, { commit: rawCommit("merge", 2) }],
+          },
+        });
+      }
+      expect(variables).toMatchObject({ threadId: "thread", cursor: "inline-next" });
+      return Response.json({
+        data: {
+          repository: { pullRequest: { id: "pr" } },
+          node: {
+            pullRequest: { id: "pr" },
+            comments: { nodes: [comment("inline-page")], pageInfo: pageInfo(null) },
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const input = { cwd: "/repo", host, repository: "acme/web", number: 7 };
+      const activity = yield* provider.getChangeRequestActivity(input);
+      expect(activity.comments.map((item) => item.id)).toEqual([
+        "first",
+        "approved",
+        "inline",
+        "second",
+      ]);
+      expect(activity).toMatchObject({
+        commentsTruncated: true,
+        reviewThreadsTruncated: false,
+        commentCount: 5,
+        reviewThreads: [{ id: "thread", nextCommentsCursor: "inline-next" }],
+      });
+      expect(activity.commits[0]).toMatchObject({ oid: "regular", additions: 5, deletions: 2 });
+      expect(activity.commits[1]).not.toHaveProperty("additions");
+      const more = yield* provider.getReviewThreadComments!({
+        ...input,
+        threadId: "thread",
+        cursor: "inline-next",
+      });
+      expect(more.comments.map((item) => item.id)).toEqual(["inline-page"]);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect("revalidates normal desktop checks with the owning token without gh", () =>
+  Effect.gen(function* () {
+    const host = "github.acme.test";
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    let savedToken: string | undefined;
+    const settings = Layer.mock(ServerSettingsService.ServerSettingsService)({
+      getSettings: Effect.sync(() => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        sourceControlHosts: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+          github: {
+            hosts: {},
+            tokens: savedToken === undefined ? {} : { [host]: savedToken },
+          },
+        },
+      })),
+    });
+    const cli = yield* GitHubPullRequestCli.make.pipe(
+      Effect.provide(GitHubCli.layer),
+      Effect.provide(settings),
+      Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run: forbiddenProcess })),
+      Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcessEnvironment, {
+        GH_HOST: host,
+        GH_ENTERPRISE_TOKEN: "test-env",
+        GH_TOKEN: "test-public",
+      }),
+    );
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const input = { cwd: "/repo", repository: "acme/web", host, number: 7 };
+    const api = `https://${host}/api/v3/repos/acme/web`;
+    let sha = "a".repeat(40);
+    let repositoryId = 1;
+    let checkStatus = "SUCCESS";
+    let laterPage = 1;
+    let awaitingApproval = false;
+    let probeStatus: number | undefined;
+    let reads = 0;
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      const token = savedToken ?? "test-env";
+      const headers = new Headers(request.headers);
+      expect(headers.get("authorization")).toBe(`bearer ${token}`);
+      expect(request.redirect).toBe("manual");
+      if (url === `https://${host}/api/graphql`) {
+        const { query } = JSON.parse(String(request.body));
+        if (query.includes("query PullRequestHeads")) return workflowHeads([7], null, false, sha);
+        reads++;
+        return Response.json(
+          coreResponse({
+            isCrossRepository: false,
+            headRepositoryOwner: { login: "acme" },
+            headRefOid: sha,
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: sha,
+                    statusCheckRollup: {
+                      contexts: {
+                        nodes: [
+                          {
+                            __typename: "CheckRun",
+                            name: "Build",
+                            status: "COMPLETED",
+                            conclusion: checkStatus,
+                          },
+                        ],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+        );
+      }
+      const pull = url === `${api}/pulls/7`;
+      if (pull && probeStatus !== undefined) return new Response(null, { status: probeStatus });
+      const first = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=1`;
+      const second = url === `${api}/commits/${sha}/check-runs?filter=all&per_page=100&page=2`;
+      const status = url === `${api}/commits/${sha}/status?per_page=100&page=1`;
+      if (url.includes("&status=action_required&")) {
+        const runs = awaitingApproval
+          ? [
+              workflowRun(3, {
+                head_sha: sha,
+                head_branch: "feature",
+                head_repository: null,
+                pull_requests: [{ number: 7 }],
+              }),
+            ]
+          : [];
+        return Response.json({ total_count: runs.length, workflow_runs: runs });
+      }
+      const actions =
+        url === `${api}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100&page=1`;
+      expect(pull || first || second || status || actions).toBe(true);
+      const etag = pull
+        ? `"${token}-${sha}-${repositoryId}"`
+        : `"${token}-${sha}-${second ? laterPage : actions ? Number(awaitingApproval) : 0}"`;
+      const prior = headers.get("if-none-match");
+      if (prior === etag) return new Response(null, { status: 304 });
+      return Response.json(
+        pull
+          ? { head: { sha, repo: { id: repositoryId } }, base: { repo: { id: repositoryId } } }
+          : {},
+        {
+          headers: {
+            etag,
+            // Only the next-page relation is used. Requests stay on the approved origin.
+            ...(first ? { link: '<https://other.test/never-follow>; rel="next"' } : {}),
+          },
+        },
+      );
+    });
+    const priorEtags = () =>
+      fetch.mock.calls
+        .filter(([url]) => url.startsWith(api) && !url.includes("&status=action_required&"))
+        .map(([, request]) => new Headers(request.headers).get("if-none-match"));
+    const poll = () => provider.getChangeRequestChecks!(input);
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect((yield* poll()).checks[0]?.status).toBe("success");
+      expect(priorEtags()).toEqual([null, null, null, null, null]);
+      fetch.mockClear();
+      expect((yield* poll()).checks[0]?.status).toBe("success");
+      expect(priorEtags()).toHaveLength(5);
+      expect(priorEtags().every((etag) => etag?.startsWith('"test-env-'))).toBe(true);
+      expect(reads).toBe(1);
+
+      laterPage++;
+      checkStatus = "FAILURE";
+      expect((yield* poll()).checks[0]?.status).toBe("failure");
+      expect(reads).toBe(2);
+
+      awaitingApproval = true;
+      expect((yield* poll()).checks[1]?.status).toBe("action-required");
+      expect(reads).toBe(3);
+
+      repositoryId++;
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags().slice(1)).toEqual([null, null, null, null]);
+      expect(reads).toBe(4);
+
+      sha = "b".repeat(40);
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags().slice(1)).toEqual([null, null, null, null]);
+      expect(reads).toBe(5);
+
+      savedToken = "test-saved";
+      fetch.mockClear();
+      yield* provider.withChecksCredential!(input, (fingerprint) => {
+        expect(fingerprint).toBe(GitHubCredentials.fingerprintGitHubToken("test-saved"));
+        return poll();
+      });
+      expect(priorEtags()).toEqual([null, null, null, null, null]);
+      expect(reads).toBe(6);
+
+      savedToken = "test-unsolicited-304";
+      probeStatus = 304;
+      fetch.mockClear();
+      yield* poll();
+      expect(priorEtags()).toEqual([null]);
+      expect(reads).toBe(7);
+
+      probeStatus = 404;
+      fetch.mockClear();
+      yield* poll();
+      yield* poll();
+      expect(priorEtags()).toEqual([null]);
+      expect(reads).toBe(9);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+const workflowHost = "github.acme.test";
+const workflowSha = "a".repeat(40);
+const workflowInput = {
+  cwd: "/repo",
+  repository: "acme/web",
+  host: workflowHost,
+  number: 7,
+  headSha: workflowSha,
+  headBranch: "fork/feature+check",
+  headRepositoryOwner: "octocat",
+  isCrossRepository: true,
+} as const;
+const workflowHeads = (
+  numbers: number[],
+  cursor: string | null = null,
+  isCrossRepository = true,
+  sha = workflowInput.headSha,
+) =>
+  Response.json({
+    data: {
+      repository: {
+        pullRequests: {
+          nodes: numbers.map((number) => ({
+            number,
+            headRefOid: sha,
+            isCrossRepository,
+            headRepositoryOwner: { login: isCrossRepository ? "Octocat" : "Acme" },
+          })),
+          pageInfo: { hasNextPage: cursor !== null, endCursor: cursor },
+        },
+      },
+    },
+  });
+
+const workflowRun = (id: number, overrides: Readonly<Record<string, unknown>> = {}) => ({
+  id,
+  name: "Build",
+  html_url: `https://${workflowHost}/acme/web/actions/runs/${id}`,
+  head_sha: workflowInput.headSha,
+  head_branch: workflowInput.headBranch,
+  event: "pull_request",
+  status: "completed",
+  conclusion: "action_required",
+  head_repository: { owner: { login: "OCTOCAT" } },
+  pull_requests: [],
+  ...overrides,
+});
+
+const makeWorkflowCli = (run: VcsProcess.VcsProcess["Service"]["run"]) =>
+  GitHubPullRequestCli.make.pipe(
+    Effect.provide(GitHubCli.layer),
+    Effect.provide(Layer.mock(VcsProcess.VcsProcess)({ run })),
+    Effect.provide(Layer.merge(GitHubGraphQlBudget.layer, NodeCrypto.layer)),
+    Effect.provideService(HostProcessEnvironment, {
+      GH_HOST: workflowHost,
+      GH_ENTERPRISE_TOKEN: "test-enterprise",
+      GH_TOKEN: "test-public",
+    }),
+  );
+
+it.effect(
+  "reads paged fork workflow approvals through the desktop checks provider without gh",
+  () =>
+    Effect.gen(function* () {
+      const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+      const cli = yield* makeWorkflowCli(forbiddenProcess);
+      const provider = yield* makeGitHubPullRequestProvider.pipe(
+        Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+      );
+      const headCursors: Array<string | null> = [];
+      const runPages: Array<string | null> = [];
+      const fetch = vi.fn(async (url: string, request: RequestInit) => {
+        const endpoint = new URL(url);
+        expect(endpoint.host).toBe(workflowHost);
+        expect(new Headers(request.headers).get("authorization")).toBe("bearer test-enterprise");
+        expect(request.redirect).toBe("manual");
+        if (endpoint.pathname === "/api/graphql") {
+          const { query, variables } = JSON.parse(String(request.body));
+          if (!query.includes("query PullRequestHeads")) {
+            return Response.json(
+              coreResponse({
+                headRefOid: workflowInput.headSha,
+                headRefName: workflowInput.headBranch,
+                isCrossRepository: true,
+                headRepositoryOwner: { login: workflowInput.headRepositoryOwner },
+              }),
+            );
+          }
+          expect(variables).toMatchObject({
+            owner: "acme",
+            name: "web",
+            head: workflowInput.headBranch,
+          });
+          headCursors.push(variables.after);
+          return variables.after === null ? workflowHeads([], "next-head") : workflowHeads([7]);
+        }
+        if (endpoint.pathname.endsWith("/pulls/7")) {
+          return Response.json({
+            head: { sha: workflowInput.headSha, repo: { id: 2 } },
+            base: { repo: { id: 1 } },
+          });
+        }
+        if (endpoint.searchParams.get("status") !== "action_required") return Response.json({});
+        expect(endpoint.pathname).toBe("/api/v3/repos/acme/web/actions/runs");
+        expect(Object.fromEntries(endpoint.searchParams)).toMatchObject({
+          branch: workflowInput.headBranch,
+          head_sha: workflowInput.headSha,
+          event: "pull_request",
+          status: "action_required",
+          per_page: "100",
+        });
+        const page = endpoint.searchParams.get("page");
+        runPages.push(page);
+        const workflow_runs =
+          page === "1"
+            ? Array.from({ length: 100 }, (_, index) =>
+                workflowRun(index + 1, { pull_requests: [{ number: 9 }] }),
+              )
+            : [
+                workflowRun(101),
+                workflowRun(102, { head_repository: { owner: { login: "someone-else" } } }),
+                workflowRun(103, { head_branch: "different" }),
+                workflowRun(104, { head_sha: "b".repeat(40) }),
+                workflowRun(105, { conclusion: "success" }),
+                workflowRun(106, { head_repository: null, pull_requests: [{ number: 7 }] }),
+              ];
+        return Response.json({ total_count: 106, workflow_runs });
+      });
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const checks = yield* provider.getChangeRequestChecks!(workflowInput);
+        expect(checks.checks).toMatchObject(
+          [101, 106].map((id) => ({
+            name: "Build",
+            status: "action-required",
+            url: `https://${workflowHost}/acme/web/actions/runs/${id}`,
+          })),
+        );
+        expect(headCursors).toEqual([null, "next-head"]);
+        expect(runPages).toEqual(["1", "2"]);
+        expect(forbiddenProcess).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+);
+
+it.effect.each([
+  { scenario: "duplicate head", reason: "head-not-unique" },
+  { scenario: "repeated cursor", reason: "head-list-truncated" },
+  { scenario: "result cap", reason: "run-list-truncated" },
+  { scenario: "unowned run", reason: null },
+] as const)("refuses an unsafe token-backed workflow read for $scenario", ({ scenario, reason }) =>
+  Effect.gen(function* () {
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    const cli = yield* makeWorkflowCli(forbiddenProcess);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, request: RequestInit) => {
+        if (url.endsWith("/api/graphql")) {
+          const { variables } = JSON.parse(String(request.body));
+          if (scenario === "repeated cursor") return workflowHeads([7], "repeat");
+          if (scenario === "duplicate head") {
+            return variables.after === null ? workflowHeads([7], "more") : workflowHeads([8]);
+          }
+          return workflowHeads([7]);
+        }
+        return scenario === "result cap"
+          ? Response.json({ total_count: 1_001, workflow_runs: [] })
+          : scenario === "unowned run"
+            ? Response.json({
+                total_count: 1,
+                workflow_runs: [workflowRun(1, { head_repository: null })],
+              })
+            : Response.json({ total_count: 0, workflow_runs: [] });
+      }),
+    );
+    try {
+      const error = yield* cli.listWorkflowRunsRequiringApproval(workflowInput).pipe(Effect.flip);
+      if (reason === null) {
+        expect(error).toBeInstanceOf(GitHubPullRequestCli.GitHubPullRequestReadError);
+      } else {
+        expect(error).toMatchObject({
+          _tag: "GitHubWorkflowApprovalRefusedError",
+          reason,
+        });
+      }
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);
+
+it.effect.each([
+  { scenario: "same repository", expectedPosts: [10], errorTag: null },
+  { scenario: "fork", expectedPosts: [10], errorTag: null },
+  { scenario: "missing association", expectedPosts: [], errorTag: "GitHubPullRequestReadError" },
+  {
+    scenario: "head pushed",
+    expectedPosts: [],
+    errorTag: "GitHubWorkflowApprovalHeadChangedError",
+  },
+  { scenario: "write access revoked", expectedPosts: [], errorTag: "GitHubCliCommandError" },
+  { scenario: "redirect", expectedPosts: [10], errorTag: "GitHubCliCommandError" },
+] as const)("uses the pinned token for a workflow approval in $scenario", (test) =>
+  Effect.gen(function* () {
+    const forbiddenProcess = vi.fn(() => Effect.die("Unexpected gh subprocess"));
+    let savedToken = "test-original";
+    const cli = yield* makeWorkflowCli(forbiddenProcess).pipe(
+      Effect.provide(
+        Layer.mock(ServerSettingsService.ServerSettingsService)({
+          getSettings: Effect.sync(() => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            sourceControlHosts: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlHosts,
+              github: { hosts: {}, tokens: { [workflowHost]: savedToken } },
+            },
+          })),
+        }),
+      ),
+    );
+    const isCrossRepository = test.scenario === "fork";
+    const owner = isCrossRepository ? "octocat" : "acme";
+    const provider = yield* makeGitHubPullRequestProvider.pipe(
+      Effect.provideService(GitHubPullRequestCli.GitHubPullRequestCli, cli),
+    );
+    const posts: number[] = [];
+    let details = 0;
+    let runLists = 0;
+    const fetch = vi.fn(async (url: string, request: RequestInit) => {
+      const endpoint = new URL(url);
+      expect(endpoint.host).toBe(workflowHost);
+      expect(new Headers(request.headers).get("authorization")).toBe("bearer test-original");
+      expect(request.redirect).toBe("manual");
+      if (endpoint.pathname === "/api/graphql") {
+        const { query } = JSON.parse(String(request.body));
+        if (query.includes("{ viewerCanUpdate viewerDidAuthor }")) {
+          return Response.json(coreResponse());
+        }
+        if (query.includes("query PullRequestHeads")) {
+          return workflowHeads([7], null, isCrossRepository);
+        }
+        details++;
+        savedToken = "test-replacement";
+        const current = coreResponse({
+          headRefOid: details > 1 && test.scenario === "head pushed" ? "b".repeat(40) : workflowSha,
+          headRefName: workflowInput.headBranch,
+          isCrossRepository,
+          headRepositoryOwner: { login: owner },
+        });
+        if (details > 1 && test.scenario === "write access revoked") {
+          current.data.repository.viewerPermission = "READ";
+        }
+        return Response.json(current);
+      }
+      if (endpoint.pathname.endsWith("/approve")) {
+        expect(request.method).toBe("POST");
+        expect(endpoint.pathname).toBe("/api/v3/repos/acme/web/actions/runs/10/approve");
+        expect(runLists).toBe(2);
+        expect(details).toBe(2);
+        posts.push(10);
+        return test.scenario === "redirect"
+          ? new Response(null, { status: 307, headers: { location: "https://other.test/approve" } })
+          : new Response(null, { status: 204 });
+      }
+      expect(endpoint.pathname).toBe("/api/v3/repos/acme/web/actions/runs");
+      runLists++;
+      const source = { head_repository: { owner: { login: owner } } };
+      const association =
+        isCrossRepository || test.scenario === "missing association" ? [] : [{ number: 7 }];
+      const runs = [
+        workflowRun(9, { ...source, pull_requests: [{ number: 8 }] }),
+        workflowRun(10, { ...source, pull_requests: association }),
+        workflowRun(11, {
+          ...source,
+          pull_requests: association,
+          conclusion: runLists >= 3 ? "success" : "action_required",
+        }),
+      ];
+      return Response.json({ total_count: runs.length, workflow_runs: runs });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const permissions = yield* provider.getViewerPermissions({
+        ...workflowInput,
+        includeUpdateBranch: false,
+      });
+      expect(permissions.actions).toContain("approve-workflows");
+      const action = cli.runPullRequestAction({ ...workflowInput, action: "approve-workflows" });
+      if (test.errorTag === null) {
+        yield* action;
+        expect(runLists).toBe(3);
+      } else {
+        const error = yield* action.pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: test.errorTag });
+      }
+      expect(posts).toEqual(test.expectedPosts);
+      expect(forbiddenProcess).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
+);

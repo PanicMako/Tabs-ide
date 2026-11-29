@@ -1,9 +1,11 @@
 import {
   CommandId,
   type OrchestrationV2Run,
+  type ProjectCreateFromThreadResult,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   ProviderThreadId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -70,7 +72,24 @@ export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 /**
  * SERVICE DEFINITION
  */
+type ThreadProjectPromotion = ProjectCreateFromThreadResult & {
+  readonly schedulesMoved: boolean;
+} & (
+    | { readonly projectEvent?: undefined }
+    | {
+        readonly projectEvent: UnsequencedProjectEvent;
+        readonly threadEvents: ReadonlyArray<OrchestrationV2DomainEvent>;
+      }
+  );
+
 export interface EventSinkV2Shape {
+  /** Plan and publish a project's creation and its thread moves as one application transaction. */
+  readonly commitThreadProjectPromotion: <E>(
+    plan: Effect.Effect<ThreadProjectPromotion, E>,
+  ) => Effect.Effect<
+    ProjectCreateFromThreadResult & { readonly schedulesMoved: boolean },
+    E | EventSinkWriteError
+  >;
   readonly write: (input: {
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -89,6 +108,12 @@ export interface EventSinkV2Shape {
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    readonly supersededTurnId?: ProviderTurnId;
+    readonly cancelUnsettledEffects?: Omit<
+      Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
+      "threadId"
+    >;
+    readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<
     {
@@ -125,10 +150,10 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-    readonly cancelUnsettledEffects?: {
-      readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
-      readonly reason: string;
-    };
+    readonly cancelUnsettledEffects?: Omit<
+      Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
+      "threadId"
+    >;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -416,14 +441,31 @@ const layerBase: Layer.Layer<
             LIMIT 1
           `;
             const current = rows[0];
-            if (
-              current === undefined ||
-              current.status !== input.expectedStatus ||
-              current.active_attempt_id !== input.activeAttemptId
-            ) {
+            const isCurrent =
+              current?.status === input.expectedStatus &&
+              current.active_attempt_id === input.activeAttemptId;
+            // Restart waits for the old turn after its attempt is marked superseded.
+            // Accept that exact completion while the old turn still needs settlement.
+            const supersededTurn =
+              isCurrent || input.supersededTurnId === undefined
+                ? []
+                : yield* sql`
+                    SELECT 1
+                    FROM orchestration_v2_projection_provider_turns AS turn
+                    JOIN orchestration_v2_projection_run_attempts AS attempt
+                      ON attempt.attempt_id = turn.run_attempt_id
+                    WHERE turn.provider_turn_id = ${input.supersededTurnId}
+                      AND turn.thread_id = ${input.threadId}
+                      AND turn.status IN ('pending', 'running')
+                      AND attempt.attempt_id = ${input.activeAttemptId}
+                      AND attempt.run_id = ${input.runId}
+                      AND attempt.status = 'superseded'
+                  `;
+            if (!isCurrent && supersededTurn.length === 0) {
               return {
                 committed: false as const,
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                cancelledEffectIds: [],
               };
             }
 
@@ -437,9 +479,26 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             yield* applyStoredEvents(storedEvents);
-            return { committed: true as const, storedEvents };
+            if (input.effects !== undefined) yield* effectOutbox.enqueue(input.effects);
+            const cancelledEffectIds =
+              input.cancelUnsettledEffects === undefined
+                ? []
+                : yield* effectOutbox.cancelUnsettled({
+                    threadId: input.threadId,
+                    ...input.cancelUnsettledEffects,
+                  });
+            return { committed: true as const, storedEvents, cancelledEffectIds };
           }),
-          (result) => (result.committed ? publishStoredEvents(result.storedEvents) : Effect.void),
+          (result) =>
+            result.committed
+              ? Effect.gen(function* () {
+                  yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
+                  if (input.effects !== undefined && input.effects.length > 0) {
+                    yield* effectOutbox.notifyAvailable(input.effects.length);
+                  }
+                  yield* publishStoredEvents(result.storedEvents);
+                })
+              : Effect.void,
         );
       },
     );
@@ -500,6 +559,58 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const commitThreadProjectPromotion: EventSinkV2Shape["commitThreadProjectPromotion"] = (plan) =>
+      commitThenPublish(
+        Effect.gen(function* () {
+          const planned = yield* plan;
+          const { projectId, projectEvent, schedulesMoved } = planned;
+          const persist = Effect.gen(function* () {
+            if (projectEvent === undefined) return { projectEvent: undefined, threadEvents: [] };
+            const created = yield* eventStore.appendProjectEvent(projectEvent);
+            yield* projectStore.apply(created);
+            const threadEvents = yield* eventStore.append({
+              ...(projectEvent.commandId === null ? {} : { commandId: projectEvent.commandId }),
+              events: planned.threadEvents,
+            });
+            yield* applyStoredEvents(threadEvents);
+            return { projectEvent: created, threadEvents };
+          }).pipe(Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })));
+          return { projectId, schedulesMoved, ...(yield* persist) };
+        }),
+        ({ projectEvent, threadEvents }) =>
+          projectEvent === undefined
+            ? Effect.void
+            : eventStore
+                .publishCommitted([projectEvent, ...threadEvents])
+                .pipe(Effect.andThen(publishLiveEvents(threadEvents))),
+      ).pipe(
+        Effect.catchTag("SqlError", (cause) =>
+          Effect.fail(new EventSinkWriteError({ eventCount: 1, cause })),
+        ),
+        Effect.map(({ projectId, schedulesMoved }) => ({ projectId, schedulesMoved })),
+      );
+
+    const rejectStaleScratchThreadCreation = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      for (const event of events) {
+        if (event.type !== "thread.created" || event.payload.worktreePath === null) continue;
+        const [owner] = yield* sql`
+          SELECT 1 FROM projection_projects AS p
+          JOIN orchestration_events AS e ON e.stream_id = p.project_id
+            AND e.aggregate_kind = 'project' AND e.event_type = 'project.created'
+          WHERE p.workspace_root = ${event.payload.worktreePath} AND p.deleted_at IS NULL
+            AND json_extract(e.metadata_json, '$.promotedFromProjectId') = ${event.payload.projectId}
+          LIMIT 1
+        `;
+        if (owner !== undefined) {
+          return yield* Effect.fail(
+            new Error("This folder became a project. Open that project to start a new thread."),
+          );
+        }
+      }
+    });
+
     const existingCommandResult = (commandId: CommandId) =>
       Effect.gen(function* () {
         const existing = yield* commandReceipts.getByCommandId(commandId);
@@ -534,6 +645,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          yield* rejectStaleScratchThreadCreation(input.events);
           const normalized = yield* normalizeEvents(input.events);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -795,6 +907,7 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
+      commitThreadProjectPromotion,
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError(

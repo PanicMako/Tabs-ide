@@ -431,6 +431,7 @@ describe("Grok launch permission mode", () => {
             ),
             Layer.provide(
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                policyDenial: () => Effect.succeed(undefined),
                 getInstance: () =>
                   Effect.succeed({
                     snapshot: { getSnapshot: Effect.succeed(snapshot) },

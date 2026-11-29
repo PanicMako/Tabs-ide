@@ -1,19 +1,23 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { join } from "node:path";
 import waitOn from "wait-on";
 
 import { desktopDir, resolveElectronPath } from "./electron-launcher.mjs";
 
+execFileSync(process.execPath, [join(desktopDir, "scripts/build-apple-speech.mjs")], {
+  stdio: "inherit",
+});
+
 const port = Number(process.env.ELECTRON_RENDERER_PORT ?? 5733);
 const devServerUrl = `http://localhost:${port}`;
+const desktopFiles = ["main.js", "preload.js", "browserAnnotationPreload.js"];
 const requiredFiles = [
-  "dist-electron/main.js",
-  "dist-electron/preload.js",
+  ...desktopFiles.map((file) => `dist-electron/${file}`),
   "../server/dist/index.mjs",
 ];
 const watchedDirectories = [
-  { directory: "dist-electron", files: new Set(["main.js", "preload.js"]) },
+  { directory: "dist-electron", files: new Set(desktopFiles) },
   { directory: "../server/dist", files: new Set(["index.mjs"]) },
 ];
 const forcedShutdownTimeoutMs = 750;

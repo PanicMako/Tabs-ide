@@ -625,12 +625,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      const scope = (yield* orchestrator.getThreadProjection(threadId)).checkpointScopes[0]!;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const scope = projection.checkpointScopes[0]!;
+      const run = projection.runs[0]!;
       const now = yield* DateTime.now;
       const checkpointId = CheckpointId.make(`${name}-checkpoint`);
       yield* eventSink.write({
         commandId: CommandId.make(`${name}-seed`),
         events: [
+          {
+            id: EventId.make(`${name}-run-completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
           {
             id: EventId.make(`${name}-checkpoint-event`),
             type: "checkpoint.captured",
@@ -702,7 +712,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
-  it.effect("ignores a late failure from a rollback that a newer one superseded", () =>
+  it.effect("blocks overlapping rollbacks and rejects stale failures after a retry", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -713,18 +723,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
       const olderCommandId = CommandId.make("runtime-rollback-superseded-older");
       yield* rollback(olderCommandId);
-      // Spend every attempt but the last.
+      // Spend every attempt but the last, leaving the rewind pending.
       for (let attempt = 0; attempt < 4; attempt++) {
         yield* worker.drain();
         yield* TestClock.adjust("30 seconds");
       }
-      const newerCommandId = CommandId.make("runtime-rollback-superseded-newer");
-      yield* rollback(newerCommandId);
-      // The older rollback's last attempt fails after the newer one started.
+      const blocked = yield* rollback(CommandId.make("runtime-rollback-superseded-overlap")).pipe(
+        Effect.flip,
+      );
+      assert.equal(blocked.cause, "A rewind is already in progress on this thread.");
       yield* worker.drain();
 
       const [olderEffect] = yield* outbox.listByCommandId(olderCommandId);
       assert.equal(olderEffect?.status, "failed");
+      const newerCommandId = CommandId.make("runtime-rollback-superseded-newer");
+      yield* rollback(newerCommandId);
+      const staleFailure = yield* orchestrator
+        .dispatch({
+          type: "checkpoint.rollback.fail",
+          commandId: CommandId.make("runtime-rollback-superseded-late-failure"),
+          threadId,
+          requestId: olderCommandId,
+          message: ROLLBACK_FAILED_MESSAGE,
+        })
+        .pipe(Effect.flip);
+      assert.match(String(staleFailure.cause), /no longer the thread's current rollback/);
       const superseded = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(superseded.thread.rollbackFailure);
 
@@ -775,7 +798,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const scope = projection.checkpointScopes[0]!;
+      const run = projection.runs[0]!;
       const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-rollback-readiness-complete"),
+        events: [
+          {
+            id: EventId.make("runtime-rollback-readiness-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
 
       for (const status of ["missing", "error", "stale", "ready"] as const) {
         const checkpointId = CheckpointId.make("runtime-rollback-checkpoint");
@@ -824,6 +861,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request.type),
             ["provider-thread.rollback"],
           );
+          yield* orchestrator.dispatch({
+            type: "checkpoint.rollback.fail",
+            commandId: CommandId.make("runtime-rollback-readiness-settle"),
+            threadId,
+            requestId: commandId,
+            message: ROLLBACK_FAILED_MESSAGE,
+          });
           const path = yield* Path.Path.pipe(Effect.provide(NodeServices.layer));
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -2091,6 +2135,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("persists a project issue link through creation, rebuild, and unlinking", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const threadId = ThreadId.make("runtime-layer-linked-issue");
+      const linkedIssue = {
+        projectId: ProjectId.make("runtime-layer-issue-project"),
+        tracker: "github",
+        host: "github.com",
+        scope: "tabs/example",
+        key: "42",
+      } as const;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-layer-linked-issue-create"),
+        threadId,
+        projectId: linkedIssue.projectId,
+        title: "Issue 42",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        linkedIssue,
+      });
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.linkedIssue, linkedIssue);
+
+      const foreignLink = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("runtime-layer-linked-issue-foreign"),
+          threadId,
+          linkedIssue: { ...linkedIssue, projectId: ProjectId.make("other-project") },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreignLink._tag, "OrchestratorDispatchError");
+
+      const updatedLink = { ...linkedIssue, key: "43" };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("runtime-layer-linked-issue-replace"),
+        threadId,
+        linkedIssue: updatedLink,
+      });
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.linkedIssue,
+        updatedLink,
+      );
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.linkedIssue, updatedLink);
+
+      const staleUnlink = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("runtime-layer-linked-issue-stale"),
+          threadId,
+          linkedIssue: null,
+          expectedLinkedIssue: linkedIssue,
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleUnlink._tag, "OrchestratorDispatchError");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("runtime-layer-linked-issue-unlink"),
+        threadId,
+        linkedIssue: null,
+        expectedLinkedIssue: updatedLink,
+      });
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.linkedIssue);
+    }),
+  );
+
   it.effect("keeps the branch pull request when linking another pull request", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3212,18 +3328,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect(
-    "admits restart continuations once and rejects a stale continuation behind newer work",
-    () =>
+  it.effect.each(["resume", "done", "snooze"] as const)(
+    "honors restart continuations after queue cancellation with the user's latest state: %s",
+    (decision) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make("runtime-layer-restart-continuation");
+        const threadId = ThreadId.make(`runtime-layer-restart-continuation-${decision}`);
+        const commandId = (suffix: string) => CommandId.make(`restart-${decision}-${suffix}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-create"),
+          commandId: commandId("create"),
           threadId,
           projectId: ProjectId.make("restart-project"),
           title: "Restart",
@@ -3237,75 +3354,141 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-user-message"),
+          commandId: commandId("user-message"),
           threadId,
-          messageId: MessageId.make("restart-user-message"),
+          messageId: MessageId.make(`restart-${decision}-user-message`),
           text: "Original work",
           attachments: [],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: commandId("queued-message"),
+          threadId,
+          messageId: MessageId.make(`restart-${decision}-queued-message`),
+          text: "Follow-up",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const interrupted = yield* orchestrator.getThreadProjection(threadId);
+        const original = interrupted.runs[0]!;
+        const queued = interrupted.runs[1]!;
+        assert.equal(queued.status, "queued");
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
-          commandId: CommandId.make("restart-cancel"),
+          commandId: commandId("cancel"),
           threadId,
           commandType: "provider-runtime.reconcile",
           acceptedAt: now,
           events: [
             {
-              id: EventId.make("restart-cancel-event"),
+              id: EventId.make(`restart-${decision}-cancel-event`),
               type: "run.updated",
               threadId,
               runId: original.id,
               occurredAt: now,
               payload: { ...original, status: "cancelled", completedAt: now },
             },
+            {
+              id: EventId.make(`restart-${decision}-hold-queue-event`),
+              type: "run.updated",
+              threadId,
+              runId: queued.id,
+              occurredAt: now,
+              payload: { ...queued, queueHeld: true },
+            },
           ],
           effects: [],
+        });
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: commandId("cancel-queued"),
+          threadId,
+          runId: queued.id,
         });
         const command = {
           type: "message.dispatch" as const,
           createdBy: "agent" as const,
           creationSource: "server" as const,
-          commandId: CommandId.make("restart-automatic-message"),
+          commandId: commandId("automatic-message"),
           threadId,
-          messageId: MessageId.make("restart-automatic-message"),
+          messageId: MessageId.make(`restart-${decision}-automatic-message`),
           text: "Continue where you left off.",
           attachments: [],
           modelSelection,
           dispatchMode: { type: "start_immediately" as const },
           restartContinuationOfRunId: original.id,
         };
+        const snoozedUntil = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
+        // The worker had already decided to resume before the user changed the thread.
+        if (decision === "done") {
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: commandId("mark-done"),
+            threadId,
+          });
+        } else if (decision === "snooze") {
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: commandId("snooze"),
+            threadId,
+            snoozedUntil,
+          });
+        }
         yield* orchestrator.dispatch(command);
         yield* orchestrator.dispatch(command);
         const admitted = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(admitted.runs, 2);
-        assert.equal(admitted.runs[1]?.restartContinuationOfRunId, original.id);
+        if (decision !== "resume") {
+          assert.lengthOf(admitted.runs, 2);
+          assert.isFalse(admitted.messages.some((message) => message.id === command.messageId));
+          if (decision === "done") {
+            assert.equal(admitted.thread.settledOverride, "settled");
+          } else {
+            assert.equal(DateTime.formatIso(admitted.thread.snoozedUntil!), snoozedUntil);
+          }
+          return;
+        }
+        assert.lengthOf(admitted.runs, 3);
+        assert.equal(admitted.runs[2]?.restartContinuationOfRunId, original.id);
         // A differently identified stale delivery still must not create another run.
         yield* orchestrator.dispatch({
           ...command,
-          commandId: CommandId.make("restart-stale-race"),
-          messageId: MessageId.make("restart-stale-race"),
+          commandId: commandId("stale-race"),
+          messageId: MessageId.make(`restart-${decision}-stale-race`),
         });
         const raced = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(raced.runs, 2);
-        assert.isFalse(raced.messages.some((message) => message.id === "restart-stale-race"));
+        assert.lengthOf(raced.runs, 3);
+        assert.isFalse(
+          raced.messages.some((message) => message.id === `restart-${decision}-stale-race`),
+        );
       }),
   );
 
-  it.effect.each(["failed", "completed", "waiting", "cancelled"] as const)(
-    "does not admit a restart continuation of a %s run with only lost background work",
-    (status) =>
+  it.effect.each([
+    ["failed", false],
+    ["failed", true],
+    ["completed", false],
+    ["completed", true],
+    ["waiting", false],
+    ["waiting", true],
+    ["cancelled", false],
+  ] as const)(
+    "admission of a %s run after losing a background command, with awaited work: %s",
+    ([status, awaited]) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`runtime-layer-restart-${status}-source`);
+        const scenario = `restart-${status}-${awaited}`;
+        const threadId = ThreadId.make(`runtime-layer-${scenario}-source`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make(`restart-${status}-create`),
+          commandId: CommandId.make(`${scenario}-create`),
           threadId,
           projectId: ProjectId.make("restart-project"),
           title: "Restart",
@@ -3319,9 +3502,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make(`restart-${status}-user-message`),
+          commandId: CommandId.make(`${scenario}-user-message`),
           threadId,
-          messageId: MessageId.make(`restart-${status}-user-message`),
+          messageId: MessageId.make(`${scenario}-user-message`),
           text: "Original work",
           attachments: [],
           modelSelection,
@@ -3330,13 +3513,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
-          commandId: CommandId.make(`restart-${status}-reconcile`),
+          commandId: CommandId.make(`${scenario}-reconcile`),
           threadId,
           commandType: "provider-runtime.reconcile",
           acceptedAt: now,
           events: [
             {
-              id: EventId.make(`restart-${status}-run`),
+              id: EventId.make(`${scenario}-run`),
               type: "run.updated",
               threadId,
               runId: original.id,
@@ -3344,14 +3527,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               payload: { ...original, status, completedAt: now },
             },
             {
-              id: EventId.make(`restart-${status}-work`),
+              id: EventId.make(`${scenario}-work`),
               type: "run.background-work-cancelled",
               threadId,
               runId: original.id,
               occurredAt: now,
               payload: {
                 runId: original.id,
-                restartCancelledBackgroundWork: [{ kind: "shell", label: "sleep 25" }],
+                restartCancelledBackgroundWork: [
+                  {
+                    kind: "shell",
+                    label: "sleep 25",
+                    ...(awaited ? { awaited: true as const } : {}),
+                  },
+                ],
               },
             },
           ],
@@ -3361,9 +3550,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "message.dispatch",
           createdBy: "agent",
           creationSource: "server",
-          commandId: CommandId.make(`restart-${status}-continuation`),
+          commandId: CommandId.make(`${scenario}-continuation`),
           threadId,
-          messageId: MessageId.make(`restart-${status}-continuation`),
+          messageId: MessageId.make(`${scenario}-continuation`),
           text: "Note: the Tabs server restarted.",
           attachments: [],
           modelSelection,
@@ -3371,8 +3560,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           restartContinuationOfRunId: original.id,
         });
         const projection = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(projection.runs, 1);
+        const admits = (status === "completed" || status === "waiting") && awaited;
+        assert.lengthOf(projection.runs, admits ? 2 : 1);
         assert.equal(projection.runs[0]?.status, status);
+        if (admits) assert.equal(projection.runs[1]?.restartContinuationOfRunId, original.id);
       }),
   );
 

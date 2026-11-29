@@ -28,7 +28,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
     <div
       data-slot="onboarding-workbench-preview"
       data-preview-mode={mode}
-      className={`overflow-hidden rounded-lg border shadow-xl shadow-black/10 ${light ? "border-black/10 bg-[#faf9f7] text-neutral-800" : "border-white/15 bg-[#202020] text-neutral-200"}`}
+      className={`overflow-hidden rounded-surface border ${light ? "border-black/10 bg-[#faf9f7] text-neutral-800" : "border-white/15 bg-[#202020] text-neutral-200"}`}
     >
       <div
         role="group"
@@ -46,7 +46,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
               aria-pressed={isActive}
               aria-controls={panelId}
               onClick={() => setProject(name)}
-              className={`relative flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-t-xl rounded-b-none border px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] ${
+              className={`relative flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-t-surface rounded-b-none border px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] ${
                 isActive
                   ? light
                     ? "-mb-px border-black/10 border-b-white bg-white !text-neutral-900 shadow-sm font-semibold z-10"
@@ -75,7 +75,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
         <div
           role="group"
           aria-label="Explore project tools"
-          className={`flex items-center gap-0.5 overflow-x-auto rounded-full border p-1 [scrollbar-width:none] ${light ? "border-black/10 bg-[#f4f3ef] shadow-[inset_0_1px_3px_#00000012]" : "border-white/15 bg-white/5"}`}
+          className={`flex items-center gap-0.5 overflow-x-auto rounded-control border p-1 [scrollbar-width:none] ${light ? "border-black/10 bg-[#f4f3ef] shadow-[inset_0_1px_3px_#00000012]" : "border-white/15 bg-white/5"}`}
           style={{
             backgroundImage: `radial-gradient(circle, ${light ? "#00000020" : "#ffffff25"} 0.8px, transparent 1px)`,
             backgroundSize: "6px 6px",
@@ -91,7 +91,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
                 aria-pressed={isToolActive}
                 aria-controls={panelId}
                 onClick={() => setToolsByProject((current) => ({ ...current, [project]: index }))}
-                className={`inline-flex shrink-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] ${
+                className={`inline-flex shrink-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-2 py-2 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] ${
                   isToolActive
                     ? light
                       ? "bg-white !text-neutral-900 shadow-sm font-semibold"

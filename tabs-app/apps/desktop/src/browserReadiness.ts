@@ -1,4 +1,8 @@
-import type { BrowserReadinessResult } from "@tabs/contracts";
+import type {
+  BrowserReadinessResult,
+  DesktopPreviewTunnelTarget,
+  EnvironmentId,
+} from "@tabs/contracts";
 
 export function isLiteralLoopback(url: URL): boolean {
   return (
@@ -11,11 +15,23 @@ export function isLiteralLoopback(url: URL): boolean {
   );
 }
 
+export type RemoteBrowserReadinessProber = (input: {
+  readonly url: string;
+  readonly timeoutMs: number;
+  readonly remoteEnvironmentId?: EnvironmentId | null | undefined;
+  readonly remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
+}) => Promise<BrowserReadinessResult>;
+
 /** Probe from the desktop network context; never send profile cookies or follow redirects. */
 export async function probeBrowserReadiness(
   rawUrl: string,
   timeoutMs = 2500,
   fetcher: typeof fetch = fetch,
+  remoteContext?: {
+    readonly remoteEnvironmentId?: EnvironmentId | null | undefined;
+    readonly remoteTarget?: DesktopPreviewTunnelTarget | null | undefined;
+    readonly probeRemote?: RemoteBrowserReadinessProber | undefined;
+  },
 ): Promise<BrowserReadinessResult> {
   let url: URL;
   try {
@@ -24,6 +40,22 @@ export async function probeBrowserReadiness(
     return { state: "not_local" };
   }
   if (!isLiteralLoopback(url)) return { state: "not_local" };
+
+  if (remoteContext?.remoteEnvironmentId || remoteContext?.remoteTarget) {
+    if (!remoteContext.probeRemote) {
+      return {
+        state: "offline",
+        error: "Remote preview tunnel is unavailable.",
+        lastProbedAt: new Date().toISOString(),
+      };
+    }
+    return remoteContext.probeRemote({
+      url: url.href,
+      timeoutMs,
+      remoteEnvironmentId: remoteContext.remoteEnvironmentId,
+      remoteTarget: remoteContext.remoteTarget,
+    });
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(100, Math.min(timeoutMs, 10000)));
   const start = performance.now();

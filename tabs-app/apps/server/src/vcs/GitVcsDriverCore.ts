@@ -23,6 +23,7 @@ import {
   GitCommandError,
   type GitCommandFailureReason,
   T3_PROJECT_FILE_NAME,
+  type ReviewBranchCommitsInput,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffFileStat,
@@ -44,6 +45,7 @@ import {
   parseRemoteRefWithRemoteNames,
 } from "../git/remoteRefs.ts";
 import * as ServerConfig from "../config.ts";
+import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const gitProcesses = Semaphore.makeUnsafe(8);
@@ -59,6 +61,10 @@ const RANGE_COMMIT_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES = 59_000;
 const REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES = 120_000;
+const REVIEW_BRANCH_COMMIT_LIMIT = 100;
+const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+const REVIEW_BRANCH_COMMIT_SUBJECT_LIMIT = 300;
+const GIT_OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REVIEW_METADATA_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // Patches the clients render are parsed against git's default a/ and b/ path
@@ -900,7 +906,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { worktreesDir } = yield* ServerConfig.ServerConfig;
+  const { worktreesDir, providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
   const crypto = yield* Crypto.Crypto;
 
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
@@ -1062,6 +1068,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       }),
     );
+
+  const checkoutCache = yield* makeWorktreeCheckoutCache({
+    cacheDir: path.join(providerStatusCacheDir, "worktree-checkouts"),
+    execute,
+  });
+
+  const checkoutWorktree: GitVcsDriver.GitVcsDriver["Service"]["checkoutWorktree"] = (
+    input,
+    stockCheckout,
+  ) =>
+    Effect.gen(function* () {
+      const cache = input.fastCheckout === true ? checkoutCache : undefined;
+      const claim = input.claim ?? Effect.void;
+      const generation = cache ? yield* cache.currentGeneration : undefined;
+      const cached =
+        cache && generation !== undefined
+          ? yield* cache.create({ ...input, generation, claim })
+          : "miss";
+      if (cached === "hit") return;
+      yield* stockCheckout(cached === "branch-created");
+      yield* claim;
+      if (cache && generation !== undefined) {
+        yield* cache.schedule(path.resolve(input.cwd, input.worktreePath), generation);
+      }
+    });
 
   const executeGit = (
     operation: string,
@@ -2678,6 +2709,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     branch: string | null,
     explicitBaseRef?: string,
+    headRef = "HEAD",
   ) {
     const baseRef =
       explicitBaseRef ??
@@ -2686,8 +2718,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.orElseSucceed(() => null),
           )
         : null);
-    if (baseRef === null) return { baseRef, mergeBase: "HEAD" };
-    const args = ["merge-base", baseRef, "HEAD"];
+    if (baseRef === null) return { baseRef, mergeBase: headRef };
+    const args = ["merge-base", "--", baseRef, headRef];
     const result = yield* executeGit("GitVcsDriver.resolveReviewMergeBase", cwd, args, {
       allowNonZeroExit: true,
     });
@@ -2710,6 +2742,97 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     return { baseRef, mergeBase };
+  });
+
+  const resolveReviewRepository = (cwd: string) =>
+    resolveRepositoryPathsUncached(cwd).pipe(
+      Effect.catchTags({
+        GitCommandError: (error) =>
+          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
+      }),
+    );
+
+  const getReviewBranchCommits = Effect.fn("GitVcsDriver.getReviewBranchCommits")(function* (
+    input: ReviewBranchCommitsInput,
+  ) {
+    const repository = yield* resolveReviewRepository(input.cwd);
+    if (!repository?.worktreeRoot) return { commits: [], truncated: false };
+    const cwd = repository.worktreeRoot;
+    const operation = "GitVcsDriver.getReviewBranchCommits";
+    const head = yield* executeGit(
+      `${operation}.head`,
+      cwd,
+      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    if (head.exitCode === 1 && head.stderr.trim() === "") return { commits: [], truncated: false };
+    const headSha = head.stdout.trim();
+    if (head.exitCode !== 0 || !GIT_OBJECT_ID_PATTERN.test(headSha)) {
+      return yield* new GitCommandError({
+        operation: `${operation}.head`,
+        cwd,
+        command: "git",
+        detail: "Could not resolve the current branch commit.",
+      });
+    }
+
+    const { mergeBase } = yield* resolveReviewMergeBase(
+      cwd,
+      repository.currentBranch,
+      input.baseRef,
+      headSha,
+    );
+    if (mergeBase === headSha) return { commits: [], truncated: false };
+    const result = yield* executeGit(
+      operation,
+      cwd,
+      [
+        "log",
+        "-z",
+        "--no-notes",
+        "--no-show-signature",
+        "--format=%H%x00%s%x00%cI",
+        `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
+        `${mergeBase}..${headSha}`,
+        "--",
+      ],
+      { maxOutputBytes: REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES, appendTruncationMarker: true },
+    );
+    const fields = result.stdout.split("\0");
+    const fieldCount = fields.length - 1;
+    const metadataError = () =>
+      new GitCommandError({
+        operation,
+        cwd,
+        command: "git log",
+        detail: "Could not read branch commit metadata.",
+      });
+    if (
+      !result.stdoutTruncated &&
+      result.stdout &&
+      (!result.stdout.endsWith("\0") || fieldCount % 3 !== 0)
+    ) {
+      return yield* metadataError();
+    }
+    const commits: Array<{ sha: string; subject: string; committedAt: string }> = [];
+    for (let index = 0; index + 2 < fieldCount; index += 3) {
+      const sha = fields[index];
+      const subject = fields[index + 1];
+      const committedAt = fields[index + 2];
+      if (!sha || !GIT_OBJECT_ID_PATTERN.test(sha) || subject === undefined || !committedAt) {
+        return yield* metadataError();
+      }
+      commits.push({
+        sha,
+        subject: subject.slice(0, REVIEW_BRANCH_COMMIT_SUBJECT_LIMIT),
+        committedAt,
+      });
+    }
+    if (result.stdoutTruncated && commits.length === 0) return yield* metadataError();
+    return {
+      commits: commits.slice(0, REVIEW_BRANCH_COMMIT_LIMIT),
+      truncated: result.stdoutTruncated || commits.length > REVIEW_BRANCH_COMMIT_LIMIT,
+    };
   });
 
   // Totals for the thread panel's Changes row. Same base and untracked files as the Changes view.
@@ -2771,12 +2894,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const patchLimit = input.file
       ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
       : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES;
-    const repository = yield* resolveRepositoryPathsUncached(input.cwd).pipe(
-      Effect.catchTags({
-        GitCommandError: (error) =>
-          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
-      }),
-    );
+    const repository = yield* resolveReviewRepository(input.cwd);
     if (!repository?.worktreeRoot) {
       return {
         cwd: input.cwd,
@@ -3383,39 +3501,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       worktreePath = path.join(parentDir, repoName, sanitizedBranch);
     }
-    const args = input.newRefName
-      ? ["worktree", "add", "-b", input.newRefName, worktreePath, input.refName]
-      : ["worktree", "add", worktreePath, input.refName];
+    const worktreeArgs = ["worktree", "add"];
+    const branchArgs = input.newRefName ? ["-b", input.newRefName] : [];
     const progress = options?.progress;
     const onCheckoutProgress = progress?.onCheckoutProgress;
 
     const checkoutWorkers = (yield* readConfigValue(input.cwd, "checkout.workers")) ?? "0";
-    yield* executeGit(
-      "GitVcsDriver.createWorktree",
-      input.cwd,
-      ["-c", `checkout.workers=${checkoutWorkers}`, ...args],
-      {
-        fallbackErrorDetail: "git worktree add failed",
-        timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
-        ...(onCheckoutProgress
-          ? {
-              // Git only prints checkout progress when stderr is a tty or the
-              // delay elapsed. GIT_PROGRESS_DELAY=0 forces it through the pipe.
-              env: { GIT_PROGRESS_DELAY: "0", LC_ALL: "C" },
-              progress: {
-                onStderrLine: (line) => {
-                  const parsed = parseGitCheckoutProgressLine(line);
-                  return parsed ? onCheckoutProgress(parsed) : Effect.void;
+    const stockCheckout = (branchCreated: boolean) =>
+      executeGit(
+        "GitVcsDriver.createWorktree",
+        input.cwd,
+        [
+          "-c",
+          `checkout.workers=${checkoutWorkers}`,
+          ...worktreeArgs,
+          ...(branchCreated ? ["--"] : branchArgs),
+          worktreePath,
+          branchCreated ? targetBranch : input.refName,
+        ],
+        {
+          fallbackErrorDetail: "git worktree add failed",
+          timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
+          ...(onCheckoutProgress
+            ? {
+                // Git only prints checkout progress when stderr is a tty or the
+                // delay elapsed. GIT_PROGRESS_DELAY=0 forces it through the pipe.
+                env: { GIT_PROGRESS_DELAY: "0", LC_ALL: "C" },
+                progress: {
+                  onStderrLine: (line) => {
+                    const parsed = parseGitCheckoutProgressLine(line);
+                    return parsed ? onCheckoutProgress(parsed) : Effect.void;
+                  },
                 },
-              },
-            }
-          : {}),
+              }
+            : {}),
+        },
+      );
+    yield* checkoutWorktree(
+      {
+        cwd: input.cwd,
+        worktreePath,
+        refName: input.refName,
+        newRefName: input.newRefName,
+        checkoutWorkers,
+        timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
+        fastCheckout: options?.fastCheckout,
+        claim: Effect.suspend(() => progress?.onWorktreeClaimed?.(worktreePath) ?? Effect.void),
       },
+      (branchAlreadyCreated) => stockCheckout(branchAlreadyCreated).pipe(Effect.asVoid),
     );
-
-    if (progress?.onWorktreeClaimed) {
-      yield* progress.onWorktreeClaimed(worktreePath);
-    }
 
     // `git worktree add` leaves submodules empty, so a repo that keeps agent
     // skills, tooling or source in one gets a worktree that is quietly missing
@@ -4008,10 +4142,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options)),
     pullCurrentBranch: (cwd) => withListRefsInvalidation(cwd, pullCurrentBranch(cwd)),
     readRangeContext,
+    getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
     readConfigValue,
     listRefs,
+    checkoutWorktree,
+    setWorktreeCheckoutCacheEnabled: checkoutCache?.setEnabled ?? (() => Effect.void),
     createWorktree: (input, options) =>
       withListRefsInvalidation(input.cwd, createWorktree(input, options)),
     fetchPullRequestBranch: (input) =>

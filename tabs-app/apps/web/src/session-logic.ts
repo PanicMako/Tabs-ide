@@ -1,3 +1,6 @@
+import { AgentFeedbackCard } from "@tabs/contracts";
+import { readMcpAppReference, type McpAppReference } from "@tabs/shared/mcpApp";
+import { readHtmlRenderReference, type HtmlRenderReference } from "@tabs/shared/htmlRender";
 import {
   ApprovalRequestId,
   BrowserQuickActionRequestRef,
@@ -8,6 +11,9 @@ import {
   DeviceComparisonResultRef,
   FigmaCanvasResultRef,
   TerminalAgentInputRef,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  UserInputAttachments,
   isToolLifecycleItemType,
   type OrchestrationLatestTurn,
   type OrchestrationThreadActivity,
@@ -65,6 +71,12 @@ export interface WorkLogEntry {
   label: string;
   detail?: string;
   command?: string;
+  commandThreadId?: ThreadId;
+  mcpApp?: McpAppReference;
+  htmlRender?: HtmlRenderReference;
+  agentFeedback?: AgentFeedbackCard;
+  mcpAppThreadId?: ThreadId;
+  commandRunning?: boolean;
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
@@ -88,6 +100,10 @@ export interface WorkLogEntry {
   taskType?: string;
   toolName?: string;
   usage?: unknown;
+  questionAttachments?: ReadonlyArray<{
+    question: string;
+    attachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+  }>;
 }
 
 interface DerivedWorkLogEntry extends WorkLogEntry {
@@ -339,7 +355,7 @@ function parseUserInputQuestions(
           };
         })
         .filter((option): option is UserInputQuestion["options"][number] => option !== null);
-      if (options.length === 0) {
+      if (options.length === 0 && question.allowCustomAnswer === false) {
         return null;
       }
       return {
@@ -471,8 +487,9 @@ export function findLatestProposedPlan(
   proposedPlans: ReadonlyArray<ProposedPlan>,
   latestTurnId: TurnId | string | null | undefined,
 ): LatestProposedPlanState | null {
+  const actionablePlans = proposedPlans.filter((proposedPlan) => !proposedPlan.historyOnly);
   if (latestTurnId) {
-    const matchingTurnPlan = [...proposedPlans]
+    const matchingTurnPlan = actionablePlans
       .filter((proposedPlan) => proposedPlan.turnId === latestTurnId)
       .toSorted(
         (left, right) =>
@@ -484,7 +501,7 @@ export function findLatestProposedPlan(
     }
   }
 
-  const latestPlan = [...proposedPlans]
+  const latestPlan = actionablePlans
     .toSorted(
       (left, right) =>
         left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id),
@@ -578,6 +595,8 @@ const isBrowserWorkflowResult = Schema.is(BrowserWorkflowResultRef);
 const isBrowserQuickActionRequest = Schema.is(BrowserQuickActionRequestRef);
 const isBrowserQuickActionFileResult = Schema.is(BrowserQuickActionFileResultRef);
 const isFigmaCanvasResult = Schema.is(FigmaCanvasResultRef);
+const isAgentFeedbackCard = Schema.is(AgentFeedbackCard);
+const isUserInputAttachments = Schema.is(UserInputAttachments);
 
 function boundToolDetail(detail: string): string {
   if (detail.length <= MAX_WORK_LOG_DETAIL_LENGTH) {
@@ -604,7 +623,25 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     tone: activity.tone === "approval" ? "info" : activity.tone,
     activityKind: activity.kind,
   };
+  if (activity.kind === "agent-feedback.request" && isAgentFeedbackCard(payload?.feedback)) {
+    entry.agentFeedback = payload.feedback;
+  }
   const itemType = extractWorkLogItemType(payload);
+  const attachmentHistory = payload?.attachmentsByQuestionId;
+  if (activity.kind === "user-input.resolved" && isUserInputAttachments(attachmentHistory)) {
+    const questionText = payload?.questionTextById;
+    const labels =
+      questionText && typeof questionText === "object"
+        ? (questionText as Record<string, unknown>)
+        : null;
+    const groups = Object.entries(attachmentHistory).flatMap(([id, attachments]) => {
+      const question = labels?.[id];
+      return attachments.length
+        ? [{ question: typeof question === "string" ? question : id, attachments }]
+        : [];
+    });
+    if (groups.length) entry.questionAttachments = groups;
+  }
   const requestKind = extractWorkLogRequestKind(payload);
   if (payload && typeof payload.detail === "string" && payload.detail.length > 0) {
     const detail = stripTrailingExitCode(payload.detail).output;
@@ -614,6 +651,24 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (command) {
     entry.command = command;
+  }
+  const mcpApp = readMcpAppReference(payload?.mcpApp);
+  if (mcpApp && typeof payload?.mcpAppThreadId === "string") {
+    entry.mcpApp = mcpApp;
+    entry.mcpAppThreadId = payload.mcpAppThreadId as ThreadId;
+  }
+  if (
+    itemType === "dynamic_tool_call" &&
+    payload?.toolName &&
+    payload.htmlRender &&
+    payload.status === "completed"
+  ) {
+    const reference = readHtmlRenderReference(payload.htmlRender);
+    if (reference) entry.htmlRender = reference;
+  }
+  if (typeof payload?.commandThreadId === "string") {
+    entry.commandThreadId = payload.commandThreadId as ThreadId;
+    entry.commandRunning = payload.commandRunning === true;
   }
   if (changedFiles.length > 0) {
     entry.changedFiles = changedFiles;

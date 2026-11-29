@@ -118,7 +118,7 @@ it("keeps full theme symbols in sync and respects the app's reduced-motion prefe
   }
 });
 
-it("uses moving symbols for icon choices and a rounded Spotlight pill for text choices", async () => {
+it("uses moving symbols for icon choices and a control-radius Spotlight track for text choices", async () => {
   function Choices() {
     const [value, setValue] = useState("dark");
     return (
@@ -172,7 +172,7 @@ it("uses moving symbols for icon choices and a rounded Spotlight pill for text c
     await expect.poll(() => aligned(button.element())).toBe(true);
     const orb = grid.element().querySelector("[data-orbit-orb]")!;
     expect(orb.getBoundingClientRect().width).toBe(button.element().getBoundingClientRect().width);
-    expect(getComputedStyle(orb).borderRadius).toBe("36px");
+    expect(getComputedStyle(orb).borderRadius).toBe("10px");
   } finally {
     await view.unmount();
   }

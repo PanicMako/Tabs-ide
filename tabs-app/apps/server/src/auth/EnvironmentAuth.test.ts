@@ -183,6 +183,7 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
         "terminal:operate",
         "review:write",
         "relay:read",
+        "settings:write",
         "access:read",
         "access:write",
         "relay:write",

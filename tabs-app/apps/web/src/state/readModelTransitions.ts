@@ -5,6 +5,7 @@ import {
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledCount,
+  type PlanId,
   type ProviderKind,
   ThreadId,
   TurnId,
@@ -16,10 +17,12 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2ShellThreadStatus,
   isListedThreadLineage,
 } from "@tabs/contracts";
 import { resolveModelSlugForProvider } from "@tabs/shared/model";
+import { supersededAssistantReplies } from "@tabs/shared/orchestrationV2Timeline";
 import { type ChatMessage, type Project, type Thread, type QueuedRunItem } from "../types";
 import { activitiesFromTurnItems, mergeTurnItemActivities } from "./turnItemActivities";
 
@@ -454,6 +457,8 @@ export function syncServerReadModel(
         pinnedAt: thread.pinnedAt ?? null,
         pinOrderKey: thread.pinOrderKey ?? null,
         linkedPullRequest: thread.linkedPullRequest ?? null,
+        linkedIssue: thread.linkedIssue ?? null,
+        ...(thread.issueLinks === undefined ? {} : { issueLinks: thread.issueLinks }),
         pullRequests: thread.pullRequests ? thread.pullRequests.map((link) => ({ ...link })) : [],
         titleRegeneration: thread.titleRegeneration ?? null,
         branch: thread.branch,
@@ -745,6 +750,28 @@ function mapChatAttachments(
   ) as ChatMessage["attachments"];
 }
 
+function messageTurnItemMetadata(
+  row: OrchestrationV2ProjectedTurnItem | undefined,
+  liveReplies?: ReturnType<typeof supersededAssistantReplies>,
+): Pick<ChatMessage, "inputIntent" | "assistantPhase" | "supersededReply"> {
+  if (row === undefined) return {};
+  const { item } = row;
+  if (item.type === "user_message" && item.inputIntent !== undefined) {
+    return { inputIntent: item.inputIntent };
+  }
+  if (item.type === "assistant_message") {
+    // A bounded page can omit later output. An explicit rejection from the
+    // server takes precedence over an inference from the loaded rows.
+    const supersededReply =
+      row.supersededReply === false ? false : (liveReplies?.get(item.id) ?? row.supersededReply);
+    return {
+      ...(item.phase === undefined ? {} : { assistantPhase: item.phase }),
+      ...(supersededReply === undefined ? {} : { supersededReply }),
+    };
+  }
+  return {};
+}
+
 /**
  * The conversation a fork carries over from its source thread, as chat messages in order.
  * Only inherited user and assistant turn items count; the fork's own messages come from the
@@ -770,6 +797,7 @@ export function inheritedConversationMessages(
       id: item.messageId,
       role: item.type === "user_message" ? "user" : "assistant",
       text: item.text,
+      ...messageTurnItemMetadata(row),
       createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
       streaming,
       ...(streaming ? {} : { completedAt: toIsoDate(item.completedAt ?? item.updatedAt) }),
@@ -777,6 +805,60 @@ export function inheritedConversationMessages(
     } as ChatMessage);
   }
   return out;
+}
+
+function mapProposedPlans(
+  projection: OrchestrationV2ThreadProjection,
+  createdAt: string,
+  updatedAt: string,
+): Thread["proposedPlans"] {
+  const visiblePlans = new Map<
+    PlanId,
+    Extract<OrchestrationV2TurnItem, { type: "proposed_plan" }>
+  >();
+  for (const { item } of projection.visibleTurnItems ?? []) {
+    if (item.type === "proposed_plan") visiblePlans.set(item.planId, item);
+  }
+
+  const plans: Thread["proposedPlans"] = [];
+  for (const artifact of projection.plans) {
+    const item = visiblePlans.get(artifact.id);
+    visiblePlans.delete(artifact.id);
+    if (artifact.detailInTurnItem && artifact.kind === "proposed_plan" && !item) continue;
+    const legacy = artifact as typeof artifact & {
+      implementedAt?: unknown;
+      implementationThreadId?: ThreadId | null;
+      createdAt?: unknown;
+      updatedAt?: unknown;
+    };
+    plans.push({
+      id: artifact.id,
+      turnId: null,
+      planMarkdown:
+        artifact.kind === "proposed_plan"
+          ? (item?.markdown ?? artifact.markdown)
+          : (artifact.explanation ?? ""),
+      implementedAt: legacy.implementedAt ? toIsoDate(legacy.implementedAt) : null,
+      implementationThreadId: legacy.implementationThreadId ?? null,
+      createdAt: toIsoDate(legacy.createdAt ?? item?.startedAt ?? item?.updatedAt ?? createdAt),
+      updatedAt: toIsoDate(legacy.updatedAt ?? item?.updatedAt ?? updatedAt),
+    });
+  }
+
+  // Inherited plans and older pages can carry their full text only as a visible turn item.
+  for (const item of visiblePlans.values()) {
+    plans.push({
+      id: item.planId,
+      historyOnly: true,
+      turnId: null,
+      planMarkdown: item.markdown,
+      implementedAt: null,
+      implementationThreadId: null,
+      createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
+      updatedAt: toIsoDate(item.updatedAt),
+    });
+  }
+  return plans;
 }
 
 function mapThreadFromV2Shell(
@@ -796,6 +878,9 @@ function mapThreadFromV2Shell(
     codexThreadId: null,
     projectId: shell.projectId,
     title: shell.title,
+    tags: shell.tags ?? [],
+    delegatedFrom:
+      shell.delegatedFrom === undefined ? existing?.delegatedFrom : shell.delegatedFrom,
     modelSelection: {
       ...shell.modelSelection,
       model: resolveModelSlugForProvider(
@@ -820,7 +905,30 @@ function mapThreadFromV2Shell(
     error: shell.lastError ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
+    sidebarWork: {
+      running:
+        shell.activityRunStatus != null ||
+        (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+        shell.status === "preparing" ||
+        shell.status === "starting" ||
+        shell.status === "running" ||
+        shell.status === "waiting",
+      needsAttention:
+        shell.pendingRuntimeRequest !== null ||
+        shell.status === "failed" ||
+        shell.status === "interrupted" ||
+        (shell.interactionMode === "plan" &&
+          shell.hasActionableProposedPlan &&
+          shell.activityRunStatus == null),
+      lastSentAt: shell.latestUserAuthoredMessageAt
+        ? toIsoDate(shell.latestUserAuthoredMessageAt)
+        : shell.latestRunRequestedAt
+          ? toIsoDate(shell.latestRunRequestedAt)
+          : null,
+      lastCompletedAt: shell.latestRunCompletedAt ? toIsoDate(shell.latestRunCompletedAt) : null,
+    },
     latestTurn: existing?.latestTurn ?? null,
+    pendingBackgroundTasks: shell.pendingBackgroundTasks,
     lastVisitedAt: existing?.lastVisitedAt ?? updatedAtIso,
     archivedAt: shell.archivedAt ? toIsoDate(shell.archivedAt) : null,
     settledOverride: shell.settledOverride ?? null,
@@ -831,6 +939,8 @@ function mapThreadFromV2Shell(
     pinnedAt: shell.pinnedAt ? toIsoDate(shell.pinnedAt) : null,
     pinOrderKey: shell.pinOrderKey ?? null,
     linkedPullRequest: shell.linkedPullRequest ?? null,
+    linkedIssue: shell.linkedIssue ?? null,
+    ...(shell.issueLinks === undefined ? {} : { issueLinks: shell.issueLinks }),
     pullRequests: shell.pullRequests ? shell.pullRequests.map((link) => ({ ...link })) : [],
     titleRegeneration: existing?.titleRegeneration ?? null,
     branch: shell.branch ?? null,
@@ -838,6 +948,7 @@ function mapThreadFromV2Shell(
     turnDiffSummaries: existing?.turnDiffSummaries ?? [],
     activities: existing?.activities ?? [],
     queuedRuns: existing?.queuedRuns ?? [],
+    goal: shell.goal ?? null,
     activeRunId: shell.activeRunId,
     activeRunUserMessageId: existing?.activeRunUserMessageId ?? null,
   };
@@ -1175,14 +1286,33 @@ export function applyThreadProjection(
       )
       .map((run) => run.userMessageId),
   );
+  const freshMessageIds = new Set(
+    (projection.runs ?? [])
+      .filter((run) => run.contextStartRunId === run.id)
+      .map((run) => run.userMessageId),
+  );
+  const messageTurnItems = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  for (const row of projection.visibleTurnItems ?? []) {
+    if (row.item.type === "user_message" || row.item.type === "assistant_message") {
+      messageTurnItems.set(row.item.messageId, row);
+    }
+  }
+  const liveSupersededReplies = supersededAssistantReplies(
+    projection.turnItems ?? [],
+    projection.attempts ?? [],
+    projection.nodes ?? [],
+  );
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
       const attachments = mapChatAttachments(message.attachments);
       return {
         id: message.id,
+        ...(message.runId === null ? {} : { runId: message.runId }),
         role: message.role,
         text: message.text,
+        ...messageTurnItemMetadata(messageTurnItems.get(message.id), liveSupersededReplies),
+        ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,
         ...(message.streaming
@@ -1249,10 +1379,19 @@ export function applyThreadProjection(
 
   const updatedThread: Thread = {
     id: projection.thread.id,
+    goal:
+      projection.providerThreads?.find(
+        (providerThread) => providerThread.id === projection.thread.activeProviderThreadId,
+      )?.goal ?? null,
     environmentId: environmentId ?? existing?.environmentId,
     codexThreadId: null,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
+    tags: projection.thread.tags ?? existing?.tags ?? [],
+    delegatedFrom:
+      projection.thread.delegatedFrom === undefined
+        ? existing?.delegatedFrom
+        : projection.thread.delegatedFrom,
     modelSelection: {
       ...projection.thread.modelSelection,
       model: resolveModelSlugForProvider(
@@ -1265,19 +1404,13 @@ export function applyThreadProjection(
     session: existing?.session ?? null,
     messages: mappedMessages,
     visibleItemCount: existing?.visibleItemCount,
-    proposedPlans: projection.plans.map((p) => ({
-      id: p.id as any,
-      turnId: null,
-      planMarkdown: p.kind === "proposed_plan" ? p.markdown : (p.explanation ?? ""),
-      implementedAt: (p as any).implementedAt ? toIsoDate((p as any).implementedAt) : null,
-      implementationThreadId: (p as any).implementationThreadId ?? null,
-      createdAt: (p as any).createdAt ? toIsoDate((p as any).createdAt) : createdAtIso,
-      updatedAt: (p as any).updatedAt ? toIsoDate((p as any).updatedAt) : updatedAtIso,
-    })),
+    proposedPlans: mapProposedPlans(projection, createdAtIso, updatedAtIso),
     error: existing?.error ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
+    ...(existing?.sidebarWork ? { sidebarWork: existing.sidebarWork } : {}),
     latestTurn: existing?.latestTurn ?? null,
+    pendingBackgroundTasks: existing?.pendingBackgroundTasks,
     lastVisitedAt: existing?.lastVisitedAt ?? updatedAtIso,
     archivedAt: projection.thread.archivedAt ? toIsoDate(projection.thread.archivedAt) : null,
     isSubagent: projection.thread.lineage?.relationshipToParent === "subagent",
@@ -1292,6 +1425,10 @@ export function applyThreadProjection(
     pinnedAt: projection.thread.pinnedAt ? toIsoDate(projection.thread.pinnedAt) : null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
+    linkedIssue: projection.thread.linkedIssue ?? null,
+    ...(projection.thread.issueLinks === undefined
+      ? {}
+      : { issueLinks: projection.thread.issueLinks }),
     pullRequests: projection.thread.pullRequests
       ? projection.thread.pullRequests.map((link) => ({ ...link }))
       : [],
@@ -1306,12 +1443,33 @@ export function applyThreadProjection(
       checkpointTurnCount: (cp as any).checkpointTurnCount ?? cp.ordinalWithinScope,
       checkpointRef: cp.ref,
       files: cp.files.map((f) => ({ ...f })),
+      ...(cp.repositories
+        ? {
+            repositories: cp.repositories.map(
+              ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
+                name: name || repositoryPath.split(/[\\/]/).at(-1) || "Repository",
+                pathPrefix,
+                checkoutPath,
+              }),
+            ),
+          }
+        : {}),
     })),
     // Tool calls, commands and errors live in the projection's turn items, not its messages.
     activities: mergeTurnItemActivities(
       existing?.activities,
       activitiesFromTurnItems(
         (projection.visibleTurnItems ?? []).map((row) => row.item as Record<string, unknown>),
+        new Set(
+          (projection.runtimeRequests ?? [])
+            .filter(
+              (request) =>
+                request.kind === "user_input" &&
+                request.status === "pending" &&
+                request.responseCapability.type !== "not_resumable",
+            )
+            .map((request) => request.id),
+        ),
       ),
     ),
     queuedRuns,

@@ -93,7 +93,11 @@ it("moves the selected Work browser and attaches it using the keyboard", async (
   try {
     (page.getByRole("button", { name: "More actions" }).element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
-    const action = page.getByRole("button", { name: "Attach an open browser tab", exact: true });
+    const group = page.getByRole("button", { name: "Add to conversation", exact: true });
+    await expect.element(group).toBeVisible();
+    (group.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const action = page.getByRole("button", { name: "Open browser tab", exact: true });
     await expect.element(action).toBeVisible();
     (action.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");

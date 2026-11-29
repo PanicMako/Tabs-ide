@@ -15,6 +15,7 @@ import {
   type ThreadId,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
+import * as Path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -56,6 +57,10 @@ export class CheckpointDiffQuery extends Context.Service<
 >()("t3/checkpointing/CheckpointDiffQuery") {}
 
 const isTurnDiffResult = Schema.is(OrchestrationGetTurnDiffResult);
+const checkpointOrdinal = (checkpoint: {
+  ordinalWithinScope?: number | undefined;
+  appRunOrdinal: number | null;
+}): number => checkpoint.ordinalWithinScope ?? checkpoint.appRunOrdinal ?? 0;
 
 function buildTurnDiffResult(
   input: {
@@ -172,7 +177,7 @@ export const make = Effect.gen(function* () {
             })()
           : readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
               ?.ref;
-      if (fromCheckpointRef === undefined) {
+      if (fromCheckpointRef === undefined && toCheckpoint.repositories === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,
           threadId: input.threadId,
@@ -181,17 +186,86 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      const diff = yield* checkpointStore
-        .diffCheckpoints({
-          cwd: toScope.cwd,
-          fromCheckpointRef,
-          toCheckpointRef: toCheckpoint.ref,
-          fallbackFromToHead: false,
-          ignoreWhitespace,
-        })
-        .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
+      const diff = toCheckpoint.repositories
+        ? (yield* Effect.forEach(
+            toCheckpoint.repositories,
+            (repository) =>
+              Effect.gen(function* () {
+                const baseline = projection.checkpoints.find(
+                  (checkpoint) =>
+                    checkpoint.status === "ready" &&
+                    checkpoint.scopeId === toCheckpoint.scopeId &&
+                    checkpointOrdinal(checkpoint) === input.fromTurnCount,
+                );
+                const previous = baseline?.repositories?.find(
+                  (entry) => entry.repositoryPath === repository.repositoryPath,
+                )?.ref;
+                // A repository added mid-chat starts at its first captured baseline.
+                const firstAvailable = projection.checkpoints
+                  .filter(
+                    (checkpoint) =>
+                      checkpoint.scopeId === toCheckpoint.scopeId &&
+                      checkpoint.status === "ready" &&
+                      checkpointOrdinal(checkpoint) > input.fromTurnCount &&
+                      checkpointOrdinal(checkpoint) <= input.toTurnCount,
+                  )
+                  .toSorted((a, b) => checkpointOrdinal(a) - checkpointOrdinal(b))
+                  .flatMap((checkpoint) => checkpoint.repositories ?? [])
+                  .find(
+                    (entry) =>
+                      entry.repositoryPath === repository.repositoryPath &&
+                      entry.previousRef !== null,
+                  )?.previousRef;
+                const fromRef =
+                  previous ??
+                  (baseline && !baseline.repositories && repository.pathPrefix === ""
+                    ? fromCheckpointRef
+                    : firstAvailable);
+                if (!fromRef) {
+                  return yield* new CheckpointRefUnavailableError({
+                    operation,
+                    threadId: input.threadId,
+                    turnCount: input.fromTurnCount,
+                    checkpoint: "from",
+                  });
+                }
+                return yield* checkpointStore.diffCheckpoints({
+                  cwd: repository.repositoryPath,
+                  fromCheckpointRef: fromRef,
+                  toCheckpointRef: repository.ref,
+                  fallbackFromToHead: false,
+                  ignoreWhitespace,
+                  pathPrefix: repository.pathPrefix,
+                });
+              }),
+            { concurrency: 4 },
+          ))
+            .filter(Boolean)
+            .join("\n")
+        : yield* checkpointStore
+            .diffCheckpoints({
+              cwd: toScope.cwd,
+              fromCheckpointRef: fromCheckpointRef!,
+              toCheckpointRef: toCheckpoint.ref,
+              fallbackFromToHead: false,
+              ignoreWhitespace,
+            })
+            .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
 
-      const turnDiff = buildTurnDiffResult(input, diff);
+      const turnDiff = {
+        ...buildTurnDiffResult(input, diff),
+        ...(toCheckpoint.repositories
+          ? {
+              repositories: toCheckpoint.repositories.map(
+                ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
+                  name: name || Path.basename(repositoryPath) || "Repository",
+                  pathPrefix,
+                  checkoutPath,
+                }),
+              ),
+            }
+          : {}),
+      };
       if (!isTurnDiffResult(turnDiff)) {
         return yield* new CheckpointDiffResultInvalidError({
           operation,

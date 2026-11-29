@@ -11,7 +11,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
+import {
+  providerRuntimeModeLimitReason,
+  runtimeModeLimitReason,
+} from "../policy/runtimeModeLimit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { trackedWorkspaceExtraRoots } from "../workspace/WorkspaceFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2RuntimePolicy as ProviderAdapterV2RuntimePolicyType,
@@ -27,10 +34,14 @@ export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyR
     projectId: ProjectId,
     providerInstanceId: ProviderInstanceId,
     cause: Schema.optional(Schema.Defect()),
+    policyReason: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return `Failed to resolve runtime policy for provider instance ${this.providerInstanceId} in project ${this.projectId}.`;
+    return (
+      this.policyReason ??
+      `Failed to resolve runtime policy for provider instance ${this.providerInstanceId} in project ${this.projectId}.`
+    );
   }
 }
 
@@ -94,44 +105,100 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
+    const { summary: managedPolicy } = yield* ManagedPolicy;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
+        const blocked = (policyReason: string) =>
+          new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            policyReason,
+          });
+        const reason = runtimeModeLimitReason(managedPolicy, input.thread.runtimeMode);
+        if (reason !== undefined) return yield* blocked(reason);
+
+        const denied = yield* (
+          providerInstances.policyDenial?.(input.modelSelection.instanceId) ??
+            Effect.succeed(undefined)
+        );
+        if (denied !== undefined) return yield* blocked(denied);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
+        const runtimeMode = providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes);
+        const providerReason = providerRuntimeModeLimitReason(
+          managedPolicy,
+          instance?.driverKind ?? "unknown",
+          { runtimeMode },
+        );
+        if (providerReason !== undefined) return yield* blocked(providerReason);
+
+        const project =
+          input.thread.worktreePath === null
+            ? yield* projects.get(input.thread.projectId).pipe(
+                Effect.mapError(
+                  (cause) =>
                     new RuntimePolicyResolveError({
                       projectId: input.thread.projectId,
                       providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
+                      cause,
                     }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+                ),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () =>
+                      Effect.fail(
+                        new RuntimePolicyResolveError({
+                          projectId: input.thread.projectId,
+                          providerInstanceId: input.modelSelection.instanceId,
+                          cause: "Project not found.",
+                        }),
+                      ),
+                    onSome: Effect.succeed,
+                  }),
+                ),
+              )
+            : undefined;
+        let extraRoots: ReadonlyArray<string> = [];
+        if (project !== undefined && project.trackedFolders.length > 0) {
+          extraRoots = yield* Effect.promise(() =>
+            trackedWorkspaceExtraRoots(project.workspaceRoot, project.trackedFolders),
+          );
+        } else if (input.thread.worktreePath !== null && Option.isSome(taskFolders)) {
+          const task = yield* taskFolders.value
+            .findByPath(input.thread.projectId, input.thread.worktreePath)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new RuntimePolicyResolveError({
+                    projectId: input.thread.projectId,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    cause,
+                  }),
+              ),
+            );
+          if (task?.projectPath === input.thread.worktreePath) {
+            extraRoots = yield* Effect.promise(() =>
+              trackedWorkspaceExtraRoots(
+                task.projectPath,
+                task.repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name })),
+              ),
+            );
+          }
+        }
         return ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode,
+          ...(managedPolicy?.limits?.maxRuntimeMode === undefined
+            ? {}
+            : { maxRuntimeMode: managedPolicy.limits.maxRuntimeMode }),
           interactionMode: input.thread.interactionMode,
-          cwd,
+          cwd: input.thread.worktreePath ?? project?.workspaceRoot ?? null,
+          ...(extraRoots.length === 0 ? {} : { extraRoots }),
         });
       }),
     });

@@ -12,6 +12,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type TurnItemId,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
 import {
+  CURSOR_DRIVER_KIND,
   cursorMcpServers,
   cursorRuntimeAgentPolicy,
   cursorSdkModelSelection,
@@ -37,6 +39,19 @@ import {
 import { isCursorCancellationError, loggedCursorAgentOptions } from "./CursorAgentSdk.ts";
 
 const decodeCursorSettings = Schema.decodeEffect(CursorSettings);
+
+const shellOutputDelta = (
+  stream: "stdout" | "stderr",
+  data: string,
+  toolCallId?: string,
+): InteractionUpdate => ({
+  type: "shell-output-delta",
+  event: {
+    case: stream,
+    value: { data },
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+  },
+});
 
 describe("CursorAdapterV2", () => {
   it.effect.each([
@@ -836,9 +851,15 @@ describe("CursorAdapterV2", () => {
           instanceId: ProviderInstanceId.make("cursor"),
           model: "composer-2.5",
         },
-        runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/workspace" },
+        runtimePolicy: {
+          runtimeMode,
+          interactionMode: "default",
+          cwd: "/workspace",
+          extraRoots: ["/approved/sibling"],
+        },
         threadId: ThreadId.make("thread-cursor-setting-sources"),
       });
+      assert.deepEqual(options.local?.dirs, ["/approved/sibling"]);
       assert.deepEqual(options.local?.settingSources, [
         "project",
         "user",
@@ -932,4 +953,231 @@ describe("CursorAdapterV2", () => {
       },
     );
   });
+
+  it.effect("attributes live shell output and persists a bounded terminal tail", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "cursor-v2-shell-delta-",
+      });
+      const instanceId = ProviderInstanceId.make("cursor-shell-delta");
+      const threadId = ThreadId.make("thread-cursor-shell-delta");
+      const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const published: Array<{ threadId: ThreadId; itemId: TurnItemId; chunk: string }> = [];
+      const tail = "x".repeat(256 * 1024);
+      const largeChunk = `discarded:${tail.repeat(3)}`;
+      let staleOutput: Effect.Effect<void> | undefined;
+      const shellCall = {
+        type: "shell" as const,
+        args: { command: "echo hi" },
+      };
+      const shellStarted = (callId: string): InteractionUpdate => ({
+        type: "tool-call-started",
+        modelCallId: "model-call-1",
+        callId,
+        toolCall: shellCall,
+      });
+      const shellCompleted = (callId: string): InteractionUpdate => ({
+        type: "tool-call-completed",
+        modelCallId: "model-call-1",
+        callId,
+        toolCall: {
+          ...shellCall,
+          result: {
+            status: "success",
+            value: { stdout: "", stderr: "", exitCode: 0, signal: "", executionTime: 0 },
+          },
+        },
+      });
+      const adapter = makeCursorAdapterV2({
+        instanceId,
+        settings: yield* decodeCursorSettings({}),
+        environment: { HOME: workspace },
+        fileSystem,
+        path,
+        idAllocator,
+        serverConfig: yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(ServerConfig.layerTest(workspace, { prefix: "cursor-v2-delta-cfg-" })),
+        ),
+        runner: {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-delta",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (input) =>
+                Effect.gen(function* () {
+                  const onDelta = input.onDelta!;
+                  const previousTurnOutput = staleOutput;
+                  const runId =
+                    previousTurnOutput === undefined
+                      ? "native-cursor-run-1"
+                      : "native-cursor-run-2";
+                  const emit = (update: InteractionUpdate) => onDelta(update).pipe(Effect.orDie);
+                  staleOutput = emit(shellOutputDelta("stdout", "stale from first turn"));
+                  const wait = Effect.gen(function* () {
+                    if (previousTurnOutput !== undefined) {
+                      yield* previousTurnOutput;
+                      yield* emit({ type: "shell-output-delta", event: { stdout: "next turn" } });
+                      return;
+                    }
+                    yield* emit(shellOutputDelta("stdout", "hello "));
+                    yield* emit(shellOutputDelta("stderr", "unknown id", "missing"));
+                    yield* emit({
+                      type: "shell-output-delta",
+                      event: { case: "stdout", value: { data: 123 }, stdout: "malformed" },
+                    });
+                    yield* emit(shellStarted("shell-call-2"));
+                    yield* emit(shellOutputDelta("stderr", "ambiguous"));
+                    yield* emit({
+                      type: "shell-output-delta",
+                      event: { case: "exit", value: { code: 0 }, toolCallId: "shell-call-1" },
+                    });
+                    yield* emit({
+                      type: "shell-tool-call-delta",
+                      callId: "shell-call-1",
+                      modelCallId: "model-call-1",
+                      stream: "stdout",
+                      content: "world\n",
+                    } as unknown as InteractionUpdate);
+                    yield* emit(shellOutputDelta("stdout", largeChunk, "shell-call-2"));
+                    yield* emit(shellCompleted("shell-call-1"));
+                    yield* emit(shellOutputDelta("stderr", "stale call", "shell-call-1"));
+                    yield* emit(shellOutputDelta("stderr", "still ambiguous"));
+                    yield* emit(shellOutputDelta("stderr", "end", "shell-call-2"));
+                    // The second command's terminal snapshot comes from turn finalization.
+                  });
+                  yield* emit(
+                    shellStarted(
+                      previousTurnOutput === undefined ? "shell-call-1" : "shell-call-3",
+                    ),
+                  );
+                  return {
+                    agentId: "native-cursor-delta",
+                    runId,
+                    wait: wait.pipe(
+                      Effect.as({
+                        id: runId,
+                        requestId: "native-request-delta",
+                        status: "finished" as const,
+                        model: { id: "composer-2.5" },
+                        durationMs: 1,
+                      }),
+                    ),
+                    cancel: Effect.void,
+                  };
+                }),
+            }),
+        },
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-delta"),
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+        publishCommandOutput: (targetThreadId, itemId, chunk) =>
+          Effect.sync(() => {
+            published.push({ threadId: targetThreadId, itemId, chunk });
+          }),
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      const turn: Parameters<typeof runtime.startTurn>[0] = {
+        threadId,
+        providerThread,
+        runId: RunId.make("run-cursor-delta"),
+        runOrdinal: 1,
+        attemptId: RunAttemptId.make("attempt-cursor-delta"),
+        rootNodeId: NodeId.make("node-cursor-delta"),
+        providerTurnOrdinal: 1,
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("cursor-delta-project"),
+          createdBy: "user",
+          creationSource: "web",
+          title: "Cursor command output",
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "composer-2.5" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        message: {
+          messageId: MessageId.make("msg-cursor-delta"),
+          text: "Run echo",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+        modelSelection: { instanceId, model: "composer-2.5" },
+        runtimePolicy,
+      };
+      const collectTurn = runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      yield* runtime.startTurn(turn);
+      const firstTurn = yield* collectTurn;
+      const secondRunId = RunId.make("run-cursor-delta-2");
+      yield* runtime.startTurn({
+        ...turn,
+        runId: secondRunId,
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+        attemptId: RunAttemptId.make("attempt-cursor-delta-2"),
+        rootNodeId: NodeId.make("node-cursor-delta-2"),
+      });
+      const secondTurn = yield* collectTurn;
+      const commands = [...firstTurn, ...secondTurn].flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+          ? [event.turnItem]
+          : [],
+      );
+      const commandId = (nativeItemId: string) =>
+        idAllocator.derive.turnItemFromProviderItem({ driver: CURSOR_DRIVER_KIND, nativeItemId });
+      const command1 = commandId("shell-call-1");
+      const command2 = commandId("shell-call-2");
+      const command3 = commandId("shell-call-3");
+      assert.deepEqual(published, [
+        { threadId, itemId: command1, chunk: "hello " },
+        { threadId, itemId: command1, chunk: "world\n" },
+        { threadId, itemId: command2, chunk: largeChunk },
+        { threadId, itemId: command2, chunk: "end" },
+        { threadId, itemId: command3, chunk: "next turn" },
+      ]);
+      assert.deepEqual(
+        commands.map(({ id, status, output, runId }) => ({ id, status, output, runId })),
+        [
+          { id: command1, status: "running", output: undefined, runId: turn.runId },
+          { id: command2, status: "running", output: undefined, runId: turn.runId },
+          { id: command1, status: "completed", output: "hello world\n", runId: turn.runId },
+          { id: command2, status: "completed", output: `${tail.slice(3)}end`, runId: turn.runId },
+          { id: command3, status: "running", output: undefined, runId: secondRunId },
+          { id: command3, status: "completed", output: "next turn", runId: secondRunId },
+        ],
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer)), Effect.scoped),
+  );
 });

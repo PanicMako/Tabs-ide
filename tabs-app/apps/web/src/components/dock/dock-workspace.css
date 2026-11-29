@@ -82,7 +82,7 @@
   height: 16px;
   padding: 2px;
   border: 1px solid currentColor;
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   gap: 2px;
 }
 .dock-layout-glyph i {
@@ -349,7 +349,7 @@
   padding-right: 8px;
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--radius-surface) var(--radius-surface) 0 0;
   color: var(--muted-foreground);
 }
 html .dock-document-tab > [role="tab"] {
@@ -362,7 +362,7 @@ html .dock-document-tab > [role="tab"] {
   padding: 6px 10px 6px 14px;
   font-size: 13px;
   text-align: left;
-  border-radius: 12px 12px 0 0 !important;
+  border-radius: var(--radius-surface) var(--radius-surface) 0 0 !important;
 }
 .dock-document-tab > [role="tab"] > span {
   overflow: hidden;
@@ -394,14 +394,14 @@ html .dock-document-tab > [role="tab"] {
   left: -13px;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  border-bottom-right-radius: 12px;
+  border-bottom-right-radius: var(--radius-surface);
   box-shadow: 4px 4px 0 4px var(--background);
 }
 .dock-document-tab[data-selected="true"]::after {
   right: -13px;
   border-left: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  border-bottom-left-radius: 12px;
+  border-bottom-left-radius: var(--radius-surface);
   box-shadow: -4px 4px 0 4px var(--background);
 }
 html .dock-tab-close {
@@ -615,7 +615,7 @@ html .dock-tab-close {
   padding: 4px 24px;
   border: 0;
   border-top: 1px solid var(--border);
-  border-radius: 18px 18px 0 0;
+  border-radius: var(--radius-shell) var(--radius-shell) 0 0;
   background: transparent;
   color: var(--muted-foreground);
   font-size: 11px;
@@ -662,7 +662,7 @@ html .dock-tab-close {
   font-size: 12px;
 }
 html .dock-inspector textarea {
-  border-radius: 8px !important;
+  border-radius: var(--radius-control) !important;
   min-height: 76px;
   line-height: 1.6;
   background: var(--background);
@@ -958,7 +958,7 @@ html .dock-inspector textarea {
   margin-right: 2px;
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: var(--muted);
   font: 10px var(--font-mono);
   color: var(--foreground);

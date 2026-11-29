@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { CompanionEmpty } from "./CompanionChrome";
+import { useSettings } from "~/hooks/useSettings";
 import { useThreadTerminalState, terminalActions } from "~/state/terminal";
 import { useActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -9,7 +10,8 @@ import { environmentApi } from "~/connection/environmentApiRegistry";
 import { toastManager } from "~/components/ui/toast";
 import { projectScriptRuntimeEnv } from "~/projectScripts";
 import ThreadTerminalDrawer from "~/components/ThreadTerminalDrawer";
-import { RotateCcwIcon, SquareSplitHorizontalIcon } from "lucide-react";
+import { RotateCcwIcon, SquareSplitHorizontalIcon, SquareSplitVerticalIcon } from "lucide-react";
+import { MAX_TERMINALS_PER_GROUP, type TerminalSplitDirection } from "~/types";
 import { SurfaceSubTabs, type SubTab } from "./designs/shared";
 import { showCustomConfirm } from "~/lib/customConfirm";
 import { terminalSurfaceAttachmentFile } from "~/lib/threadSurfaceAttachment";
@@ -30,6 +32,7 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
   environmentId,
 }: CompanionTerminalPanelProps) {
   const target = useActiveProjectTarget(threadId, environmentId);
+  const confirmTerminalClose = useSettings((settings) => settings.confirmTerminalClose);
   const effectiveThreadId = threadId ?? target?.threadId ?? null;
   const runtimeEnv = useMemo(
     () =>
@@ -40,13 +43,19 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
   );
   const terminalState = useThreadTerminalState(effectiveThreadId);
   const [focusRequestId, setFocusRequestId] = useState(0);
+  const hasReachedSplitLimit =
+    (terminalState?.terminalGroups.find((group) => group.id === terminalState.activeTerminalGroupId)
+      ?.terminalIds.length ?? 0) >= MAX_TERMINALS_PER_GROUP;
 
-  const handleSplit = useCallback(() => {
-    if (!effectiveThreadId || !terminalState) return;
-    const terminalId = createTerminalId();
-    terminalActions.split(effectiveThreadId, terminalId);
-    setFocusRequestId((n) => n + 1);
-  }, [effectiveThreadId, terminalState]);
+  const handleSplit = useCallback(
+    (direction: TerminalSplitDirection) => {
+      if (!effectiveThreadId || !terminalState || hasReachedSplitLimit) return;
+      const terminalId = createTerminalId();
+      terminalActions.split(effectiveThreadId, terminalId, direction);
+      setFocusRequestId((n) => n + 1);
+    },
+    [effectiveThreadId, hasReachedSplitLimit, terminalState],
+  );
 
   const handleNew = useCallback(() => {
     if (!effectiveThreadId || !terminalState) return;
@@ -166,8 +175,12 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
             terminalState.runningTerminalIds?.includes(terminalId),
           );
           if (
-            running &&
-            !(await showCustomConfirm("Close this terminal? Its running process will stop."))
+            confirmTerminalClose &&
+            !(await showCustomConfirm(
+              running
+                ? "Close this terminal? Its running process will stop."
+                : "Close this terminal?",
+            ))
           )
             return;
           for (const terminalId of group) handleClose(terminalId);
@@ -179,11 +192,22 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
             <button
               type="button"
               className="cd-icon"
-              aria-label="Split terminal"
-              title="Split terminal"
-              onClick={handleSplit}
+              aria-label="Split terminal horizontally"
+              title="Split terminal horizontally"
+              disabled={hasReachedSplitLimit}
+              onClick={() => handleSplit("horizontal")}
             >
               <SquareSplitHorizontalIcon aria-hidden="true" size={14} />
+            </button>
+            <button
+              type="button"
+              className="cd-icon"
+              aria-label="Split terminal vertically"
+              title="Split terminal vertically"
+              disabled={hasReachedSplitLimit}
+              onClick={() => handleSplit("vertical")}
+            >
+              <SquareSplitVerticalIcon aria-hidden="true" size={14} />
             </button>
             <button
               type="button"

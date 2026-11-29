@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildThreadTree, markActiveThreadPath, splitSidebarHelpers } from "./threadTree";
+import {
+  buildThreadTree,
+  markActiveThreadPath,
+  resolveAdjacentThreadId,
+  splitSidebarHelpers,
+} from "./threadTree";
 
 const t = (id: string, parent: string | null = null) => ({ id, parentThreadId: parent });
 const none = new Set<string>();
@@ -142,4 +147,16 @@ describe("markActiveThreadPath", () => {
     expect(top("lead")).toMatchObject({ selected: true, familyBar: false, elbowLit: false });
     expect(top("one")).toMatchObject({ railLit: false });
   });
+});
+
+it("traverses visible conversation rows in order without wrapping", () => {
+  const rows = ["pinned", "first", "nested", "last"];
+  expect(resolveAdjacentThreadId(rows, "first", "next")).toBe("nested");
+  expect(resolveAdjacentThreadId(rows, "first", "previous")).toBe("pinned");
+  expect(resolveAdjacentThreadId(rows, "pinned", "previous")).toBeNull();
+  expect(resolveAdjacentThreadId(rows, "last", "next")).toBeNull();
+  expect(resolveAdjacentThreadId(rows, "hidden", "next")).toBeNull();
+  expect(resolveAdjacentThreadId(rows, null, "next")).toBe("pinned");
+  expect(resolveAdjacentThreadId(rows, null, "previous")).toBe("last");
+  expect(resolveAdjacentThreadId([], null, "previous")).toBeNull();
 });

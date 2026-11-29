@@ -1,3 +1,4 @@
+import { RemoteCloneProviderSettings } from "./RemoteCloneProviderSettings";
 import { CommitDraftSettings } from "./CommitDraftSettings";
 import { SourceControlFlowSettings } from "./SourceControlFlowSettings";
 import { SourceControlWritingSettings } from "./SourceControlWritingSettings";
@@ -13,6 +14,10 @@ import {
   GitLabIcon,
   AzureDevOpsIcon,
   BitbucketIcon,
+  ForgejoIcon,
+  GitCafeIcon,
+  CursorOriginIcon,
+  TanStackSourceIcon,
   GitIcon,
   JujutsuIcon,
 } from "~/components/Icons";
@@ -20,7 +25,14 @@ import { cn } from "~/lib/utils";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsSection, SettingsPageTitle } from "./SettingsLayout";
 import { BitbucketTokenSettings } from "./BitbucketTokenSettings";
+import { GitHubHostSettings } from "./GitHubHostSettings";
 import { GitCafeTokenSettings } from "./GitCafeTokenSettings";
+import { TanStackSourceSettings } from "./TanStackSourceSettings";
+import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
+import { useServerConfig } from "~/state/settings";
+import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { renderMessageSlot, useT } from "~/i18n/I18nProvider";
+import { isProjectCloneProviderOffered, PROJECT_CLONE_PROVIDERS } from "../CommandPalette.logic";
 
 const SOURCE_CONTROL_COMMANDS: Record<string, { name: string; install?: string; login?: string }> =
   {
@@ -54,6 +66,21 @@ const SOURCE_CONTROL_PROVIDER_ICONS = {
   gitlab: GitLabIcon,
   "azure-devops": AzureDevOpsIcon,
   bitbucket: BitbucketIcon,
+  forgejo: ForgejoIcon,
+  gitcafe: GitCafeIcon,
+  "cursor-origin": CursorOriginIcon,
+  "tanstack-source": TanStackSourceIcon,
+};
+
+const SOURCE_CONTROL_PROVIDER_LABELS: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  "azure-devops": "Azure DevOps",
+  bitbucket: "Bitbucket",
+  forgejo: "Forgejo / Gitea",
+  gitcafe: "GitCafe",
+  "cursor-origin": "Cursor Origin",
+  "tanstack-source": "TanStack Source",
 };
 
 const VCS_ICONS = {
@@ -86,8 +113,30 @@ export function SourceControlSettingsPanel({
   startProviderAction,
   providerActionBusy,
 }: SourceControlSettingsPanelProps) {
+  const t = useT();
   const { data, isLoading, error, refetch, isFetching } = useSourceControlDiscovery();
+  const primaryConfig = useServerConfig();
+  const supportsOfferedProviders =
+    primaryConfig?.environment.capabilities.offeredSourceControlProviders === true;
+  const offeredProviders = useSettings((settings) => settings.offeredSourceControlProviders);
+  const { updateSettings } = useUpdateSettings();
   const [isJjExpanded, setIsJjExpanded] = useState(false);
+  const useGitHubTerminal = () => {
+    startProviderAction({
+      provider: "github",
+      providerName: "GitHub CLI",
+      command: "gh auth login",
+      kind: "login",
+    });
+  };
+
+  const accounts = (
+    <SourceControlAccountSettings
+      primary={primaryConfig}
+      onUseTerminal={providerActionBusy ? undefined : useGitHubTerminal}
+      onPrimaryAccountChanged={() => void refetch()}
+    />
+  );
 
   const handleScan = () => {
     refetch();
@@ -100,7 +149,7 @@ export function SourceControlSettingsPanel({
       className="size-5 rounded-full p-0 text-muted-foreground hover:text-foreground"
       onClick={handleScan}
       disabled={isLoading || isFetching}
-      aria-label="Rescan server environment"
+      aria-label={t("Rescan server environment")}
     >
       <RefreshCwIcon className={cn("size-3.5", (isLoading || isFetching) && "animate-spin")} />
     </Button>
@@ -110,17 +159,23 @@ export function SourceControlSettingsPanel({
     return (
       <div className="space-y-6">
         <div data-slot="settings-page-header" className="mb-2 space-y-1.5">
-          <SettingsPageTitle className="mb-2">Source Control</SettingsPageTitle>
+          <SettingsPageTitle className="mb-2">{t("Source Control")}</SettingsPageTitle>
           <p className="text-sm text-muted-foreground">
-            Manage version control systems, code hosting providers, and authentication status.
+            {t(
+              "Manage version control systems, code hosting providers, and authentication status.",
+            )}
           </p>
         </div>
         <CommitDraftSettings />
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
-        <SettingsSection title="Version Control" headerAction={scanButton}>
+        <RemoteCloneProviderSettings />
+        {accounts}
+        <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
+        <TanStackSourceSettings />
+        <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-muted-foreground">
-            Scanning environment...
+            {t("Scanning environment...")}
           </div>
         </SettingsSection>
       </div>
@@ -131,17 +186,25 @@ export function SourceControlSettingsPanel({
     return (
       <div className="space-y-6">
         <div data-slot="settings-page-header" className="mb-2 space-y-1.5">
-          <SettingsPageTitle className="mb-2">Source Control</SettingsPageTitle>
+          <SettingsPageTitle className="mb-2">{t("Source Control")}</SettingsPageTitle>
           <p className="text-sm text-muted-foreground">
-            Manage version control systems, code hosting providers, and authentication status.
+            {t(
+              "Manage version control systems, code hosting providers, and authentication status.",
+            )}
           </p>
         </div>
         <CommitDraftSettings />
         <SourceControlFlowSettings />
         <SourceControlWritingSettings />
-        <SettingsSection title="Version Control" headerAction={scanButton}>
+        <RemoteCloneProviderSettings />
+        {accounts}
+        <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
+        <TanStackSourceSettings />
+        <SettingsSection title={t("Version Control")} headerAction={scanButton}>
           <div className="p-6 text-center text-xs text-destructive">
-            Failed to scan environment: {error instanceof Error ? error.message : String(error)}
+            {t("Failed to scan environment: {error}", {
+              error: error instanceof Error ? error.message : String(error),
+            })}
           </div>
         </SettingsSection>
       </div>
@@ -166,9 +229,11 @@ export function SourceControlSettingsPanel({
     <div className="space-y-6">
       <div data-slot="settings-page-header">
         <div className="space-y-1.5">
-          <SettingsPageTitle className="mb-2">Source Control</SettingsPageTitle>
+          <SettingsPageTitle className="mb-2">{t("Source Control")}</SettingsPageTitle>
           <p className="text-sm text-muted-foreground">
-            Manage version control systems, code hosting providers, and authentication status.
+            {t(
+              "Manage version control systems, code hosting providers, and authentication status.",
+            )}
           </p>
         </div>
         <div
@@ -186,7 +251,11 @@ export function SourceControlSettingsPanel({
       <CommitDraftSettings />
       <SourceControlFlowSettings />
       <SourceControlWritingSettings />
-      <SettingsSection title="Version Control" headerAction={scanButton}>
+      <RemoteCloneProviderSettings />
+      {accounts}
+      <GitHubHostSettings onPrimaryChanged={() => void refetch()} />
+      <TanStackSourceSettings />
+      <SettingsSection title={t("Version Control")} headerAction={scanButton}>
         {vcs.map((item) => {
           const Icon = VCS_ICONS[item.system as keyof typeof VCS_ICONS];
           const dotClassName = itemStatusDot(item);
@@ -219,20 +288,20 @@ export function SourceControlSettingsPanel({
                       ) : null}
                       {item.system === "jujutsu" && (
                         <Badge variant="warning" size="sm">
-                          Coming Soon
+                          {t("Coming Soon")}
                         </Badge>
                       )}
                       {item.available && (
                         <Badge variant="success" size="sm">
-                          Available
+                          {t("Available")}
                         </Badge>
                       )}
                     </div>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground/80">
                       {item.system === "git" ? (
-                        <span>Git is configured and available for code operations.</span>
+                        <span>{t("Git is configured and available for code operations.")}</span>
                       ) : (
-                        <span>Support for Jujutsu is coming soon.</span>
+                        <span>{t("Support for Jujutsu is coming soon.")}</span>
                       )}
                     </p>
                   </div>
@@ -253,7 +322,7 @@ export function SourceControlSettingsPanel({
                         }
                       >
                         <DownloadIcon className="size-3.5" />
-                        Install
+                        {t("Install")}
                       </Button>
                     )}
                     {hasDetails && (
@@ -277,8 +346,9 @@ export function SourceControlSettingsPanel({
               </div>
               {hasDetails && isExpanded && (
                 <div className="border-t border-border/60 bg-muted/10 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                  Jujutsu (jj) is a next-generation Git-compatible version control system. Support
-                  for local Jujutsu workspaces is coming in a future release.
+                  {t(
+                    "Jujutsu (jj) is a next-generation Git-compatible version control system. Support for local Jujutsu workspaces is coming in a future release.",
+                  )}
                 </div>
               )}
             </div>
@@ -286,7 +356,14 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
-      <SettingsSection title="Source Control Providers">
+      <SettingsSection
+        title={t("Source Control Providers")}
+        description={
+          supportsOfferedProviders
+            ? t("Choose which hosts appear when cloning a project.")
+            : undefined
+        }
+      >
         {providers.map((item) => {
           const Icon =
             item.provider in SOURCE_CONTROL_PROVIDER_ICONS
@@ -295,6 +372,8 @@ export function SourceControlSettingsPanel({
                 ]
               : null;
           const dotClassName = itemStatusDot(item);
+          const cloneProvider = PROJECT_CLONE_PROVIDERS.find((kind) => kind === item.provider);
+          const providerLabel = SOURCE_CONTROL_PROVIDER_LABELS[item.provider] ?? item.provider;
 
           return (
             <div key={item.provider} className="border-t border-border/60 first:border-t-0">
@@ -315,19 +394,19 @@ export function SourceControlSettingsPanel({
                         </span>
                       )}
                       <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground capitalize">
-                        {item.provider === "azure-devops" ? "Azure DevOps" : item.provider}
+                        {providerLabel}
                       </span>
                       {item.cliAvailable && item.version ? (
                         <code className="text-xs text-muted-foreground">{item.version}</code>
                       ) : null}
                       {item.cliAvailable && !item.authenticated && (
                         <Badge variant="warning" size="sm">
-                          Not authenticated
+                          {t("Not authenticated")}
                         </Badge>
                       )}
                       {item.cliAvailable && item.authenticated && (
                         <Badge variant="success" size="sm">
-                          Authenticated
+                          {t("Authenticated")}
                         </Badge>
                       )}
                     </div>
@@ -335,22 +414,30 @@ export function SourceControlSettingsPanel({
                       {item.cliAvailable ? (
                         item.authenticated ? (
                           <span>
-                            Authenticated as{" "}
-                            <strong>
-                              <RedactedSensitiveText
-                                value={item.authenticatedAs}
-                                ariaLabel="Toggle source control account visibility"
-                                revealTooltip="Click to reveal account"
-                                hideTooltip="Click to hide account"
-                              />
-                            </strong>
-                            . Pull request and issue integrations are enabled.
+                            {renderMessageSlot(
+                              t(
+                                "Authenticated as {account}. Pull request and issue integrations are enabled.",
+                              ),
+                              "account",
+                              <strong>
+                                <RedactedSensitiveText
+                                  value={item.authenticatedAs}
+                                  ariaLabel={t("Toggle source control account visibility")}
+                                  revealTooltip={t("Click to reveal account")}
+                                  hideTooltip={t("Click to hide account")}
+                                />
+                              </strong>,
+                            )}
                           </span>
                         ) : (
                           <span>
-                            CLI is installed, but not authenticated. Run the authentication command
-                            for <strong>{item.provider}</strong> on your server host to enable pull
-                            request integrations.
+                            {renderMessageSlot(
+                              t(
+                                "CLI is installed, but not authenticated. Run the authentication command for {provider} on your server host to enable pull request integrations.",
+                              ),
+                              "provider",
+                              <strong>{item.provider}</strong>,
+                            )}
                           </span>
                         )
                       ) : (
@@ -377,10 +464,11 @@ export function SourceControlSettingsPanel({
                         }
                       >
                         <DownloadIcon className="size-3.5" />
-                        Install
+                        {t("Install")}
                       </Button>
                     )}
                     {item.cliAvailable &&
+                      item.provider !== "github" &&
                       !item.authenticated &&
                       SOURCE_CONTROL_COMMANDS[item.provider]?.login && (
                         <Button
@@ -398,10 +486,25 @@ export function SourceControlSettingsPanel({
                           }
                         >
                           <LogInIcon className="size-3.5" />
-                          Sign in
+                          {t("Sign in")}
                         </Button>
                       )}
-                    <Switch checked={item.cliAvailable && item.authenticated} disabled />
+                    {supportsOfferedProviders && cloneProvider && (
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>{t("Offer in project picker")}</span>
+                        <Switch
+                          aria-label={t("Offer {provider} in the project picker", {
+                            provider: providerLabel,
+                          })}
+                          checked={isProjectCloneProviderOffered(cloneProvider, offeredProviders)}
+                          onCheckedChange={(checked) =>
+                            void updateSettings({
+                              offeredSourceControlProviders: { [cloneProvider]: checked },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
               </div>
@@ -410,13 +513,13 @@ export function SourceControlSettingsPanel({
         })}
       </SettingsSection>
 
-      <BitbucketTokenSettings />
+      <BitbucketTokenSettings onPrimaryChanged={() => void refetch()} />
       <GitCafeTokenSettings />
 
       <p className="text-xs text-muted-foreground/60 px-0.5">
-        Install the required CLI tools to enable provider authentication and pull request
-        integrations. Tabs scans your environment automatically — hit the refresh icon above to
-        re-scan.
+        {t(
+          "Install the required CLI tools to enable provider authentication and pull request integrations. Tabs scans your environment automatically — hit the refresh icon above to re-scan.",
+        )}
       </p>
     </div>
   );

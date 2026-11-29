@@ -125,6 +125,13 @@ export const INTERNAL_ACTIONS = [
     icon: "branch",
   },
   {
+    id: "issues",
+    label: "Issues",
+    detail: "Browse, create and link this project's issues",
+    group: "Workspace",
+    icon: "issues",
+  },
+  {
     id: "isolated-agent",
     label: "Isolated agent",
     detail: "Start a task in a new Git worktree",
@@ -544,6 +551,7 @@ export function actionAccentIdentity(action: BuiltInQuickAction): string {
     usage: "usage",
     settings: "settings",
     clipboard: "clipboard",
+    issues: "git",
     inbox: "agents",
     away: "agents",
     toggles: "settings",

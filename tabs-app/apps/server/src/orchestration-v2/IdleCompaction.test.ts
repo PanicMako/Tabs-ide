@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as DateTime from "effect/DateTime";
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction";
+import { idleCompactionWindow, type IdleCompactionCandidate } from "./IdleCompaction";
 
 const NOW = Date.parse("2026-01-01T12:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -9,13 +9,11 @@ function records(
   overrides: {
     thread?: Record<string, unknown>;
     run?: Record<string, unknown>;
-    usage?: Record<string, unknown> | null;
+    usage?: Record<string, unknown>;
     messageText?: string;
-    runtimeRequests?: unknown[];
-    contextTransfers?: unknown[];
     providerThread?: Record<string, unknown>;
   } = {},
-): IdleCompactionRecords {
+): IdleCompactionCandidate {
   const run = {
     id: "run-1",
     ordinal: 1,
@@ -24,6 +22,8 @@ function records(
     completedAt: DateTime.makeUnsafe(NOW - 300_000),
     userMessageId: "msg-1",
     providerThreadId: "pt-1",
+    activeAttemptId: "attempt-1",
+    modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet" },
     providerInstanceId: "claudeAgent",
     ...overrides.run,
   };
@@ -38,35 +38,27 @@ function records(
       lineage: { relationshipToParent: "root" },
       activeProviderThreadId: "pt-1",
       providerInstanceId: "claudeAgent",
+      modelSelection: run.modelSelection,
       ...overrides.thread,
     },
-    runs: [run],
-    messages: [{ id: "msg-1", text: overrides.messageText ?? "please refactor" }],
-    providerThreads: [
-      {
-        id: "pt-1",
-        driver: "claudeAgent",
-        providerInstanceId: "claudeAgent",
-        ...overrides.providerThread,
-      },
-    ],
-    providerTurns:
-      overrides.usage === null
-        ? []
-        : [
-            {
-              providerThreadId: "pt-1",
-              tokenUsage: {
-                usedTokens: 150_000,
-                promptCacheExpiresAt: iso(NOW + 30 * 60_000),
-                updatedAt: iso(NOW - 300_000),
-                ...overrides.usage,
-              },
-            },
-          ],
-    runtimeRequests: overrides.runtimeRequests ?? [],
-    turnItems: [],
-    contextTransfers: overrides.contextTransfers ?? [],
+    run,
+    message: { id: "msg-1", text: overrides.messageText ?? "please refactor" },
+    providerThread: {
+      id: "pt-1",
+      appThreadId: "thread-1",
+      ownerNodeId: null,
+      driver: "claudeAgent",
+      providerInstanceId: "claudeAgent",
+      nativeThreadRef: { nativeId: "native-1" },
+      status: "active",
+      ...overrides.providerThread,
+    },
+    usage: {
+      usedTokens: 200_000,
+      promptCacheExpiresAt: iso(NOW + 30 * 60_000),
+      updatedAt: iso(NOW - 300_000),
+      ...overrides.usage,
+    },
   } as never;
 }
 
@@ -80,14 +72,16 @@ describe("idleCompactionWindow", () => {
   });
 
   it("skips small contexts and unknown or expired caches", () => {
-    expect(idleCompactionWindow(records({ usage: { usedTokens: 99_999 } }), NOW)).toBeNull();
+    expect(idleCompactionWindow(records({ usage: { usedTokens: 199_999 } }), NOW)).toBeNull();
     expect(
       idleCompactionWindow(records({ usage: { promptCacheExpiresAt: undefined } }), NOW),
     ).toBeNull();
     expect(
       idleCompactionWindow(records({ usage: { promptCacheExpiresAt: iso(NOW - 1) } }), NOW),
     ).toBeNull();
-    expect(idleCompactionWindow(records({ usage: null }), NOW)).toBeNull();
+    expect(
+      idleCompactionWindow(records({ usage: { promptCacheExpiresAt: iso(NOW + 3_600_001) } }), NOW),
+    ).toBeNull();
   });
 
   it("skips threads that are archived, settled, snoozed, deleted or not top-level", () => {
@@ -109,24 +103,35 @@ describe("idleCompactionWindow", () => {
     expect(idleCompactionWindow(records({ messageText: " /Compact " }), NOW)).toBeNull();
   });
 
-  it("leaves threads with something pending alone", () => {
-    expect(
-      idleCompactionWindow(records({ runtimeRequests: [{ status: "pending" }] }), NOW),
-    ).toBeNull();
+  it("leaves Claude background work alone", () => {
     expect(
       idleCompactionWindow(
-        records({
-          contextTransfers: [{ type: "merge_back", targetThreadId: "thread-1", status: "pending" }],
-        }),
+        records({ providerThread: { pendingBackgroundTasks: [{ taskId: "shell-1" }] } }),
         NOW,
       ),
     ).toBeNull();
   });
 
   it("only compacts a thread that is still on its Claude session", () => {
-    expect(idleCompactionWindow(records({ providerThread: { driver: "codex" } }), NOW)).toBeNull();
+    for (const providerThread of [
+      { driver: "codex" },
+      { appThreadId: "another-thread" },
+      { ownerNodeId: "another-node" },
+      { nativeThreadRef: null },
+      { contextStartRunId: "previous-context" },
+    ]) {
+      expect(idleCompactionWindow(records({ providerThread }), NOW)).toBeNull();
+    }
     expect(
       idleCompactionWindow(records({ thread: { providerInstanceId: "work" } }), NOW),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(
+        records({
+          thread: { modelSelection: { instanceId: "claudeAgent", model: "claude-opus" } },
+        }),
+        NOW,
+      ),
     ).toBeNull();
     expect(
       idleCompactionWindow(records({ thread: { activeProviderThreadId: "pt-2" } }), NOW),

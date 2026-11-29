@@ -26,6 +26,7 @@ import {
   paceOf,
   providersWithLimits,
   remainingPercent,
+  resolveUsageFallback,
   compareRunways,
   windowRunway,
 } from "./usageLimits.ts";
@@ -57,6 +58,43 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+describe("new-conversation usage fallback", () => {
+  const defaultSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+  const fallbackSelection = { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" };
+  const exhausted = provider({
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [{ ...window, usedPercent: 100, modelIds: ["gpt"] }],
+    },
+  });
+  const fallback = provider({
+    instanceId: fallbackSelection.instanceId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+  });
+
+  it("selects a configured available model for a current matching usage limit", () => {
+    expect(
+      resolveUsageFallback({
+        defaultSelection,
+        fallbackSelection,
+        providers: [exhausted, fallback],
+        now,
+      }),
+    ).toEqual(fallbackSelection);
+  });
+
+  it("keeps the default when the usage window reset or the fallback is disabled", () => {
+    const input = { defaultSelection, fallbackSelection, providers: [exhausted, fallback], now };
+    expect(resolveUsageFallback({ ...input, now: Date.parse(window.resetsAt) })).toBeNull();
+    expect(
+      resolveUsageFallback({ ...input, providers: [exhausted, { ...fallback, enabled: false }] }),
+    ).toBeNull();
+    expect(
+      resolveUsageFallback({ ...input, defaultSelection: { ...defaultSelection, model: "other" } }),
+    ).toBeNull();
+  });
+});
 
 describe("pace", () => {
   it("places the clock three fifths through a five-hour window with two hours left", () => {

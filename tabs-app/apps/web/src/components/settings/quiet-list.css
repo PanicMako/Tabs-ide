@@ -1,0 +1,72 @@
+/* Quiet editable lists for settings: hairline rows, theme font roles, honest empty states. */
+.quiet-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.quiet-list-row {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.quiet-list-main {
+  min-width: 0;
+  flex: 1;
+}
+.quiet-list-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-row, var(--font-sans));
+  font-weight: var(--font-row-weight, 500);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+.quiet-list-meta {
+  display: block;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-weight: var(--font-supporting-weight, 400);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.quiet-list-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.quiet-list-empty {
+  padding: 14px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+.quiet-list-note {
+  margin: 8px 0 0;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.quiet-list-note[data-tone="error"] {
+  color: var(--destructive);
+}
+.quiet-list-heading {
+  margin: 0 0 8px;
+  font-family: var(--font-row, var(--font-sans));
+  font-weight: var(--font-row-weight, 500);
+  font-size: 13px;
+  color: var(--foreground);
+}

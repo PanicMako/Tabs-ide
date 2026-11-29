@@ -41,6 +41,7 @@ import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
 } from "@tabs/shared/model";
+import { codexExecLaunchArgs, resolveCodexLaunchArgs } from "../provider/Layers/codexLaunchArgs.ts";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 
 const CODEX_GIT_TEXT_GENERATION_REASONING_EFFORT = "low";
@@ -203,6 +204,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         codexConfig.binaryPath || "codex",
         [
           "exec",
+          ...codexExecLaunchArgs(resolveCodexLaunchArgs(codexConfig.launchArgs, environment)),
           "--ephemeral",
           "--skip-git-repo-check",
           "-s",
@@ -402,10 +404,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       "generateThreadTitle",
       input.attachments,
     );
-    const { prompt, outputSchema } = buildThreadTitlePrompt({
-      message: input.message,
-      attachments: input.attachments,
-    });
+    const { prompt, outputSchema } = buildThreadTitlePrompt(input);
 
     const generated = yield* runCodexJson({
       operation: "generateThreadTitle",

@@ -725,6 +725,25 @@ export const PullRequestReferenceCandidateList = Schema.Struct({
 });
 export type PullRequestReferenceCandidateList = typeof PullRequestReferenceCandidateList.Type;
 
+export const PullRequestFilterOptionsInput = Schema.Struct({
+  kind: Schema.Literals(["labels", "authors", "references"]),
+  projectId: Schema.optional(ProjectId),
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(100))),
+  host: Schema.optional(TrimmedNonEmptyString),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  query: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
+  sigil: Schema.optional(PullRequestReferenceSigil),
+});
+export type PullRequestFilterOptionsInput = typeof PullRequestFilterOptionsInput.Type;
+
+export const PullRequestFilterOptions = Schema.Struct({
+  labels: Schema.Array(PullRequestLabel),
+  authors: Schema.Array(PullRequestActor),
+  references: Schema.Array(PullRequestReferenceCandidate),
+  truncated: Schema.Boolean,
+});
+export type PullRequestFilterOptions = typeof PullRequestFilterOptions.Type;
+
 /** Account discovery never needs the originating project's private repository metadata. */
 export const PullRequestRoutingIdentityInput = Schema.Struct({
   host: TrimmedNonEmptyString,
@@ -878,6 +897,13 @@ export const PullRequestInvalidateInput = Schema.Struct({
 });
 export type PullRequestInvalidateInput = typeof PullRequestInvalidateInput.Type;
 
+export const PullRequestReportStateInput = Schema.Struct({
+  reference: PullRequestRef,
+  state: PullRequestState,
+  isDraft: Schema.optional(Schema.Boolean),
+});
+export type PullRequestReportStateInput = typeof PullRequestReportStateInput.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -1013,6 +1039,23 @@ export const PullRequestDiffInput = Schema.Struct({
   commit: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestDiffInput = typeof PullRequestDiffInput.Type;
+
+const PullRequestLineCount = Schema.Struct({
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+
+/** Null when the host cannot supply a complete per-file split. */
+export const PullRequestChangeBreakdown = Schema.NullOr(
+  Schema.Struct({
+    code: PullRequestLineCount,
+    tests: PullRequestLineCount,
+    mocks: PullRequestLineCount,
+    generated: PullRequestLineCount,
+    docs: PullRequestLineCount,
+  }),
+);
+export type PullRequestChangeBreakdown = typeof PullRequestChangeBreakdown.Type;
 
 /** Real line counts for a file whose hunks the host withheld from the patch. */
 export const PullRequestOmittedFileStat = Schema.Struct({
@@ -1342,6 +1385,10 @@ const PROVIDER_REQUIREMENT: Partial<
     missing:
       "Azure CLI (`az`) with the Azure DevOps extension is required. Install `az`, then run `az extension add --name azure-devops`.",
     unauthenticated: "Azure CLI is not signed in. Run `az login` and retry.",
+  },
+  "tanstack-source": {
+    missing: "Set SRC_TOKEN on the Tabs server or install the src CLI and run `src auth login --web`.",
+    unauthenticated: "TanStack Source rejected the server credential. Check SRC_TOKEN or sign in again with `src auth login --web`.",
   },
   bitbucket: {
     missing:

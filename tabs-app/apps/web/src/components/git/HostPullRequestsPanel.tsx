@@ -1,18 +1,35 @@
+import { isTestChangedFile } from "@tabs/shared/changedFileKind";
+import { useHideTestFilesStore } from "~/stores/hideTestFilesStore";
+import { HideTestFilesToggle } from "../HideTestFilesToggle";
 import type {
   NativeApi,
   ProjectId,
   PullRequestAction,
   PullRequestListEntry,
+  PullRequestListInput,
   PullRequestMergeMethod,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
   PullRequestReviewVerdict,
+  PullRequestUpdateMethod,
 } from "@tabs/contracts";
+import { useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { toastManager } from "../ui/toast";
 import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestComposerTextarea } from "./PullRequestComposerTextarea";
+import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdown";
+import { PullRequestEditDialog } from "./PullRequestEditDialog";
+import {
+  PullRequestLabelsSection,
+  PullRequestReviewersSection,
+} from "./PullRequestMetadataControls";
+import {
+  parsePullRequestFilterSearch,
+  PullRequestFilterSearch,
+  type PullRequestFilterScope,
+} from "./PullRequestFilterSearch";
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -33,6 +50,7 @@ const FILTERS: ReadonlyArray<{ value: StateFilter; label: string }> = [
 export const HOST_PULL_REQUEST_PROVIDERS: ReadonlySet<string> = new Set([
   "forgejo",
   "gitcafe",
+  "tanstack-source",
   "cursor-origin",
 ]);
 
@@ -41,6 +59,7 @@ export function isHostPullRequestProvider(provider: string | null | undefined): 
 }
 
 function hostLabel(provider: string): string {
+  if (provider === "tanstack-source") return "TanStack Source";
   return provider === "gitcafe"
     ? "GitCafe"
     : provider === "cursor-origin"
@@ -50,32 +69,101 @@ function hostLabel(provider: string): string {
 
 /**
  * The pull requests of a project on a host the git layer has no support for. Rows come from the
- * server's own pull-request service and open on the host; actions stay on the host's pages until
- * this surface can drive them.
+ * server's own pull-request service and drive host-supported actions, reviews, and metadata.
  */
 export function HostPullRequestsPanel({
   api,
   projectId,
   provider,
   branchName,
+  environmentId,
+  filterScope,
 }: {
   api: NativeApi | null;
   projectId: ProjectId | null;
   provider: string;
   branchName: string;
+  environmentId?: string | undefined;
+  filterScope?: PullRequestFilterScope | null;
 }) {
   const [state, setState] = useState<StateFilter>("open");
   const [openNumber, setOpenNumber] = useState<number | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const search = parsePullRequestFilterSearch(searchQuery);
+  const submitSearch = (value: string) => {
+    setSearchQuery(value.trim());
+    setOpenNumber(null);
+  };
   const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ["host-pull-requests", projectId, state],
+  const query = useInfiniteQuery({
+    queryKey: [
+      "host-pull-requests",
+      environmentId,
+      projectId,
+      provider,
+      state,
+      search.filters,
+      search.text,
+    ],
     enabled: api !== null && projectId !== null,
-    queryFn: () => api!.pullRequests.list({ state, projectId: projectId!, limit: 50 }),
+    initialPageParam: undefined as PullRequestListInput["cursors"],
+    queryFn: ({ pageParam }) =>
+      api!.pullRequests.list({
+        ...(pageParam === undefined ? {} : { cursors: pageParam }),
+        state,
+        projectId: projectId!,
+        limit: 50,
+        ...(search.filters ? { filters: search.filters } : {}),
+        ...(search.text ? { query: search.text } : {}),
+      }),
+    getNextPageParam: (last, _pages, _lastParam, previous) => {
+      const cursors = last.nextCursors ?? {};
+      const keys = Object.keys(cursors);
+      if (
+        keys.length === 0 ||
+        previous.some(
+          (page) =>
+            page &&
+            Object.keys(page).length === keys.length &&
+            keys.every((key) => page[key] === cursors[key]),
+        )
+      )
+        return undefined;
+      return cursors;
+    },
     staleTime: 15_000,
   });
 
-  const entries: ReadonlyArray<PullRequestListEntry> = query.data?.entries ?? [];
-  const failure = query.data?.errors[0]?.message ?? query.data?.providers[0]?.detail ?? null;
+  const entriesById = new Map<string, PullRequestListEntry>();
+  for (const page of query.data?.pages ?? []) {
+    for (const entry of page.entries) {
+      const key = `${entry.host}/${entry.repository}#${entry.number}`;
+      if (!entriesById.has(key)) entriesById.set(key, entry);
+    }
+  }
+  const listedEntries = [...entriesById.values()].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  const first = listedEntries[0];
+  const scope: PullRequestFilterScope | null = first
+    ? { projectId: first.projectId, host: first.host, repository: first.repository }
+    : (filterScope ?? (projectId ? { projectId } : null));
+  const exact =
+    search.reference && scope?.host && scope.repository
+      ? {
+          projectId: scope.projectId,
+          host: scope.host,
+          repository: scope.repository,
+          number: search.reference,
+        }
+      : null;
+  const entries =
+    search.reference === undefined
+      ? listedEntries
+      : listedEntries.filter((entry) => entry.number === search.reference);
+  const firstPage = query.data?.pages[0];
+  const failure = firstPage?.errors[0]?.message ?? firstPage?.providers[0]?.detail ?? null;
 
   return (
     <div className="space-y-3">
@@ -95,29 +183,76 @@ export function HostPullRequestsPanel({
         </div>
         <span className="text-xs text-muted-foreground">{hostLabel(provider)}</span>
       </div>
+      <form
+        role="search"
+        aria-label="Search pull requests"
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitSearch(searchInput);
+        }}
+      >
+        <PullRequestFilterSearch
+          api={api}
+          environmentId={environmentId}
+          scope={scope}
+          value={searchInput}
+          onValueChange={setSearchInput}
+          onSelect={submitSearch}
+          placeholder="Search title, author:, label:, or #number"
+        />
+        {searchQuery ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSearchInput("");
+              submitSearch("");
+            }}
+          >
+            Clear
+          </Button>
+        ) : null}
+      </form>
 
-      {query.isLoading ? (
+      {exact && api ? (
+        <HostPullRequestDetail
+          key={exact.number}
+          api={api}
+          projectId={exact.projectId}
+          repository={exact.repository}
+          host={exact.host}
+          number={exact.number}
+          environmentId={environmentId}
+          showHeading
+          onChanged={() => void queryClient.invalidateQueries({ queryKey: ["host-pull-requests"] })}
+        />
+      ) : query.isLoading ? (
         <p className="text-xs text-muted-foreground">Loading pull requests…</p>
-      ) : query.isError ? (
+      ) : query.isError && !firstPage ? (
         <p className="text-xs text-destructive-foreground">
           {query.error instanceof Error ? query.error.message : "Could not read pull requests."}
         </p>
       ) : entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          {failure ?? `No ${state === "all" ? "" : `${state} `}pull requests in this repository.`}
+          {failure ??
+            (searchQuery
+              ? "No matching pull requests in this repository."
+              : `No ${state === "all" ? "" : `${state} `}pull requests in this repository.`)}
         </p>
       ) : (
-        <ul className="space-y-1.5" aria-label="Pull requests">
+        <ul aria-label="Pull requests">
           {entries.map((entry) => (
             <li
               key={`${entry.host}/${entry.repository}#${entry.number}`}
-              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-card p-3"
+              className="flex flex-wrap items-start justify-between gap-3 border-b border-border/50 px-1 py-3 last:border-b-0"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="truncate text-sm font-medium text-foreground">
-                  <span className="text-muted-foreground">#{entry.number}</span> {entry.title}
+                <p className="truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
+                  <span className="text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">#{entry.number}</span> {entry.title}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p className="truncate text-xs text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                   {entry.headBranch} → {entry.baseBranch}
                   {entry.headBranch === branchName ? " · this branch" : ""}
                   {entry.author ? ` · @${entry.author.login}` : ""}
@@ -126,6 +261,21 @@ export function HostPullRequestsPanel({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="text-xs capitalize text-muted-foreground">{entry.state}</span>
+                {entry.additions || entry.deletions ? (
+                  <PullRequestChangeBreakdownStat
+                    api={api}
+                    environmentId={environmentId}
+                    reference={{
+                      projectId: entry.projectId,
+                      repository: entry.repository,
+                      host: entry.host,
+                      number: entry.number,
+                    }}
+                    additions={entry.additions}
+                    deletions={entry.deletions}
+                    className="text-xs"
+                  />
+                ) : null}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -138,6 +288,7 @@ export function HostPullRequestsPanel({
                   href={entry.url}
                   target="_blank"
                   rel="noreferrer"
+                  data-link-target="system"
                   aria-label={`Open pull request ${entry.number} on ${hostLabel(provider)}`}
                   className="text-muted-foreground hover:text-foreground"
                 >
@@ -152,6 +303,7 @@ export function HostPullRequestsPanel({
                     repository={entry.repository}
                     host={entry.host}
                     number={entry.number}
+                    environmentId={environmentId}
                     onChanged={() =>
                       void queryClient.invalidateQueries({ queryKey: ["host-pull-requests"] })
                     }
@@ -162,12 +314,32 @@ export function HostPullRequestsPanel({
           ))}
         </ul>
       )}
+      {!exact && query.hasNextPage && (
+        <div className="space-y-2">
+          {query.isFetchNextPageError && (
+            <p role="alert" className="text-xs text-destructive-foreground">
+              Could not load more pull requests.
+            </p>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? "Loading more…" : "Load more pull requests"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
 const ACTION_LABELS: Partial<Record<PullRequestAction, string>> = {
   merge: "Merge",
+  "enable-auto-merge": "Enable auto-merge",
+  "disable-auto-merge": "Disable auto-merge",
   close: "Close",
   reopen: "Reopen",
   ready: "Mark ready",
@@ -176,12 +348,14 @@ const ACTION_LABELS: Partial<Record<PullRequestAction, string>> = {
 };
 
 /** One pull request on a host the git layer cannot read: description, conversation and actions. */
-function HostPullRequestDetail({
+export function HostPullRequestDetail({
   api,
   projectId,
   repository,
   host,
   number,
+  environmentId,
+  showHeading = false,
   onChanged,
 }: {
   api: NativeApi;
@@ -189,25 +363,52 @@ function HostPullRequestDetail({
   repository: string;
   host: string;
   number: number;
+  environmentId?: string | undefined;
+  showHeading?: boolean;
   onChanged: () => void;
 }) {
   const ref = { projectId, repository, host, number };
   const detailQuery = useQuery({
-    queryKey: ["host-pull-request", projectId, repository, number],
+    queryKey: ["host-pull-request", environmentId, projectId, host, repository, number],
     queryFn: () => api.pullRequests.detail(ref),
   });
   const activityQuery = useQuery({
-    queryKey: ["host-pull-request-activity", projectId, repository, number],
+    queryKey: ["host-pull-request-activity", environmentId, projectId, host, repository, number],
     queryFn: () => api.pullRequests.activity(ref),
   });
   const [body, setBody] = useState("");
   const [mergeMethod, setMergeMethod] = useState<PullRequestMergeMethod | null>(null);
+  const [updateMethod, setUpdateMethod] = useState<PullRequestUpdateMethod | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [tab, setTab] = useState<"overview" | "files" | "checks">("overview");
   const [drafts, setDrafts] = useState<ReadonlyArray<PullRequestReviewCommentDraft>>([]);
   const [verdict, setVerdict] = useState<PullRequestReviewVerdict>("comment");
   const [reviewBody, setReviewBody] = useState("");
+  const scope = JSON.stringify([environmentId, projectId, host, repository, number]);
+  const reviewSpeech = useTextFieldSpeech({
+    scope,
+    label: "review summary",
+    text: reviewBody,
+    onTextChange: setReviewBody,
+    disabled: busy,
+    maxLength: 65_536,
+  });
+  const commentSpeech = useTextFieldSpeech({
+    scope,
+    label: "pull request comment",
+    text: body,
+    onTextChange: setBody,
+    disabled: busy,
+    maxLength: 65_536,
+  });
+  const [labelSuggestions, setLabelSuggestions] = useState<ReadonlyArray<string> | undefined>(
+    undefined,
+  );
+  const [reviewerSuggestions, setReviewerSuggestions] = useState<ReadonlyArray<string> | undefined>(
+    undefined,
+  );
 
   const detail = detailQuery.data;
   const activity = activityQuery.data;
@@ -216,6 +417,8 @@ function HostPullRequestDetail({
     setBusy(true);
     try {
       await work();
+      setLabelSuggestions(undefined);
+      setReviewerSuggestions(undefined);
       await Promise.all([detailQuery.refetch(), activityQuery.refetch()]);
       onChanged();
       return true;
@@ -231,10 +434,15 @@ function HostPullRequestDetail({
     }
   };
 
-  if (detailQuery.isLoading) return <p className="text-xs text-muted-foreground">Loading…</p>;
+  if (detailQuery.isLoading)
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        Loading pull request…
+      </p>
+    );
   if (detail === undefined)
     return (
-      <p className="text-xs text-destructive-foreground">
+      <p role="alert" className="text-xs text-destructive-foreground">
         {detailQuery.error instanceof Error
           ? detailQuery.error.message
           : "Could not read this pull request."}
@@ -243,31 +451,93 @@ function HostPullRequestDetail({
 
   const permissions = detail.viewerPermissions;
   const methods = (["merge", "squash", "rebase"] as const).filter(
-    (method) => detail.mergeCapabilities[method],
+    (candidate) =>
+      detail.capabilities.mergeMethods.includes(candidate) && detail.mergeCapabilities[candidate],
   );
-  const method = mergeMethod ?? methods[0] ?? undefined;
+  const fallbackMethods = (["merge", "squash", "rebase"] as const).filter((candidate) =>
+    detail.capabilities.mergeMethods.includes(candidate),
+  );
+  const selectableMergeMethods = methods.length > 0 ? methods : fallbackMethods;
+  const method = mergeMethod ?? selectableMergeMethods[0] ?? undefined;
+  const updateMethods = permissions.updateMethods ?? detail.capabilities.updateMethods ?? [];
+  const chosenUpdateMethod = updateMethod ?? updateMethods[0] ?? undefined;
   const actions = permissions.actions.filter((action) => ACTION_LABELS[action] !== undefined);
+  const canEditPullRequest = detail.capabilities.edit?.changeRequest === true;
+  const canEditLabels = detail.capabilities.labels === true && permissions.labels !== false;
+  const canRequestReviewers = detail.capabilities.reviewers.request && permissions.requestReviewers;
+
+  const loadLabelSuggestions = () => {
+    if (!canEditLabels || labelSuggestions !== undefined) return;
+    void api.pullRequests
+      .labelCandidates(ref)
+      .then((list) =>
+        setLabelSuggestions(
+          list.candidates.filter((candidate) => !candidate.isApplied).map((c) => c.name),
+        ),
+      )
+      .catch(() => undefined);
+  };
+
+  const loadReviewerSuggestions = () => {
+    if (
+      !canRequestReviewers ||
+      !detail.capabilities.reviewers.listCandidates ||
+      reviewerSuggestions !== undefined
+    ) {
+      return;
+    }
+    void api.pullRequests
+      .reviewerCandidates(ref)
+      .then((list) =>
+        setReviewerSuggestions(
+          list.candidates.filter((candidate) => !candidate.isRequested).map((c) => c.login),
+        ),
+      )
+      .catch(() => undefined);
+  };
 
   const tabs = (
-    <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
-      {(
-        [
-          ["overview", "Overview"],
-          ["files", `Files (${detail.changedFiles})`],
-          ["checks", `Checks (${detail.checks.length})`],
-        ] as const
-      ).map(([value, label]) => (
-        <Button
-          key={value}
-          role="tab"
-          aria-selected={tab === value}
-          size="sm"
-          variant={tab === value ? "secondary" : "ghost"}
-          onClick={() => setTab(value)}
-        >
-          {label}
-        </Button>
-      ))}
+    <div className="space-y-2">
+      {showHeading ? (
+        <h3 className="text-sm font-medium text-foreground">
+          <span className="text-muted-foreground">#{number}</span> {detail.title}
+        </h3>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
+          {(
+            [
+              ["overview", "Overview"],
+              ["files", `Files (${detail.changedFiles})`],
+              ["checks", `Checks (${detail.checks.length})`],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              role="tab"
+              aria-selected={tab === value}
+              size="sm"
+              variant={tab === value ? "secondary" : "ghost"}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <PullRequestChangeBreakdownStat
+          api={api}
+          environmentId={environmentId}
+          reference={ref}
+          additions={detail.additions}
+          deletions={detail.deletions}
+          eager
+        />
+        {canEditPullRequest ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditOpen(true)}>
+            Edit
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -302,7 +572,7 @@ function HostPullRequestDetail({
             {detail.checks.map((check) => (
               <li
                 key={check.name}
-                className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-2 py-1.5"
+                className="flex items-center justify-between gap-3 rounded-control border border-border/70 px-2 py-1.5"
               >
                 <span className="truncate font-medium">
                   {check.url ? (
@@ -340,27 +610,101 @@ function HostPullRequestDetail({
         <p className="text-muted-foreground">No description provided.</p>
       )}
 
-      {detail.labels.length > 0 || detail.reviewers.length > 0 ? (
+      {detail.autoMergeEnabled === true || detail.baseComparison === "behind" ? (
         <p className="text-muted-foreground">
-          {detail.reviewers.length > 0
-            ? `Reviewers: ${detail.reviewers.map((reviewer) => `@${reviewer.login}`).join(", ")}`
+          {detail.autoMergeEnabled === true
+            ? `Auto-merge enabled (${detail.autoMergeMethod ?? "merge"})`
             : null}
-          {detail.reviewers.length > 0 && detail.labels.length > 0 ? " · " : null}
-          {detail.labels.length > 0
-            ? `Labels: ${detail.labels.map((label) => label.name).join(", ")}`
-            : null}
+          {detail.autoMergeEnabled === true && detail.baseComparison === "behind" ? " · " : null}
+          {detail.baseComparison === "behind" ? "Branch is behind base" : null}
         </p>
+      ) : null}
+
+      {canRequestReviewers || detail.reviewers.length > 0 ? (
+        <PullRequestReviewersSection
+          reviewers={detail.reviewers.map((reviewer) => ({
+            login: reviewer.login,
+            ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
+          }))}
+          isOpen={detail.state === "open"}
+          isPending={busy}
+          supportsAction={(action) =>
+            (action === "add_reviewer" || action === "remove_reviewer") && canRequestReviewers
+          }
+          suggestions={reviewerSuggestions}
+          onRequestSuggestions={loadReviewerSuggestions}
+          onAddReviewer={(id) =>
+            attempt("Could not request reviewer", () =>
+              api.pullRequests.requestReviewers({
+                ...ref,
+                reviewers: [{ id, kind: "user" }],
+                requested: true,
+              }),
+            )
+          }
+          onRemoveReviewer={(id) =>
+            attempt("Could not remove reviewer", () =>
+              api.pullRequests.requestReviewers({
+                ...ref,
+                reviewers: [{ id, kind: "user" }],
+                requested: false,
+              }),
+            )
+          }
+        />
+      ) : null}
+
+      {canEditLabels || detail.labels.length > 0 ? (
+        <PullRequestLabelsSection
+          labels={detail.labels.map((label) => ({
+            name: label.name,
+            ...(label.color ? { color: label.color } : {}),
+          }))}
+          isOpen={canEditLabels}
+          isPending={busy}
+          supportsAction={(action) =>
+            (action === "add_label" || action === "remove_label") && canEditLabels
+          }
+          suggestions={labelSuggestions}
+          onRequestSuggestions={loadLabelSuggestions}
+          onAddLabel={(name) =>
+            attempt("Could not add label", () =>
+              api.pullRequests.setLabels({ ...ref, labels: [name], applied: true }),
+            )
+          }
+          onRemoveLabel={(name) =>
+            attempt("Could not remove label", () =>
+              api.pullRequests.setLabels({ ...ref, labels: [name], applied: false }),
+            )
+          }
+        />
       ) : null}
 
       {actions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Actions">
-          {methods.length > 1 && actions.includes("merge") ? (
+          {selectableMergeMethods.length > 1 &&
+          (actions.includes("merge") || actions.includes("enable-auto-merge")) ? (
             <SimpleSelect
               aria-label="Merge method"
               size="xs"
               value={method ?? ""}
               onValueChange={(next) => setMergeMethod(next as PullRequestMergeMethod)}
-              options={methods.map((candidate) => ({ value: candidate, label: candidate }))}
+              options={selectableMergeMethods.map((candidate) => ({
+                value: candidate,
+                label: candidate,
+              }))}
+            />
+          ) : null}
+          {updateMethods.length > 1 && actions.includes("update-branch") ? (
+            <SimpleSelect
+              aria-label="Update branch method"
+              size="xs"
+              value={chosenUpdateMethod ?? ""}
+              onValueChange={(next) => setUpdateMethod(next as PullRequestUpdateMethod)}
+              options={updateMethods.map((candidate) => ({
+                value: candidate,
+                label: candidate,
+              }))}
             />
           ) : null}
           {actions.map((action) => (
@@ -370,11 +714,16 @@ function HostPullRequestDetail({
               variant={action === "merge" ? "secondary" : "outline"}
               disabled={busy}
               onClick={() =>
-                void attempt(`Could not ${action.replace("-", " ")}`, () =>
+                void attempt(`Could not ${action.replaceAll("-", " ")}`, () =>
                   api.pullRequests.runAction({
                     ...ref,
                     action,
-                    ...(action === "merge" && method ? { mergeMethod: method } : {}),
+                    ...((action === "merge" || action === "enable-auto-merge") && method
+                      ? { mergeMethod: method }
+                      : {}),
+                    ...(action === "update-branch" && chosenUpdateMethod
+                      ? { updateMethod: chosenUpdateMethod }
+                      : {}),
                   }),
                 )
               }
@@ -427,7 +776,7 @@ function HostPullRequestDetail({
             comment.kind === "issue-comment" &&
             detail.capabilities.edit?.comment === true;
           return (
-            <div key={comment.id} className="rounded-lg border border-border/70 bg-background p-2">
+            <div key={comment.id} className="rounded-control border border-border/70 bg-background p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold">@{comment.author?.login ?? "unknown"}</span>
                 {own && editing?.id !== comment.id ? (
@@ -448,7 +797,7 @@ function HostPullRequestDetail({
                     value={editing.body}
                     onChange={(event) => setEditing({ id: comment.id, body: event.target.value })}
                     rows={4}
-                    className="w-full rounded-md border border-border bg-background px-2 py-1.5"
+                    className="w-full rounded-control border border-border bg-background px-2 py-1.5"
                   />
                   <div className="flex gap-1.5">
                     <Button
@@ -483,7 +832,7 @@ function HostPullRequestDetail({
       </div>
 
       {permissions.verdicts.length > 0 && detail.state === "open" ? (
-        <div className="space-y-1.5 rounded-lg border border-border/70 p-2">
+        <div className="space-y-1.5 rounded-control border border-border/70 p-2">
           <h4 className="font-semibold uppercase tracking-wider text-muted-foreground">
             Submit a review
           </h4>
@@ -494,14 +843,19 @@ function HostPullRequestDetail({
             </p>
           ) : null}
           <textarea
+            ref={reviewSpeech.fieldRef}
             aria-label="Review summary"
             value={reviewBody}
+            maxLength={65_536}
+            readOnly={reviewSpeech.readOnly}
+            disabled={busy}
             onChange={(event) => setReviewBody(event.target.value)}
             rows={3}
             placeholder="Summary (optional for an approval)"
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5"
+            className="w-full rounded-control border border-border bg-background px-2 py-1.5"
           />
           <div className="flex items-center gap-2">
+            {reviewSpeech.controls}
             <SimpleSelect
               aria-label="Review verdict"
               size="xs"
@@ -516,23 +870,32 @@ function HostPullRequestDetail({
               size="sm"
               disabled={
                 busy ||
-                (verdict !== "approve" && reviewBody.trim().length === 0 && drafts.length === 0)
+                reviewSpeech.preparing ||
+                (verdict !== "approve" &&
+                  !reviewSpeech.readOnly &&
+                  !reviewBody.trim() &&
+                  drafts.length === 0)
               }
-              onClick={() =>
-                void attempt("Could not submit the review", () =>
+              onClick={async () => {
+                const summary = await reviewSpeech.finish();
+                if (
+                  summary === null ||
+                  (verdict !== "approve" && !summary.trim() && drafts.length === 0)
+                )
+                  return;
+                const saved = await attempt("Could not submit the review", () =>
                   api.pullRequests.submitReview({
                     ...ref,
                     verdict,
-                    body: reviewBody,
+                    body: summary,
                     comments: drafts,
                   }),
-                ).then((ok) => {
-                  if (ok) {
-                    setReviewBody("");
-                    setDrafts([]);
-                  }
-                })
-              }
+                );
+                if (saved) {
+                  setReviewBody("");
+                  setDrafts([]);
+                }
+              }}
             >
               Submit review
             </Button>
@@ -543,10 +906,14 @@ function HostPullRequestDetail({
       {permissions.comment ? (
         <div className="space-y-1.5">
           <PullRequestComposerTextarea
+            textareaRef={commentSpeech.fieldRef}
             value={body}
             onValueChange={setBody}
+            maxLength={65_536}
+            readOnly={commentSpeech.readOnly}
+            disabled={busy}
             placeholder="Write a comment…"
-            className="min-h-16 w-full rounded-lg border border-border bg-background p-2 text-xs"
+            className="min-h-16 w-full rounded-control border border-border bg-background p-2 text-xs"
             support={{
               mentions: detail.capabilities.mentions === true,
               referenceSigils: detail.capabilities.referenceSigils ?? [],
@@ -562,18 +929,55 @@ function HostPullRequestDetail({
                 .then((list) => list.candidates)
             }
           />
-          <Button
-            size="sm"
-            disabled={busy || body.trim().length === 0}
-            onClick={() =>
-              void attempt("Could not post the comment", () =>
-                api.pullRequests.comment({ ...ref, body }),
-              ).then((ok) => (ok ? setBody("") : undefined))
-            }
-          >
-            Comment
-          </Button>
+          <div className="flex items-center gap-2">
+            {commentSpeech.controls}
+            <Button
+              size="sm"
+              disabled={
+                busy || commentSpeech.preparing || (!body.trim() && !commentSpeech.readOnly)
+              }
+              onClick={async () => {
+                const text = await commentSpeech.finish();
+                if (!text?.trim()) return;
+                const saved = await attempt("Could not post the comment", () =>
+                  api.pullRequests.comment({ ...ref, body: text }),
+                );
+                if (saved) setBody("");
+              }}
+            >
+              Comment
+            </Button>
+          </div>
         </div>
+      ) : null}
+
+      {canEditPullRequest ? (
+        <PullRequestEditDialog
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          prNumber={number}
+          initialTitle={detail.title}
+          initialBody={detail.body}
+          isPending={busy}
+          cwd={detail.workspaceRoot}
+          onSave={async (nextTitle, nextBody) => {
+            const titleChanged = nextTitle !== detail.title;
+            const bodyChanged = nextBody !== detail.body;
+            if (!titleChanged && !bodyChanged) {
+              setEditOpen(false);
+              return true;
+            }
+            const ok = await attempt("Could not update the pull request", () =>
+              api.pullRequests.update({
+                ...ref,
+                ...(titleChanged ? { title: nextTitle } : {}),
+                ...(bodyChanged ? { body: nextBody } : {}),
+              }),
+            );
+            if (ok) setEditOpen(false);
+            return ok;
+          }}
+        />
       ) : null}
     </div>
   );
@@ -596,6 +1000,7 @@ function HostPullRequestFiles({
   onRemoveDraft: (index: number) => void;
 }) {
   const [files, setFiles] = useState<ReadonlyArray<PatchFile>>([]);
+  const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
   const [cursor, setCursor] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -629,11 +1034,27 @@ function HostPullRequestFiles({
       </div>
     );
 
+  const testFiles = new Set(
+    files.filter((file) => isTestChangedFile(file.path)).map((file) => file.path),
+  );
+  const draftPaths = new Set(drafts.map((draft) => draft.path));
+  const shownFiles = hideTestFiles
+    ? files.filter((file) => draftPaths.has(file.path) || !testFiles.has(file.path))
+    : files;
+
   return (
     <div className="space-y-2">
-      {files.length === 0 ? <p className="text-muted-foreground">No changes reported.</p> : null}
-      {files.map((file) => (
-        <Details key={file.path} className="rounded-md border border-border/70">
+      <HideTestFilesToggle
+        testFileCount={testFiles.size}
+        hiddenFileCount={files.length - shownFiles.length}
+      />
+      {shownFiles.length === 0 ? (
+        <p className="text-muted-foreground">
+          {files.length > 0 ? "All loaded changes are hidden." : "No changes reported."}
+        </p>
+      ) : null}
+      {shownFiles.map((file) => (
+        <Details key={file.path} className="rounded-control border border-border/70">
           <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
             <span className="truncate font-mono">{file.path}</span>
             <span className="shrink-0 text-muted-foreground">
@@ -646,9 +1067,9 @@ function HostPullRequestFiles({
                 key={index}
                 className={
                   line.startsWith("+") && !line.startsWith("+++")
-                    ? "text-emerald-600 dark:text-emerald-400"
+                    ? "text-diff-addition"
                     : line.startsWith("-") && !line.startsWith("---")
-                      ? "text-red-600 dark:text-red-400"
+                      ? "text-diff-deletion"
                       : line.startsWith("@@")
                         ? "text-muted-foreground"
                         : undefined
@@ -700,12 +1121,19 @@ function InlineCommentForm({
   const [side, setSide] = useState<"new" | "old">("new");
   const [text, setText] = useState("");
   const lineNumber = Number(line);
+  const lineSpeech = useTextFieldSpeech<HTMLInputElement>({
+    scope: JSON.stringify([path, line, side]),
+    label: "inline review comment",
+    text,
+    onTextChange: setText,
+    maxLength: 65_536,
+  });
   // A comment can only go on a line the patch shows, on the side it shows it.
   const onDiff =
     side === "new"
       ? shown.added.has(lineNumber) || shown.context.has(lineNumber)
       : shown.removed.has(lineNumber);
-  const valid = Number.isInteger(lineNumber) && lineNumber > 0 && text.trim().length > 0 && onDiff;
+  const validLine = Number.isInteger(lineNumber) && lineNumber > 0 && onDiff;
 
   return (
     <div className="space-y-1.5 border-t border-border/70 p-2">
@@ -738,7 +1166,7 @@ function InlineCommentForm({
           placeholder="Line"
           value={line}
           onChange={(event) => setLine(event.target.value)}
-          className="h-7 w-16 rounded-md border border-border bg-background px-2"
+          className="h-7 w-16 rounded-control border border-border bg-background px-2"
         />
         <SimpleSelect
           aria-label="Side of the diff"
@@ -751,12 +1179,16 @@ function InlineCommentForm({
           ]}
         />
         <input
+          ref={lineSpeech.fieldRef}
           aria-label={`Comment on ${path}`}
           placeholder="Line comment"
           value={text}
+          readOnly={lineSpeech.readOnly}
+          maxLength={65_536}
           onChange={(event) => setText(event.target.value)}
-          className="h-7 min-w-40 flex-1 rounded-md border border-border bg-background px-2"
+          className="h-7 min-w-40 flex-1 rounded-control border border-border bg-background px-2"
         />
+        {lineSpeech.controls}
         {line !== "" && !onDiff ? (
           <span className="basis-full text-destructive-foreground">
             That line is not in this diff.
@@ -765,8 +1197,10 @@ function InlineCommentForm({
         <Button
           size="sm"
           variant="outline"
-          disabled={!valid}
-          onClick={() => {
+          disabled={!validLine || lineSpeech.preparing || (!text.trim() && !lineSpeech.readOnly)}
+          onClick={async () => {
+            const body = await lineSpeech.finish();
+            if (!body?.trim()) return;
             onDraft({
               path,
               position:
@@ -780,7 +1214,7 @@ function InlineCommentForm({
                         side: "right",
                       }
                   : { kind: "deleted", oldLine: lineNumber },
-              body: text,
+              body,
             });
             setLine("");
             setText("");
@@ -810,8 +1244,16 @@ function HostReviewThread({
   onResolve: () => void;
 }) {
   const [reply, setReply] = useState("");
+  const replySpeech = useTextFieldSpeech<HTMLInputElement>({
+    scope: thread.id,
+    label: "review thread reply",
+    text: reply,
+    onTextChange: setReply,
+    disabled: busy || !canReply,
+    maxLength: 65_536,
+  });
   return (
-    <div className="rounded-lg border border-border/70 bg-background p-2">
+    <div className="rounded-control border border-border/70 bg-background p-2">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono">
           {thread.path}
@@ -836,17 +1278,25 @@ function HostReviewThread({
       {canReply ? (
         <div className="mt-1.5 flex gap-1.5">
           <input
+            ref={replySpeech.fieldRef}
             aria-label={`Reply in ${thread.path}`}
             value={reply}
+            readOnly={replySpeech.readOnly}
+            maxLength={65_536}
+            disabled={busy}
             onChange={(event) => setReply(event.target.value)}
             placeholder="Reply…"
-            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2"
+            className="h-7 min-w-0 flex-1 rounded-control border border-border bg-background px-2"
           />
+          {replySpeech.controls}
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || reply.trim().length === 0}
-            onClick={() => void onReply(reply).then((ok) => (ok ? setReply("") : undefined))}
+            disabled={busy || replySpeech.preparing || (!reply.trim() && !replySpeech.readOnly)}
+            onClick={async () => {
+              const body = await replySpeech.finish();
+              if (body?.trim() && (await onReply(body))) setReply("");
+            }}
           >
             Reply
           </Button>

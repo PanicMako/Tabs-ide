@@ -3,7 +3,9 @@ import { describeSubagentModelsForLead } from "@tabs/shared/subagents";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { readMcpProviderSession } from "../../McpProviderSession.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import { loadSubagentModels, resolveOvermindDeps } from "../../OvermindHandlerDeps.ts";
 import { advanceOvermind } from "../../OvermindMcp.ts";
@@ -43,6 +45,43 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.cancelTask(scope, input);
+    }),
+  t3_background_wait: ({ taskIds, waiting }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const { thread } = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "t3_background_wait",
+      );
+      const credential = readMcpProviderSession(thread.threadId);
+      if (
+        !scope.capabilities.has("background-wait") ||
+        credential?.providerSessionId !== thread.providerSessionId ||
+        credential.providerInstanceId !== thread.providerInstanceId
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "This provider session cannot wait on background work.",
+        });
+      }
+      return yield* ThreadManagementService.awaitBackgroundTasks({
+        threadId: thread.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        mcpCredentialId: thread.providerSessionId,
+        taskIds,
+        awaited: waiting ?? true,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorMcpFailure({
+              code:
+                cause.reason === "unsupported" || cause.reason === "unmatched"
+                  ? "invalid_request"
+                  : "orchestration_error",
+              message: cause.message,
+            }),
+        ),
+      );
     }),
   schedule_task: (input) =>
     Effect.gen(function* () {

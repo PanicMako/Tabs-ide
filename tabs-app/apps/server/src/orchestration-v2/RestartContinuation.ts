@@ -2,6 +2,8 @@ import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import {
   CommandId,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
   MessageId,
   type OrchestrationV2Run,
   type RunId,
@@ -15,9 +17,16 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
+  awaitingProviderThreadId,
+  awaitsRestartCancelledWork,
+  cancelledBeforeStart,
+  cancelledRosterTaskWork,
+  cancelledTurnItemWork,
+  isRestartContinuationSource,
   isRestartNoteSource,
   restartCancelledBackgroundWorkNote,
   restartContinuationNote,
+  restartContinuationThreadBlocked,
 } from "./RestartBackgroundNote.ts";
 
 export const CONTINUE_PROMPT =
@@ -27,21 +36,102 @@ export const CONTINUE_PROMPT =
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 
+function exceededRestartLimit(
+  source: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  processLossCount: number | undefined,
+): boolean {
+  if (processLossCount !== undefined) return processLossCount > MAX_CONTINUATION_CHAIN;
+
+  // Requests saved by older servers lack a cause. Preserve their short retry limit.
+  let chainLength = 0;
+  const sourceTime = source.completedAt ?? source.requestedAt;
+  const loopWindowStart =
+    sourceTime === undefined
+      ? Number.NEGATIVE_INFINITY
+      : DateTime.toEpochMillis(sourceTime) - CONTINUATION_LOOP_WINDOW_MS;
+  for (
+    let run: OrchestrationV2Run | undefined = source;
+    run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
+    run = runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
+  ) {
+    if (
+      run.requestedAt !== undefined &&
+      DateTime.toEpochMillis(run.requestedAt) < loopWindowStart
+    ) {
+      break;
+    }
+    chainLength += 1;
+  }
+  return chainLength >= MAX_CONTINUATION_CHAIN;
+}
+
+function restartContinuationBlocked(
+  projection: Pick<ProjectionRuntimeRecoveryState, "thread" | "runtimeRequests" | "providerTurns">,
+  source: OrchestrationV2Run,
+  secretRequests: ProjectionRuntimeRecoveryState["turnItems"],
+  now: DateTime.Utc,
+  settled: boolean,
+): boolean {
+  if (restartContinuationThreadBlocked(projection.thread, now)) return true;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  if (
+    (!settled && turn?.status === "completed") ||
+    turn?.status === "failed" ||
+    turn?.status === "interrupted"
+  ) {
+    return true;
+  }
+  if (
+    projection.runtimeRequests.some(
+      (request) =>
+        request.kind !== "dynamic_tool_call" &&
+        request.kind !== "auth_refresh" &&
+        request.responseCapability.type !== "message" &&
+        (request.status === "pending" ||
+          ((request.status === "expired" || request.status === "cancelled") &&
+            request.responseCapability.type === "not_resumable" &&
+            turn !== undefined &&
+            request.providerTurnId === turn.id)),
+    )
+  ) {
+    return true;
+  }
+  return secretRequests.some(
+    (item) =>
+      item.type === "secret_request" &&
+      item.runId === source.id &&
+      (item.secretStatus === "pending" ||
+        (item.secretStatus === "cancelled" &&
+          item.completedAt != null &&
+          source.completedAt != null &&
+          DateTime.Equivalence(item.completedAt, source.completedAt))),
+  );
+}
+
 /**
- * Resume only an unfinished root turn. Leftover background work is cleaned up
- * separately and reported on the next user turn; it must not wake a settled run.
+ * Resume an unfinished root or report lost background work the provider was awaiting.
+ * Dev servers, ordinary monitors and app-owned delegates need no automatic wake.
  */
 export function restartContinuationRun(
   projection: Pick<
     ProjectionRuntimeRecoveryState,
-    "thread" | "runs" | "providerThreads" | "providerSessions" | "providerTurns"
+    | "thread"
+    | "runs"
+    | "providerThreads"
+    | "providerSessions"
+    | "providerTurns"
+    | "runtimeRequests"
+    | "turnItems"
   >,
+  now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
-  if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
   // Queued runs never started; recovery holds them behind the cut run.
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
     (latest, candidate) =>
-      candidate.status !== "queued" && (!latest || runRanAfter(candidate, latest))
+      candidate.status !== "queued" &&
+      !cancelledBeforeStart(candidate) &&
+      (!latest || runRanAfter(candidate, latest))
         ? candidate
         : latest,
     undefined,
@@ -49,8 +139,10 @@ export function restartContinuationRun(
   if (!run) return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
-  if (run.status !== "running" && !preparedContinuation) return;
-  const liveTurnRequired = !preparedContinuation;
+  const settled = run.status === "completed" || run.status === "waiting";
+  if (run.status !== "running" && !preparedContinuation && !settled) return;
+  if (restartContinuationBlocked(projection, run, projection.turnItems, now, settled)) return;
+  const liveTurnRequired = !preparedContinuation && !settled;
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === run.providerThreadId,
@@ -77,9 +169,26 @@ export function restartContinuationRun(
     session === undefined ||
     session.providerInstanceId !== run.providerInstanceId ||
     session.driver !== providerThread.driver ||
-    (liveTurnRequired && (session.status === "stopped" || session.status === "error"))
+    (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
+  if (settled) {
+    const awaitedItem = projection.turnItems.some((item) => {
+      if (
+        !isOrchestrationV2WorkActive(item.status) ||
+        (item.type === "subagent" && item.origin === "app_owned" && item.childThreadId !== null) ||
+        awaitingProviderThreadId(item, projection.runs) !== providerThread.id
+      ) {
+        return false;
+      }
+      const work = cancelledTurnItemWork(item);
+      return work !== undefined && awaitsRestartCancelledWork(work);
+    });
+    const awaitedRosterTask = providerThread.pendingBackgroundTasks?.some((task) =>
+      awaitsRestartCancelledWork(cancelledRosterTaskWork(task)),
+    );
+    return awaitedItem || awaitedRosterTask ? run : undefined;
+  }
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
@@ -94,7 +203,11 @@ export function restartContinuationRun(
 }
 
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
-  function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly sourceRunId: RunId;
+    readonly processLossCount?: number | undefined;
+  }) {
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
@@ -102,7 +215,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
-      ["messages", "runs", "providerTurns", "attempts"],
+      ["messages", "runs", "providerTurns", "attempts", "runtimeRequests"],
       { messageIds: [messageId] },
     );
     if (
@@ -110,46 +223,23 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         .continueThreadsAfterServerUpdate
     )
       return;
-    if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
-
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
-    // Pending effects from older versions may target settled background work,
-    // including waiting runs that reconciliation subsequently cancelled.
-    if (
-      !source ||
-      source.status !== "cancelled" ||
-      isRestartNoteSource(source, projection.providerTurns)
-    )
-      return;
-    // A user submission after reconciliation takes precedence over an automatic
-    // prompt. Queued runs never started and stay held behind this one.
+    if (!source || !isRestartContinuationSource(source, projection.providerTurns)) return;
+    // New work takes precedence after reconciliation. Queued runs and
+    // messages cancelled before execution do not supersede the cut turn.
     if (
       projection.runs.some(
-        (run) => run.id !== source.id && run.status !== "queued" && runRanAfter(run, source),
+        (run) =>
+          run.id !== source.id &&
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run) &&
+          runRanAfter(run, source),
       )
     )
       return;
     if (projection.thread.providerInstanceId !== source.providerInstanceId) return;
-    let chainLength = 0;
-    const sourceTime = source.completedAt ?? source.requestedAt;
-    const loopWindowStart =
-      sourceTime === undefined
-        ? Number.NEGATIVE_INFINITY
-        : DateTime.toEpochMillis(sourceTime) - CONTINUATION_LOOP_WINDOW_MS;
-    for (
-      let run: (typeof projection.runs)[number] | undefined = source;
-      run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
-      run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
-    ) {
-      if (
-        run.requestedAt !== undefined &&
-        DateTime.toEpochMillis(run.requestedAt) < loopWindowStart
-      )
-        break;
-      chainLength += 1;
-    }
-    if (chainLength >= MAX_CONTINUATION_CHAIN) {
+    if (exceededRestartLimit(source, projection.runs, input.processLossCount)) {
       yield* Effect.logWarning("Not continuing a run restarted too many times in a row", {
         threadId: input.threadId,
         sourceRunId: input.sourceRunId,
@@ -162,9 +252,20 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       {
         messageIds: [source.userMessageId],
         turnItemRunIds: [source.id],
-        turnItemTypes: ["run_interrupt_request"],
+        turnItemTypes: ["run_interrupt_request", "secret_request"],
       },
     );
+    if (
+      restartContinuationBlocked(
+        projection,
+        source,
+        sourceRecords.turnItems,
+        yield* DateTime.now,
+        isRestartNoteSource(source, projection.providerTurns),
+      )
+    ) {
+      return;
+    }
     // The user asked this run to stop before the restart cut it.
     if (
       sourceRecords.turnItems.some(

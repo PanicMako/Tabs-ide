@@ -98,7 +98,7 @@ export function StartupShell({ loadApplication }: { loadApplication: () => Promi
           <SplashScreen {...settings} onIntroComplete={() => setIntroDone(true)} />
           {state.error ? (
             <div
-              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-lg border bg-background p-5 text-sm"
+              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-control border bg-background p-5 text-sm"
               role="alert"
             >
               <h1 className="mb-2 font-semibold">Tabs could not open your workspace</h1>

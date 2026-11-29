@@ -285,11 +285,11 @@ export function BrowserComparisonView({
 
           <div className="flex items-center gap-1.5">
             {/* Mode selection buttons */}
-            <div className="flex rounded-md border bg-background/50 p-0.5 text-xs">
+            <div className="flex rounded-control border bg-background/50 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setMode("responsive")}
-                className={`flex items-center gap-1 rounded px-2 py-1 transition-colors ${
+                className={`flex items-center gap-1 rounded-small px-2 py-1 transition-colors ${
                   mode === "responsive"
                     ? "bg-primary text-primary-foreground font-medium"
                     : "text-muted-foreground hover:text-foreground"
@@ -301,7 +301,7 @@ export function BrowserComparisonView({
               <button
                 type="button"
                 onClick={() => setMode("profiles")}
-                className={`flex items-center gap-1 rounded px-2 py-1 transition-colors ${
+                className={`flex items-center gap-1 rounded-small px-2 py-1 transition-colors ${
                   mode === "profiles"
                     ? "bg-primary text-primary-foreground font-medium"
                     : "text-muted-foreground hover:text-foreground"
@@ -313,7 +313,7 @@ export function BrowserComparisonView({
               <button
                 type="button"
                 onClick={() => setMode("routes")}
-                className={`flex items-center gap-1 rounded px-2 py-1 transition-colors ${
+                className={`flex items-center gap-1 rounded-small px-2 py-1 transition-colors ${
                   mode === "routes"
                     ? "bg-primary text-primary-foreground font-medium"
                     : "text-muted-foreground hover:text-foreground"
@@ -325,11 +325,11 @@ export function BrowserComparisonView({
             </div>
 
             {/* Split orientation */}
-            <div className="flex rounded-md border bg-background/50 p-0.5 text-xs">
+            <div className="flex rounded-control border bg-background/50 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setOrientation("horizontal")}
-                className={`p-1 rounded ${orientation === "horizontal" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                className={`p-1 rounded-small ${orientation === "horizontal" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
                 title="Side-by-side (columns)"
               >
                 <Columns2Icon className="size-3.5" />
@@ -337,7 +337,7 @@ export function BrowserComparisonView({
               <button
                 type="button"
                 onClick={() => setOrientation("vertical")}
-                className={`p-1 rounded ${orientation === "vertical" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                className={`p-1 rounded-small ${orientation === "vertical" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
                 title="Stacked (rows)"
               >
                 <Rows2Icon className="size-3.5" />
@@ -428,7 +428,7 @@ export function BrowserComparisonView({
           }`}
         >
           {/* Pane A */}
-          <div className="flex flex-col rounded-lg border bg-background overflow-hidden shadow-xs">
+          <div className="flex flex-col rounded-control border bg-background overflow-hidden shadow-xs">
             <div className="flex items-center justify-between border-b px-3 py-1.5 bg-muted/40 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-semibold">
@@ -442,7 +442,7 @@ export function BrowserComparisonView({
                       if (v) setViewportA(v);
                     }}
                   >
-                    <SelectTrigger className="h-6 rounded border bg-background px-2 text-[11px]">
+                    <SelectTrigger className="h-6 rounded-small border bg-background px-2 text-[11px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectPopup>
@@ -463,7 +463,7 @@ export function BrowserComparisonView({
                   >
                     <SelectTrigger
                       aria-label="Profile for Pane A"
-                      className="h-6 rounded border bg-background text-xs px-2"
+                      className="h-6 rounded-small border bg-background text-xs px-2"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -510,7 +510,7 @@ export function BrowserComparisonView({
                   maxWidth: "100%",
                   maxHeight: "100%",
                 }}
-                className="relative rounded border bg-background shadow-xs overflow-hidden flex flex-col"
+                className="relative rounded-small border bg-background shadow-xs overflow-hidden flex flex-col"
               >
                 <div className="h-4 bg-muted/60 border-b flex items-center gap-1 px-2">
                   <span className="size-1.5 rounded-full bg-red-400" />
@@ -530,7 +530,7 @@ export function BrowserComparisonView({
           </div>
 
           {/* Pane B */}
-          <div className="flex flex-col rounded-lg border bg-background overflow-hidden shadow-xs">
+          <div className="flex flex-col rounded-control border bg-background overflow-hidden shadow-xs">
             <div className="flex items-center justify-between border-b px-3 py-1.5 bg-muted/40 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-semibold">
@@ -544,7 +544,7 @@ export function BrowserComparisonView({
                       if (v) setViewportB(v);
                     }}
                   >
-                    <SelectTrigger className="h-6 rounded border bg-background px-2 text-[11px]">
+                    <SelectTrigger className="h-6 rounded-small border bg-background px-2 text-[11px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectPopup>
@@ -565,7 +565,7 @@ export function BrowserComparisonView({
                   >
                     <SelectTrigger
                       aria-label="Profile for Pane B"
-                      className="h-6 rounded border bg-background text-xs px-2"
+                      className="h-6 rounded-small border bg-background text-xs px-2"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -612,7 +612,7 @@ export function BrowserComparisonView({
                   maxWidth: "100%",
                   maxHeight: "100%",
                 }}
-                className="relative rounded border bg-background shadow-xs overflow-hidden flex flex-col"
+                className="relative rounded-small border bg-background shadow-xs overflow-hidden flex flex-col"
               >
                 <div className="h-4 bg-muted/60 border-b flex items-center gap-1 px-2">
                   <span className="size-1.5 rounded-full bg-red-400" />
