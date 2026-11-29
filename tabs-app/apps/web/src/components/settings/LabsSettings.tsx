@@ -222,7 +222,7 @@ export default function LabsSettings() {
                 (settingsOnly ? (
                   <span
                     data-slot="settings-study-theme-locked"
-                    className="text-xs text-muted-foreground capitalize"
+                    className="inline-flex items-center text-xs font-medium text-muted-foreground bg-muted/60 border border-border/60 rounded-small px-3 py-1 capitalize"
                   >
                     Matches theme ({resolvedTheme})
                   </span>
@@ -279,16 +279,16 @@ export default function LabsSettings() {
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."
           status={
             isWallpaperEnabled ? (
-              <span className="text-[11px] font-medium text-foreground">Enabled</span>
+              <span className="inline-flex items-center gap-1 rounded-small border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">Enabled</span>
             ) : (
-              <span className="text-[11px] text-muted-foreground">Disabled</span>
+              <span className="inline-flex items-center gap-1 rounded-small bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">Disabled</span>
             )
           }
           control={
             <div className="flex items-center gap-3">
               {isWallpaperEnabled && activeWallpaper && (
                 <div
-                  className="relative h-7 w-12 overflow-hidden rounded-control border border-border/60 shrink-0 hidden sm:block"
+                  className="relative h-7 w-12 overflow-hidden rounded-control border border-border shadow-xs shrink-0 hidden sm:block"
                   title={`Active: ${activeWallpaper.label}`}
                 >
                   <img

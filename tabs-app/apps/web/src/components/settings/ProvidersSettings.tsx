@@ -1245,6 +1245,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 <Button
                                   size="sm"
                                   variant="outline"
+                                  className="h-7 px-2.5 text-xs sm:px-2.5 sm:text-xs"
                                   disabled={providerActionBusy}
                                   onClick={() =>
                                     startProviderAction({
@@ -2057,7 +2058,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
 
                             {/* Save Order Footer Bar */}
                             {providerCard.hasPendingOrderChanges ? (
-                              <div className="flex items-center justify-between p-2.5 bg-muted/50 border-t border-border/55">
+                              <div className="flex items-center justify-between p-2.5 bg-primary/10 border-t border-primary/20">
                                 <span className="text-xs text-foreground font-medium">
                                   Model preference order changed.
                                 </span>

@@ -49,15 +49,15 @@ export function ManagedCloudConnections() {
 
   if (!isLoaded)
     return (
-      <p className="px-4 sm:px-5 py-4 text-xs text-muted-foreground" role="status">
+      <p className="px-5 py-4 text-xs text-muted-foreground" role="status">
         {t("Loading account…")}
       </p>
     );
   if (!isSignedIn) {
     return (
-      <div className="flex items-center justify-between gap-4 px-4 sm:px-5 py-4">
+      <div className="flex items-center justify-between gap-4 px-5 py-4">
         <div>
-          <div className="flex items-center gap-2 text-[13px] font-medium">
+          <div className="flex items-center gap-2 text-[13px] font-semibold">
             <CloudIcon className="size-4" />
             Tabs Connect
           </div>
@@ -74,11 +74,11 @@ export function ManagedCloudConnections() {
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-4 px-4 sm:px-5 py-4">
+      <div className="flex items-center justify-between gap-4 px-5 py-4">
         <div className="flex items-center gap-3">
           <UserButton />
           <div>
-            <p className="text-[13px] font-medium">Tabs Connect</p>
+            <p className="text-[13px] font-semibold">Tabs Connect</p>
             <p className="text-xs text-muted-foreground">{t("Account-linked environments")}</p>
           </div>
         </div>
@@ -98,29 +98,25 @@ export function ManagedCloudConnections() {
       </div>
       {error ? (
         <p
-          className="border-t border-border/50 px-4 sm:px-5 py-3 text-xs text-destructive"
+          className="border-t border-border/60 px-5 py-3 text-xs text-destructive"
           role="alert"
         >
           {error}
         </p>
       ) : null}
       {!loading && !error && rows.length === 0 ? (
-        <p className="border-t border-border/50 px-4 sm:px-5 py-4 text-xs text-muted-foreground">
+        <p className="border-t border-border/60 px-5 py-4 text-xs text-muted-foreground">
           {t("No linked environments.")}
         </p>
       ) : null}
       {rows.map(({ environment, status }) => (
         <div
           key={environment.environmentId}
-          className="flex items-center gap-3 border-t border-border/50 px-4 py-3 sm:px-5"
+          className="flex items-center justify-between gap-4 border-t border-border/60 px-5 py-4"
         >
-          <span
-            aria-hidden="true"
-            className={`size-2 shrink-0 rounded-full ${status?.status === "online" ? "bg-success" : "bg-muted-foreground/35"}`}
-          />
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="truncate text-[13px] font-medium">{environment.label}</p>
-            <p className="text-[11px] text-muted-foreground/80">
+          <div className="min-w-0 space-y-1">
+            <p className="truncate text-[13px] font-semibold">{environment.label}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
               {status?.status === "online"
                 ? t("Online")
                 : status?.status === "offline"

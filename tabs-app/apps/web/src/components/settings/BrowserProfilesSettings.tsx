@@ -1105,12 +1105,12 @@ export function BrowserProfilesSettings() {
 
                       {/* Partition Metadata */}
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
-                        <span className="break-all px-1.5 py-0.5 rounded-small border border-border/60">
+                        <span className="break-all bg-background/80 px-1.5 py-0.5 rounded-small border border-border/60">
                           Partition:{" "}
                           {inspection?.partition ?? `persist:tabs-browser:profile:${profile.id}`}
                         </span>
                         {inspection && (
-                          <span className="break-all px-1.5 py-0.5 rounded-small border border-border/60">
+                          <span className="break-all bg-background/80 px-1.5 py-0.5 rounded-small border border-border/60">
                             {inspection.isPersistent
                               ? "Persistent partition"
                               : "In-memory partition"}
@@ -1165,11 +1165,11 @@ export function BrowserProfilesSettings() {
                                     {sessionHintDomains.map((item) => (
                                       <span
                                         key={item.domain}
-                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small border border-border/60 text-[11px] text-foreground group"
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small bg-primary/10 border border-primary/30 text-[11px] text-foreground group"
                                         title="A session cookie was detected, but this is a heuristic and does not guarantee that an account is active or signed in."
                                       >
                                         <span
-                                          className="size-1.5 rounded-full bg-foreground/70 shrink-0"
+                                          className="size-1.5 rounded-full bg-amber-500 shrink-0"
                                           aria-hidden="true"
                                         />
                                         <span className="font-medium">{item.domain}</span>
@@ -1501,13 +1501,13 @@ export function BrowserProfilesSettings() {
                     className={cn(
                       "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small text-[11px]",
                       item.hasSessionHint
-                        ? "border border-border text-foreground font-medium"
-                        : "border border-border/50 text-muted-foreground",
+                        ? "bg-amber-500/10 border border-amber-500/30 text-foreground font-medium"
+                        : "bg-background border border-border/70 text-muted-foreground",
                     )}
                   >
                     {item.hasSessionHint && (
                       <span
-                        className="size-1.5 rounded-full bg-foreground/70 shrink-0"
+                        className="size-1.5 rounded-full bg-amber-500 shrink-0"
                         aria-hidden="true"
                       />
                     )}
@@ -1709,8 +1709,8 @@ export function BrowserProfilesSettings() {
                       BROWSER_IMPORT_FAILURE_COPY[s.unavailable] ??
                       "Source is currently unavailable.";
                     return (
-                      <div className="p-3 border border-border/60 rounded-control text-muted-foreground space-y-1">
-                        <div className="font-medium flex items-center gap-1.5 text-foreground">
+                      <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-control text-amber-600 dark:text-amber-400 space-y-1">
+                        <div className="font-medium flex items-center gap-1.5">
                           Browser database unavailable
                         </div>
                         <div className="text-[11px] leading-relaxed">{copy}</div>

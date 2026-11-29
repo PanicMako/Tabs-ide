@@ -391,7 +391,7 @@ export function ModelDetailModal({
         <DialogHeader className="space-y-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="size-8 rounded-control bg-muted flex items-center justify-center text-foreground">
+              <div className="size-8 rounded-control bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
                 <ProviderIcon className="size-4.5" />
               </div>
               <div>

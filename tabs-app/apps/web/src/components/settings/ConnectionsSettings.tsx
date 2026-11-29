@@ -352,7 +352,7 @@ export function ConnectionsSettings() {
           <PrimaryEnvironmentManagedPolicy />
         </div>
         {/* Tailscale Row */}
-        <div className="border-t border-border/50 px-4 py-4 first:border-t-0 sm:px-5">
+        <div className="border-t border-border/60 px-4 py-4 first:border-t-0 sm:px-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex min-w-0 items-center gap-2">
@@ -401,7 +401,7 @@ export function ConnectionsSettings() {
                       ? "Start Tailscale to activate secure HTTPS routing."
                       : "Securely connected to Tailnet via MagicDNS. Domain: "}
                 {tailscaleStatus.running && tailscaleStatus.magicDnsName && (
-                  <code className="text-[11px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-small font-mono">
+                  <code className="text-[11px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-small font-mono font-semibold">
                     {tailscaleStatus.magicDnsName}
                   </code>
                 )}
@@ -429,8 +429,8 @@ export function ConnectionsSettings() {
                   Open Tailscale
                 </Button>
               ) : (
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <ShieldCheckIcon className="size-3.5" aria-hidden="true" />
+                <span className="text-xs text-success font-semibold flex items-center gap-1 bg-success/10 border border-success/20 px-2.5 py-1 rounded-full">
+                  <ShieldCheckIcon className="size-3.5 text-success" />
                   Connected
                 </span>
               )}
@@ -483,7 +483,7 @@ export function ConnectionsSettings() {
         }
       >
         {hasCloudPublicConfig() ? <ManagedCloudConnections /> : null}
-        <div className="border-t border-border/50 first:border-t-0">
+        <div className="border-t border-border/60 first:border-t-0">
           {isLoadingSavedConnections ? (
             <p
               className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground sm:px-5"
@@ -493,17 +493,11 @@ export function ConnectionsSettings() {
               Loading saved environments…
             </p>
           ) : savedConnections.length === 0 ? (
-            <div className="space-y-1 px-4 py-5 sm:px-5">
-              <h3
-                className="text-[13px] font-medium text-foreground"
-                style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
-              >
+            <div className="mx-auto max-w-sm space-y-3 px-6 py-12 text-center">
+              <h3 className="text-sm font-semibold text-foreground">
                 No saved remote environments
               </h3>
-              <p
-                className="max-w-xl text-xs leading-relaxed text-muted-foreground/80"
-                style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
-              >
+              <p className="text-xs text-muted-foreground/80 leading-relaxed">
                 Connect to remote servers, virtual machines, or other instances of the editor
                 running in different environments.
               </p>
@@ -513,35 +507,23 @@ export function ConnectionsSettings() {
               <h3 className="sr-only">
                 {`${savedConnections.length} saved environment${savedConnections.length === 1 ? "" : "s"}`}
               </h3>
-              <div className="divide-y divide-border/50">
+              <div className="space-y-2 px-4 py-4 sm:px-5">
                 {savedConnections.map((connection) => (
-                  <div key={connection.environmentId} className="px-4 py-3 sm:px-5">
+                  <div
+                    key={connection.environmentId}
+                    className="rounded-lg border border-border/60 bg-background/40 px-3 py-2.5"
+                  >
                     <div className="flex items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          connectedIds.has(connection.environmentId)
-                            ? "bg-success"
-                            : "bg-muted-foreground/35",
-                        )}
-                      />
                       {connection.kind === "ssh" ? (
                         <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
                       ) : (
                         <Link2Icon className="size-4 shrink-0 text-muted-foreground" />
                       )}
                       <div className="min-w-0 flex-1">
-                        <div
-                          className="truncate text-[13px] font-medium text-foreground"
-                          style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
-                        >
+                        <div className="truncate text-xs font-semibold text-foreground">
                           {connection.label}
                         </div>
-                        <div
-                          className="truncate text-[11px] text-muted-foreground/80"
-                          style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
-                        >
+                        <div className="truncate text-[11px] text-muted-foreground">
                           {connection.kind.toUpperCase()} · {connection.environmentId}
                         </div>
                       </div>
@@ -625,7 +607,7 @@ export function ConnectionsSettings() {
                         )}
                       </Button>
                     </div>
-                    <div className="mt-2 space-y-1.5 pl-[34px]">
+                    <div className="mt-2 space-y-1.5 pl-7">
                       <ServerVersionStatus environmentId={connection.environmentId} />
                       <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
                       {connection.kind !== "relay" ? (
@@ -640,7 +622,7 @@ export function ConnectionsSettings() {
               </div>
             </div>
           )}
-          <div className="border-t border-border/50 px-4 py-3 first:border-t-0 sm:px-5">
+          <div className="border-t border-border/60 px-4 py-3 first:border-t-0 sm:px-5">
             <Dialog
               open={isAddOpen}
               onOpenChange={(open) => {
@@ -843,7 +825,7 @@ export function ConnectionsSettings() {
 
       <IssueTrackerSettings />
 
-      <p className="px-0.5 text-xs text-muted-foreground/70">
+      <p className="px-0.5 text-xs text-muted-foreground/60">
         Remote environments let Tabs connect to other machines, VMs, or instances running the
         editor. Use Tailscale for secure encrypted access without port forwarding.
       </p>

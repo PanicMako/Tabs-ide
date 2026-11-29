@@ -63,6 +63,7 @@
 .provider-directory-select[aria-current] {
   background: var(--card);
   border-color: var(--border);
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 .provider-directory-select:focus-visible {
   outline: 2px solid var(--ring);
@@ -116,6 +117,13 @@
   border: 1px solid var(--border);
   background: var(--card);
   overflow: hidden;
+}
+.provider-detail > div:first-child {
+  background: radial-gradient(
+    ellipse at top left,
+    color-mix(in srgb, var(--primary) 8%, transparent),
+    transparent 80%
+  );
 }
 .providers-overview {
   display: flex;
@@ -174,20 +182,27 @@ html[data-reduced-motion="reduce"] .provider-directory-select {
   font-size: 16px;
 }
 .provider-directory {
-  background: var(--card);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--primary) 4%, var(--card)),
+    var(--background)
+  );
 }
 .provider-directory-select {
   position: relative;
 }
 .provider-directory-select[aria-current] {
-  background: var(--muted);
-  border-color: var(--border);
+  background: color-mix(in srgb, var(--primary) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--primary) 25%, var(--border));
 }
 .provider-directory-icon {
   position: relative;
   transition:
     transform 200ms ease,
     background-color 200ms ease;
+}
+.provider-directory-select:hover .provider-directory-icon {
+  transform: rotate(-6deg);
 }
 .provider-directory-select[aria-current] .provider-directory-icon {
   background: var(--primary);
@@ -196,7 +211,7 @@ html[data-reduced-motion="reduce"] .provider-directory-select {
 
 .provider-directory-count {
   background: var(--muted);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-surface);
   padding: 3px 5px;
 }
 .provider-identity {

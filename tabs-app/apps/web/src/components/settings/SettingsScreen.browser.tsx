@@ -314,9 +314,12 @@ describe("Settings screen in context", () => {
       await expect
         .element(page.getByText("If your session expired", { exact: false }))
         .toBeVisible();
-      await expect
-        .element(page.getByRole("button", { name: "Sign in", exact: true }))
-        .toBeVisible();
+      const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+      await expect.element(signIn).toBeVisible();
+      const signInStyle = getComputedStyle(signIn.element());
+      expect(signInStyle.height).toBe("28px");
+      expect(signInStyle.paddingInlineStart).toBe("10px");
+      expect(signInStyle.fontSize).toBe("12px");
       await page.getByRole("button", { name: "Sign out", exact: true }).click();
       await expect
         .element(page.getByRole("dialog", { name: "Signing out of Codex" }))

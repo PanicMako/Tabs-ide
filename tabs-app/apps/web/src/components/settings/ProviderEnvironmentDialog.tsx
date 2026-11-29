@@ -23,7 +23,6 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import "../dialog-parts.css";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import {
@@ -109,33 +108,23 @@ export function ProviderEnvironmentDialog(props: {
             ) : (
               <>
                 Set for this agent when it starts. Paste an{" "}
-                <code className="dlg-mono">op://vault/item/field</code> reference to read a value
+                <code className="text-xs">op://vault/item/field</code> reference to read a value
                 from your secret provider instead of storing it.
               </>
             )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="grid gap-0">
+          <div className="grid gap-3">
             {rows.length === 0 ? (
-              <div className="dlg-state">
-                <p className="dlg-state-title">No variables yet</p>
-                <p className="dlg-state-line">
-                  {allManaged
-                    ? "Your organization sets this agent's environment."
-                    : "Add a variable, or paste a secret reference to keep the value out of settings."}
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-[11rem_minmax(0,1fr)] gap-2 pb-2 dlg-label">
-                <span>Name</span>
-                <span>Value or secret reference</span>
-              </div>
-            )}
+              <p className="text-sm text-muted-foreground">
+                {allManaged ? "Your organization sets this agent's environment." : "No variables yet."}
+              </p>
+            ) : null}
             {rows.map((row, index) =>
               managedRowIds.has(row.id) ? (
-                <p key={row.id} className="dlg-row break-all text-xs">
-                  <code className="dlg-mono">
+                <p key={row.id} className="break-all text-xs">
+                  <code className="font-mono">
                     {row.name}={row.value}
                   </code>
                   {!allManaged ? (
@@ -145,14 +134,11 @@ export function ProviderEnvironmentDialog(props: {
                   ) : null}
                 </p>
               ) : (
-                <div
-                  key={row.id}
-                  className="grid gap-1 border-t border-border/50 py-2.5 last:border-b"
-                >
+                <div key={row.id} className="grid gap-1">
                   <div className="flex items-center gap-2">
                     <Input
                       aria-label="Variable name"
-                      className="w-44 font-mono text-xs shrink-0"
+                      className="w-44 font-mono text-xs"
                       placeholder="NAME"
                       autoComplete="off"
                       value={row.name}
@@ -200,10 +186,10 @@ export function ProviderEnvironmentDialog(props: {
               ),
             )}
             {!allManaged ? (
-              <div className="pt-3">
+              <div>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   onClick={() => setRows((current) => [...current, newEnvironmentRow()])}
                 >
                   <PlusIcon className="mr-1.5 size-3.5" />

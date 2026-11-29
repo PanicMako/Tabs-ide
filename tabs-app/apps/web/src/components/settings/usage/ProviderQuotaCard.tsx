@@ -129,7 +129,7 @@ export function ProviderQuotaCard({
                 {accountLabel ?? displayName}
               </span>
               {snapshot.planName ? (
-                <span className="rounded-small bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                <span className="rounded-small bg-primary/10 border border-primary/20 px-2 py-0.5 text-[11px] font-medium text-foreground">
                   {snapshot.planName}
                 </span>
               ) : null}
