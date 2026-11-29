@@ -38,7 +38,7 @@ function Write-ProcessLog([string]$Message) {
 
 try {
   if ($CleanupTempDirectoryName) {
-    if ($CleanupTempDirectoryName -notmatch '^\.tabs-uninstall-[a-f0-9]{32}$' -or -not $TempDirectoryNameOutputPath) {
+    if ($CleanupTempDirectoryName -notmatch '^\.t-[a-f0-9]{8}$' -or -not $TempDirectoryNameOutputPath) {
       throw 'Missing private temporary-directory ownership record.'
     }
     $record = [IO.File]::ReadAllText($TempDirectoryNameOutputPath, [Text.Encoding]::ASCII)
@@ -74,7 +74,7 @@ try {
         # plugin directory. TEMP must therefore be on the installation volume,
         # even when the user's normal TEMP lives on another disk.
         $parent = [IO.Path]::GetDirectoryName($root.TrimEnd('\'))
-        $tempScope = Join-Path $parent ".tabs-uninstall-$([guid]::NewGuid().ToString('N'))"
+        $tempScope = Join-Path $parent ".t-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         New-Item -Path $tempScope -ItemType Directory -ErrorAction Stop | Out-Null
         $security = New-Object Security.AccessControl.DirectorySecurity
         $security.SetAccessRuleProtection($true, $false)

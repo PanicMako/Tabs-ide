@@ -46,7 +46,10 @@
       FileOpen $1 "$PLUGINSDIR\tabs-uninstall-temp-name.txt" r
       FileRead $1 $2
       FileClose $1
-      StrCpy $tabsUninstallTempDirectory "$INSTDIR\..\$2\"
+      ClearErrors
+      GetFullPathName $tabsUninstallTempDirectory "$INSTDIR\..\$2"
+      IfErrors 0 +2
+        StrCpy $tabsUninstallTempDirectory "$INSTDIR\..\$2"
       ReadEnvStr $tabsOriginalTmp "TMP"
       ReadEnvStr $tabsOriginalTemp "TEMP"
       System::Call 'kernel32::SetEnvironmentVariableW(w "TMP", w "$tabsUninstallTempDirectory")i.r1'
