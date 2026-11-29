@@ -3190,7 +3190,7 @@ export function TestingTool(props: {
                     Testing
                   </h1>
                   {activeTestingSection === "overview" ? (
-                    <div className="inline-flex items-center gap-1.5 rounded-small border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] font-semibold text-foreground">
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] font-semibold text-foreground">
                       <FlaskConicalIcon aria-hidden="true" className="size-3 text-foreground" />
                       <span>Private Workspace</span>
                     </div>
@@ -3202,7 +3202,7 @@ export function TestingTool(props: {
                   role="group"
                   aria-label="Workspace testing summary"
                 >
-                  <div className="inline-flex items-center gap-1.5 rounded-control border border-border/60 bg-muted/30 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1 text-xs font-medium text-muted-foreground">
                     <FolderIcon className="size-3.5 text-muted-foreground/80" aria-hidden="true" />
                     <span>Project:</span>
                     <span className="font-semibold text-foreground">
@@ -3210,7 +3210,7 @@ export function TestingTool(props: {
                     </span>
                   </div>
 
-                  <div className="inline-flex items-center gap-2 rounded-control border border-border/60 bg-card/60 px-2.5 py-1 text-xs font-medium text-foreground">
+                  <div className="inline-flex items-center gap-2 rounded-lg border border-border/60 bg-card/60 px-2.5 py-1 text-xs font-medium text-foreground">
                     <span className="inline-flex items-center gap-1">
                       <NetworkIcon className="size-3.5 text-sky-500" aria-hidden="true" />
                       <span className="font-semibold">{status?.nodeCount ?? 0}</span>
@@ -3226,7 +3226,7 @@ export function TestingTool(props: {
 
                   <div
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-control border px-2.5 py-1 text-xs font-medium",
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium",
                       latestExecutionRun
                         ? latestExecutionRun.status === "passed"
                           ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
@@ -3281,7 +3281,7 @@ export function TestingTool(props: {
 
             <div className="grid min-w-0 gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
               <nav aria-label="Testing workflow" className="lg:sticky lg:top-4 lg:self-start">
-                <div className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:rounded-surface lg:border lg:border-border/50 lg:bg-card/30 lg:p-1.5">
+                <div className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:rounded-xl lg:border lg:border-border/50 lg:bg-card/30 lg:p-1.5">
                   {testingSections.map((section) => {
                     const active = activeTestingSection === section.id;
                     const recommended = recommendedTestingSection === section.id;
@@ -3292,7 +3292,7 @@ export function TestingTool(props: {
                         aria-current={active ? "page" : undefined}
                         onClick={() => setActiveTestingSection(section.id)}
                         className={cn(
-                          "group relative min-w-40 rounded-control px-3 py-2.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-w-0",
+                          "group relative min-w-40 rounded-lg px-3 py-2.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-w-0",
                           active
                             ? "bg-background/80 text-foreground shadow-sm ring-1 ring-border/60"
                             : "text-muted-foreground hover:bg-background/50 hover:text-foreground/80",
@@ -3314,7 +3314,7 @@ export function TestingTool(props: {
                           {typeof section.count === "number" ? (
                             <span
                               className={cn(
-                                "rounded-control px-2 py-0.5 text-xs font-semibold",
+                                "rounded-full px-2 py-0.5 text-xs font-semibold",
                                 active
                                   ? "bg-primary/15 text-foreground"
                                   : "bg-muted text-muted-foreground group-hover:text-foreground",
@@ -3335,7 +3335,7 @@ export function TestingTool(props: {
                         {recommended && (
                           <span
                             className={cn(
-                              "mt-1.5 inline-flex items-center rounded-control bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground",
+                              "mt-1.5 inline-flex items-center rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground",
                               active ? "ml-2.5" : "",
                             )}
                           >

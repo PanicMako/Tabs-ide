@@ -18,9 +18,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 
 const ROW =
-  "surface-control flex h-8 min-w-0 items-center gap-2 rounded-control px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring";
+  "surface-control flex h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring";
 const ICON =
-  "surface-control flex size-8 shrink-0 items-center justify-center rounded-control focus-visible:outline-2 focus-visible:outline-ring";
+  "surface-control flex size-8 shrink-0 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-ring";
 
 /** Picks the print style, strength and motion from a popup, showing the current choice in place. */
 function PrintPicker() {
@@ -49,7 +49,7 @@ function PrintPicker() {
                   title={option.description}
                   onClick={() => print.chooseStyle(option.id)}
                   className={cn(
-                    "flex h-8 w-full items-center justify-between rounded-control px-2 text-xs hover:bg-accent",
+                    "flex h-8 w-full items-center justify-between rounded-lg px-2 text-xs hover:bg-accent",
                     selected && "bg-accent font-medium",
                   )}
                 >
@@ -69,7 +69,7 @@ function PrintPicker() {
               aria-checked={print.strength === option.value}
               onClick={() => print.chooseStrength(option.value)}
               className={cn(
-                "h-7 flex-1 rounded-control border px-1 text-[11px]",
+                "h-7 flex-1 rounded-lg border px-1 text-[11px]",
                 print.strength === option.value
                   ? "border-foreground bg-foreground text-background"
                   : "border-border text-muted-foreground hover:text-foreground",

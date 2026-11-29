@@ -127,7 +127,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="w-full rounded-surface border border-border/60 bg-card/40 overflow-hidden">
+    <div className="w-full rounded-xl border border-border/50 bg-card/60 overflow-hidden">
       {/* ── Header ── */}
       <div className="flex items-center justify-between gap-2 border-b border-border/50 px-5 py-3">
         <div className="flex min-w-0 items-center gap-2">

@@ -110,7 +110,7 @@ export function PullRequestReviewThreadCard({
       aria-label={`Review thread on line ${thread.line} (${isResolved ? "resolved" : "open"})`}
     >
       {/* Thread Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 bg-muted/30 px-3 py-1.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -124,9 +124,9 @@ export function PullRequestReviewThreadCard({
               <ChevronRight className="size-3.5 text-muted-foreground" />
             )}
             {isResolved ? (
-              <CheckCircle2 className="size-3.5 text-muted-foreground" />
+              <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-500" />
             ) : (
-              <Circle className="size-3.5 text-foreground/70" />
+              <Circle className="size-3.5 text-blue-500" />
             )}
             <span>{isResolved ? "Resolved" : "Open"}</span>
           </button>
@@ -146,7 +146,7 @@ export function PullRequestReviewThreadCard({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 gap-1 px-1.5 text-[11px] text-foreground"
+              className="h-6 gap-1 px-1.5 text-[11px] text-foreground hover:bg-primary/10"
               title="Fix in an agent thread"
               disabled={isPending}
               onClick={() => onFixInThread(thread)}
@@ -164,7 +164,7 @@ export function PullRequestReviewThreadCard({
               className={`h-6 gap-1 px-1.5 text-[11px] ${
                 isResolved
                   ? "text-muted-foreground hover:text-foreground"
-                  : "text-foreground"
+                  : "text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
               }`}
               disabled={isPending}
               onClick={() => void toggleResolution()}
@@ -217,7 +217,7 @@ export function PullRequestReviewThreadCard({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     {comment.author?.avatarUrl ? (
-                      <img src={comment.author.avatarUrl} alt="" className="size-5 rounded-full" />
+                      <img src={comment.author.avatarUrl} alt="" className="size-4 rounded-full" />
                     ) : null}
                     <span className="font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">@{authorLogin}</span>
                     {dateLabel ? (
@@ -248,7 +248,7 @@ export function PullRequestReviewThreadCard({
 
                 {/* Reaction Picker Dropdown */}
                 {showReactionPickerForCommentId === comment.id ? (
-                  <div className="flex flex-wrap gap-1 rounded-control border border-border/60 p-1">
+                  <div className="flex flex-wrap gap-1 rounded-md border border-border/60 bg-muted/40 p-1">
                     {REACTION_OPTIONS.map(([content, emoji]) => {
                       const existingReaction = comment.reactions?.find(
                         (r) => r.content === content,
@@ -257,7 +257,7 @@ export function PullRequestReviewThreadCard({
                         <button
                           key={content}
                           type="button"
-                          className={`rounded-small px-1.5 py-0.5 text-xs hover:bg-accent/50 ${
+                          className={`rounded px-1.5 py-0.5 text-xs hover:bg-background ${
                             existingReaction?.viewerHasReacted ? "bg-accent" : ""
                           }`}
                           disabled={isPending}
@@ -297,8 +297,8 @@ export function PullRequestReviewThreadCard({
                           type="button"
                           className={`flex items-center gap-1 rounded-small px-1 py-0.5 text-[11px] tabular-nums transition-colors [font-family:var(--font-ui-meta,var(--font-sans))] ${
                             reaction.viewerHasReacted
-                              ? "text-foreground"
-                              : "text-muted-foreground hover:text-foreground"
+                              ? "border-primary/40 bg-primary/10 text-foreground"
+                              : "border-border/60 bg-background text-muted-foreground hover:bg-muted/40"
                           }`}
                           disabled={isPending}
                           onClick={() =>
@@ -324,7 +324,7 @@ export function PullRequestReviewThreadCard({
           {/* In-place reply box */}
           {isReplying ? (
             <form
-              className="space-y-2 rounded-surface border border-border/60 p-2.5"
+              className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 void submitReply();
@@ -340,7 +340,7 @@ export function PullRequestReviewThreadCard({
                 onChange={(e) => setReplyBody(e.target.value)}
                 onKeyDown={handleReplyKeyDown}
                 placeholder="Write a reply… (⌘+Enter to send, Esc to cancel)"
-                className="min-h-16 w-full rounded-control border border-border/60 bg-background px-2.5 py-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="min-h-16 w-full rounded-md border border-border bg-background p-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               />
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] text-muted-foreground">⌘+Enter to submit</span>

@@ -24,10 +24,10 @@
 
 /* Authentic browser-tab geometry: rounded top corners, flat bottom connected to panel */
 [data-slot="onboarding-workbench-preview"] [data-slot="workspace-project-tab"] {
-  border-top-left-radius: var(--radius-control) !important;
-  border-top-right-radius: var(--radius-control) !important;
-  border-bottom-left-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
+  border-top-left-radius: 10px !important;
+  border-top-right-radius: 10px !important;
+  border-bottom-left-radius: 0px !important;
+  border-bottom-right-radius: 0px !important;
 }
 
 /* Scoped tab styles within preview, immune to global workspace chrome .dark rules */

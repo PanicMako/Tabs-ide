@@ -7985,7 +7985,7 @@ export default function ChatView({
             {composerPreviewAnnotations.map((annotation) => (
               <div
                 key={annotation.id}
-                className="flex max-w-full items-center gap-2 rounded-control border border-border/80 bg-muted/30 px-2.5 py-1.5 text-xs"
+                className="flex max-w-full items-center gap-2 rounded-md border border-border/80 bg-muted/30 px-2.5 py-1.5 text-xs"
               >
                 <MousePointer2Icon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">
@@ -8013,7 +8013,7 @@ export default function ChatView({
             <div
               key={image.id}
               data-shape="tile"
-              className="relative h-16 w-16 overflow-hidden rounded-control border border-border/80 bg-background"
+              className="relative h-16 w-16 overflow-hidden rounded-lg border border-border/80 bg-background"
             >
               {image.previewUrl ? (
                 <button
@@ -8044,7 +8044,7 @@ export default function ChatView({
                       <span
                         role="img"
                         aria-label="Draft attachment may not persist"
-                        className="absolute left-1 top-1 inline-flex items-center justify-center rounded-small bg-background/85 p-0.5 text-amber-600"
+                        className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-amber-600"
                       >
                         <CircleAlertIcon className="size-3" />
                       </span>
@@ -8074,7 +8074,7 @@ export default function ChatView({
           {composerFiles.map((file) => (
             <div
               key={file.id}
-              className="flex max-w-64 items-center gap-2 rounded-control border border-border/80 bg-background px-2.5 py-2 text-xs"
+              className="flex max-w-64 items-center gap-2 rounded-lg border border-border/80 bg-background px-2.5 py-2 text-xs"
             >
               <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate" title={file.name}>
@@ -8220,7 +8220,7 @@ export default function ChatView({
         <Button
           size="sm"
           variant="outline"
-          className="rounded-control"
+          className="rounded-full"
           onClick={onPreviousActivePendingUserInputQuestion}
           disabled={activePendingIsResponding}
         >
@@ -8230,7 +8230,7 @@ export default function ChatView({
       <Button
         type="submit"
         size="sm"
-        className="rounded-control px-4"
+        className="rounded-full px-4"
         disabled={
           activePendingIsResponding ||
           (questionAttachmentsSupported && !questionAttachmentsReady) ||
@@ -8251,7 +8251,7 @@ export default function ChatView({
   ) : phase === "running" ? (
     <div className="flex flex-col items-end gap-1.5">
       {runStop.waiting && activeThread && threadApi && stopRunId && (
-        <div className="flex items-center gap-2 rounded-control border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300 dark:border-amber-400/20 dark:bg-amber-400/10">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300 dark:border-amber-400/20 dark:bg-amber-400/10">
           <span role="status">Agent may be stuck.</span>
           {runStop.canEscalate && (
             <button
@@ -8302,7 +8302,7 @@ export default function ChatView({
               size="sm"
               variant="secondary"
               onClick={() => onQueueMessage()}
-              className="h-8 gap-1.5 rounded-control border border-border/80 bg-secondary/90 px-2.5 text-xs font-medium text-foreground hover:bg-secondary transition cursor-pointer shadow-2xs"
+              className="h-8 gap-1.5 rounded-lg border border-border/80 bg-secondary/90 px-2.5 text-xs font-medium text-foreground hover:bg-secondary transition cursor-pointer shadow-2xs"
               title="Queue message for when agent finishes (Enter)"
             >
               <ListOrderedIcon className="size-3.5 text-foreground" />
@@ -8312,7 +8312,7 @@ export default function ChatView({
         )}
         <button
           type="button"
-          className="flex size-8 cursor-pointer items-center justify-center rounded-control bg-rose-500/90 text-white transition duration-150 hover:bg-rose-500 hover:scale-105 sm:h-8 sm:w-8"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-rose-500/90 text-white transition duration-150 hover:bg-rose-500 hover:scale-105 sm:h-8 sm:w-8"
           onClick={() => void onInterrupt()}
           disabled={runStop.forcing}
           aria-label={
@@ -8336,7 +8336,7 @@ export default function ChatView({
         <Button
           type="submit"
           size="sm"
-          className="h-9 rounded-control px-4 sm:h-8"
+          className="h-9 rounded-full px-4 sm:h-8"
           disabled={isSendBusy || isConnecting || Boolean(composerPromptLengthValidationMessage)}
         >
           {isConnecting || isSendBusy ? "Sending..." : "Refine"}
@@ -8346,7 +8346,7 @@ export default function ChatView({
           <Button
             type="submit"
             size="sm"
-            className="h-9 rounded-l-control rounded-r-none px-4 sm:h-8"
+            className="h-9 rounded-l-full rounded-r-none px-4 sm:h-8"
             disabled={isSendBusy || isConnecting}
           >
             {isConnecting || isSendBusy ? "Sending..." : "Implement"}
@@ -8357,7 +8357,7 @@ export default function ChatView({
                 <Button
                   size="sm"
                   variant="default"
-                  className="h-9 rounded-l-none rounded-r-control border-l-white/12 px-2 sm:h-8"
+                  className="h-9 rounded-l-none rounded-r-full border-l-white/12 px-2 sm:h-8"
                   aria-label="Implementation actions"
                   disabled={isSendBusy || isConnecting}
                 >
@@ -8545,7 +8545,7 @@ export default function ChatView({
         {activeThreadIsSettled && (
           <div className="mb-1.5 flex justify-center px-2">
             <div
-              className="flex max-w-full items-center gap-2 rounded-control border border-border/70 bg-card/95 py-1.5 pl-2.5 pr-1.5 text-xs shadow-sm backdrop-blur"
+              className="flex max-w-full items-center gap-2 rounded-full border border-border/70 bg-card/95 py-1.5 pl-2.5 pr-1.5 text-xs shadow-sm backdrop-blur"
               role="status"
               aria-label="This thread is done. Sending a message will reopen it."
             >
@@ -8558,7 +8558,7 @@ export default function ChatView({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 shrink-0 rounded-control px-2 text-xs"
+                className="h-6 shrink-0 rounded-full px-2 text-xs"
                 onClick={() => {
                   const api = threadApi;
                   if (!api) return;
@@ -8632,7 +8632,7 @@ export default function ChatView({
           />
         )}
         <div
-          className={cn("group relative isolate rounded-surface p-0.5 transition duration-200")}
+          className={cn("group relative isolate rounded-2xl p-0.5 transition duration-200")}
           onDragEnter={onComposerDragEnter}
           onDragOver={onComposerDragOver}
           onDragLeave={onComposerDragLeave}
@@ -9147,7 +9147,7 @@ export default function ChatView({
                     <button
                       type="button"
                       onClick={() => scrollMessagesToBottom("smooth")}
-                      className="pointer-events-auto flex items-center gap-1.5 rounded-control border border-border/60 bg-card px-3 py-1 text-muted-foreground text-xs shadow-sm transition-colors hover:border-border hover:text-foreground hover:cursor-pointer"
+                      className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-muted-foreground text-xs shadow-sm transition-colors hover:border-border hover:text-foreground hover:cursor-pointer"
                     >
                       <ChevronDownIcon className="size-3.5" />
                       Scroll to bottom
@@ -9161,7 +9161,7 @@ export default function ChatView({
                   {loadedProjectionKey === projectionKey &&
                   workspaceAgentContext &&
                   isProviderNativeSubagentThread(workspaceAgentContext.thread) ? (
-                    <div className="mx-4 mb-4 flex items-center gap-3 rounded-surface border border-border bg-card p-4 text-sm">
+                    <div className="mx-4 mb-4 flex items-center gap-3 rounded-2xl border border-border bg-card p-4 text-sm">
                       <p className="min-w-0 flex-1 text-muted-foreground">
                         Provider sub-agent · read only. Reply to questions and approvals in the
                         parent conversation.
@@ -9180,7 +9180,7 @@ export default function ChatView({
                       {workspaceAgentContext.thread.lineage.parentThreadId && (
                         <button
                           type="button"
-                          className="shrink-0 rounded-control px-3 py-2 font-medium hover:bg-muted"
+                          className="shrink-0 rounded-lg px-3 py-2 font-medium hover:bg-muted"
                           onClick={() => {
                             void navigate({
                               to: "/$environmentId/$threadId",

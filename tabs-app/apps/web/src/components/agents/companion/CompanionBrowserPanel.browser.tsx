@@ -1631,6 +1631,11 @@ it("uses the same configured search engine on a blank tab and loaded address bar
   const view = await render(<Harness />);
   try {
     const start = page.getByRole("textbox", { name: "Search or enter address" });
+    await expect.element(start).toBeVisible();
+    const local = view.container.querySelector<HTMLElement>(".browser-start-ports")!;
+    expect(getComputedStyle(local).flexDirection).toBe("column");
+    const firstLocal = local.querySelector<HTMLButtonElement>("button")!;
+    expect(getComputedStyle(firstLocal).borderTopWidth).toBe("0px");
     await userEvent.type(start, "first query{Enter}");
     await vi.waitFor(() =>
       expect(bridge.ensureBrowserSession).toHaveBeenCalledWith(

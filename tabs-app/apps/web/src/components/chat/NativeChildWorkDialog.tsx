@@ -141,7 +141,7 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
       {child.steps === null ? (
         <p className="text-xs text-muted-foreground">{t("No transcript yet.")}</p>
       ) : (
-        <ol className="m-0 flex list-none flex-col gap-3 border-s border-border/60 ps-3">
+        <ol className="m-0 flex list-none flex-col gap-2 border-s border-border ps-3">
           {child.steps.map((step) => (
             <NativeChildStep key={step.index} step={step} />
           ))}

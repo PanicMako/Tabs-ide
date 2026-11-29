@@ -279,9 +279,13 @@ export default function LabsSettings() {
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."
           status={
             isWallpaperEnabled ? (
-              <span className="inline-flex items-center gap-1 rounded-small border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">Enabled</span>
+              <span className="inline-flex items-center gap-1 rounded-small border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
+                Enabled
+              </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-small bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">Disabled</span>
+              <span className="inline-flex items-center gap-1 rounded-small bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">
+                Disabled
+              </span>
             )
           }
           control={

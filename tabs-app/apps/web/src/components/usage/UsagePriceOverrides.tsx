@@ -277,7 +277,7 @@ export function UsagePriceOverrides({
         if (!pending) onOpenChange(open);
       }}
     >
-      <DialogPopup className="max-w-2xl sm:max-w-3xl rounded-shell bg-card/95 border-border/80 backdrop-blur-2xl shadow-2xl p-6 sm:p-7">
+      <DialogPopup className="max-w-2xl sm:max-w-3xl rounded-3xl bg-card/95 border-border/80 backdrop-blur-2xl shadow-2xl p-6 sm:p-7">
         <DialogHeader className="space-y-1">
           <div className="flex items-center justify-between">
             <DialogTitle className="text-xl font-bold text-foreground">
@@ -305,7 +305,7 @@ export function UsagePriceOverrides({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-control text-xs gap-1.5"
+                      className="h-8 rounded-lg text-xs gap-1.5"
                     />
                   }
                   aria-labelledby="usage-prices-apply-label usage-prices-selection"
@@ -350,7 +350,7 @@ export function UsagePriceOverrides({
                 </MenuPopup>
               </Menu>
             </div>
-            <span className="text-[11px] font-sans tabular-nums text-muted-foreground bg-muted/40 px-2 py-0.5 rounded-control border border-border/60">
+            <span className="text-[11px] font-sans tabular-nums text-muted-foreground bg-muted/40 px-2 py-0.5 rounded-md border border-border/60">
               USD / 1M tokens
             </span>
           </div>
@@ -365,9 +365,9 @@ export function UsagePriceOverrides({
             <>
               {/* Quick Suggestions for unpriced models detected in usage */}
               {unpricedUsageModels.length > 0 && !locked ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-surface bg-muted/30 border border-border/60 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/30 border border-border/60 px-3.5 py-2.5">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground mr-1">
-                    <AlertCircleIcon className="size-3.5 text-warning" />
+                    <AlertCircleIcon className="size-3.5 text-amber-500" />
                     <span>Unpriced models detected:</span>
                   </div>
                   {unpricedUsageModels.slice(0, 3).map((modelName) => (
@@ -379,7 +379,7 @@ export function UsagePriceOverrides({
                         focusRowRef.current = id;
                         updateDraft({ id, model: modelName, isNew: true, values: {} });
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control bg-card border border-border/80 hover:border-primary/50 text-xs font-mono text-foreground hover:text-primary transition shadow-2xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-card border border-border/80 hover:border-primary/50 text-xs font-mono text-foreground hover:text-primary transition shadow-2xs cursor-pointer"
                     >
                       <PlusIcon className="size-3 text-muted-foreground" />
                       <span>{modelName}</span>
@@ -391,7 +391,7 @@ export function UsagePriceOverrides({
               {/* Model Cards List */}
               <div className="space-y-3 max-h-[52vh] overflow-y-auto pr-1">
                 {rows.length === 0 ? (
-                  <div className="py-10 text-center rounded-surface border border-dashed border-border/80 bg-muted/10 space-y-3">
+                  <div className="py-10 text-center rounded-2xl border border-dashed border-border/80 bg-muted/10 space-y-3">
                     <p className="text-sm text-muted-foreground">
                       {selected.some((environment) => environment.prices === null)
                         ? "Some environment prices are unavailable."
@@ -424,7 +424,7 @@ export function UsagePriceOverrides({
                         key={row.id}
                         data-row-id={row.id}
                         className={cn(
-                          "rounded-surface border p-4 space-y-3 transition backdrop-blur-sm shadow-xs",
+                          "rounded-2xl border p-4 space-y-3 transition backdrop-blur-sm shadow-xs",
                           row.removed
                             ? "border-border/50 bg-muted/20 opacity-75"
                             : isError
@@ -464,25 +464,25 @@ export function UsagePriceOverrides({
                                     disabled={locked}
                                     showTrigger
                                     size="sm"
-                                    className="font-mono text-xs w-full rounded-control"
+                                    className="font-mono text-xs w-full rounded-lg"
                                     onChange={(event) =>
                                       updateDraft({ ...row, model: event.target.value })
                                     }
                                   />
                                   <AutocompletePopup
                                     align="start"
-                                    className="w-[360px] max-w-[calc(100vw-2rem)] rounded-surface border border-border/80 bg-popover/95 backdrop-blur-xl shadow-2xl p-1 z-50"
+                                    className="w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-border/80 bg-popover/95 backdrop-blur-xl shadow-2xl p-1 z-50"
                                   >
                                     <AutocompleteList className="max-h-60 overflow-y-auto">
                                       {availableModelSuggestions.map((modelName) => (
                                         <AutocompleteItem
                                           key={modelName}
                                           value={modelName}
-                                          className="font-mono text-xs cursor-pointer px-2.5 py-1.5 rounded-control flex items-center justify-between gap-2 data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                                          className="font-mono text-xs cursor-pointer px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                                         >
                                           <span className="truncate">{modelName}</span>
                                           {unpricedUsageModels.includes(modelName) ? (
-                                            <span className="text-[10px] font-sans font-medium px-1.5 py-0.5 rounded-small bg-warning/15 text-warning border border-warning/30 shrink-0">
+                                            <span className="text-[10px] font-sans font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 shrink-0">
                                               Unpriced
                                             </span>
                                           ) : null}
@@ -499,7 +499,7 @@ export function UsagePriceOverrides({
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
                                   className={cn(
-                                    "font-mono font-bold text-xs text-foreground px-2.5 py-1 rounded-control bg-muted/60 border border-border/70 truncate",
+                                    "font-mono font-bold text-xs text-foreground px-2.5 py-1 rounded-lg bg-muted/60 border border-border/70 truncate",
                                     row.removed && "line-through text-muted-foreground",
                                   )}
                                 >
@@ -518,7 +518,7 @@ export function UsagePriceOverrides({
                                 <Button
                                   size="icon"
                                   variant="ghost"
-                                  className="size-7 text-muted-foreground hover:text-foreground shrink-0 rounded-control"
+                                  className="size-7 text-muted-foreground hover:text-foreground shrink-0 rounded-lg"
                                   disabled={locked}
                                   aria-label={
                                     row.removed
@@ -566,7 +566,7 @@ export function UsagePriceOverrides({
                         {isError ? (
                           <div
                             role="alert"
-                            className="flex items-center gap-2 rounded-surface border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+                            className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
                           >
                             <AlertCircleIcon className="size-3.5 shrink-0" />
                             <span>{errors.get(row.id)}</span>
@@ -575,12 +575,12 @@ export function UsagePriceOverrides({
 
                         {/* Card Rates Grid */}
                         {row.removed ? (
-                          <div className="py-2.5 px-3 rounded-surface bg-muted/40 border border-dashed border-border/60 text-xs text-muted-foreground flex items-center justify-between">
+                          <div className="py-2.5 px-3 rounded-xl bg-muted/40 border border-dashed border-border/60 text-xs text-muted-foreground flex items-center justify-between">
                             <span>Automatic pricing will be restored upon saving.</span>
                             <Button
                               size="sm"
                               variant="outline"
-                              className="h-7 text-xs rounded-control"
+                              className="h-7 text-xs rounded-lg"
                               onClick={() => updateDraft({ ...row, removed: false })}
                             >
                               Undo
@@ -623,7 +623,7 @@ export function UsagePriceOverrides({
                                       }
                                       autoComplete="off"
                                       disabled={locked}
-                                      className="pl-6 pr-8 font-mono text-xs tabular-nums h-8 rounded-control border-border/80 focus:border-primary"
+                                      className="pl-6 pr-8 font-mono text-xs tabular-nums h-8 rounded-lg border-border/80 focus:border-primary"
                                       onChange={(event) =>
                                         editCell(row, field.key, event.target.value)
                                       }
@@ -651,7 +651,7 @@ export function UsagePriceOverrides({
                       focusRowRef.current = id;
                       updateDraft({ id, model: "", isNew: true, values: {} });
                     }}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-surface border border-dashed border-border/80 hover:border-primary/50 hover:bg-primary/5 text-xs font-medium text-muted-foreground hover:text-foreground transition-all cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl border border-dashed border-border/80 hover:border-primary/50 hover:bg-primary/5 text-xs font-medium text-muted-foreground hover:text-foreground transition-all cursor-pointer"
                   >
                     <PlusIcon className="size-3.5 text-primary" />
                     <span>Add another model price</span>
@@ -715,7 +715,7 @@ export function UsagePriceOverrides({
             ) : null}
             <Button
               size="sm"
-              className="font-medium"
+              className="rounded-xl font-medium shadow-xs"
               disabled={
                 pending ||
                 (!hasChanges && failedDestinations.length === 0) ||

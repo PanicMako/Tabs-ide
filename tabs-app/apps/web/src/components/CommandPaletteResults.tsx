@@ -108,7 +108,7 @@ function CommandPaletteResultRow(props: {
       value={props.item.value}
       data-result-active={props.isActive && !props.neutralHighlight ? "" : undefined}
       className={cn(
-        "cursor-pointer gap-2.5",
+        "cursor-pointer gap-2 hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
         // The keyboard/mouse highlight is the control-radius background from command-palette.css.
         props.neutralHighlight && "data-highlighted:bg-transparent! data-result-active:bg-transparent!",
       )}
@@ -144,7 +144,7 @@ function CommandPaletteResultRow(props: {
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="ml-auto size-4 shrink-0 text-muted-foreground" />
+        <ChevronRightIcon className="ml-auto size-4 shrink-0 text-muted-foreground/50" />
       ) : null}
     </CommandItem>
   );

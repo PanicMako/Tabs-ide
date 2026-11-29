@@ -176,7 +176,7 @@ export default function BranchToolbar({
               type="button"
               title={checkoutPr.title}
               aria-label={`Open pull request #${checkoutPr.number}`}
-              className="flex shrink-0 items-center gap-1 rounded-control px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() => {
                 const url = checkoutPr?.url;
                 if (!url) return;

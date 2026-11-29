@@ -16,6 +16,18 @@
   overflow: hidden !important;
 }
 
+.tc-popup::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    110% 60% at 22% 0%,
+    color-mix(in srgb, white 11%, transparent),
+    transparent 62%
+  );
+}
 .tc-popup > * {
   position: relative;
   z-index: 1;

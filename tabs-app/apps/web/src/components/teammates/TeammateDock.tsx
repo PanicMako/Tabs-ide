@@ -147,7 +147,7 @@ export function TeammateDock() {
         sideOffset={8}
         initialFocus={false}
         finalFocus={false}
-        className="tm-hover rounded-surface"
+        className="tm-hover rounded-(--radius-preview)"
         viewportClassName="!p-0"
         onPointerEnter={() => {
           hold.current.card = true;

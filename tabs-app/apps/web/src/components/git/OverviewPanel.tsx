@@ -495,7 +495,7 @@ export function OverviewPanel({
           actions={
             repoState.primaryAction ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Button
+              <Button
                   ref={
                     repoState.primaryAction.actionType === "add_remote"
                       ? addRemoteButton
@@ -530,10 +530,10 @@ export function OverviewPanel({
                         onGoToChanges();
                         break;
                     }
-                  }}
-                >
-                  {repoState.primaryAction.label}
-                </Button>
+                }}
+              >
+                {repoState.primaryAction.label}
+              </Button>
                 {repoState.primaryAction.actionType === "add_remote" && publishButton}
               </div>
             ) : undefined
@@ -551,8 +551,8 @@ export function OverviewPanel({
             notice.actionLabel && notice.actionType === "add_remote" ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Button ref={addRemoteButton} size="sm" onClick={onOpenAddRemote}>
-                  {notice.actionLabel}
-                </Button>
+                {notice.actionLabel}
+              </Button>
                 {publishButton}
               </div>
             ) : notice.actionLabel && notice.actionType === "pull_merge" ? (
@@ -760,7 +760,7 @@ export function OverviewPanel({
                 if (e.key === "Escape") setFileFilter("");
               }}
               placeholder="Search changed files… (press Esc to clear)"
-              className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-control text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
+              className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-md text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
             />
             {fileFilter && (
               <button
@@ -768,7 +768,7 @@ export function OverviewPanel({
                 onClick={() => setFileFilter("")}
                 aria-label="Clear search"
                 title="Clear search (Esc)"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded-small cursor-pointer transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded cursor-pointer transition-colors"
               >
                 <X size={13} />
               </button>
@@ -842,12 +842,12 @@ export function OverviewPanel({
 
                 {files.length === 0 ? (
                   isFiltered ? (
-                    <div className="text-[11px] text-muted-foreground/60 py-2 px-2.5 rounded-small border border-border/30 bg-muted/10 italic">
+                    <div className="text-[11px] text-muted-foreground/60 py-2 px-2.5 rounded border border-border/30 bg-muted/10 italic">
                       No matching {label.toLowerCase()} for "{fileFilter}"
                     </div>
                   ) : null
                 ) : (
-                  <div className="max-h-[420px] overflow-y-auto custom-scrollbar rounded-control border border-border/40 bg-muted/10">
+                  <div className="max-h-[420px] overflow-y-auto custom-scrollbar rounded-md border border-border/40 bg-muted/10">
                     {files.map((file) => (
                       <FileRow
                         key={file.path}
@@ -880,7 +880,7 @@ export function OverviewPanel({
           }}
           placeholder="Summarize your change…"
           minRows={2}
-          className="w-full border border-border/60 rounded-control bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
+          className="w-full border border-border/60 rounded-lg bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1092,7 +1092,7 @@ export function OverviewPanel({
                 key={c.sha}
                 className="flex items-center gap-3 px-2 py-2 border-b border-border/50 last:border-0"
               >
-                <span className="text-[11px] font-mono text-muted-foreground">
+                <span className="text-[10px] font-mono text-muted-foreground border border-border rounded px-1.5 py-0.5 bg-muted/50">
                   {c.shortSha}
                 </span>
                 <span className="text-xs text-foreground/90 flex-1 truncate leading-snug">

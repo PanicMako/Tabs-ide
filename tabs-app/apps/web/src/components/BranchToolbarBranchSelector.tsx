@@ -502,7 +502,7 @@ export function BranchToolbarBranchSelector({
             />
           )}
           <ComboboxInput
-            className="flex-1 rounded-control [&_input]:font-sans"
+            className="flex-1 rounded-md [&_input]:font-sans"
             inputClassName="ring-0"
             placeholder={studio ? "Find a branch, or type a new name" : "Search branches..."}
             showTrigger={false}

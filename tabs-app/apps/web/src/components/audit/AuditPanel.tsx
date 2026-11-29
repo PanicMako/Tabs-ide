@@ -108,10 +108,10 @@ export function AuditPanel({
               <div className="w-full">
                 {/* Error banner */}
                 {state.status === "error" && (
-                  <div className="p-4 rounded-control border border-destructive/20 bg-destructive/5 flex items-start gap-3">
+                  <div className="p-4 rounded-lg border border-red-500/20 bg-red-500/5 flex items-start gap-3">
                     <AlertCircle
                       size={16}
-                      className="text-destructive shrink-0 mt-0.5"
+                      className="text-red-600 dark:text-red-400 shrink-0 mt-0.5"
                     />
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="text-sm font-semibold text-foreground font-sans">
@@ -130,7 +130,7 @@ export function AuditPanel({
                           scanResult: null,
                         })
                       }
-                      className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground border border-border rounded-control px-3 py-1.5 bg-muted/40 hover:bg-muted transition-colors cursor-pointer"
+                      className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground border border-border rounded-lg px-3 py-1.5 bg-muted/40 hover:bg-muted transition-colors cursor-pointer"
                     >
                       <RotateCcw size={11} />
                       Dismiss
@@ -217,7 +217,7 @@ export function AuditPanel({
                 updateAuditState(stateKey, { scanResult: null, status: "idle" });
               }}
               variant="destructive"
-              className="text-xs cursor-pointer"
+              className="bg-red-600 hover:bg-red-500 text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer"
             >
               Cancel Scan & Start New
             </Button>

@@ -147,7 +147,7 @@ describe("ChatMarkdown Features", () => {
         />,
       );
       expect(html).toContain('role="note"');
-      expect(html).toContain("border-info/30");
+      expect(html).toContain("border-blue-500/70");
       expect(html).toContain("Note");
       expect(html).toContain("Here is important background information.");
     });
@@ -157,7 +157,7 @@ describe("ChatMarkdown Features", () => {
         <ChatMarkdown text={"> [!TIP]\n> Use this shortcut to speed up."} cwd={undefined} />,
       );
       expect(html).toContain('role="note"');
-      expect(html).toContain("border-success/30");
+      expect(html).toContain("border-emerald-500/70");
       expect(html).toContain("Tip");
     });
 
@@ -166,7 +166,7 @@ describe("ChatMarkdown Features", () => {
         <ChatMarkdown text={"> [!IMPORTANT]\n> Crucial information here."} cwd={undefined} />,
       );
       expect(html).toContain('role="note"');
-      expect(html).toContain("border-primary/30");
+      expect(html).toContain("border-purple-500/70");
       expect(html).toContain("Important");
     });
 
@@ -175,7 +175,7 @@ describe("ChatMarkdown Features", () => {
         <ChatMarkdown text={"> [!WARNING]\n> Proceed with caution."} cwd={undefined} />,
       );
       expect(html).toContain('role="note"');
-      expect(html).toContain("border-warning/30");
+      expect(html).toContain("border-amber-500/70");
       expect(html).toContain("Warning");
     });
 
@@ -184,7 +184,7 @@ describe("ChatMarkdown Features", () => {
         <ChatMarkdown text={"> [!CAUTION]\n> Danger ahead."} cwd={undefined} />,
       );
       expect(html).toContain('role="note"');
-      expect(html).toContain("border-destructive/30");
+      expect(html).toContain("border-red-500/70");
       expect(html).toContain("Caution");
     });
 

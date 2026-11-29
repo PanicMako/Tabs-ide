@@ -69,10 +69,10 @@ export function DesktopUpdateReleaseNotes({ state }: { readonly state: DesktopUp
         showCloseButton={false}
         bottomStickOnMobile={false}
         backdropClassName="bg-black/60 backdrop-blur-xl"
-        className="max-h-[84vh] max-w-2xl overflow-hidden rounded-shell border border-border/70 bg-popover shadow-2xl"
+        className="max-h-[84vh] max-w-2xl overflow-hidden rounded-3xl border border-border/70 bg-popover shadow-2xl"
       >
         <DialogHeader className="relative gap-0 border-b border-border/60 px-5 pt-5 pb-4 pr-14 sm:px-6 sm:pt-6 sm:pb-5 sm:pr-16">
-          <span className="mb-3 w-fit rounded-small border border-border/70 bg-muted/40 px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-foreground uppercase">
+          <span className="mb-3 w-fit rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-[10px] font-semibold tracking-[0.16em] text-foreground uppercase">
             Tabs {version}
           </span>
           <DialogTitle className="text-2xl leading-tight tracking-tight sm:text-3xl">
@@ -84,7 +84,7 @@ export function DesktopUpdateReleaseNotes({ state }: { readonly state: DesktopUp
           <DialogClose
             aria-label="Close what’s new"
             className="absolute top-5 right-5 sm:top-7 sm:right-7"
-            render={<Button size="icon" variant="ghost" className="rounded-control" />}
+            render={<Button size="icon" variant="ghost" className="rounded-full" />}
           >
             <XIcon className="size-4" aria-hidden="true" />
           </DialogClose>

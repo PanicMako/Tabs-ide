@@ -29,7 +29,7 @@ export function FindingDetailDrawer({
   return (
     <div
       ref={motionRef}
-      className="fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l border-border flex flex-col text-foreground"
+      className="fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l border-border shadow-2xl flex flex-col text-foreground"
       style={{ backgroundColor: "var(--bg-base)" }}
     >
       {/* Header */}
@@ -60,16 +60,16 @@ export function FindingDetailDrawer({
         </div>
 
         {/* Verification Status */}
-        <div className="p-3 bg-muted/40 border border-border rounded-control text-xs space-y-1">
+        <div className="p-3 bg-muted/40 border border-border rounded-lg text-xs space-y-1">
           <div className="flex items-center justify-between font-mono">
             <span className="text-muted-foreground">Verification State:</span>
             <span
               className={`font-semibold ${
                 finding.verificationState === "verified_passed"
-                  ? "text-success"
+                  ? "text-emerald-500"
                   : finding.verificationState === "verified_disproven"
                     ? "text-muted-foreground line-through"
-                    : "text-warning"
+                    : "text-amber-500"
               }`}
             >
               {finding.verificationState}
@@ -87,7 +87,7 @@ export function FindingDetailDrawer({
           <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
             Detailed Explanation
           </h3>
-          <p className="text-xs text-foreground/90 leading-relaxed bg-muted/30 p-3 rounded-control border border-border">
+          <p className="text-xs text-foreground/90 leading-relaxed bg-muted/30 p-3 rounded-lg border border-border">
             {finding.explanation}
           </p>
         </div>
@@ -97,13 +97,13 @@ export function FindingDetailDrawer({
           <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
             Code Evidence
           </h3>
-          <pre className="text-xs font-mono bg-muted/60 p-3 rounded-control border border-border text-foreground overflow-x-auto">
+          <pre className="text-xs font-mono bg-muted/60 p-3 rounded-lg border border-border text-foreground overflow-x-auto">
             <code>{finding.evidenceSnippet}</code>
           </pre>
         </div>
 
         {/* Source Metadata */}
-        <div className="text-xs font-mono space-y-1 text-muted-foreground bg-muted/20 p-3 rounded-control border border-border">
+        <div className="text-xs font-mono space-y-1 text-muted-foreground bg-muted/20 p-3 rounded-lg border border-border">
           <div>
             Source Tool: <span className="text-foreground">{finding.sourceTool}</span>
           </div>
@@ -123,14 +123,14 @@ export function FindingDetailDrawer({
 
         {/* Suggested Fix Summary */}
         {finding.suggestedFix && (
-          <div className="p-3 bg-muted/40 border border-border rounded-surface text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="p-3 bg-primary/10 border border-primary/30 rounded-lg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <h4 className="font-semibold text-foreground">Suggested Safe Repair Plan</h4>
               <p className="text-foreground leading-relaxed">{finding.suggestedFix.description}</p>
             </div>
             <Button
               onClick={() => onOpenPatchModal(finding)}
-              className="shrink-0 text-xs"
+              className="shrink-0 bg-primary text-primary-foreground hover:bg-primary/90 text-xs py-1.5 px-3 rounded-md"
             >
               Preview Unified Diff Patch
             </Button>
@@ -143,7 +143,7 @@ export function FindingDetailDrawer({
         <Button
           variant="outline"
           onClick={() => onOpenAskAIDrawer(finding.id)}
-          className="text-xs"
+          className="text-xs text-purple-500 border-purple-500/30 hover:bg-purple-500/10 rounded-lg"
         >
           Ask AI About Finding
         </Button>
@@ -152,7 +152,7 @@ export function FindingDetailDrawer({
             <Button
               variant="outline"
               onClick={() => onMarkFalsePositive(finding.id)}
-              className="text-xs text-warning"
+              className="text-xs text-amber-500 border-amber-500/30 hover:bg-amber-500/10 rounded-lg"
             >
               False Positive
             </Button>
@@ -161,7 +161,7 @@ export function FindingDetailDrawer({
             <Button
               variant="outline"
               onClick={() => onDismissFinding(finding.id)}
-              className="text-xs text-muted-foreground"
+              className="text-xs text-muted-foreground border-border hover:bg-muted rounded-lg"
             >
               Dismiss
             </Button>

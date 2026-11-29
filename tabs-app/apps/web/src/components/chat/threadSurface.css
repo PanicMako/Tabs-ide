@@ -42,8 +42,8 @@
   right: 4px;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--foreground);
+  border-radius: 999px;
+  background: #ffc46b;
 }
 @container chat-header (max-width: 640px) {
   .thread-surface-switch .thread-surface-label {
@@ -58,7 +58,7 @@
 
 /* The CLI surface fills the conversation area. */
 .agent-cli {
-  --agent-cli-tint: var(--foreground);
+  --agent-cli-tint: #7be0a4;
   display: flex;
   min-height: 0;
   min-width: 0;
@@ -70,7 +70,7 @@
   padding: 0 12px 12px;
 }
 .agent-cli-running[data-drop-active] {
-  outline: 2px dashed color-mix(in srgb, var(--foreground) 40%, transparent);
+  outline: 2px dashed color-mix(in srgb, var(--agent-cli-tint) 60%, transparent);
   outline-offset: -6px;
 }
 .agent-cli-running > :last-child {
@@ -78,7 +78,7 @@
   flex: 1;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-surface, 14px);
 }
 .agent-cli-toolbar {
   display: flex;
@@ -132,7 +132,7 @@
   gap: 6px;
   height: 24px;
   padding: 0 9px;
-  border-radius: var(--radius-control);
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted-foreground);
@@ -142,7 +142,7 @@
   content: "";
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 999px;
   background: currentColor;
   opacity: 0.6;
 }
@@ -154,8 +154,8 @@
   animation: agentCliPulse 1.2s ease-in-out infinite;
 }
 .agent-cli-status[data-activity="waiting"] {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: #ffc46b;
+  background: color-mix(in srgb, #ffc46b 14%, transparent);
 }
 .agent-cli-status[data-activity="waiting"]::before {
   opacity: 1;
@@ -198,9 +198,9 @@
   flex-direction: column;
   gap: 4px;
   padding: 14px 16px;
-  border-radius: var(--radius-surface);
-  border: 1px solid color-mix(in srgb, var(--foreground) 10%, var(--border));
-  background: var(--card);
+  border-radius: var(--radius-surface, 14px);
+  border: 1px solid color-mix(in srgb, var(--agent-cli-tint) 25%, var(--border));
+  background: color-mix(in srgb, var(--agent-cli-tint) 5%, var(--card));
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--foreground);
@@ -256,8 +256,8 @@
   background: var(--muted);
 }
 .agent-cli-agent[aria-checked="true"] {
-  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
-  background: color-mix(in srgb, var(--foreground) 6%, var(--card));
+  border-color: color-mix(in srgb, var(--agent-cli-tint) 55%, var(--border));
+  background: color-mix(in srgb, var(--agent-cli-tint) 10%, var(--card));
 }
 .agent-cli-agent-tag {
   margin-left: auto;

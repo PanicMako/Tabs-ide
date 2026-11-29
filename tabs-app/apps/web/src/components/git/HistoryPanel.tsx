@@ -72,7 +72,7 @@ export function CommitRow({
             onClick?.();
           }
         }}
-        className="relative w-full text-left flex flex-col gap-1.5 pl-4 pr-9 py-3 border-b border-border/50 last:border-0 hover:bg-muted/50 rounded-control transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        className="relative w-full text-left flex flex-col gap-1.5 pl-4 pr-9 py-3 border-b border-border/50 last:border-0 hover:bg-muted/50 rounded-md transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-primary"
       >
         <span
           className="absolute top-4 w-2 h-2 rounded-full border-2"
@@ -84,14 +84,14 @@ export function CommitRow({
         />
         <div className="text-xs font-medium text-foreground/90 leading-snug">{c.subject}</div>
         <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono text-muted-foreground/70">
-          <span className="border border-border rounded-small px-1.5 py-0.5 text-muted-foreground">
+          <span className="border border-border rounded px-1.5 py-0.5 text-muted-foreground">
             {c.shortSha}
           </span>
           <span>{c.authorName}</span>
           <span>&middot;</span>
           <span>{c.authoredAt.slice(0, 10)}</span>
           {(c.refs || []).map((r) => (
-            <span key={r} className="rounded-small px-2 py-0.5 bg-muted text-foreground/80">
+            <span key={r} className="rounded-full px-2 py-0.5 bg-muted text-foreground/80">
               {r}
             </span>
           ))}
@@ -106,7 +106,7 @@ export function CommitRow({
             e.stopPropagation();
             setMenuOpen((o) => !o);
           }}
-          className={`w-6 h-6 rounded-control flex items-center justify-center text-muted-foreground/70 hover:text-foreground transition-opacity cursor-pointer ${
+          className={`w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground/70 hover:text-foreground transition-opacity cursor-pointer ${
             menuOpen
               ? "opacity-100 bg-muted"
               : "opacity-0 group-hover:opacity-100 hover:bg-muted/50"
@@ -115,7 +115,7 @@ export function CommitRow({
           <MoreHorizontal size={13} />
         </button>
         {menuOpen && (
-          <div className="absolute right-0 top-full mt-1 w-44 rounded-control border border-border shadow-2xl overflow-hidden z-40 py-1 bg-card">
+          <div className="absolute right-0 top-full mt-1 w-44 rounded-lg border border-border shadow-2xl overflow-hidden z-40 py-1 bg-card">
             <button
               type="button"
               onClick={(e) => {
@@ -123,7 +123,7 @@ export function CommitRow({
                 onCherryPick(c);
                 setMenuOpen(false);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-control text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
               <Copy size={11} /> Cherry-pick
             </button>
@@ -134,7 +134,7 @@ export function CommitRow({
                 onRevert(c);
                 setMenuOpen(false);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-control text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
               <Undo2 size={11} /> Revert
             </button>
@@ -145,7 +145,7 @@ export function CommitRow({
                 onReset(c);
                 setMenuOpen(false);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-control text-left text-[11px] hover:bg-muted transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[11px] hover:bg-muted transition-colors cursor-pointer"
               style={{ color: "var(--sem-red)" }}
             >
               <RotateCcw size={11} /> Reset to here
@@ -154,7 +154,7 @@ export function CommitRow({
             <button
               type="button"
               onClick={copySha}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-control text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-left text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
               {copied ? <Check size={11} /> : <Copy size={11} />}
               {copied ? "Copied" : "Copy SHA"}
@@ -369,7 +369,7 @@ export function CommitDetailModal({
                     key={fd.path}
                     type="button"
                     onClick={() => setSelectedFileIndex(idx)}
-                    className={`w-full text-left px-2 py-1.5 rounded-small text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    className={`w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       selectedFileIndex === idx
                         ? "bg-accent text-foreground font-medium"
                         : "text-muted-foreground hover:bg-muted/50"
@@ -377,7 +377,7 @@ export function CommitDetailModal({
                   >
                     <span className="truncate flex-1 font-mono text-[11px]">{fd.path}</span>
                     {fd.isBinary ? (
-                      <span className="text-[10px] font-mono border border-border rounded-small px-1.5 py-0.5 text-muted-foreground/70 uppercase">
+                      <span className="text-[10px] font-mono border border-border rounded px-1.5 py-0.5 text-muted-foreground/70 uppercase">
                         BIN
                       </span>
                     ) : (

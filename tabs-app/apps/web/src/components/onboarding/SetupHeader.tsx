@@ -21,7 +21,7 @@ export function SetupHeader({
 }) {
   const MusicIcon = musicPlaying ? Volume2Icon : VolumeXIcon;
   const controlClass =
-    "inline-flex min-h-9 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-control px-2 text-xs sm:px-3 font-medium text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:flex-none";
+    "inline-flex min-h-9 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full px-2 text-xs sm:px-3 font-medium text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:flex-none";
   return (
     <header
       aria-label="Setup controls"

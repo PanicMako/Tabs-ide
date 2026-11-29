@@ -376,37 +376,37 @@ function ScopedWorkspaceAutomations({
 
                     {/* Webhook endpoint controls */}
                     {isWebhook && task.webhook && (
-                      <div className="mt-1.5 ml-[22px] flex items-center justify-between gap-2 rounded-small bg-muted/40 px-2 py-1">
+                        <div className="flex items-center justify-between gap-2">
                         <span className="ws-agent-meta min-w-0 truncate [font-family:var(--font-mono)]">
-                          {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
-                        </span>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
+                            {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
                             className="ws-row-action size-6"
-                            title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
-                            aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
-                            onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
-                          >
-                            {isRevealed ? (
-                              <EyeOffIcon className="size-3" />
-                            ) : (
-                              <EyeIcon className="size-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
+                              title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
+                              aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
+                              onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
+                            >
+                              {isRevealed ? (
+                                <EyeOffIcon className="size-3" />
+                              ) : (
+                                <EyeIcon className="size-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
                             className="ws-row-action size-6"
-                            title="Copy webhook URL"
-                            aria-label="Copy webhook URL"
-                            onClick={() => void handleCopyWebhookUrl(task)}
-                          >
-                            {copiedTaskId === task.id ? (
-                              <CheckIcon className="size-3 text-foreground" />
-                            ) : (
-                              <CopyIcon className="size-3" />
-                            )}
-                          </button>
+                              title="Copy webhook URL"
+                              aria-label="Copy webhook URL"
+                              onClick={() => void handleCopyWebhookUrl(task)}
+                            >
+                              {copiedTaskId === task.id ? (
+                                <CheckIcon className="size-3 text-emerald-500" />
+                              ) : (
+                                <CopyIcon className="size-3" />
+                              )}
+                            </button>
                         </div>
                       </div>
                     )}
@@ -432,48 +432,48 @@ function ScopedWorkspaceAutomations({
                         <Menu>
                           <MenuTrigger
                             render={
-                              <button
-                                type="button"
+                        <button
+                          type="button"
                                 className="ws-row-action ml-auto size-6"
                                 aria-label={`More actions for ${task.title}`}
                               />
                             }
-                          >
+                        >
                             <MoreHorizontalIcon aria-hidden="true" className="size-4" />
                           </MenuTrigger>
                           <MenuPopup align="end">
-                            {!readonly && (
+                      {!readonly && (
                               <MenuItem disabled={busy !== null} onClick={() => openEditor(task)}>
-                                <PencilIcon aria-hidden="true" className="size-3.5" />
-                                Edit
+                          <PencilIcon aria-hidden="true" className="size-3" />
+                          Edit
                               </MenuItem>
-                            )}
-                            {isWebhook && !readonly && (
+                      )}
+                      {isWebhook && !readonly && (
                               <MenuItem
-                                disabled={busy !== null}
-                                onClick={() => void handleRotateWebhookToken(task)}
-                              >
-                                <KeyRoundIcon aria-hidden="true" className="size-3.5" />
-                                Rotate token
+                          disabled={busy !== null}
+                          onClick={() => void handleRotateWebhookToken(task)}
+                        >
+                          <KeyRoundIcon aria-hidden="true" className="size-3" />
+                          Rotate token
                               </MenuItem>
-                            )}
-                            {isWebhook && (
+                      )}
+                      {isWebhook && (
                               <MenuItem
-                                disabled={busy !== null}
-                                onClick={() => void handleOpenDeliveries(task)}
-                              >
-                                <ListIcon aria-hidden="true" className="size-3.5" />
-                                Deliveries
+                          disabled={busy !== null}
+                          onClick={() => void handleOpenDeliveries(task)}
+                        >
+                          <ListIcon aria-hidden="true" className="size-3" />
+                          Deliveries
                               </MenuItem>
-                            )}
-                            {!readonly && (
+                      )}
+                      {!readonly && (
                               <MenuItem
                                 variant="destructive"
-                                disabled={busy !== null}
-                                onClick={() => void handleDelete(task)}
-                              >
-                                <Trash2Icon aria-hidden="true" className="size-3.5" />
-                                Delete
+                          disabled={busy !== null}
+                          onClick={() => void handleDelete(task)}
+                        >
+                          <Trash2Icon aria-hidden="true" className="size-3" />
+                          Delete
                               </MenuItem>
                             )}
                           </MenuPopup>
@@ -525,7 +525,7 @@ function ScopedWorkspaceAutomations({
                   Name
                   <Input
                     aria-label="Name"
-                    className="mt-1"
+                    className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                   />
@@ -534,7 +534,7 @@ function ScopedWorkspaceAutomations({
                   Prompt
                   <Textarea
                     aria-label="Prompt"
-                    className="mt-1 min-h-24"
+                    className="mt-1 min-h-24 w-full rounded-lg border border-border bg-background p-2 text-sm"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                   />
@@ -563,7 +563,7 @@ function ScopedWorkspaceAutomations({
                         min={1}
                         step={1}
                         aria-label="Minutes"
-                        className="mt-1"
+                        className="mt-1 w-full rounded-lg border border-border bg-background p-2 text-sm"
                         value={minutes}
                         onChange={(e) => setMinutes(e.target.valueAsNumber)}
                       />
@@ -596,9 +596,9 @@ function ScopedWorkspaceAutomations({
                               type="button"
                               aria-pressed={active}
                               onClick={() => toggleWeekday(idx)}
-                              className={`rounded-small px-2 py-1 text-xs border transition-colors ${
+                              className={`rounded px-2 py-1 text-xs border transition-colors ${
                                 active
-                                  ? "bg-foreground/10 text-foreground border-foreground/30"
+                                  ? "bg-primary text-primary-foreground border-primary"
                                   : "bg-muted text-muted-foreground border-border hover:bg-muted/80"
                               }`}
                             >
@@ -612,7 +612,7 @@ function ScopedWorkspaceAutomations({
                 )}
 
                 {kind === "webhook" && (
-                  <div className="space-y-3 rounded-control border border-border/60 bg-muted/20 p-3">
+                  <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium">Require HMAC-SHA256 signature</span>
                       <Switch
@@ -628,7 +628,7 @@ function ScopedWorkspaceAutomations({
                           Header
                           <Input
                             aria-label="Signature header"
-                            className="mt-1"
+                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
                             value={signatureHeader}
                             onChange={(e) => setSignatureHeader(e.target.value)}
                           />
@@ -638,7 +638,7 @@ function ScopedWorkspaceAutomations({
                           <Input
                             aria-label="Signature prefix"
                             placeholder="e.g. sha256="
-                            className="mt-1"
+                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
                             value={signaturePrefix}
                             onChange={(e) => setSignaturePrefix(e.target.value)}
                           />
@@ -667,7 +667,7 @@ function ScopedWorkspaceAutomations({
                                 ? "Leave empty to keep unchanged"
                                 : "Shared signing secret"
                             }
-                            className="mt-1"
+                            className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
                             value={signatureSecret}
                             onChange={(e) => setSignatureSecret(e.target.value)}
                           />
@@ -683,7 +683,7 @@ function ScopedWorkspaceAutomations({
                         max={1440}
                         aria-label="Max delivery age"
                         placeholder="Default: accepts all held requests"
-                        className="mt-1"
+                        className="mt-1 w-full rounded border border-border bg-background p-1.5 text-xs"
                         value={maxDeliveryAgeMinutes}
                         onChange={(e) =>
                           setMaxDeliveryAgeMinutes(
@@ -815,32 +815,32 @@ function ScopedWorkspaceAutomations({
                     <button
                       type="button"
                       key={d.id}
-                      className="w-full rounded-small border border-border/50 p-2 text-left text-xs hover:bg-muted"
+                      className="w-full rounded border border-border/50 p-2 text-left text-xs hover:bg-muted"
                       onClick={() => void handleViewDeliveryDetail(d.id)}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-semibold">{d.method}</span>
                         <span
-                          className={`rounded-small px-1.5 py-0.5 text-[11px] ${
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
                             d.outcome === "accepted"
-                              ? "bg-muted text-muted-foreground"
+                              ? "bg-emerald-500/10 text-emerald-500"
                               : "bg-destructive/10 text-destructive"
                           }`}
                         >
                           {d.outcome}
                         </span>
                       </div>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
                         {new Date(d.receivedAt).toLocaleString()} · {d.bodyBytes} bytes
                         {d.signatureVerified ? " · Verified" : ""}
                       </p>
-                      {d.error && <p className="text-[11px] text-destructive">{d.error}</p>}
+                      {d.error && <p className="text-[10px] text-destructive">{d.error}</p>}
                     </button>
                   ))}
                 </div>
 
                 {selectedDelivery && (
-                  <div className="mt-3 rounded-small border border-border bg-muted/40 p-3 text-xs space-y-2">
+                  <div className="mt-3 rounded border border-border bg-muted/40 p-3 text-xs space-y-2">
                     <div className="font-semibold">Delivery detail: {selectedDelivery.id}</div>
                     <div>
                       <span className="text-muted-foreground">Query: </span>
@@ -848,14 +848,14 @@ function ScopedWorkspaceAutomations({
                     </div>
                     <div>
                       <span className="text-muted-foreground">Body: </span>
-                      <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded-small bg-background p-1.5 text-[11px]">
+                      <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[11px]">
                         {selectedDelivery.body || "<empty>"}
                       </pre>
                     </div>
                     {selectedDelivery.renderedPrompt && (
                       <div>
                         <span className="text-muted-foreground">Rendered prompt: </span>
-                        <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded-small bg-background p-1.5 text-[11px]">
+                        <pre className="max-h-32 overflow-x-auto whitespace-pre-wrap rounded bg-background p-1.5 text-[11px]">
                           {selectedDelivery.renderedPrompt}
                         </pre>
                       </div>

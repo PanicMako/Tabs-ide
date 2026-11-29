@@ -188,7 +188,7 @@ const WorkStep = memo(function WorkStep(props: {
       <span
         aria-hidden="true"
         className={cn(
-          "relative z-10 mt-px flex size-[22px] shrink-0 items-center justify-center rounded-small ring-1 ring-inset ring-border/50",
+          "relative z-10 mt-px flex size-[22px] shrink-0 items-center justify-center rounded-md ring-1 ring-inset ring-border/50",
           tile,
           active && "ring-primary/50",
         )}
@@ -290,7 +290,7 @@ const WorkStep = memo(function WorkStep(props: {
             aria-expanded={failureOpen}
             title={failureOpen ? "Show less" : "Show the whole error"}
             className={cn(
-              "mt-0.5 block w-full cursor-pointer whitespace-pre-wrap break-words rounded-small text-left font-mono text-[11px] leading-4 text-destructive/80 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "mt-0.5 block w-full cursor-pointer whitespace-pre-wrap break-words rounded-[var(--radius-tile)] text-left font-mono text-[11px] leading-4 text-destructive/80 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               !failureOpen && "line-clamp-3",
             )}
           >
@@ -304,7 +304,7 @@ const WorkStep = memo(function WorkStep(props: {
               return (
                 <span
                   key={`${entry.id}:${path}`}
-                  className="inline-flex max-w-72 items-center rounded-small border border-border/50 bg-background/60 px-2 py-0.5 font-mono text-[10.5px] leading-4"
+                  className="inline-flex max-w-72 items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 font-mono text-[10.5px] leading-4"
                   title={path}
                 >
                   <span className="truncate text-muted-foreground/70">{directory}</span>
@@ -352,19 +352,19 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
   return (
     <section
       data-work-log="true"
-      className="group/work relative w-full overflow-hidden rounded-surface border border-border/60 bg-card/40"
+      className="group/work relative w-full overflow-hidden rounded-[var(--radius-joined)] border border-border/60 bg-card/40"
       aria-label={summary}
     >
       <div
         data-work-log-head="true"
-        className="flex items-center gap-2 border-b border-border/50 px-4 py-2"
+        className="flex items-center gap-2 border-b border-border/50 px-3 py-2"
       >
         <button
           type="button"
           onClick={canToggle ? onToggle : undefined}
           aria-expanded={canToggle ? expanded : undefined}
           disabled={!canToggle}
-          className="flex min-w-0 items-center gap-1.5 rounded-small text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+          className="flex min-w-0 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
         >
           {canToggle && (
             <ChevronRightIcon
@@ -384,24 +384,24 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
         </span>
       </div>
       <AnimatedHeight>
-        <ol className="relative px-4 py-1.5">
+        <ol className="relative px-3 py-1.5">
           {/* The rail: one hairline behind every step tile. */}
           <span
             aria-hidden="true"
-            className="absolute bottom-4 left-[26.5px] top-4 w-px bg-border"
+            className="absolute bottom-4 left-[22.5px] top-4 w-px bg-border"
           />
           {hidden > 0 && (
             <li className="relative flex gap-3 py-1">
               <span
                 aria-hidden="true"
-                className="relative z-10 flex size-[22px] shrink-0 items-center justify-center rounded-small border border-dashed border-border bg-card text-muted-foreground/75"
+                className="relative z-10 flex size-[22px] shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-card text-muted-foreground/75"
               >
                 <EllipsisIcon className="size-3" />
               </span>
               <button
                 type="button"
                 onClick={onToggle}
-                className="rounded-small text-[12px] leading-[22px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-md text-[12px] leading-[22px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Show {hidden} earlier {hidden === 1 ? "step" : "steps"}
               </button>

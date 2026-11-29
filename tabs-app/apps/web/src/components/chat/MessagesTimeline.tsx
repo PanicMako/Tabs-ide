@@ -807,7 +807,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         title="Revert to this message"
                         aria-label="Revert to this message"
                         className={cn(
-                          "relative flex size-6 items-center justify-center rounded-small transition-colors",
+                          "relative flex size-6 items-center justify-center rounded-md transition-colors",
                           "text-muted-foreground/40 hover:bg-muted/60 hover:text-foreground/70",
                           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                           "pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11",
@@ -839,7 +839,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       {userFiles.map((file) => (
                         <div
                           key={file.id}
-                          className="flex min-w-0 max-w-full items-center gap-2 rounded-control border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
+                          className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
                         >
                           <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                           {file.mimeType === SURFACE_ATTACHMENT_TYPE && threadId && projectId ? (
@@ -1030,7 +1030,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     const allDirectoriesExpanded = allDirectoriesExpandedByTurnId[turnSummary.turnId] ?? true;
     return (
       <div className="pb-4">
-        <div className="rounded-surface border border-border/70 bg-card/45 p-3">
+        <div className="rounded-lg border border-border/80 bg-card/45 p-2.5">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <p className="conv-meta text-[11.5px] text-muted-foreground">
               <span>Changed files ({changedFileCountLabel})</span>
@@ -1153,7 +1153,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <RenderErrorBoundary
           key={`timeline-row-boundary:${row.id}`}
           fallback={
-            <div className="my-2 rounded-surface border border-border/70 bg-card/45 px-4 py-2.5 text-xs text-destructive">
+            <div className="my-2 rounded-md border border-border/70 bg-destructive/5 px-3 py-2 text-xs text-destructive">
               Failed to render message.
             </div>
           }
@@ -1304,7 +1304,7 @@ function UserMessageReviewCommentCard(props: {
   );
 
   return (
-    <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3.5 text-left">
+    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 text-left">
       <div className="space-y-1">
         <div className="text-foreground text-xs font-medium">
           {formatWorkspaceRelativePath(comment.filePath, workspaceRoot)}
@@ -1579,7 +1579,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
   const previewIsChangedFiles = hasChangedFiles && !workEntry.command && !workEntry.detail;
 
   return (
-    <div className="rounded-control px-1 py-1">
+    <div className="rounded-lg px-1 py-1">
       <div className="flex items-center gap-2 transition-[opacity,translate] duration-200">
         <span
           className={cn("flex size-5 shrink-0 items-center justify-center", iconConfig.className)}
@@ -1607,7 +1607,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           {workEntry.changedFiles?.slice(0, 4).map((filePath) => (
             <span
               key={`${workEntry.id}:${filePath}`}
-              className="rounded-small border border-border/55 bg-background/75 px-2 py-0.5 font-mono text-[10px] text-muted-foreground/75"
+              className="rounded-md border border-border/55 bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground/75"
               title={filePath}
             >
               {filePath}

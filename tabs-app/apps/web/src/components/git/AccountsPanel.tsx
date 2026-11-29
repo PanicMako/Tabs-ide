@@ -27,7 +27,7 @@ function AccountRow({
           {a.login}
           {isActive && (
             <span
-              className="text-[10px] px-1.5 py-0.5 rounded-small"
+              className="text-[10px] px-1.5 py-0.5 rounded-full"
               style={{ backgroundColor: "var(--overlay-10)", color: "var(--fg-80)" }}
             >
               active
@@ -39,7 +39,7 @@ function AccountRow({
           {a.scopes.map((s) => (
             <span
               key={s}
-              className="font-mono px-1 py-px rounded-small bg-muted/50 border border-border/50"
+              className="font-mono px-1 py-px rounded bg-muted/50 border border-border/50"
             >
               {s}
             </span>
@@ -167,7 +167,7 @@ export function AccountsPanel({
         authentication for this host across projects. Git push may use a separate SSH key or
         credential helper.
       </p>
-      <div className="flex items-center gap-2.5 bg-muted/50 border border-border rounded-control px-3 py-2.5">
+      <div className="flex items-center gap-2.5 bg-muted/50 border border-border rounded-lg px-3 py-2.5">
         <KeyRound size={13} className="text-muted-foreground/70 shrink-0" />
         <span className="text-xs text-muted-foreground/80">Active GitHub account</span>
         <Select
@@ -175,7 +175,7 @@ export function AccountsPanel({
           disabled={accounts.length === 0 || Object.keys(actionAccountMap).length > 0}
           value={activeAccountLogin || ""}
           onChange={(e) => void handleSwitch(e.target.value)}
-          className="h-8 border-border rounded-control text-xs font-mono text-foreground/90 bg-background px-2 py-1 outline-none"
+          className="h-8 border-border rounded-md text-xs font-mono text-foreground/90 bg-background px-2 py-1 outline-none"
         >
           {accounts.map((a) => (
             <option key={a.login} value={a.login}>

@@ -22,7 +22,6 @@
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-control);
   color: var(--muted-foreground);
   transition:
     background-color 140ms ease,
@@ -45,14 +44,13 @@
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
-  border-radius: var(--radius-small);
   font-family: var(--font-ui-meta, var(--font-sans));
   font-size: 10px;
   color: var(--muted-foreground);
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 [data-companion-design] .cd-eyebrow {
-  font-family: var(--font-section, var(--font-display));
+  font-family: var(--font-section, var(--font-sans));
   font-weight: var(--font-section-weight);
   font-style: var(--font-section-style);
   text-transform: var(--font-section-transform);
@@ -70,7 +68,7 @@
 }
 [data-companion-design] .companion-empty h3 {
   font-style: normal;
-  font-family: var(--font-section, var(--font-display));
+  font-family: var(--font-section, var(--font-sans));
   font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -123,7 +121,7 @@
 }
 .browser-start-eyebrow {
   margin-bottom: 12px;
-  font-family: var(--font-section, var(--font-display));
+  font-family: var(--font-section, var(--font-sans));
   font-weight: var(--font-section-weight);
   font-style: var(--font-section-style);
   text-transform: var(--font-section-transform);
@@ -141,6 +139,7 @@
   border: 1px solid var(--cd-rule);
   border-radius: var(--radius-control);
   background: var(--card);
+  box-shadow: 0 12px 32px -20px color-mix(in srgb, black 60%, transparent);
   transition: border-color 160ms ease;
 }
 .browser-start-field:focus-within {
@@ -167,7 +166,6 @@
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  border-radius: var(--radius-small);
   color: var(--background);
   background: var(--foreground);
   transition: opacity 160ms ease;
@@ -189,7 +187,7 @@
 }
 .browser-start-section h3 {
   margin: 0 0 6px 6px;
-  font-family: var(--font-section, var(--font-display));
+  font-family: var(--font-section, var(--font-sans));
   font-weight: var(--font-section-weight);
   font-style: var(--font-section-style);
   text-transform: var(--font-section-transform);
@@ -212,7 +210,6 @@
   max-width: 100%;
   padding: 0 10px;
   overflow: hidden;
-  border-radius: var(--radius-control);
   font-family: var(--font-mono);
   font-size: 12px;
   text-align: left;
@@ -245,7 +242,6 @@
   gap: 12px;
   width: 100%;
   padding: 6px 10px 6px 6px;
-  border-radius: var(--radius-control);
   text-align: left;
   transition: background-color 140ms ease;
 }
@@ -257,7 +253,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-control);
   font-family: var(--font-ui-meta, var(--font-sans));
   font-size: 11px;
   font-weight: 600;
@@ -356,7 +352,7 @@
   right: 5px;
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--foreground) 55%, transparent);
 }
 [data-companion-design] .cd-grouped-bar .cd-controls {
@@ -382,7 +378,7 @@
 [data-companion-design] :is(.stash-draft, .queue-message, .companion-diff-file, .companion-card) {
   padding: 14px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: var(--card);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 50%, transparent);
 }
@@ -396,7 +392,7 @@
 }
 [data-companion-design] .companion-browser-host {
   margin: 0 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
 }
 [data-companion-design] .companion-browser-status {
   border-top: 0;
@@ -459,7 +455,7 @@
   flex-shrink: 0;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--success) 85%, transparent);
 }
 [data-companion-design] .cd-subtab-close {
@@ -531,7 +527,7 @@
 }
 [data-companion-design] .cd-grouped-inset {
   background: var(--card);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 
@@ -612,7 +608,7 @@
 [data-companion-design] .cd-diff-file {
   margin-bottom: 10px;
   overflow: hidden;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 60%, transparent);
 }
 [data-companion-design] .cd-diff-row {
@@ -684,7 +680,7 @@
   padding: 4px;
   overflow: auto;
   background: var(--card);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 [data-companion-design] .cd-diff-split-list .cd-diff-row {
@@ -888,7 +884,7 @@
   margin: 0 10px 12px;
   overflow: auto;
   background: var(--card);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 [data-companion-design] :is(.ql-ledger-head, .ql-ledger-row) {
@@ -1166,19 +1162,18 @@
 }
 [data-companion-design] .pr-row-hit:hover {
   background: color-mix(in srgb, var(--foreground) 5%, transparent);
-  border-radius: var(--radius-control);
 }
 [data-companion-design] .pr-state {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-control);
   background: var(--muted-foreground);
 }
 [data-companion-design] .pr-state[data-state="open"] {
   background: var(--success);
 }
 [data-companion-design] .pr-state[data-state="merged"] {
-  background: color-mix(in srgb, var(--foreground) 70%, transparent);
+  background: color-mix(in oklab, #a78bfa 80%, var(--foreground));
 }
 [data-companion-design] .pr-state[data-state="closed"] {
   background: var(--destructive);
@@ -1335,7 +1330,6 @@
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-small);
   color: var(--muted-foreground);
   transition:
     color 140ms ease,
@@ -1371,7 +1365,6 @@
 [data-companion-design] .browser-start-save button {
   height: 30px;
   padding: 0 14px;
-  border-radius: var(--radius-small);
   font-size: 12px;
   font-weight: 500;
   color: var(--background);
@@ -1403,7 +1396,6 @@
   width: 22px;
   height: 22px;
   margin-right: 4px;
-  border-radius: var(--radius-small);
   padding: 0 !important;
   border: 0 !important;
   opacity: 0;

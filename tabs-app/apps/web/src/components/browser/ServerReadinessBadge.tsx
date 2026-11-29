@@ -3,9 +3,11 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2Icon,
   ExternalLinkIcon,
+  RadioIcon,
   RefreshCwIcon,
   ServerIcon,
   SquareIcon,
+  WifiOffIcon,
 } from "lucide-react";
 import type {
   DesktopPreviewTunnelTarget,
@@ -174,13 +176,23 @@ export function ServerReadinessBadge({
   }
 
   const stateKey: "ready" | "probing" | "down" =
-    probeResult.state === "ready" ? "ready" : probeResult.state === "probing" || probing ? "probing" : "down";
+    probeResult.state === "ready"
+      ? "ready"
+      : probeResult.state === "probing" || probing
+        ? "probing"
+        : "down";
   const dotClass =
     stateKey === "ready"
       ? "bg-emerald-500"
       : stateKey === "probing"
-        ? "bg-muted-foreground/60"
+        ? "bg-amber-500"
         : "bg-red-500";
+  const portTone =
+    stateKey === "ready"
+      ? "text-emerald-500 dark:text-emerald-400"
+      : stateKey === "probing"
+        ? "text-amber-500"
+        : "text-red-500";
   const stateLabel = probing ? "Probing" : probeResult.state.replace(/_/g, " ");
 
   return (
@@ -195,18 +207,21 @@ export function ServerReadinessBadge({
             aria-label={`Server on port ${currentPort}: ${probeResult.state}`}
             title={`Local dev server on port ${currentPort}: ${probeResult.state}. Click to inspect servers.`}
           >
-            <span className="flex items-center gap-1.5 text-muted-foreground">
-              <span
-                aria-hidden="true"
-                className={`size-1.5 shrink-0 rounded-full ${dotClass} ${stateKey === "probing" ? "motion-safe:animate-pulse" : ""}`}
-              />
+            <span className={`flex items-center gap-1 ${portTone}`}>
+              {stateKey === "ready" ? (
+                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dotClass}`} />
+              ) : stateKey === "probing" ? (
+                <RadioIcon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
+              ) : (
+                <WifiOffIcon aria-hidden="true" className="size-3" />
+              )}
               <span className={compact ? "sr-only" : "font-mono"}>{currentPort}</span>
             </span>
           </Button>
         }
       />
       <MenuPopup align="start" className="w-80 p-1 text-xs">
-        <div className="flex items-center justify-between border-b border-border/60 px-2 py-1.5 pb-2">
+        <div className="flex items-center justify-between border-b px-2 py-1.5 pb-2">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
             <ServerIcon className="size-3.5 text-foreground" />
             <span>Local Server Status</span>
@@ -227,7 +242,7 @@ export function ServerReadinessBadge({
           {probeResult.latencyMs !== undefined && (
             <div className="flex justify-between">
               <span>Readiness Latency:</span>
-              <span className="font-mono text-foreground">{probeResult.latencyMs} ms</span>
+              <span className="font-mono text-emerald-500">{probeResult.latencyMs} ms</span>
             </div>
           )}
           {probeResult.httpStatus !== undefined && <div>HTTP {probeResult.httpStatus}</div>}
@@ -252,22 +267,22 @@ export function ServerReadinessBadge({
               const isCurrent = server.port === Number(currentPort);
               return (
                 <Fragment key={`${server.host}:${server.port}`}>
-                  <MenuItem
-                    onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
-                    className="flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2Icon
-                        className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
-                      />
-                      <span className="font-mono font-medium">{server.port}</span>
-                      <span className="text-[10px] text-muted-foreground">
-                        ({server.processName || "server"}
-                        {server.pid ? ` · pid ${server.pid}` : ""})
-                      </span>
-                    </div>
-                    <ExternalLinkIcon className="size-3 text-muted-foreground" />
-                  </MenuItem>
+                <MenuItem
+                  onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
+                  className="flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2Icon
+                      className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
+                    />
+                    <span className="font-mono font-medium">{server.port}</span>
+                    <span className="text-[10px] text-muted-foreground">
+                      ({server.processName || "server"}
+                      {server.pid ? ` · pid ${server.pid}` : ""})
+                    </span>
+                  </div>
+                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                </MenuItem>
                   {server.canStop && window.desktopBridge && (
                     <MenuItem onClick={() => void stopServer(server)}>
                       <SquareIcon aria-hidden="true" className="size-3" />

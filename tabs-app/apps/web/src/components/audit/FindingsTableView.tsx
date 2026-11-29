@@ -69,7 +69,7 @@ export function FindingsTableView({
   return (
     <div className="space-y-4 text-foreground font-sans">
       {/* Custom Dropdowns & Search Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/40 p-3 border border-border rounded-surface">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/40 p-3 border border-border rounded-xl">
         <div className="flex flex-wrap items-center gap-3">
           <Input
             placeholder="Search findings, files, rules..."
@@ -140,10 +140,10 @@ export function FindingsTableView({
       {/* Zero Findings (Clean Audit Passed) vs Active Filter Empty State */}
       {findings.length === 0 ? (
         <div
-          className="p-10 text-center border border-border rounded-surface space-y-4 shadow-sm"
+          className="p-10 text-center border border-border rounded-xl space-y-4 shadow-sm"
           style={{ backgroundColor: "var(--bg-surface)" }}
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-surface bg-success/10 border border-success/30 mx-auto text-success">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/30 mx-auto text-emerald-500">
             <CheckCircle2 size={30} />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
@@ -156,24 +156,24 @@ export function FindingsTableView({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-[11px] font-mono text-muted-foreground">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-muted border border-border">
-              <ShieldCheck size={12} className="text-success" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-muted border border-border">
+              <ShieldCheck size={12} className="text-emerald-500" />
               AST Symbol Graph Verified
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-muted border border-border">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-muted border border-border">
               Disproof Agent Verified
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-muted border border-border">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-muted border border-border">
               0 False Positives
             </span>
           </div>
         </div>
       ) : filtered.length === 0 && hasActiveFilters ? (
-        <div className="p-8 text-center border border-dashed border-border rounded-surface text-muted-foreground text-xs space-y-3">
+        <div className="p-8 text-center border border-dashed border-border rounded-xl text-muted-foreground text-xs space-y-3">
           <p>No findings match your active filter criteria.</p>
           <button
             onClick={handleResetFilters}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control bg-muted text-foreground hover:bg-accent border border-border transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-muted text-foreground hover:bg-accent border border-border transition-colors cursor-pointer"
           >
             <FilterX size={13} />
             <span>Reset Filters</span>
@@ -185,21 +185,21 @@ export function FindingsTableView({
             const isSelected = selectedFindingId === finding.id;
             let sevBadgeClass = "bg-muted text-muted-foreground border-border";
             if (finding.severity === "critical")
-              sevBadgeClass = "bg-destructive/10 text-destructive border-destructive/30";
+              sevBadgeClass = "bg-red-500/10 text-red-500 border-red-500/30";
             else if (finding.severity === "error")
-              sevBadgeClass = "bg-warning/10 text-warning border-warning/30";
+              sevBadgeClass = "bg-orange-500/10 text-orange-500 border-orange-500/30";
             else if (finding.severity === "warning")
-              sevBadgeClass = "bg-warning/10 text-warning border-warning/30";
+              sevBadgeClass = "bg-amber-500/10 text-amber-500 border-amber-500/30";
             else if (finding.severity === "info")
-              sevBadgeClass = "bg-info/10 text-info border-info/30";
+              sevBadgeClass = "bg-blue-500/10 text-blue-500 border-blue-500/30";
 
             return (
               <div
                 key={finding.id}
                 onClick={() => onSelectFinding(finding.id)}
-                className={`p-5 rounded-surface border transition cursor-pointer space-y-3 ${
+                className={`p-5 rounded-xl border transition cursor-pointer space-y-3 ${
                   isSelected
-                    ? "bg-muted/50 border-foreground/30"
+                    ? "bg-primary/5 border-primary shadow-sm"
                     : "border-border hover:border-border/80 hover:bg-muted/30"
                 }`}
                 style={{ backgroundColor: isSelected ? undefined : "var(--bg-surface)" }}
@@ -223,12 +223,12 @@ export function FindingsTableView({
                   </div>
 
                   <span
-                    className={`inline-flex items-center text-[10px] font-mono px-2 py-0.5 rounded-small border ${
+                    className={`inline-flex items-center text-[10px] font-mono px-2 py-0.5 rounded border ${
                       finding.verificationState === "verified_passed"
-                        ? "bg-success/10 text-success border-success/30"
+                        ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
                         : finding.verificationState === "verified_disproven"
                           ? "bg-muted text-muted-foreground border-border line-through"
-                          : "bg-warning/10 text-warning border-warning/30"
+                          : "bg-amber-500/10 text-amber-500 border-amber-500/30"
                     }`}
                   >
                     {finding.verificationState}
@@ -247,7 +247,7 @@ export function FindingsTableView({
 
                 {/* Code Evidence Snippet */}
                 {finding.evidenceSnippet && (
-                  <pre className="font-mono text-xs p-3.5 rounded-control bg-muted/50 border border-border text-foreground overflow-x-auto">
+                  <pre className="font-mono text-xs p-3.5 rounded-lg bg-muted/50 border border-border text-foreground overflow-x-auto">
                     <code>{finding.evidenceSnippet}</code>
                   </pre>
                 )}
@@ -274,7 +274,7 @@ export function FindingsTableView({
                         e.stopPropagation();
                         onOpenAskAIDrawer(finding.id);
                       }}
-                      className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-purple-500 hover:underline cursor-pointer"
                     >
                       Ask AI
                     </button>

@@ -144,7 +144,7 @@ export function ThemeImportExportModal({
             <>
               <div
                 className={cn(
-                  "flex flex-wrap items-center gap-3 rounded-surface border border-dashed bg-card px-4 py-4 transition-colors",
+                  "flex flex-wrap items-center gap-3 rounded-2xl border border-dashed bg-card px-4 py-4 transition-colors",
                   dragOver ? "border-primary bg-primary/10" : "border-border",
                 )}
                 onDragOver={(event) => {
@@ -199,7 +199,7 @@ export function ThemeImportExportModal({
                   spellCheck={false}
                   rows={5}
                   placeholder='{ "colors": { "editor.background": "#121824" } }'
-                  className="w-full rounded-surface border border-border bg-background p-3 font-mono text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                  className="w-full rounded-xl border border-border bg-background p-3 font-mono text-xs focus-visible:outline-2 focus-visible:outline-ring"
                 />
                 {jsonInput && (
                   <Button
@@ -221,7 +221,7 @@ export function ThemeImportExportModal({
                     {fileError || (validation?.success === false ? validation.error : "")}
                   </p>
                 ) : validation?.success ? (
-                  <div className="space-y-2 rounded-surface border border-border bg-card p-3">
+                  <div className="space-y-2 rounded-xl border border-border bg-card p-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="flex items-center gap-2 wrap-anywhere text-sm font-semibold">
@@ -235,7 +235,7 @@ export function ThemeImportExportModal({
                       </div>
                       <div
                         aria-hidden="true"
-                        className="flex overflow-hidden rounded-control border border-border"
+                        className="flex overflow-hidden rounded-full border border-border"
                       >
                         {Object.entries(validation.config.colors).map(([name, color]) => (
                           <span key={name} className="h-5 w-6" style={{ backgroundColor: color }} />
@@ -253,7 +253,7 @@ export function ThemeImportExportModal({
             </>
           ) : (
             <>
-              <div className="flex items-center gap-3 rounded-surface border border-border bg-card p-4">
+              <div className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4">
                 <FileCode2 className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="wrap-anywhere text-sm font-semibold">{currentName}</p>
@@ -268,7 +268,7 @@ export function ThemeImportExportModal({
                   readOnly
                   value={exportedJson}
                   rows={7}
-                  className="w-full rounded-surface border border-border bg-background p-3 font-mono text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                  className="w-full rounded-xl border border-border bg-background p-3 font-mono text-xs focus-visible:outline-2 focus-visible:outline-ring"
                 />
               </DialogDetails>
               {copyStatus && (

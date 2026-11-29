@@ -322,7 +322,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       >
         {/* Top Floating Control Bar */}
         <div
-          className="absolute top-4 inset-x-0 mx-auto z-20 flex w-fit items-center gap-1 rounded-surface border border-border/60 bg-background/85 p-1 shadow-xl backdrop-blur-md"
+          className="absolute top-4 inset-x-0 mx-auto z-20 flex w-fit items-center gap-1 rounded-xl border border-border/60 bg-background/85 p-1 shadow-xl backdrop-blur-md"
           role="toolbar"
           aria-label="Image actions"
           onClick={(e) => e.stopPropagation()}
@@ -538,7 +538,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           {hasError ? (
             <div
               role="alert"
-              className="flex max-w-md flex-col items-center justify-center gap-3 rounded-surface border border-border/70 bg-card/95 p-6 text-center text-card-foreground shadow-2xl backdrop-blur-md"
+              className="flex max-w-md flex-col items-center justify-center gap-3 rounded-2xl border border-border/70 bg-card/95 p-6 text-center text-card-foreground shadow-2xl backdrop-blur-md"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
@@ -573,7 +573,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               controls
               autoPlay
               playsInline
-              className="max-h-[84vh] max-w-[90vw] rounded-control border border-border/60 bg-black object-contain shadow-2xl"
+              className="max-h-[84vh] max-w-[90vw] rounded-lg border border-border/60 bg-black object-contain shadow-2xl"
               onLoadedMetadata={(e) => {
                 const video = e.currentTarget;
                 prepareVideoFirstFrame(video);
@@ -631,7 +631,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 }
               }}
               className={cn(
-                "max-h-[84vh] max-w-[90vw] rounded-control border border-border/60 bg-background/50 object-contain shadow-2xl transition-transform duration-75 motion-reduce:transition-none",
+                "max-h-[84vh] max-w-[90vw] rounded-lg border border-border/60 bg-background/50 object-contain shadow-2xl transition-transform duration-75 motion-reduce:transition-none",
                 zoom <= 1.0 && "cursor-zoom-in",
               )}
               style={{
@@ -644,7 +644,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
         {/* Bottom Info / Counter Pill */}
         <div
-          className="absolute bottom-4 inset-x-0 mx-auto z-20 flex w-fit max-w-[min(90vw,36rem)] items-center gap-2 rounded-control border border-border/60 bg-background/85 px-3 py-1.5 shadow-lg backdrop-blur-md"
+          className="absolute bottom-4 inset-x-0 mx-auto z-20 flex w-fit max-w-[min(90vw,36rem)] items-center gap-2 rounded-lg border border-border/60 bg-background/85 px-3 py-1.5 shadow-lg backdrop-blur-md"
           onClick={(e) => e.stopPropagation()}
         >
           <span className="truncate text-xs font-medium text-foreground">{currentItem.name}</span>

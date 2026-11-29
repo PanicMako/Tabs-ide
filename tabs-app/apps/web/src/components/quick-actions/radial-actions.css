@@ -1,6 +1,6 @@
 /*
  * Quick actions — Orbit and Pie.
- * Neutral frosted glass that follows light and dark; the accent is kept for primary buttons.
+ * One theme accent (--primary) on frosted glass that follows light and dark.
  * The 560px canvas is laid out in "canvas pixels" and scaled as a whole.
  */
 .qa-radial-surface {
@@ -49,6 +49,16 @@
   backdrop-filter: var(--qa-glass-blur);
   animation: qa-plate-in 220ms var(--qa-spring) both;
 }
+.qa-radial-disc::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    120% 70% at 30% 0%,
+    color-mix(in srgb, white 16%, transparent),
+    transparent 62%
+  );
+}
 @keyframes qa-plate-in {
   from {
     transform: translate(-50%, -50%) scale(0.86);
@@ -78,7 +88,7 @@
   transition: fill 160ms ease;
 }
 .qa-sector[data-current="true"] {
-  fill: color-mix(in srgb, var(--foreground) 9%, transparent);
+  fill: color-mix(in srgb, var(--qa-accent) 16%, transparent);
   stroke: color-mix(in srgb, var(--foreground) 22%, transparent);
 }
 .qa-indicator {
@@ -86,10 +96,10 @@
   transition: transform 340ms var(--qa-spring);
 }
 .qa-indicator-wedge {
-  fill: color-mix(in srgb, var(--foreground) 5%, transparent);
+  fill: color-mix(in srgb, var(--qa-accent) 9%, transparent);
 }
 .qa-indicator-band {
-  fill: color-mix(in srgb, var(--foreground) 28%, transparent);
+  fill: var(--qa-accent);
 }
 .qa-sub-arc {
   fill: color-mix(in srgb, var(--foreground) 12%, transparent);
@@ -97,7 +107,7 @@
   animation: qa-fade-in 180ms ease-out both;
 }
 .qa-sub-arc[data-current="true"] {
-  fill: color-mix(in srgb, var(--foreground) 28%, transparent);
+  fill: var(--qa-accent);
 }
 
 /* Action nodes. */
@@ -151,14 +161,9 @@
     transform: translate(-50%, -50%) scale(0.6);
   }
 }
-.qa-radial-node:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--foreground) 10%, var(--qa-plate));
-}
-/* The current node is a quiet raised neutral: no accent fill, no coloured shadow. */
-.qa-radial-node[data-current="true"]:not(:disabled) {
-  background: color-mix(in srgb, var(--foreground) 14%, var(--qa-plate));
-  border-color: color-mix(in srgb, var(--foreground) 24%, transparent);
-  color: var(--foreground);
+.qa-radial-node:is(:hover, [data-current="true"]):not(:disabled) {
+  background: var(--qa-accent);
+  color: var(--qa-accent-ink);
   transform: translate(-50%, -50%) scale(1.06);
 }
 .qa-radial-node svg {
@@ -175,7 +180,7 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  color: var(--foreground);
+  color: var(--qa-accent);
   transform: translate(-50%, -50%) scale(1.14);
 }
 
@@ -329,8 +334,12 @@
   font-weight: 400;
 }
 .qa-more-action:is(:hover, [data-current="true"]):not(:disabled) {
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
-  color: var(--foreground);
+  background: var(--qa-accent);
+  color: var(--qa-accent-ink);
+}
+.qa-more-action:is(:hover, [data-current="true"]):not(:disabled) .qa-sub-hint {
+  color: inherit;
+  opacity: 0.75;
 }
 .qa-curved-scroll {
   position: absolute;
@@ -579,7 +588,7 @@
 }
 .qa-search-engine-chip[data-active="true"] {
   border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  background: color-mix(in srgb, var(--qa-accent) 18%, transparent);
   color: var(--foreground);
   font-weight: 600;
 }

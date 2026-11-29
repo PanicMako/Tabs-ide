@@ -342,7 +342,7 @@ export function DiffPage({
   return (
     <div>
       <OrbitGroup
-        className="tabs-segmented flex items-center mb-4 w-fit rounded-control"
+        className="tabs-segmented flex items-center mb-4 w-fit rounded-full"
         role="group"
         aria-label="Diff source"
       >
@@ -394,7 +394,7 @@ export function DiffPage({
                     ? `Search ${workingFiles.length} changed files…`
                     : `Search ${commits.length} commits…`
                 }
-                className="w-full h-8 pl-8 pr-7 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-control text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
+                className="w-full h-8 pl-8 pr-7 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-md text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
               />
               {filterQuery && (
                 <button
@@ -402,7 +402,7 @@ export function DiffPage({
                   onClick={() => setFilterQuery("")}
                   aria-label="Clear search"
                   title="Clear search (Esc)"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded-small cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded cursor-pointer"
                 >
                   <X size={13} />
                 </button>
@@ -437,7 +437,7 @@ export function DiffPage({
                         key={f.path}
                         type="button"
                         onClick={() => setSelectedFile(f)}
-                        className={`relative w-full text-left px-2.5 py-1.5 rounded-control mb-1 transition-colors cursor-pointer ${
+                        className={`relative w-full text-left px-2.5 py-1.5 rounded-lg mb-1 transition-colors cursor-pointer ${
                           isSelected ? "bg-muted" : "hover:bg-muted/50"
                         }`}
                       >
@@ -497,7 +497,7 @@ export function DiffPage({
                     key={c.sha}
                     type="button"
                     onClick={() => setSelectedCommit(c)}
-                    className={`relative w-full text-left px-2.5 py-1.5 rounded-control mb-1 transition-colors cursor-pointer ${
+                    className={`relative w-full text-left px-2.5 py-1.5 rounded-lg mb-1 transition-colors cursor-pointer ${
                       selectedCommitSha === c.sha ? "bg-muted" : "hover:bg-muted/50"
                     }`}
                   >

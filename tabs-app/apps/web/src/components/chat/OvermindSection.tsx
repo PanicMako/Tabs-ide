@@ -158,7 +158,7 @@ export function OvermindSection(props: OvermindSectionProps) {
         <Button
           variant="ghost"
           size="xs"
-          className="shrink-0"
+          className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
           disabled={props.disabled}
           title={props.disabledReason ?? "Plan a big goal and run it as parallel sub-threads"}
           onClick={() => {

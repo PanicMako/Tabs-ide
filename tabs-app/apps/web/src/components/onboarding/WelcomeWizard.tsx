@@ -1464,9 +1464,9 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
         </div>
 
         {showBuildGuide && (
-          <div className="fixed bottom-14 left-1/2 z-50 max-w-lg -translate-x-1/2 space-y-3 rounded-surface border border-white/15 bg-black/80 p-4 text-xs backdrop-blur-2xl">
+          <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 rounded-2xl border border-white/20 bg-black/90 p-4 backdrop-blur-2xl shadow-2xl text-xs max-w-lg space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-white">Local Code-OSS Compilation</span>
+              <span className="font-bold text-white">Local Code-OSS Compilation</span>
               <button
                 type="button"
                 onClick={() => setShowBuildGuide(false)}
@@ -1475,7 +1475,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
                 Close
               </button>
             </div>
-            <div className="rounded-small bg-white/10 px-3 py-2 font-mono text-[11px] text-white flex items-center justify-between gap-3">
+            <div className="rounded-lg bg-white/10 p-2 font-mono text-[11px] text-white flex items-center justify-between">
               <span>cd ../tabs-code-oss && npm install && npm run compile</span>
               <button
                 type="button"

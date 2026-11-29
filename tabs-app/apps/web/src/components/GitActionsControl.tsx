@@ -804,7 +804,7 @@ export default function GitActionsControl({
           type="button"
           disabled={initMutation.isPending}
           onClick={() => initMutation.mutate()}
-          className="flex h-8 w-full items-center justify-center rounded-control border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent/40 hover:border-border transition-colors disabled:opacity-50 shadow-2xs"
+          className="flex h-8 w-full items-center justify-center rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent/40 hover:border-border transition-colors disabled:opacity-50 shadow-2xs"
         >
           {initMutation.isPending ? "Initializing..." : "Initialize Git"}
         </button>
@@ -813,7 +813,7 @@ export default function GitActionsControl({
           data-slot="joined-control"
           role="group"
           aria-label="Git actions"
-          className="flex h-8 w-full items-center rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border transition-colors shadow-2xs text-foreground"
+          className="flex h-8 w-full items-center rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border transition-colors shadow-2xs text-foreground"
         >
           {quickActionDisabledReason ? (
             <Popover>
@@ -824,7 +824,7 @@ export default function GitActionsControl({
                     type="button"
                     aria-disabled="true"
                     aria-label={`Git: ${quickAction.label}`}
-                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-control px-3 text-xs font-medium text-muted-foreground/60 cursor-not-allowed opacity-60 focus-visible:outline-none"
+                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-lg px-3 text-xs font-medium text-muted-foreground/60 cursor-not-allowed opacity-60 focus-visible:outline-none"
                   />
                 }
               >
@@ -845,7 +845,7 @@ export default function GitActionsControl({
                     onClick={runQuickAction}
                     aria-label={`Git: ${quickAction.label}`}
                     title={`Git: ${quickAction.label}`}
-                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-control px-3 text-xs font-medium text-foreground hover:bg-accent/60 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-l-lg px-3 text-xs font-medium text-foreground hover:bg-accent/60 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 }
               >
@@ -868,7 +868,7 @@ export default function GitActionsControl({
                   ref={gitOptionsButton}
                   aria-label="Git action options"
                   disabled={isGitActionRunning}
-                  className="flex h-full w-5 items-center justify-center rounded-r-control text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/40 data-[popup-open]:text-foreground disabled:opacity-40 disabled:pointer-events-none"
+                  className="flex h-full w-5 items-center justify-center rounded-r-lg text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/40 data-[popup-open]:text-foreground disabled:opacity-40 disabled:pointer-events-none"
                 />
               }
             >
@@ -968,7 +968,7 @@ export default function GitActionsControl({
             <DialogDescription>{COMMIT_DIALOG_DESCRIPTION}</DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-4">
-            <div className="space-y-3 rounded-surface border border-border/60 p-3 text-xs">
+            <div className="space-y-3 rounded-lg border border-input bg-muted/40 p-3 text-xs">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">Branch</span>
                 <span className="flex items-center justify-between gap-2">
@@ -1015,14 +1015,14 @@ export default function GitActionsControl({
                   <p className="font-medium">none</p>
                 ) : (
                   <div className="space-y-2">
-                    <ScrollArea className="h-44 rounded-surface border border-border/60 bg-background">
+                    <ScrollArea className="h-44 rounded-md border border-input bg-background">
                       <div className="space-y-1 p-1">
                         {allFiles.map((file) => {
                           const isExcluded = excludedFiles.has(file.path);
                           return (
                             <div
                               key={file.path}
-                              className="flex w-full items-center gap-2 rounded-control px-2 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
+                              className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
                             >
                               {isEditingFiles && (
                                 <Checkbox

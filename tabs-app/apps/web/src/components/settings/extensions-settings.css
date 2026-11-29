@@ -12,6 +12,10 @@
   --radius-joined: 8px;
 }
 
+.extension-install-dialog::before {
+  border-radius: inherit;
+}
+
 .extensions-settings :is(.extension-search, .market-detail-action, .extension-dev-actions) {
   --radius-surface: 999px;
   --radius-control: 999px;

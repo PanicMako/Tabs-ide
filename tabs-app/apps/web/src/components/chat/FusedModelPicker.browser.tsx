@@ -307,7 +307,12 @@ test("shows a capitalized provider heading with an unboxed logo and quiet model-
     await page.getByRole("button", { name: "Example default", exact: true }).click();
     const heading = page.getByRole("heading", { name: "OpenRouter", exact: true });
     await expect.element(heading).toBeVisible();
-    expect(heading.element().previousElementSibling?.tagName.toLowerCase()).toBe("svg");
+    const headingElement = heading.element() as HTMLElement;
+    expect(headingElement.previousElementSibling?.tagName.toLowerCase()).toBe("svg");
+    headingElement.style.setProperty("--font-section", "serif");
+    headingElement.style.setProperty("--font-section-style", "normal");
+    expect(getComputedStyle(headingElement).fontFamily).toBe("serif");
+    expect(getComputedStyle(headingElement).fontStyle).toBe("normal");
     const status = page.getByText("Model default", { exact: true });
     await expect.element(status).toBeVisible();
     expect(status.element().querySelector("svg")).toBeNull();

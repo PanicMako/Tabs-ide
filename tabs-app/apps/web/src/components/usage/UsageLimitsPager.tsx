@@ -125,7 +125,7 @@ function DotMeter({
               dots.current[index] = node;
             }}
             className={cn(
-              "aspect-square w-full max-w-3 rounded-control",
+              "aspect-square w-full max-w-3 rounded-(--radius-control)",
               index >= lit && "bg-muted-foreground/35",
             )}
             style={index < lit ? { backgroundColor: color } : undefined}
@@ -206,7 +206,7 @@ function PinButton({
       title={text}
       onClick={onToggle}
       className={cn(
-        "inline-flex size-6 cursor-pointer items-center justify-center rounded-small text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
         pinned && "text-foreground",
       )}
     >
@@ -622,7 +622,7 @@ export function UsageLimitsCompact({
         <div ref={tabs} className="overflow-hidden">
           <div
             ref={tabList}
-            className="mb-3 overflow-x-auto rounded-control bg-muted/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="mb-3 overflow-x-auto rounded-full bg-muted/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <div
               role="tablist"
@@ -630,7 +630,7 @@ export function UsageLimitsCompact({
               className="relative mx-auto flex w-max p-0.5"
             >
               <div aria-hidden className="pointer-events-none absolute inset-y-0.5 left-0.5">
-                <div ref={indicator} className="h-full w-9 rounded-small bg-foreground/10" />
+                <div ref={indicator} className="h-full w-9 rounded-full bg-foreground/10" />
               </div>
               {pages.map((page, index) => {
                 const name = pageName(page);
@@ -644,7 +644,7 @@ export function UsageLimitsCompact({
                     aria-selected={active === index}
                     onClick={() => goTo(index)}
                     className={cn(
-                      "relative flex h-7 w-9 shrink-0 cursor-pointer items-center justify-center rounded-control outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative flex h-7 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                       active === index
                         ? "text-foreground"
                         : "text-muted-foreground opacity-70 hover:opacity-100",

@@ -49,7 +49,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     <div className={cn("flex-1 overflow-y-auto", className)}>
       <div className="space-y-2 p-3">
         {messages.map((message) => (
-          <div key={message.id} className="rounded-control border border-border/60 bg-card/30 px-3 py-2">
+          <div key={message.id} className="rounded-md border border-border/60 bg-card/30 px-3 py-2">
             {message.text ?? ""}
           </div>
         ))}

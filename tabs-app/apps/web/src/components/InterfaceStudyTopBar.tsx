@@ -284,7 +284,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         <div className="no-drag flex items-baseline gap-1.5 font-display text-[16px] font-extrabold tracking-tight text-foreground/90 shrink-0 select-none">
           <TabsBrandMark className="size-6 self-center" />
           <span>Tabs</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80 px-1.5 py-0.5 rounded bg-foreground/5 border border-foreground/10">
             IDE
           </span>
         </div>
@@ -398,14 +398,14 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                         }
                       }}
                       className={cn(
-                        "study-project-item group flex items-center gap-3 rounded-control px-3 py-2.5 cursor-pointer transition-colors select-none",
+                        "study-project-item group flex items-center gap-3 rounded-lg px-3 py-2.5 cursor-pointer transition-colors select-none",
                         isSelected
                           ? "bg-foreground/5 text-foreground font-semibold"
                           : "hover:bg-foreground/5 text-foreground/80 hover:text-foreground",
                       )}
                     >
                       {showProjectTabIcons && (
-                        <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-foreground/5 border border-foreground/10 text-foreground/80 overflow-hidden select-none">
+                        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 border border-foreground/10 text-foreground/80 overflow-hidden select-none">
                           {item.project ? (
                             <ProjectFavicon
                               project={{
@@ -429,7 +429,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
                           {item.isWorking && (
-                            <span className="study-agent-activity size-1.5 animate-pulse rounded-full bg-foreground/50" />
+                            <span className="study-agent-activity size-1.5 animate-pulse rounded-full bg-emerald-500" />
                           )}
                           <span className="truncate">{item.subtext}</span>
                         </div>
@@ -464,11 +464,11 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                     props.onNewTab();
                     setIsDeckOpen(false);
                   }}
-                  className="w-full flex items-center gap-2.5 rounded-control px-3 py-2 text-xs font-semibold text-foreground hover:bg-foreground/5 transition-colors"
+                  className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-foreground hover:bg-foreground/5 transition-colors"
                 >
                   <PlusIcon className="size-3.5" />
                   <span>{t("New project")}</span>
-                  <kbd className="ml-auto text-[10px] font-mono text-muted-foreground">
+                  <kbd className="ml-auto text-[10px] font-mono text-muted-foreground bg-foreground/5 px-1.5 py-0.5 rounded">
                     {isMac ? "⌘N" : "Alt+N"}
                   </kbd>
                 </button>
@@ -539,7 +539,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                   {/* Agent live ping pulse */}
                   {isAgents && hasActiveAgents && (
                     <span
-                      className="study-agent-activity ml-0.5 size-1.5 animate-pulse rounded-full bg-foreground/50"
+                      className="study-agent-activity ml-0.5 size-1.5 animate-pulse rounded-full bg-emerald-500"
                       title={t("Agents working")}
                       aria-label={t("Agents working")}
                     />
@@ -551,8 +551,8 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                       className={cn(
                         "text-[10px] font-medium tabular-nums ml-0.5 transition-colors",
                         active
-                          ? "text-foreground"
-                          : "text-muted-foreground/70 group-hover:text-foreground",
+                          ? "bg-foreground/10 text-foreground"
+                          : "bg-foreground/5 text-muted-foreground group-hover:text-foreground",
                       )}
                     >
                       {changeCount}

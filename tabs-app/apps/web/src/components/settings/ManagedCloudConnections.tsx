@@ -97,10 +97,7 @@ export function ManagedCloudConnections() {
         </Button>
       </div>
       {error ? (
-        <p
-          className="border-t border-border/60 px-5 py-3 text-xs text-destructive"
-          role="alert"
-        >
+        <p className="border-t border-border/60 px-5 py-3 text-xs text-destructive" role="alert">
           {error}
         </p>
       ) : null}

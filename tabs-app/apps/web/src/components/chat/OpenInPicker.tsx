@@ -135,8 +135,8 @@ export const OpenInPicker = memo(function OpenInPicker({
       aria-label="Editor actions"
       className={
         displayMode === "panel"
-          ? "workspace-editor-row flex h-9 w-full min-w-0 items-center rounded-control text-foreground hover:bg-muted/60 transition-colors"
-          : "flex h-9 w-full items-center rounded-control border border-border/80 bg-muted/20 hover:bg-accent/30 hover:border-border transition-colors shadow-2xs text-foreground"
+          ? "workspace-editor-row flex h-9 w-full min-w-0 items-center rounded-lg text-foreground hover:bg-muted/60 transition-colors"
+          : "flex h-9 w-full items-center rounded-xl border border-border/80 bg-muted/20 hover:bg-accent/30 hover:border-border transition-colors shadow-2xs text-foreground"
       }
     >
       <Tooltip>
@@ -147,7 +147,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               disabled={!preferredEditor || !openInCwd}
               onClick={() => openInEditor(preferredEditor)}
               aria-label={primaryOption ? `Open in ${primaryOption.label}` : "Open in editor"}
-              className="flex h-full flex-1 items-center justify-start gap-2 rounded-l-control px-2.5 text-xs font-medium text-foreground hover:bg-accent/50 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-w-0"
+              className="flex h-full flex-1 items-center justify-start gap-2 rounded-l-lg px-2.5 text-xs font-medium text-foreground hover:bg-accent/50 transition-colors disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-w-0"
             />
           }
         >
@@ -173,7 +173,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             <button
               type="button"
               aria-label="Choose editor"
-              className="flex h-full w-8 shrink-0 items-center justify-center rounded-r-control text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/50 data-[popup-open]:text-foreground"
+              className="flex h-full w-8 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[popup-open]:bg-accent/50 data-[popup-open]:text-foreground"
             />
           }
         >

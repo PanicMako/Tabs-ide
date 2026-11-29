@@ -50,7 +50,7 @@ export function PreviewContent({
           {["App.tsx", "styles.css"].map((file) => (
             <p
               key={file}
-              className={`mb-2 flex items-center gap-1 rounded-control px-1 py-1 ${file === "App.tsx" ? selected : ""}`}
+              className={`mb-2 flex items-center gap-1 rounded-md px-1 py-1 ${file === "App.tsx" ? selected : ""}`}
             >
               <FileIcon className="size-2.5" aria-hidden="true" />
               {file}
@@ -93,11 +93,11 @@ export function PreviewContent({
             <span>Threads</span>
             <PlusIcon aria-hidden="true" className="size-3" />
           </div>
-          <div className={`rounded-control p-2 font-medium ${selected}`}>Settings page</div>
+          <div className={`rounded-lg p-2 font-medium ${selected}`}>Settings page</div>
           <p className="mt-3 px-2 text-[var(--preview-muted)]">Fix navigation</p>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col p-3">
-          <div className={`ml-auto max-w-[85%] rounded-surface px-3 py-2 ${selected}`}>
+          <div className={`ml-auto max-w-[85%] rounded-xl px-3 py-2 ${selected}`}>
             Add a settings page.
           </div>
           <div className="mt-3 flex items-start gap-2">
@@ -108,7 +108,7 @@ export function PreviewContent({
                 Added the page and wired up appearance preferences.
               </p>
               <p
-                className={`mt-2 inline-flex items-center gap-1 rounded-small border px-2 py-1 text-[9px] ${line}`}
+                className={`mt-2 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[9px] ${line}`}
               >
                 <CheckIcon aria-hidden="true" className="size-2.5" />
                 App.tsx · View changes
@@ -116,7 +116,7 @@ export function PreviewContent({
             </div>
           </div>
           <div
-            className={`mt-auto flex items-center justify-between rounded-surface border px-3 py-2 ${line} ${muted}`}
+            className={`mt-auto flex items-center justify-between rounded-xl border px-3 py-2 ${line} ${muted}`}
           >
             <span className="text-[var(--preview-muted)]">Ask a follow-up...</span>
             <ArrowUpIcon aria-hidden="true" className="size-3" />
@@ -134,7 +134,7 @@ export function PreviewContent({
         ].map((item) => (
           <div
             key={item.name}
-            className={`mb-2 flex items-center justify-between rounded-surface border p-3 ${line} ${muted}`}
+            className={`mb-2 flex items-center justify-between rounded-xl border p-3 ${line} ${muted}`}
           >
             <div>
               <p className="font-medium">{item.name}</p>
@@ -158,12 +158,12 @@ export function PreviewContent({
             main
           </span>
         </div>
-        <div className={`flex items-center gap-2 rounded-control px-2 py-2 ${selected}`}>
+        <div className={`flex items-center gap-2 rounded-lg px-2 py-2 ${selected}`}>
           <FileIcon aria-hidden="true" className="size-3" />
           App.tsx<span className="ml-auto text-[var(--preview-muted)]">M</span>
         </div>
         <div
-          className={`mt-3 overflow-hidden rounded-surface border font-mono text-[9px] leading-6 ${line}`}
+          className={`mt-3 overflow-hidden rounded-xl border font-mono text-[9px] leading-6 ${line}`}
         >
           <p className={`px-3 ${light ? "bg-red-50 text-red-800" : "bg-red-950/25 text-red-200"}`}>
             − return &lt;Home /&gt;;
@@ -181,7 +181,7 @@ export function PreviewContent({
     <div className="h-52 text-[10px]" aria-label="Example integrated browser">
       <div className={`flex items-center gap-2 border-b px-3 py-2 ${line} ${muted}`}>
         <GlobeIcon aria-hidden="true" className="size-3" />
-        <span className={`flex-1 rounded-small border px-3 py-1 ${line}`}>localhost:3000</span>
+        <span className={`flex-1 rounded-full border px-3 py-1 ${line}`}>localhost:3000</span>
       </div>
       <div className="p-5">
         <div className={`flex items-center justify-between border-b pb-3 ${line}`}>
@@ -190,9 +190,9 @@ export function PreviewContent({
         </div>
         <p className="mt-5 text-lg font-semibold tracking-tight">A space for your ideas.</p>
         <div className="mt-4 flex gap-2">
-          <span className={`h-8 flex-1 rounded-control ${selected}`} />
-          <span className={`h-8 flex-1 rounded-control ${selected}`} />
-          <span className={`h-8 flex-1 rounded-control ${selected}`} />
+          <span className={`h-8 flex-1 rounded-lg ${selected}`} />
+          <span className={`h-8 flex-1 rounded-lg ${selected}`} />
+          <span className={`h-8 flex-1 rounded-lg ${selected}`} />
         </div>
       </div>
     </div>

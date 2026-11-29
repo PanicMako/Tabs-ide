@@ -83,9 +83,9 @@ export function TestingTerminalDock(props: {
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
-        <div className="mr-auto flex min-w-0 items-center gap-2">
-          <TerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-3 py-2.5">
+        <div className="mr-auto flex items-center gap-2">
+          <TerminalIcon aria-hidden="true" className="size-3.5" />
           <div className="min-w-0">
             <h2
               id="testing-terminal-heading"
@@ -94,7 +94,7 @@ export function TestingTerminalDock(props: {
               Testing terminal
             </h2>
             <p
-              className="max-w-72 truncate font-mono text-[11px] text-muted-foreground"
+              className="max-w-72 truncate text-[11px] text-muted-foreground"
               title={props.projectPath}
             >
               {props.projectPath}
@@ -145,7 +145,7 @@ export function TestingTerminalDock(props: {
       {showConfiguration ? (
         <div
           id="testing-terminal-preset-settings"
-          className="grid gap-3 border-b border-border/60 p-3 xl:grid-cols-3"
+          className="grid gap-3 border-b border-border bg-muted/10 p-3 xl:grid-cols-3"
         >
           {(["single", "all", "report"] as const).map((preset) => (
             <div key={preset} className="space-y-1">
@@ -181,7 +181,7 @@ export function TestingTerminalDock(props: {
         </div>
       ) : null}
       <div className="min-h-0 flex-1 p-1.5">
-        <div className="h-full overflow-hidden rounded-surface border border-border/60 bg-background">
+        <div className="h-full overflow-hidden rounded-lg border border-border/70 bg-background">
           <ThreadTerminalDrawer
             variant="embedded"
             showControls={false}

@@ -58,7 +58,7 @@ export function SessionSearchPreview(props: {
           key={index}
           ref={index === firstMatchIndex ? firstMatch : undefined}
           className={cn(
-            "rounded-control px-3 py-2",
+            "rounded-[var(--radius-control)] px-3 py-2",
             message.matched ? "bg-foreground/6" : "",
           )}
         >
@@ -74,7 +74,7 @@ export function SessionSearchPreview(props: {
           >
             {highlightTerms(message.text, data.terms).map((segment, at) =>
               segment.match ? (
-                <mark key={at} className="rounded-small bg-foreground/20 px-0.5 text-foreground">
+                <mark key={at} className="rounded-[2px] bg-foreground/20 px-0.5 text-foreground">
                   {segment.text}
                 </mark>
               ) : (

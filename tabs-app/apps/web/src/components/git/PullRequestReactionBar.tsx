@@ -118,7 +118,7 @@ export function ReactionBar({
                 className={cn(
                   PILL,
                   reaction.viewerHasReacted
-                    ? "bg-accent text-foreground"
+                    ? "bg-muted text-foreground"
                     : "bg-transparent text-muted-foreground",
                   interactive ? "hover:bg-muted" : "cursor-default",
                 )}
@@ -158,7 +158,7 @@ export function ReactionBar({
                     aria-pressed={reacted}
                     aria-label={pullRequestReactionName(content)}
                     className={cn(
-                      "flex size-7 items-center justify-center rounded-control text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       reacted && "bg-muted",
                     )}
                     onClick={() => {

@@ -26,7 +26,10 @@
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  color: var(--muted-foreground);
+  border-radius: var(--radius-surface);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--companion-tint) 16%, var(--background));
+  border: 1px solid color-mix(in srgb, var(--companion-tint) 25%, var(--border));
 }
 .companion-heading h2 {
   font-family: var(--font-row, var(--font-sans));
@@ -53,7 +56,7 @@
   align-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-surface);
   color: var(--muted-foreground);
   transition:
     background 140ms,
@@ -87,11 +90,14 @@
   place-items: center;
   width: 40px;
   height: 40px;
-  color: var(--muted-foreground);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--companion-tint) 13%, var(--background));
+  border: 1px solid color-mix(in srgb, var(--companion-tint) 20%, var(--border));
+  color: var(--foreground);
   margin-bottom: 12px;
 }
 .companion-empty h3 {
-  font-family: var(--font-section, var(--font-display));
+  font-family: var(--font-section, var(--font-sans));
   font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -178,7 +184,7 @@
   min-height: 30px;
   width: 100%;
   padding: 5px 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-surface);
   font-family: var(--font-row, var(--font-sans));
   font-size: 12px;
   text-align: left;
@@ -317,7 +323,7 @@
   white-space: nowrap;
 }
 .companion-segment {
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-surface);
   padding: 6px 10px;
   font-size: 11px;
   color: var(--muted-foreground);
@@ -335,8 +341,8 @@
   outline-offset: 2px;
 }
 .companion-stash .companion-card[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--foreground) 6%, var(--card));
-  border-color: color-mix(in srgb, var(--foreground) 25%, var(--border));
+  background: color-mix(in srgb, #ff9f6b 10%, var(--card));
+  border-color: color-mix(in srgb, #ff9f6b 40%, var(--border));
 }
 .companion-stash .companion-card:focus-visible {
   outline: 2px solid var(--ring);
@@ -393,7 +399,7 @@
 .companion-file-item {
   display: flex;
   align-items: center;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-surface);
 }
 .companion-file-item:hover,
 .companion-file-item:focus-within {
@@ -661,7 +667,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
   background: var(--muted);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-surface);
   padding: 3px 6px;
   font-size: 10px;
 }

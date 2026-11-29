@@ -180,8 +180,8 @@ export function AuditConfigPanel({
               <div key={scope.id}>
                 <button
                   onClick={() => onScopeChange(scope.id)}
-                  className={`group w-full flex items-center gap-4 py-3.5 rounded-control text-left transition-all cursor-pointer px-3 ${
-                    selected ? "bg-muted/40" : "hover:bg-muted/15"
+                  className={`group w-full flex items-center gap-4 py-3.5 rounded-lg text-left transition-all cursor-pointer pl-3 ${
+                    selected ? "bg-muted/30" : "hover:bg-muted/15"
                   }`}
                 >
                   <div className="min-w-0">
@@ -215,18 +215,18 @@ export function AuditConfigPanel({
                           value={targetFolderPath}
                           onChange={(e) => validateAndSetFolder(e.target.value)}
                           placeholder="apps/web or packages/contracts"
-                          className={`w-full pl-7 h-8 text-xs bg-muted/30 border-border text-foreground font-mono ${scopeError ? "border-destructive" : ""}`}
+                          className={`w-full pl-7 h-8 text-xs bg-muted/30 border-border text-foreground font-mono ${scopeError ? "border-red-500" : ""}`}
                         />
                       </div>
                       <button
                         onClick={handleBrowseFolder}
-                        className="h-8 px-3 text-xs font-medium rounded-control bg-muted border border-border hover:bg-accent text-foreground transition-colors shrink-0 cursor-pointer"
+                        className="h-8 px-3 text-xs font-medium rounded-md bg-muted border border-border hover:bg-accent text-foreground transition-colors shrink-0 cursor-pointer"
                       >
                         Browse
                       </button>
                     </div>
                     {scopeError && (
-                      <div className="flex items-start gap-1.5 text-[11px] text-destructive">
+                      <div className="flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-400">
                         <ShieldAlert size={12} className="shrink-0 mt-px" />
                         <span>{scopeError}</span>
                       </div>
@@ -252,7 +252,7 @@ export function AuditConfigPanel({
               <button
                 key={d.id}
                 onClick={() => onDepthChange(d.id)}
-                className={`flex flex-col gap-2 px-5 py-4 rounded-surface border text-left cursor-pointer transition-all ${
+                className={`flex flex-col gap-2 px-5 py-4 rounded-xl border text-left cursor-pointer transition-all ${
                   active
                     ? "border-border bg-muted/50 text-foreground"
                     : "border-border/50 bg-transparent text-muted-foreground/50 hover:border-border hover:text-muted-foreground hover:bg-muted/20"
@@ -276,7 +276,7 @@ export function AuditConfigPanel({
 
       {/* ── Action ───────────────────────────────────────────────── */}
       <div className="flex items-center justify-between pt-2">
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-control border border-border bg-muted/30">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-muted/30">
           <ShieldCheck size={13} className="text-muted-foreground shrink-0" />
           <span className="text-xs text-muted-foreground font-sans">
             Sandboxed execution — your code never leaves this machine

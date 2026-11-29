@@ -4,7 +4,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 
 const alertVariants = cva(
-  "relative flex items-center gap-3.5 w-full rounded-surface border px-4.5 py-3 text-card-foreground text-sm",
+  "relative flex items-center gap-3.5 w-full rounded-xl border px-4.5 py-3 text-card-foreground text-sm",
   {
     defaultVariants: {
       variant: "default",

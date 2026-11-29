@@ -405,7 +405,7 @@ export function TeammatesCornerAvatar({
           sideOffset={10}
           initialFocus={false}
           finalFocus={false}
-          className="tm-hover rounded-surface"
+          className="tm-hover rounded-(--radius-preview)"
           viewportClassName="!p-0"
           onPointerEnter={() => {
             hold.current.card = true;

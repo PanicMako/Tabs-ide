@@ -230,7 +230,7 @@ function FullAppRootView() {
           />
           {backendStartupError && !bootstrapReady ? (
             <div
-              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-control border bg-background p-5 text-sm"
+              className="absolute inset-x-4 top-8 bottom-8 mx-auto max-w-2xl overflow-y-auto rounded-lg border bg-background p-5 text-sm"
               role="alert"
             >
               <h1 className="mb-2 font-semibold">{t("Tabs could not open your workspace")}</h1>
@@ -302,7 +302,7 @@ function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
         <div className="absolute inset-0 bg-[linear-gradient(145deg,color-mix(in_srgb,var(--background)_90%,var(--color-black))_0%,var(--background)_55%)]" />
       </div>
 
-      <section className="relative w-full max-w-xl rounded-surface border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
+      <section className="relative w-full max-w-xl rounded-2xl border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
         <p className="text-[11px] font-semibold tracking-[0.18em] text-muted-foreground uppercase">
           {APP_DISPLAY_NAME}
         </p>
@@ -320,7 +320,7 @@ function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
           </Button>
         </div>
 
-        <Details className="group mt-5 overflow-hidden rounded-control border border-border/70 bg-background/55">
+        <Details className="group mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
           <Summary className="cursor-pointer list-none px-3 py-2 text-xs font-medium text-muted-foreground">
             <span className="group-open:hidden">{t("Show error details")}</span>
             <span className="hidden group-open:inline">{t("Hide error details")}</span>

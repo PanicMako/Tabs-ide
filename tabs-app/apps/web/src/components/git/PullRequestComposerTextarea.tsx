@@ -157,14 +157,14 @@ export function PullRequestComposerTextarea({
         <ul
           id={listId}
           role="listbox"
-          className="absolute left-0 right-0 z-20 mt-1 max-h-56 overflow-auto rounded-control border border-border bg-popover p-1 text-xs text-popover-foreground shadow-md"
+          className="absolute left-0 right-0 z-20 mt-1 max-h-56 overflow-auto rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-md"
         >
           {completions.map((completion, index) => (
             <li
               key={completion.token}
               role="option"
               aria-selected={index === active}
-              className={`flex cursor-pointer items-center gap-2 rounded-control px-2 py-1 ${
+              className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 ${
                 index === active ? "bg-accent text-accent-foreground" : ""
               }`}
               onMouseDown={(event) => {

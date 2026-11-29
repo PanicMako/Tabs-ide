@@ -10,7 +10,7 @@ export function BrowserStartupState({ title }: { title: string }) {
       aria-live="polite"
     >
       <div className="flex max-w-xs flex-col items-center gap-4 text-center">
-        <div className="relative flex size-14 items-center justify-center rounded-surface border border-border bg-muted/40">
+        <div className="relative flex size-14 items-center justify-center rounded-2xl border border-border bg-muted/40">
           <GlobeIcon className="size-6 text-muted-foreground" aria-hidden="true" />
           <Spinner className="absolute -bottom-1 -right-1 size-5 rounded-full bg-background text-primary motion-reduce:animate-none" />
         </div>

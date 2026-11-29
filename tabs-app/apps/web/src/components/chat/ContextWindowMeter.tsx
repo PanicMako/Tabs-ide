@@ -123,7 +123,7 @@ export function ContextWindowMeter(props: ContextWindowMeterProps) {
         render={
           <button
             type="button"
-            className="group inline-flex items-center justify-center rounded-control transition-opacity hover:opacity-85"
+            className="group inline-flex items-center justify-center rounded-full transition-opacity hover:opacity-85"
             aria-label={
               usage.maxTokens !== null && usedPercentage
                 ? `Context window ${usedPercentage} used`
@@ -209,7 +209,7 @@ export function ContextWindowMeter(props: ContextWindowMeterProps) {
                         key={index}
                         data-on={pip.filled}
                         className={cn(
-                          "ctx-pip max-w-[6px] flex-1 rounded-small",
+                          "ctx-pip max-w-[6px] flex-1 rounded-[2px]",
                           pip.threshold
                             ? "bg-foreground shadow-[0_0_0_1px_color-mix(in_oklab,var(--color-background)_60%,transparent)]"
                             : pip.freed

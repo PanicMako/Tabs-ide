@@ -186,7 +186,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                       <div
                         key={`${entry.instanceId}:${m.slug}`}
                         className={cn(
-                          "group/row flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                          "group/row flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
                           isActive
                             ? "bg-accent text-accent-foreground font-medium"
                             : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
@@ -207,7 +207,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                             "size-5 p-0.5 rounded-full flex items-center justify-center transition",
                             isPinned
                               ? "text-amber-500 hover:text-amber-600"
-                              : "text-muted-foreground/30 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground",
+                              : "text-muted-foreground/30 opacity-0 group-hover/row:opacity-100 hover:text-foreground",
                           )}
                           onClick={(e) => handleTogglePin(e, entry.instanceId, m.slug)}
                         >

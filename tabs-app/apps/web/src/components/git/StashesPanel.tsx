@@ -91,7 +91,7 @@ export function StashesPanel({
         Stashes
       </SectionLabel>
       {stashes.length === 0 ? (
-        <div className="text-center text-[11px] text-muted-foreground/50 py-6 border border-border/50 rounded-control">
+        <div className="text-center text-[11px] text-muted-foreground/50 py-6 border border-border/50 rounded-lg">
           {hasChanges
             ? 'No manual stashes yet. Set aside what you have right now with "Stash current changes" above.'
             : "No manual stashes, and nothing to stash right now."}

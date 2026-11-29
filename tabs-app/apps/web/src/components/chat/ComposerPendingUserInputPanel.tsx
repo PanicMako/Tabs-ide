@@ -139,18 +139,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     <div className="px-4 py-3 sm:px-5">
       <div className="flex items-baseline gap-3">
         <span className="conv-meta text-[11.5px] font-medium text-muted-foreground">
-          {activeQuestion.header}
-        </span>
-        {prompt.questions.length > 1 ? (
+            {activeQuestion.header}
+            </span>
+          {prompt.questions.length > 1 ? (
           <span className="conv-meta ml-auto text-[11.5px] text-muted-foreground/70">
-            {questionIndex + 1}/{prompt.questions.length}
+              {questionIndex + 1}/{prompt.questions.length}
           </span>
         ) : null}
       </div>
       <p className="mt-1.5 text-sm font-medium leading-snug text-foreground">
         {activeQuestion.question}
       </p>
-      <div className="-mx-2 mt-2.5 space-y-0.5">
+      <div className="mt-3 space-y-1">
         {activeQuestion.options.map((option, index) => {
           const isSelected = progress.selectedOptionLabel === option.label;
           const shortcutKey = index < 9 ? index + 1 : null;
@@ -164,11 +164,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 selectOptionAndAutoAdvance(activeQuestion.id, option.label, option.value)
               }
               className={cn(
-                "group flex w-full items-center gap-3 rounded-control px-2.5 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                "group flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-all duration-150",
                 isSelected
-                  ? "bg-accent text-foreground"
-                  : "text-foreground/85 hover:bg-accent/60",
-                isResponding && "cursor-not-allowed opacity-50",
+                  ? "border-primary/40 bg-primary/8 text-foreground"
+                  : "border-transparent bg-muted/20 text-foreground/80 hover:bg-muted/40 hover:border-border/40",
+                isResponding && "opacity-50 cursor-not-allowed",
               )}
             >
               {shortcutKey !== null ? (

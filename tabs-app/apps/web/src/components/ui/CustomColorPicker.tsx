@@ -276,7 +276,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
   ) : (
     <PopoverTrigger
       aria-label={`Edit ${label.toLowerCase()} color, ${value.toUpperCase()}`}
-      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-control border border-border bg-card px-2 py-1 text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-2 py-1 text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
     >
       <span
         aria-hidden="true"
@@ -310,7 +310,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
 
           <PopoverClose
             aria-label="Close color picker"
-            className="cursor-pointer rounded-control p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X className="size-3.5" aria-hidden="true" />
           </PopoverClose>
@@ -324,7 +324,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
               isDraggingSat.current = true;
               updateSatValFromMouse(e);
             }}
-            className="relative h-32 w-full rounded-surface cursor-crosshair overflow-hidden border border-border/70 shadow-inner"
+            className="relative h-32 w-full rounded-xl cursor-crosshair overflow-hidden border border-border/70 shadow-inner"
             style={{
               backgroundColor: pureHueHex,
               backgroundImage:
@@ -350,7 +350,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
               isDraggingHue.current = true;
               updateHueFromMouse(e);
             }}
-            className="relative h-3.5 w-full rounded-control cursor-pointer border border-border/70 shadow-inner"
+            className="relative h-3.5 w-full rounded-full cursor-pointer border border-border/70 shadow-inner"
             style={{
               background:
                 "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)",
@@ -394,7 +394,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                     setInputVal(formatColorString(swatchHex, colorMode));
                     setHsv(hexToHsv(swatchHex));
                   }}
-                  className={`size-7.5 rounded-control border transition cursor-pointer relative shadow-xs ${
+                  className={`size-7.5 rounded-lg border transition cursor-pointer relative shadow-xs ${
                     isSelected
                       ? "border-primary ring-2 ring-primary/50 scale-105 z-10"
                       : "border-border/60 hover:scale-105 hover:border-foreground/40"
@@ -416,7 +416,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
         <div className="pt-2 border-t border-border/60">
           <div className="flex items-center gap-1.5">
             <div
-              className="size-8.5 rounded-surface border border-border/80 shrink-0 shadow-inner"
+              className="size-8.5 rounded-xl border border-border/80 shrink-0 shadow-inner"
               style={{ backgroundColor: value }}
             />
             <div className="flex-1 relative">
@@ -426,7 +426,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                 onChange={handleInputChange}
                 aria-label={`${label} color value`}
                 placeholder="#000000"
-                className="w-full font-mono text-xs font-semibold h-8.5 px-2.5 rounded-surface bg-background border border-border/80 text-foreground uppercase tracking-wider focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full font-mono text-xs font-semibold h-8.5 px-2.5 rounded-xl bg-background border border-border/80 text-foreground uppercase tracking-wider focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
 
@@ -435,7 +435,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                 type="button"
                 onClick={handleEyedropper}
                 title="Pick Color from Screen"
-                className="flex size-8.5 items-center justify-center rounded-control border border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
+                className="flex size-8.5 items-center justify-center rounded-xl border border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
               >
                 <Pipette className="size-3.5" />
               </button>
@@ -445,7 +445,7 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
               type="button"
               onClick={handleCopyValue}
               title="Copy Color String"
-              className="flex size-8.5 items-center justify-center rounded-control border border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
+              className="flex size-8.5 items-center justify-center rounded-xl border border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
             >
               {copied ? (
                 <Check className="size-3.5 text-emerald-400" />

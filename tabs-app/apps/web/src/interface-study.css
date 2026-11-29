@@ -27,6 +27,7 @@ html[data-interface-study]
 html[data-interface-study]
   :is(
     [data-slot="card"],
+    [data-slot="dialog-popup"],
     [data-slot="popover-popup"],
     [data-slot="menu-popup"]
   ) {
@@ -34,12 +35,6 @@ html[data-interface-study]
   color: var(--card-foreground);
   border-color: var(--border);
   border-radius: var(--radius-surface);
-}
-html[data-interface-study] [data-slot="dialog-popup"] {
-  background: var(--card);
-  color: var(--card-foreground);
-  border-color: var(--border);
-  border-radius: var(--radius-shell);
 }
 html[data-interface-study] :is([data-slot="sidebar-inner"], [data-slot="sidebar-inset"]) {
   background: var(--background);

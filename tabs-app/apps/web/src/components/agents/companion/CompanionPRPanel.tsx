@@ -109,12 +109,12 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => {
-              void apiQuery.refetch();
-              void status.refetch();
-            }}
-          >
-            Retry
+          onClick={() => {
+            void apiQuery.refetch();
+            void status.refetch();
+          }}
+        >
+          Retry
           </Button>
         }
       >

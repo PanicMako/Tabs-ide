@@ -19,25 +19,25 @@ export function HealthScoreWidget({ summary }: { summary: AuditScanSummary }) {
   const warningCount = summary?.warningCount ?? 0;
   const infoCount = summary?.infoCount ?? 0;
 
-  let scoreColor = "text-success bg-success/10 border-success/30";
+  let scoreColor = "text-emerald-500 bg-emerald-500/10 border-emerald-500/30";
   let statusText = "No High-Severity Findings";
 
   if (score < 60) {
-    scoreColor = "text-destructive bg-destructive/10 border-destructive/30";
+    scoreColor = "text-red-500 bg-red-500/10 border-red-500/30";
     statusText = "Critical Issues Detected";
   } else if (score < 85) {
-    scoreColor = "text-warning bg-warning/10 border-warning/30";
+    scoreColor = "text-amber-500 bg-amber-500/10 border-amber-500/30";
     statusText = "Attention Recommended";
   }
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-4 p-5 border border-border rounded-surface text-foreground font-sans shadow-sm"
+      className="flex flex-wrap items-center justify-between gap-4 p-5 border border-border rounded-xl text-foreground font-sans shadow-sm"
       style={{ backgroundColor: "var(--bg-surface)" }}
     >
       <div className="flex items-center gap-4">
         <div
-          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-surface border-2 font-sans tabular-nums text-2xl font-bold ${scoreColor}`}
+          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 font-sans tabular-nums text-2xl font-bold ${scoreColor}`}
         >
           {score}
         </div>
@@ -56,20 +56,20 @@ export function HealthScoreWidget({ summary }: { summary: AuditScanSummary }) {
       </div>
 
       <div className="flex items-center gap-2.5">
-        <div className="flex flex-col items-center px-3 py-1.5 bg-destructive/10 border border-destructive/30 rounded-control">
-          <span className="text-xs font-medium text-destructive">Critical</span>
+        <div className="flex flex-col items-center px-3 py-1.5 bg-red-500/10 border border-red-500/30 rounded-lg">
+          <span className="text-xs font-medium text-red-500">Critical</span>
           <span className="text-sm font-bold text-foreground">{criticalCount}</span>
         </div>
-        <div className="flex flex-col items-center px-3 py-1.5 bg-warning/10 border border-warning/30 rounded-control">
-          <span className="text-xs font-medium text-warning">Errors</span>
+        <div className="flex flex-col items-center px-3 py-1.5 bg-orange-500/10 border border-orange-500/30 rounded-lg">
+          <span className="text-xs font-medium text-orange-500">Errors</span>
           <span className="text-sm font-bold text-foreground">{errorCount}</span>
         </div>
-        <div className="flex flex-col items-center px-3 py-1.5 bg-warning/10 border border-warning/30 rounded-control">
-          <span className="text-xs font-medium text-warning">Warnings</span>
+        <div className="flex flex-col items-center px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+          <span className="text-xs font-medium text-amber-500">Warnings</span>
           <span className="text-sm font-bold text-foreground">{warningCount}</span>
         </div>
-        <div className="flex flex-col items-center px-3 py-1.5 bg-info/10 border border-info/30 rounded-control">
-          <span className="text-xs font-medium text-info">Info</span>
+        <div className="flex flex-col items-center px-3 py-1.5 bg-blue-500/10 border border-blue-500/30 rounded-lg">
+          <span className="text-xs font-medium text-blue-500">Info</span>
           <span className="text-sm font-bold text-foreground">{infoCount}</span>
         </div>
       </div>

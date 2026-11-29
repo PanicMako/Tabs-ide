@@ -17,7 +17,7 @@ export function WelcomeOverview({ onNext }: { readonly onNext: () => void }) {
               <br />
               an IDE.
             </span>
-            <span className="setup-heading-accent block text-white/80">One window.</span>
+            <span className="setup-heading-accent block text-[#dce4ff]">One window.</span>
           </h2>
           <p className="setup-supporting-copy mt-6 max-w-sm text-base leading-7 text-white/85">
             A full IDE, coding agents, and your tools. One tab per project.

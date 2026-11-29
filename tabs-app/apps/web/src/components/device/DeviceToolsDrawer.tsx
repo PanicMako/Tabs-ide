@@ -255,7 +255,7 @@ export function DeviceToolsDrawer({
         <div className="dv-actions">
           <button
             type="button"
-            className="sl-primary rounded-control"
+            className="sl-primary rounded-full"
             disabled={busy || !coordsValid}
             onClick={() => run({ type: "setLocation", latitude: lat, longitude: lon })}
           >
@@ -263,7 +263,7 @@ export function DeviceToolsDrawer({
           </button>
           <button
             type="button"
-            className="sl-secondary rounded-control"
+            className="sl-secondary rounded-full"
             disabled={busy || !settings?.location}
             onClick={() => run({ type: "clearLocation" })}
           >
@@ -290,7 +290,7 @@ export function DeviceToolsDrawer({
             <div className="dv-actions">
               <button
                 type="button"
-                className="sl-secondary rounded-control"
+                className="sl-secondary rounded-full"
                 disabled={busy || !appId.trim()}
                 aria-label={`Grant ${permission}`}
                 onClick={() =>
@@ -306,7 +306,7 @@ export function DeviceToolsDrawer({
               </button>
               <button
                 type="button"
-                className="sl-secondary rounded-control"
+                className="sl-secondary rounded-full"
                 disabled={busy || !appId.trim()}
                 aria-label={`Revoke ${permission}`}
                 onClick={() =>
@@ -328,7 +328,7 @@ export function DeviceToolsDrawer({
         <Section title="Notifications">
           <button
             type="button"
-            className="sl-secondary w-fit rounded-control"
+            className="sl-secondary w-fit rounded-full"
             disabled={busy || !appId.trim()}
             onClick={() =>
               run({

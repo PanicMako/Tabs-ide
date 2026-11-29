@@ -415,7 +415,7 @@ function ScopedWorkspaceAgents({
           ...target,
           runId: agent.runId,
           startedAt: agent.startedAt,
-        });
+    });
       } catch (cause) {
         const fallback = agent.workflow ? "Could not stop workflow." : "Could not stop subagent.";
         const message = cause instanceof Error && action === "subagent" ? cause.message : fallback;
@@ -559,13 +559,13 @@ function ScopedWorkspaceAgents({
                     <div key={lineageRow.threadId} className="ws-agent-row">
                       <div className="flex items-start gap-2">
                         <span className="ws-agent-glyph">
-                          {isParent ? (
+                        {isParent ? (
                             <CornerLeftUpIcon aria-hidden="true" className="size-3.5" />
-                          ) : isFork ? (
+                        ) : isFork ? (
                             <GitForkIcon aria-hidden="true" className="size-3.5" />
-                          ) : (
+                        ) : (
                             <WorkspaceStatusGlyph status={rowStatus} />
-                          )}
+                        )}
                         </span>
 
                         <div className="min-w-0 flex-1">
@@ -674,19 +674,19 @@ function ScopedWorkspaceAgents({
                 <div className="flex items-start gap-2">
                   <span className="ws-agent-glyph">
                     <WorkspaceStatusGlyph status={agent.status} />
-                  </span>
+                </span>
                   <div className="min-w-0 flex-1">
                     <p className="ws-agent-title">
-                      {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
-                    </p>
+                  {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
+                </p>
                     <p className="ws-agent-meta">
-                      {agent.origin === "provider_native"
+                  {agent.origin === "provider_native"
                         ? "Provider agent"
-                        : "Delegated task · child conversation not available yet"}
-                    </p>
+                    : "Delegated task · child conversation not available yet"}
+                </p>
                   </div>
                   <span role="status" className="ws-row-meta capitalize">
-                    {agent.status}
+                  {agent.status}
                   </span>
                   {renderStop(agent)}
                 </div>
@@ -844,7 +844,7 @@ function ScopedWorkspaceAgents({
                   </label>
                   <textarea
                     id={taskInputId}
-                    className="mt-1 min-h-24 w-full rounded-surface border border-border bg-background p-3 text-sm focus:border-primary focus:outline-none"
+                    className="mt-1 min-h-24 w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-primary focus:outline-none"
                     value={task}
                     onChange={(e) => setTask(e.target.value)}
                     placeholder="Describe one self-contained task…"

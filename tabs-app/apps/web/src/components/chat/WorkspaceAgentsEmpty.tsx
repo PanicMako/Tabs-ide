@@ -65,7 +65,7 @@ export function WorkspaceAgentsEmpty({
               value={goal}
               onChange={(event) => setGoal(event.target.value)}
               placeholder="What should Overmind get done?"
-              className="min-h-24 w-full resize-none rounded-control border border-border/60 bg-background/40 p-2.5 text-xs placeholder:text-muted-foreground/60 focus:border-ring focus:outline-none"
+              className="min-h-24 w-full resize-none rounded-[var(--radius-control)] border border-border/60 bg-background/40 p-2.5 text-xs placeholder:text-muted-foreground/60 focus:border-ring focus:outline-none"
             />
             <Button
               size="sm"

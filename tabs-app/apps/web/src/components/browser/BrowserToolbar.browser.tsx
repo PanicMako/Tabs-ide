@@ -5,7 +5,10 @@ import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { CameraIcon, BugIcon, ShieldCheckIcon } from "lucide-react";
 import { BrowserToolbar } from "./BrowserToolbar";
+import { ServerReadinessBadge } from "./ServerReadinessBadge";
 import { Button } from "../ui/button";
+
+vi.mock("./useDiscoveredLocalServers", () => ({ useDiscoveredLocalServers: () => [] }));
 
 it("groups secondary actions and keeps the address usable at desktop and narrow widths", async () => {
   const screenshot = vi.fn();
@@ -121,14 +124,52 @@ it("groups secondary actions and keeps the address usable at desktop and narrow 
     await expect
       .element(page.getByRole("textbox", { name: "chatgpt URL" }))
       .toHaveValue("https://chatgpt.com/");
-    await page.getByTestId("toolbar-preview").screenshot({ path: "/tmp/tabs-toolbar-wide.png" });
+    await page
+      .getByTestId("toolbar-preview")
+      .screenshot({ path: "__screenshots__/browser-toolbar-wide.png" });
     await page.viewport(375, 650);
     await expect.poll(() => document.documentElement.scrollWidth).toBeLessThanOrEqual(375);
     await expect.element(page.getByRole("textbox", { name: "chatgpt URL" })).toBeVisible();
-    await page.getByTestId("toolbar-preview").screenshot({ path: "/tmp/tabs-toolbar-narrow.png" });
+    await page
+      .getByTestId("toolbar-preview")
+      .screenshot({ path: "__screenshots__/browser-toolbar-narrow.png" });
   } finally {
     await view.unmount();
     if (originalTheme) document.documentElement.setAttribute("data-theme", originalTheme);
     else document.documentElement.removeAttribute("data-theme");
+  }
+});
+
+it("uses distinct release indicators for checking, ready, and offline servers", async () => {
+  let resolveProbe!: (result: { state: "ready" }) => void;
+  const probe = new Promise<{ state: "ready" }>((resolve) => {
+    resolveProbe = resolve;
+  });
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    probeBrowserReadiness: vi.fn().mockReturnValueOnce(probe).mockResolvedValue({
+      state: "offline",
+    }),
+  } as NonNullable<typeof window.desktopBridge>;
+  const view = await render(<ServerReadinessBadge currentUrl="http://localhost:5173/" />);
+  try {
+    const checking = page.getByRole("button", { name: "Server on port 5173: probing" });
+    await expect.element(checking).toBeVisible();
+    expect(checking.element().querySelector(".text-amber-500 svg")).not.toBeNull();
+    resolveProbe({ state: "ready" });
+    const ready = page.getByRole("button", { name: "Server on port 5173: ready" });
+    await expect.element(ready).toBeVisible();
+    expect(ready.element().querySelector(".bg-emerald-500")).not.toBeNull();
+    expect(ready.element().querySelector(".animate-ping")).toBeNull();
+    await ready.click();
+    await page.getByRole("button", { name: "Probe Now" }).click();
+    const offline = page.getByRole("button", { name: "Server on port 5173: offline" });
+    await expect.element(offline).toBeVisible();
+    expect(offline.element().querySelector(".text-red-500 svg")).not.toBeNull();
+  } finally {
+    await view.unmount();
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else delete window.desktopBridge;
   }
 });

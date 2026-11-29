@@ -285,7 +285,7 @@ export function TemporaryClipboard({
                       <img
                         src={clip.text}
                         alt="Pasted clipboard image"
-                        className="max-h-28 max-w-full rounded-control object-contain"
+                        className="max-h-28 max-w-full rounded-md object-contain"
                       />
                     ) : (
                       <span className="tc-clip-text">{clip.text}</span>

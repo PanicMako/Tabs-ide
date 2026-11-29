@@ -25,7 +25,7 @@
   /* The plate is the logo's own background: the finish's colour as a small app icon. */
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-preview);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 0.08),
     0 6px 18px -6px rgb(0 0 0 / 0.55);
@@ -131,7 +131,7 @@
   place-items: center;
   padding: 14px;
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-preview);
   background: color-mix(in srgb, var(--foreground) 4%, transparent);
 }
 .tm-portrait-large {
@@ -139,7 +139,7 @@
 }
 .tm-ask {
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--background) 60%, transparent);
   transition: border-color 120ms ease-out;
 }
@@ -208,7 +208,7 @@
   gap: 18px;
   padding: 20px 22px;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
 }
 .tm-intro-title {
@@ -223,7 +223,7 @@
   gap: 8px;
   padding: 18px 20px;
   border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
 }
 .tm-swatch-dot {
   width: 16px;
@@ -297,7 +297,7 @@
 }
 .tm-card {
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
   padding: 12px 14px;
 }
@@ -307,7 +307,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   overflow: hidden;
 }
 .tm-stat {
@@ -336,7 +336,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--foreground) 2.5%, transparent);
 }
 .tm-group[data-emphasis="true"] {
@@ -461,7 +461,7 @@
 .tm-doc {
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
   transition: border-color 120ms ease-out;
 }
@@ -499,7 +499,7 @@
   gap: 12px;
   padding: 10px 14px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-joined);
   background: color-mix(in srgb, var(--background) 80%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);

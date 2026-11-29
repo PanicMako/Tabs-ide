@@ -398,7 +398,9 @@ export function AddProviderDialog(props: {
                   placeholder={choice.kind === "local" ? "My agent" : undefined}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">This is how it appears in the model picker.</p>
+                <p className="text-xs text-muted-foreground">
+                  This is how it appears in the model picker.
+                </p>
               </div>
               {hasAccount && (driver === "codex" || driver === "claudeAgent") ? (
                 <Alert variant="warning" role="note">

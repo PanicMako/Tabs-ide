@@ -87,7 +87,7 @@ function TimeWheel({
               : (index + (event.key === "ArrowDown" ? 1 : -1) + values.length) % values.length;
         onChange(values[next]!);
       }}
-      className="h-[180px] flex-1 overflow-y-auto overscroll-contain snap-y snap-mandatory rounded-control py-[72px] outline-none focus-visible:ring-2 focus-visible:ring-ring [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="h-[180px] flex-1 overflow-y-auto overscroll-contain snap-y snap-mandatory rounded-lg py-[72px] outline-none focus-visible:ring-2 focus-visible:ring-ring [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {values.map((item) => (
         <div
@@ -232,7 +232,7 @@ export function SchedulePicker({
           <div
             ref={calendarRef}
             tabIndex={-1}
-            className="grid grid-cols-7 gap-1 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid grid-cols-7 gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
             role="group"
             aria-label="Calendar days"
           >
@@ -260,7 +260,7 @@ export function SchedulePicker({
                   })}
                   aria-pressed={active}
                   onClick={() => chooseDay(date)}
-                  className={`h-8 rounded-control text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-25 ${active ? "bg-foreground text-background font-semibold" : "hover:bg-muted"}`}
+                  className={`h-8 rounded-md text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-25 ${active ? "bg-foreground text-background font-semibold" : "hover:bg-muted"}`}
                 >
                   {index + 1}
                 </button>
@@ -272,8 +272,8 @@ export function SchedulePicker({
           <p className="mb-2 text-center font-mono text-xl tabular-nums">
             {selected.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
           </p>
-          <div className="relative flex items-center rounded-surface border border-border bg-muted/25 px-3">
-            <div className="pointer-events-none absolute inset-x-2 top-[72px] h-9 rounded-control bg-muted/70" />
+          <div className="relative flex items-center rounded-xl border border-border bg-muted/25 px-3">
+            <div className="pointer-events-none absolute inset-x-2 top-[72px] h-9 rounded-lg bg-muted/70" />
             <TimeWheel
               label="Hours"
               values={HOURS}
@@ -301,7 +301,7 @@ export function SchedulePicker({
                       selected.getMinutes(),
                     )
                   }
-                  className={`rounded-control px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring ${ampm === period ? "bg-card text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  className={`rounded-md px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring ${ampm === period ? "bg-card text-foreground" : "text-muted-foreground hover:bg-muted"}`}
                 >
                   {period.toUpperCase()}
                 </button>

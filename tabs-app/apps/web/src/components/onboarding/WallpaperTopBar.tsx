@@ -203,7 +203,7 @@ export function WallpaperTopBar({
           </div>
 
           {/* Floating Label on Hover (left) */}
-          <div className="pointer-events-none absolute right-full top-1/2 -translate-y-1/2 mr-3 flex items-center gap-2 rounded-surface border border-white/15 bg-neutral-950/90 px-3 py-1.5 backdrop-blur-2xl shadow-xl opacity-0 -translate-x-1 transition duration-200 group-hover:opacity-100 group-hover:translate-x-0 whitespace-nowrap z-50">
+          <div className="pointer-events-none absolute right-full top-1/2 -translate-y-1/2 mr-3 flex items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/90 px-3 py-1.5 backdrop-blur-2xl shadow-xl opacity-0 -translate-x-1 transition duration-200 group-hover:opacity-100 group-hover:translate-x-0 whitespace-nowrap z-50">
             <span className="text-xs font-semibold text-white">{activeWallpaper.label}</span>
             <span className="text-[10px] text-white/50">Click to change</span>
           </div>
@@ -217,7 +217,7 @@ export function WallpaperTopBar({
       {/* Sleek Wallpaper Control Pill Bar */}
       <div
         className={cn(
-          "flex items-center gap-1.5 rounded-control p-1 backdrop-blur-2xl shadow-xl transition-colors",
+          "flex items-center gap-1.5 rounded-full p-1 backdrop-blur-2xl shadow-xl transition-colors",
           isLight
             ? "border border-slate-200/90 bg-white/85 text-slate-800 shadow-slate-900/10"
             : "border border-white/15 bg-black/55 text-white shadow-black/40",
@@ -248,7 +248,7 @@ export function WallpaperTopBar({
             onOpenGallery();
           }}
           className={cn(
-            "group flex items-center gap-2 rounded-control py-0.5 pl-1 pr-2.5 transition-all cursor-pointer",
+            "group flex items-center gap-2 rounded-full py-0.5 pl-1 pr-2.5 transition-all cursor-pointer",
             isLight ? "hover:bg-slate-100" : "hover:bg-white/10",
           )}
           title="Click to browse wallpapers in full gallery"
@@ -256,7 +256,7 @@ export function WallpaperTopBar({
           {/* Miniature 16:9 preview chip */}
           <div
             className={cn(
-              "relative h-5.5 w-9 overflow-hidden rounded-control border shadow-xs shrink-0 transition-transform duration-200 group-hover:scale-105",
+              "relative h-5.5 w-9 overflow-hidden rounded-md border shadow-xs shrink-0 transition-transform duration-200 group-hover:scale-105",
               isLight ? "border-slate-300 bg-slate-100" : "border-white/30 bg-neutral-900",
             )}
           >
@@ -278,7 +278,7 @@ export function WallpaperTopBar({
               {isThreadSpecific && (
                 <span
                   className={cn(
-                    "rounded-small px-1 py-0.2 text-[8px] font-medium leading-none shrink-0",
+                    "rounded px-1 py-0.2 text-[8px] font-medium leading-none shrink-0",
                     isLight
                       ? "bg-slate-100 text-slate-800 border border-slate-200"
                       : "bg-white/10 text-white/80 border border-white/25",
@@ -454,7 +454,7 @@ export function WallpaperTopBar({
         <div
           ref={filmstripMotionRef}
           className={cn(
-            "absolute right-0 w-[min(92vw,700px)] rounded-surface border border-white/20 bg-neutral-950/95 p-3.5 backdrop-blur-3xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] z-50",
+            "absolute right-0 w-[min(92vw,700px)] rounded-2xl border border-white/20 bg-neutral-950/95 p-3.5 backdrop-blur-3xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] z-50",
             dropDirection === "up"
               ? "bottom-full mb-3 origin-bottom-right"
               : "top-full mt-3 origin-top-right",
@@ -474,7 +474,7 @@ export function WallpaperTopBar({
                       onPlaySound?.();
                     }}
                     className={cn(
-                      "rounded-control px-2.5 py-0.5 text-[11px] font-medium transition-all shrink-0 cursor-pointer",
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-all shrink-0 cursor-pointer",
                       isSelected
                         ? "bg-white/20 text-white font-semibold shadow-xs"
                         : "text-white/60 hover:text-white hover:bg-white/10",
@@ -528,7 +528,7 @@ export function WallpaperTopBar({
                       onPlaySound?.();
                     }}
                     className={cn(
-                      "group/card relative flex flex-col shrink-0 w-28 overflow-hidden rounded-surface border text-left transition duration-200 cursor-pointer select-none",
+                      "group/card relative flex flex-col shrink-0 w-28 overflow-hidden rounded-xl border text-left transition duration-200 cursor-pointer select-none",
                       isSelected
                         ? "border-white ring-2 ring-white/60"
                         : "border-white/15 bg-white/5 hover:border-white/40 hover:scale-[1.02]",

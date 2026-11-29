@@ -77,8 +77,7 @@ import {
 } from "../../modelOrdering";
 import { collectReasoningChoices, formatThinkingHeaderWords } from "../../reasoningOrdering";
 import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
-import { getActiveFontCombo } from "../../lib/themes";
-import { getStoredFontPreferences, useTheme } from "../../hooks/useTheme";
+import { useTheme } from "../../hooks/useTheme";
 
 // ─────────────────────────────────────────────────────────────────────────
 // FusedModelPicker — AI Cockpit Matrix design (Aligned Columns & Compact Rows)
@@ -406,7 +405,6 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     return provModels.find((m) => m.slug === props.model) ?? provModels[0];
   }, [activeTab, pinnedModels, props.providers, props.provider, props.model]);
 
-  const fontCombo = useMemo(() => getActiveFontCombo(getStoredFontPreferences()), []);
 
   const setModelAndOptions = useCallback(
     (
@@ -897,7 +895,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         <style>{COSMIC_KEYFRAMES}</style>
         <div
           data-fused-picker-panel="true"
-          className="relative flex min-h-0 max-w-[calc(100vw-32px)] gap-6 rounded-surface overflow-hidden isolate border border-border/60 bg-popover text-popover-foreground p-6 shadow-lg select-none"
+          className="relative flex min-h-0 max-w-[calc(100vw-32px)] gap-6 rounded-lg overflow-hidden isolate border border-border bg-popover text-popover-foreground p-6 shadow-xl select-none"
           style={{
             ...panelStyle,
             maxHeight:
@@ -920,7 +918,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                       setSearchQuery("");
                     }}
                     className={cn(
-                      "relative flex size-11 shrink-0 items-center justify-center rounded-control bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition relative",
+                      "relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition relative",
                       activeTab === "pinned" && "bg-accent border-border text-foreground shadow-xs",
                     )}
                   >
@@ -932,7 +930,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                       )}
                     />
                     {pinnedModels.length > 0 && (
-                      <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-muted border border-border text-[11px] font-medium text-muted-foreground">
+                      <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-muted border border-border text-[9px] font-bold text-muted-foreground">
                         {pinnedModels.length}
                       </span>
                     )}
@@ -1004,7 +1002,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                           setSearchQuery("");
                         }}
                         className={cn(
-                          "flex size-11 shrink-0 items-center justify-center rounded-control bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition",
+                          "flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition",
                           isActive && "bg-accent border-border text-foreground shadow-xs",
                           disabled && "cursor-not-allowed opacity-30",
                         )}
@@ -1013,7 +1011,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         {account && account.total > 1 ? (
                           <span
                             aria-hidden="true"
-                            className="absolute bottom-1 right-1 min-w-3.5 rounded-small bg-background/80 px-0.5 text-center text-[11px] font-medium leading-3.5 text-foreground"
+                            className="absolute bottom-1 right-1 min-w-3.5 rounded-sm bg-background/80 px-0.5 text-center text-[9px] font-semibold leading-3.5 text-foreground"
                           >
                             {account.ordinal}
                           </span>
@@ -1065,7 +1063,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                     onClick={(e) => e.stopPropagation()}
                     placeholder="Search all models by name or slug..."
                     autoFocus
-                    className="w-full h-9 pl-9 pr-8 text-xs bg-muted/40 hover:bg-muted/60 focus:bg-background border border-border/80 focus:border-ring rounded-control outline-none text-foreground placeholder:text-muted-foreground/50 transition shadow-2xs font-sans"
+                    className="w-full h-9 pl-9 pr-8 text-xs bg-muted/40 hover:bg-muted/60 focus:bg-background border border-border/80 focus:border-ring rounded-xl outline-none text-foreground placeholder:text-muted-foreground/50 transition shadow-2xs font-sans"
                   />
                   <button
                     type="button"
@@ -1077,7 +1075,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 size-6 flex items-center justify-center rounded-small text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 size-6 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
                   >
                     <XIcon className="size-3.5" />
                   </button>
@@ -1088,18 +1086,15 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                     <HeadingIcon aria-hidden="true" className="size-6 shrink-0 text-foreground" />
                     <h3
                       data-fused-provider-heading="true"
-                      className={cn(
-                        "text-2xl sm:text-3xl font-normal tracking-tight text-foreground transition select-none overflow-visible",
-                        fontCombo.serifClass || "font-serif italic",
-                      )}
+                      className="text-2xl sm:text-3xl font-normal tracking-tight text-foreground transition select-none overflow-visible"
                       style={{
-                        fontFamily: "var(--font-display, var(--font-sans))",
-                        fontStyle: "italic",
+                        fontFamily: "var(--font-section, var(--font-sans))",
+                        fontStyle: "var(--font-section-style, italic)",
                       }}
                     >
                       {activeTabHeading}
                     </h3>
-                    <span className="flex items-center justify-center min-w-6 h-6 px-2 text-xs font-semibold rounded-control bg-muted/70 border border-border/50 text-foreground/80 shadow-2xs">
+                    <span className="flex items-center justify-center min-w-6 h-6 px-2 text-xs font-semibold rounded-full bg-muted/70 border border-border/50 text-foreground/80 shadow-2xs">
                       {models.length}
                     </span>
                   </div>
@@ -1117,7 +1112,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                             : "Group models by provider headers"
                         }
                         className={cn(
-                          "flex items-center gap-1.5 h-8 px-2.5 rounded-control text-xs font-medium transition-all cursor-pointer border",
+                          "flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border",
                           groupPinnedByProvider
                             ? "bg-primary/10 text-foreground hover:bg-primary/15 border-primary/25 shadow-2xs"
                             : "text-muted-foreground hover:text-foreground hover:bg-muted/50 border-border/40",
@@ -1136,7 +1131,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         setIsSearchOpen(true);
                       }}
                       title="Search models"
-                      className="flex items-center gap-1.5 h-8 px-2.5 rounded-control text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer border border-border/40 hover:border-border/80 shadow-2xs"
+                      className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer border border-border/40 hover:border-border/80 shadow-2xs"
                     >
                       <SearchIcon className="size-3.5" />
                       <span className="text-[11px]">Search</span>
@@ -1180,7 +1175,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
 
             <div
               data-fused-model-list="true"
-              className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-6 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-foreground/15 hover:[&::-webkit-scrollbar-thumb]:bg-foreground/30 [&::-webkit-scrollbar-thumb]:rounded-control"
+              className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-6 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-foreground/15 hover:[&::-webkit-scrollbar-thumb]:bg-foreground/30 [&::-webkit-scrollbar-thumb]:rounded-full"
             >
               {updateRequiredNotice ? (
                 <p className="mx-3 mb-2 border-b border-border/50 px-1 pb-2 text-[11px] leading-snug text-muted-foreground">
@@ -1246,6 +1241,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                                 models.findIndex((m) => m.slug === model.slug) % modelColors.length
                               ] ?? modelColors[0]!
                             }
+                            showModelColor={modelColors === THEME_COLORS}
                             selections={isCurrentActive ? props.modelOptions : undefined}
                             globalStops={globalStops}
                             prompt={props.prompt}
@@ -1289,7 +1285,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                     <button
                       type="button"
                       onClick={() => setShowAllModels(true)}
-                      className="mx-2 mt-1 rounded-control px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                      className="mx-2 mt-1 rounded-lg px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
                     >
                       Show {curation.hidden} more {curation.hidden === 1 ? "model" : "models"}
                     </button>
@@ -1302,7 +1298,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                       <button
                         type="button"
                         onClick={() => setShowAllModels(false)}
-                        className="mx-2 mt-1 rounded-control px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                        className="mx-2 mt-1 rounded-lg px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
                       >
                         Show favorites only
                       </button>
@@ -1349,7 +1345,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         type="button"
                         title={`${descriptor.label}: ${shown} (click to cycle)`}
                         onClick={() => next && handleSelectChange(descriptor, next.id)}
-                        className="flex min-w-0 items-center justify-between gap-2 self-stretch rounded-control border border-border/60 bg-muted/30 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-accent/50"
+                        className="flex min-w-0 items-center justify-between gap-2 self-stretch rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-accent/50"
                       >
                         <span className="truncate text-muted-foreground">{descriptor.label}</span>
                         <span className="shrink-0 font-mono font-medium text-foreground">
@@ -1408,8 +1404,8 @@ const ModelReasoningStatus = memo(function ModelReasoningStatus({
       data-model-reasoning-status="true"
       title="This provider does not expose an adjustable reasoning level for this model"
       className={cn(
-        "inline-flex shrink-0 whitespace-nowrap py-1 font-[family-name:var(--font-supporting)] text-[11px] select-none",
-        isActive ? "text-foreground" : "text-muted-foreground",
+        "inline-flex shrink-0 whitespace-nowrap py-1 text-[10px] font-medium select-none",
+        isActive ? "text-foreground/80" : "text-muted-foreground/65",
       )}
     >
       Model default
@@ -1429,6 +1425,7 @@ const ModelRow = memo(function ModelRow(props: {
   isProviderFavorite?: boolean;
   onToggleProviderFavorite?: () => void;
   themeColor: (typeof THEME_COLORS)[number];
+  showModelColor: boolean;
   selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
   globalStops: ReadonlyArray<{ id: string; label: string }>;
   prompt: string;
@@ -1672,7 +1669,7 @@ const ModelRow = memo(function ModelRow(props: {
       {props.ultra && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-70 mix-blend-overlay rounded-[inherit] overflow-hidden"
+          className="pointer-events-none absolute inset-0 opacity-70 mix-blend-overlay rounded-full overflow-hidden"
           style={{
             backgroundImage:
               "radial-gradient(circle at center, #fff 1px, transparent 1.5px), radial-gradient(circle at center, rgba(255,255,255,0.8) 1.5px, transparent 2px)",
@@ -1699,14 +1696,14 @@ const ModelRow = memo(function ModelRow(props: {
               e.stopPropagation();
               props.onToggleFavorite?.();
             }}
-            className="shrink-0 p-0.5 rounded-control hover:bg-muted transition-colors focus:outline-none"
+            className="shrink-0 p-0.5 rounded-full hover:bg-muted transition-colors focus:outline-none dark:hover:bg-white/10"
           >
             <PinIcon
               className={cn(
                 "size-3.5 transition",
                 props.isFavorite
-                  ? "fill-current text-foreground opacity-100 scale-100"
-                  : "text-muted-foreground opacity-40 hover:opacity-100 hover:text-foreground scale-90",
+                  ? "fill-current text-amber-500 opacity-100 scale-100"
+                  : "text-muted-foreground opacity-40 hover:opacity-100 hover:text-foreground dark:text-zinc-500 dark:hover:text-zinc-300 scale-90",
               )}
             />
           </button>
@@ -1725,7 +1722,7 @@ const ModelRow = memo(function ModelRow(props: {
               e.stopPropagation();
               props.onToggleProviderFavorite?.();
             }}
-            className="shrink-0 p-0.5 rounded-control hover:bg-muted transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="shrink-0 p-0.5 rounded-full hover:bg-muted transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:hover:bg-white/10"
           >
             <StarIcon
               aria-hidden="true"
@@ -1733,14 +1730,15 @@ const ModelRow = memo(function ModelRow(props: {
                 "size-3.5 transition",
                 props.isProviderFavorite
                   ? "fill-current text-foreground opacity-100 scale-100"
-                  : "text-muted-foreground opacity-40 hover:opacity-100 hover:text-foreground scale-90",
+                  : "text-muted-foreground opacity-40 hover:opacity-100 hover:text-foreground dark:text-zinc-500 dark:hover:text-zinc-300 scale-90",
               )}
             />
           </button>
         )}
         <span
           title={props.model.name}
-          className="font-[family-name:var(--font-row)] text-[13px] font-medium transition-colors truncate"
+          className="text-[13px] font-semibold transition-colors truncate"
+          style={{ color: props.isActive && props.showModelColor ? props.themeColor.hex : undefined }}
         >
           {getCleanModelName(props.model.name, props.activeTab ?? null)}
         </span>
@@ -1750,7 +1748,7 @@ const ModelRow = memo(function ModelRow(props: {
         {isModelSourceBadgeEnabled() &&
           (props.model.source === "inferred" || props.model.source === "remote-fallback") && (
             <span
-              className="shrink-0 font-[family-name:var(--font-ui-meta)] text-[11px] px-1.5 py-0.5 rounded-small bg-muted text-muted-foreground border border-border/60"
+              className="shrink-0 text-[8px] font-semibold tracking-wide uppercase px-1 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20"
               title={`Model capability source: ${props.model.source}`}
             >
               auto
@@ -1814,7 +1812,7 @@ const ModelRow = memo(function ModelRow(props: {
                 /* Nyan Cat Unified Animated Rainbow + Running Cat Sprite */
                 <div
                   className={cn(
-                    "absolute top-1/2 -translate-y-1/2 left-1.5 h-[34px] pointer-events-none overflow-hidden z-20 select-none rounded-l-control",
+                    "absolute top-1/2 -translate-y-1/2 left-1.5 h-[34px] pointer-events-none overflow-hidden z-20 select-none rounded-l-full",
                     sliderAnimationsEnabled &&
                       localStopIndex === null &&
                       "transition-[width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
@@ -1834,10 +1832,10 @@ const ModelRow = memo(function ModelRow(props: {
                 </div>
               ) : (
                 /* Standard Track Fill */
-                <div className="absolute top-1/2 -translate-y-1/2 h-5 left-2.5 right-2.5 bg-foreground/5 dark:bg-white/5 rounded-control overflow-hidden pointer-events-none">
+                <div className="absolute top-1/2 -translate-y-1/2 h-5 left-2.5 right-2.5 bg-foreground/5 dark:bg-white/5 rounded-full overflow-hidden pointer-events-none">
                   <div
                     className={cn(
-                      "absolute inset-y-0 left-0 rounded-control overflow-hidden",
+                      "absolute inset-y-0 left-0 rounded-full overflow-hidden",
                       sliderAnimationsEnabled &&
                         localStopIndex === null &&
                         "transition duration-200",
@@ -1876,10 +1874,10 @@ const ModelRow = memo(function ModelRow(props: {
                   key={stop.id}
                   className={cn(
                     "size-1.5 rounded-full transition-colors",
-                    isSupported ? "bg-foreground/30" : "opacity-0",
+                    isSupported ? "bg-foreground/30 dark:bg-zinc-600" : "opacity-0",
                     isDotActive &&
                       isSupported &&
-                      (props.ultra ? "bg-white/70" : "bg-foreground/60"),
+                      (props.ultra ? "bg-white/70" : "bg-foreground/60 dark:bg-white/30"),
                     isUnderRainbow && "opacity-0",
                   )}
                 />
@@ -1891,7 +1889,7 @@ const ModelRow = memo(function ModelRow(props: {
           {props.isActive && !isNyanActive && (
             <div
               className={cn(
-                "absolute top-1/2 -translate-y-1/2 size-7 bg-popover text-popover-foreground border border-border/60 rounded-full z-20 pointer-events-none",
+                "absolute top-1/2 -translate-y-1/2 size-7 bg-popover text-popover-foreground border border-border/60 rounded-full shadow-md z-20 pointer-events-none dark:bg-white dark:border-0 dark:shadow-lg",
                 sliderAnimationsEnabled &&
                   localStopIndex === null &&
                   "transition-[left] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
@@ -2036,8 +2034,8 @@ const PullCordToggle = memo(function PullCordToggle(props: {
       <div className="flex flex-col items-center gap-1 mb-2">
         <span
           className={cn(
-            "font-[family-name:var(--font-ui-meta)] text-[11px] font-medium transition-colors duration-200",
-            isLightOn ? "text-foreground" : "text-muted-foreground",
+            "text-[9.5px] font-mono font-bold tracking-widest uppercase transition-colors duration-300",
+            isLightOn ? "text-amber-500 dark:text-amber-400" : "text-muted-foreground/50",
           )}
         >
           {isLightOn ? "Fast" : "Fast mode"}
@@ -2072,21 +2070,28 @@ const PullCordToggle = memo(function PullCordToggle(props: {
             triggerSnap(!props.engaged);
           }
         }}
-        className="relative flex flex-col items-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-surface p-2 select-none"
+        className="relative flex flex-col items-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-xl p-2 select-none"
       >
         {/* Glowing Bulb without any top cap */}
         <div
           ref={bulbRef}
           className={cn(
-            "relative size-12 rounded-full transition-colors duration-200 ease-out border",
-            isLightOn ? "border-foreground/40 bg-foreground/15" : "border-border/60 bg-muted",
+            "relative size-12 rounded-full transition-all duration-500 ease-out border",
+            isLightOn
+              ? "border-amber-300/80"
+              : "border-border/60 shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)]",
           )}
+          style={{
+            background: isLightOn
+              ? "radial-gradient(circle at 35% 30%, #ffffff 0%, #fbbf24 55%, #d97706 100%)"
+              : "radial-gradient(circle at 35% 30%, #475569 0%, #1e293b 100%)",
+          }}
         >
           {/* Bulb Filament / Reflection */}
           <div
             className={cn(
               "absolute top-2.5 left-2.5 size-3 rounded-full transition-opacity duration-300 pointer-events-none",
-              isLightOn ? "bg-foreground/60" : "bg-foreground/10",
+              isLightOn ? "bg-white/80 blur-[0.5px]" : "bg-white/15",
             )}
           />
         </div>
@@ -2094,28 +2099,32 @@ const PullCordToggle = memo(function PullCordToggle(props: {
         {/* Hanging Pull Cord */}
         <div
           ref={cordRef}
-          className="w-0.5 h-12 bg-border origin-top"
+          className="w-0.5 h-12 bg-zinc-400 dark:bg-zinc-500 origin-top shadow-xs"
         />
 
         {/* Pull Knob / Bead */}
         <div
           ref={knobRef}
           className={cn(
-            "size-4.5 rounded-full border flex items-center justify-center -mt-0.5 transition-colors duration-200",
-            isLightOn ? "border-foreground/40 bg-foreground/40" : "border-border bg-muted",
+            "size-4.5 rounded-full border border-zinc-400 dark:border-zinc-500 shadow-md flex items-center justify-center -mt-0.5",
+            isLightOn
+              ? "bg-gradient-to-b from-amber-400 to-amber-600 border-amber-300"
+              : "bg-gradient-to-b from-zinc-300 to-zinc-500 dark:from-zinc-600 dark:to-zinc-800",
           )}
         >
-          <div className="size-1.5 rounded-full bg-foreground/30" />
+          <div className="size-1.5 rounded-full bg-white/40 shadow-inner" />
         </div>
 
         {/* Bottom Status / Tag */}
         <div
           className={cn(
-            "mt-2.5 font-[family-name:var(--font-ui-meta)] text-[11px] font-medium transition-colors duration-200",
-            isLightOn ? "text-foreground" : "text-muted-foreground",
+            "mt-2.5 text-[8.5px] font-mono font-bold tracking-widest uppercase transition duration-300",
+            isLightOn
+              ? "text-amber-500 dark:text-amber-400 font-extrabold"
+              : "text-muted-foreground/60",
           )}
         >
-          {isLightOn ? "On" : "Pull"}
+          {isLightOn ? "ON" : "PULL"}
         </div>
       </div>
     </div>
@@ -2143,8 +2152,8 @@ const COSMIC_KEYFRAMES = `
 
 /** Each on/off option gets its own tint, the way each surface does. */
 const OPTION_TOGGLE_TINTS: Record<string, string> = {
-  ultracode: "var(--foreground)",
-  thinking: "var(--foreground)",
+  ultracode: "#a78bfa",
+  thinking: "#ffc46b",
 };
 
 /**
@@ -2158,7 +2167,7 @@ const OptionToggle = memo(function OptionToggle(props: {
   engaged: boolean;
   onChange: (value: boolean) => void;
 }) {
-  const tint = OPTION_TOGGLE_TINTS[props.id.toLowerCase()] ?? "var(--foreground)";
+  const tint = OPTION_TOGGLE_TINTS[props.id.toLowerCase()] ?? "#6aa8ff";
   return (
     <button
       type="button"
@@ -2172,7 +2181,7 @@ const OptionToggle = memo(function OptionToggle(props: {
       onPointerDown={(event) => event.stopPropagation()}
       data-engaged={props.engaged ? "true" : "false"}
       style={{ "--option-tint": tint } as React.CSSProperties}
-      className="option-toggle w-fit select-none rounded-control px-3.5 outline-none focus-visible:outline-2 focus-visible:outline-ring"
+      className="option-toggle w-fit select-none rounded-full px-3.5 outline-none focus-visible:outline-2 focus-visible:outline-ring"
     >
       <span className="option-toggle-label">{props.label}</span>
     </button>

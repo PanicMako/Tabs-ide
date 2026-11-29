@@ -74,7 +74,7 @@ export function DevicePicker({
                   <button
                     type="button"
                     className={
-                      device.booted ? "sl-primary rounded-control" : "sl-secondary rounded-control"
+                      device.booted ? "sl-primary rounded-full" : "sl-secondary rounded-full"
                     }
                     disabled={booting}
                     aria-label={`${device.booted ? "Open" : "Start"} ${device.name}`}

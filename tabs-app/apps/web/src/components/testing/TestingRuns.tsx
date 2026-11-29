@@ -269,7 +269,7 @@ export const TestingRuns = memo(function TestingRuns() {
                   {groups.map(([group, items]) => (
                     <li key={group}>
                       <button
-                        className="flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-sm font-medium hover:bg-muted"
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium hover:bg-muted"
                         onClick={() => toggle(`group:${group}`)}
                         aria-expanded={!collapsed.has(`group:${group}`)}
                       >
@@ -289,7 +289,7 @@ export const TestingRuns = memo(function TestingRuns() {
                             const result = resultsById.get(artifact.caseId);
                             return (
                               <li key={artifact.caseId}>
-                                <div className="group flex items-center rounded-control hover:bg-muted">
+                                <div className="group flex items-center rounded-md hover:bg-muted">
                                   <button
                                     className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left"
                                     onClick={() => toggle(artifact.caseId)}
@@ -338,7 +338,7 @@ export const TestingRuns = memo(function TestingRuns() {
                                       <li key={file.id}>
                                         <button
                                           className={cn(
-                                            "flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-xs hover:bg-muted",
+                                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted",
                                             effectiveFile?.id === file.id &&
                                               "bg-primary/10 text-foreground",
                                           )}
@@ -438,7 +438,7 @@ export const TestingRuns = memo(function TestingRuns() {
           </div>
         </div>
       </Card>
-      <Details className="rounded-surface border bg-card">
+      <Details className="rounded-xl border bg-card">
         <Summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-4 text-sm font-medium">
           <Settings2Icon aria-hidden="true" className="size-4" />
           Run settings and schedules
@@ -462,7 +462,7 @@ export const TestingRuns = memo(function TestingRuns() {
                 </SelectPopup>
               </Select>
             </div>
-            <div className="flex items-center justify-between rounded-control border p-4">
+            <div className="flex items-center justify-between rounded-lg border p-4">
               <label htmlFor="testing-visual-comparison" className="text-sm font-medium">
                 Visual comparison
               </label>
@@ -555,7 +555,7 @@ export const TestingRuns = memo(function TestingRuns() {
                   {result.error ? (
                     <Details className="mt-1">
                       <Summary className="cursor-pointer">Failure details</Summary>
-                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-small bg-muted p-3 text-xs">
+                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">
                         {result.error}
                       </pre>
                     </Details>

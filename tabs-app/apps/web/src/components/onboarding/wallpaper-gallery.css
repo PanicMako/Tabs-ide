@@ -88,7 +88,7 @@
   display: grid;
   width: 100%;
   gap: 8px;
-  border-radius: var(--radius-surface);
+  border-radius: min(var(--radius-thumbnail), 14px);
   text-align: start;
   cursor: pointer;
   font-size: 13px;
@@ -100,7 +100,7 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: var(--radius-surface);
+  border-radius: min(var(--radius-thumbnail), 14px);
   border: 1px solid var(--border);
   background: var(--muted);
 }

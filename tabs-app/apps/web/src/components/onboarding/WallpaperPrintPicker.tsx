@@ -61,7 +61,7 @@ export function WallpaperPrintPicker({ className }: { readonly className?: strin
   const print = useWallpaperPrintSettings();
   const chip = (selected: boolean) =>
     cn(
-      "cursor-pointer rounded-control border px-2 py-1 text-xs transition-colors",
+      "cursor-pointer rounded-md border px-2 py-1 text-xs transition-colors",
       selected
         ? "border-foreground bg-foreground text-background"
         : "border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground",

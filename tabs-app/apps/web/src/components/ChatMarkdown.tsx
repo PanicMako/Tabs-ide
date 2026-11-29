@@ -144,32 +144,32 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
   note: {
     label: "Note",
     Icon: InfoIcon,
-    borderClassName: "border-info/30 bg-info/8",
-    titleClassName: "text-info",
+    borderClassName: "border-blue-500/70",
+    titleClassName: "text-blue-600 dark:text-blue-400",
   },
   tip: {
     label: "Tip",
     Icon: LightbulbIcon,
-    borderClassName: "border-success/30 bg-success/8",
-    titleClassName: "text-success",
+    borderClassName: "border-emerald-500/70",
+    titleClassName: "text-emerald-600 dark:text-emerald-400",
   },
   important: {
     label: "Important",
     Icon: MessageSquareWarningIcon,
-    borderClassName: "border-primary/30 bg-primary/8",
-    titleClassName: "text-primary",
+    borderClassName: "border-purple-500/70",
+    titleClassName: "text-purple-600 dark:text-purple-400",
   },
   warning: {
     label: "Warning",
     Icon: TriangleAlertIcon,
-    borderClassName: "border-warning/30 bg-warning/8",
-    titleClassName: "text-warning",
+    borderClassName: "border-amber-500/70",
+    titleClassName: "text-amber-600 dark:text-amber-500",
   },
   caution: {
     label: "Caution",
     Icon: OctagonAlertIcon,
-    borderClassName: "border-destructive/30 bg-destructive/8",
-    titleClassName: "text-destructive",
+    borderClassName: "border-red-500/70",
+    titleClassName: "text-red-600 dark:text-red-400",
   },
 };
 
@@ -396,7 +396,7 @@ function MarkdownCodeBlock({
           </DialogHeader>
           <div
             data-wrap={wrapped ? "true" : "false"}
-            className="chat-markdown-codeblock flex-1 overflow-auto rounded-control border border-border/70 bg-background/50 p-3"
+            className="chat-markdown-codeblock flex-1 overflow-auto rounded-md border border-border/70 bg-background/50 p-3"
           >
             {children}
           </div>
@@ -910,7 +910,7 @@ function ChatMarkdown({
           <div
             role="note"
             className={cn(
-              "my-2 rounded-surface border px-3 py-2 text-foreground/90",
+              "my-2 rounded-r-md border-l-2 pl-3 py-1.5 bg-muted/30 text-foreground/90",
               alert.borderClassName,
             )}
           >

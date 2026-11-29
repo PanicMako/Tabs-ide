@@ -246,7 +246,7 @@ export function HostPullRequestsPanel({
           {entries.map((entry) => (
             <li
               key={`${entry.host}/${entry.repository}#${entry.number}`}
-              className="flex flex-wrap items-start justify-between gap-3 border-b border-border/50 px-1 py-3 last:border-b-0"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-card p-3"
             >
               <div className="min-w-0 space-y-0.5">
                 <p className="truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
@@ -504,25 +504,25 @@ export function HostPullRequestDetail({
         </h3>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
-          {(
-            [
-              ["overview", "Overview"],
-              ["files", `Files (${detail.changedFiles})`],
-              ["checks", `Checks (${detail.checks.length})`],
-            ] as const
-          ).map(([value, label]) => (
-            <Button
-              key={value}
-              role="tab"
-              aria-selected={tab === value}
-              size="sm"
-              variant={tab === value ? "secondary" : "ghost"}
-              onClick={() => setTab(value)}
-            >
-              {label}
-            </Button>
-          ))}
+    <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
+      {(
+        [
+          ["overview", "Overview"],
+          ["files", `Files (${detail.changedFiles})`],
+          ["checks", `Checks (${detail.checks.length})`],
+        ] as const
+      ).map(([value, label]) => (
+        <Button
+          key={value}
+          role="tab"
+          aria-selected={tab === value}
+          size="sm"
+          variant={tab === value ? "secondary" : "ghost"}
+          onClick={() => setTab(value)}
+        >
+          {label}
+        </Button>
+      ))}
         </div>
         <PullRequestChangeBreakdownStat
           api={api}
@@ -572,7 +572,7 @@ export function HostPullRequestDetail({
             {detail.checks.map((check) => (
               <li
                 key={check.name}
-                className="flex items-center justify-between gap-3 rounded-control border border-border/70 px-2 py-1.5"
+                className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-2 py-1.5"
               >
                 <span className="truncate font-medium">
                   {check.url ? (
@@ -776,7 +776,7 @@ export function HostPullRequestDetail({
             comment.kind === "issue-comment" &&
             detail.capabilities.edit?.comment === true;
           return (
-            <div key={comment.id} className="rounded-control border border-border/70 bg-background p-2">
+            <div key={comment.id} className="rounded-lg border border-border/70 bg-background p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold">@{comment.author?.login ?? "unknown"}</span>
                 {own && editing?.id !== comment.id ? (
@@ -797,7 +797,7 @@ export function HostPullRequestDetail({
                     value={editing.body}
                     onChange={(event) => setEditing({ id: comment.id, body: event.target.value })}
                     rows={4}
-                    className="w-full rounded-control border border-border bg-background px-2 py-1.5"
+                    className="w-full rounded-md border border-border bg-background px-2 py-1.5"
                   />
                   <div className="flex gap-1.5">
                     <Button
@@ -832,7 +832,7 @@ export function HostPullRequestDetail({
       </div>
 
       {permissions.verdicts.length > 0 && detail.state === "open" ? (
-        <div className="space-y-1.5 rounded-control border border-border/70 p-2">
+        <div className="space-y-1.5 rounded-lg border border-border/70 p-2">
           <h4 className="font-semibold uppercase tracking-wider text-muted-foreground">
             Submit a review
           </h4>
@@ -852,7 +852,7 @@ export function HostPullRequestDetail({
             onChange={(event) => setReviewBody(event.target.value)}
             rows={3}
             placeholder="Summary (optional for an approval)"
-            className="w-full rounded-control border border-border bg-background px-2 py-1.5"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5"
           />
           <div className="flex items-center gap-2">
             {reviewSpeech.controls}
@@ -892,9 +892,9 @@ export function HostPullRequestDetail({
                   }),
                 );
                 if (saved) {
-                  setReviewBody("");
-                  setDrafts([]);
-                }
+                    setReviewBody("");
+                    setDrafts([]);
+                  }
               }}
             >
               Submit review
@@ -913,7 +913,7 @@ export function HostPullRequestDetail({
             readOnly={commentSpeech.readOnly}
             disabled={busy}
             placeholder="Write a comment…"
-            className="min-h-16 w-full rounded-control border border-border bg-background p-2 text-xs"
+            className="min-h-16 w-full rounded-lg border border-border bg-background p-2 text-xs"
             support={{
               mentions: detail.capabilities.mentions === true,
               referenceSigils: detail.capabilities.referenceSigils ?? [],
@@ -931,11 +931,11 @@ export function HostPullRequestDetail({
           />
           <div className="flex items-center gap-2">
             {commentSpeech.controls}
-            <Button
-              size="sm"
+          <Button
+            size="sm"
               disabled={
                 busy || commentSpeech.preparing || (!body.trim() && !commentSpeech.readOnly)
-              }
+            }
               onClick={async () => {
                 const text = await commentSpeech.finish();
                 if (!text?.trim()) return;
@@ -944,9 +944,9 @@ export function HostPullRequestDetail({
                 );
                 if (saved) setBody("");
               }}
-            >
-              Comment
-            </Button>
+          >
+            Comment
+          </Button>
           </div>
         </div>
       ) : null}
@@ -1054,7 +1054,7 @@ function HostPullRequestFiles({
         </p>
       ) : null}
       {shownFiles.map((file) => (
-        <Details key={file.path} className="rounded-control border border-border/70">
+        <Details key={file.path} className="rounded-md border border-border/70">
           <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
             <span className="truncate font-mono">{file.path}</span>
             <span className="shrink-0 text-muted-foreground">
@@ -1067,9 +1067,9 @@ function HostPullRequestFiles({
                 key={index}
                 className={
                   line.startsWith("+") && !line.startsWith("+++")
-                    ? "text-diff-addition"
+                    ? "text-emerald-600 dark:text-emerald-400"
                     : line.startsWith("-") && !line.startsWith("---")
-                      ? "text-diff-deletion"
+                      ? "text-red-600 dark:text-red-400"
                       : line.startsWith("@@")
                         ? "text-muted-foreground"
                         : undefined
@@ -1166,7 +1166,7 @@ function InlineCommentForm({
           placeholder="Line"
           value={line}
           onChange={(event) => setLine(event.target.value)}
-          className="h-7 w-16 rounded-control border border-border bg-background px-2"
+          className="h-7 w-16 rounded-md border border-border bg-background px-2"
         />
         <SimpleSelect
           aria-label="Side of the diff"
@@ -1186,7 +1186,7 @@ function InlineCommentForm({
           readOnly={lineSpeech.readOnly}
           maxLength={65_536}
           onChange={(event) => setText(event.target.value)}
-          className="h-7 min-w-40 flex-1 rounded-control border border-border bg-background px-2"
+          className="h-7 min-w-40 flex-1 rounded-md border border-border bg-background px-2"
         />
         {lineSpeech.controls}
         {line !== "" && !onDiff ? (
@@ -1253,7 +1253,7 @@ function HostReviewThread({
     maxLength: 65_536,
   });
   return (
-    <div className="rounded-control border border-border/70 bg-background p-2">
+    <div className="rounded-lg border border-border/70 bg-background p-2">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono">
           {thread.path}
@@ -1286,7 +1286,7 @@ function HostReviewThread({
             disabled={busy}
             onChange={(event) => setReply(event.target.value)}
             placeholder="Reply…"
-            className="h-7 min-w-0 flex-1 rounded-control border border-border bg-background px-2"
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2"
           />
           {replySpeech.controls}
           <Button

@@ -131,7 +131,7 @@ export function BrowserViewPanel(props: BrowserViewPanelProps) {
         <div className="flex items-center justify-between">
           <SectionLabel>Device</SectionLabel>
           <div
-            className="flex items-center rounded-control border border-border/70 bg-muted/40 p-0.5"
+            className="flex items-center rounded-full border border-border/70 bg-muted/40 p-0.5"
             role="radiogroup"
             aria-label="Orientation"
           >
@@ -186,7 +186,7 @@ export function BrowserViewPanel(props: BrowserViewPanelProps) {
                 aria-checked={active}
                 onClick={() => selectDevice(preset)}
                 className={cn(
-                  "group flex min-w-0 items-center gap-2 rounded-control border px-2 py-1.5 text-left transition-[background-color,border-color,box-shadow]",
+                  "group flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-[background-color,border-color,box-shadow]",
                   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
                   active
                     ? "border-primary/60 bg-primary/8 shadow-[inset_0_0_0_1px_var(--primary)]/20"
@@ -244,7 +244,7 @@ export function BrowserViewPanel(props: BrowserViewPanelProps) {
             />
             <button
               type="submit"
-              className="h-7 rounded-control bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+              className="h-7 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
             >
               Apply
             </button>
@@ -257,7 +257,7 @@ export function BrowserViewPanel(props: BrowserViewPanelProps) {
       <section className="flex flex-col gap-1" aria-label="Display">
         <SectionLabel>Display</SectionLabel>
         <Row label="Zoom">
-          <div className="flex items-center rounded-control border border-border/70 bg-muted/40 p-0.5">
+          <div className="flex items-center rounded-full border border-border/70 bg-muted/40 p-0.5">
             <button
               type="button"
               aria-label="Zoom browser out"
@@ -273,7 +273,7 @@ export function BrowserViewPanel(props: BrowserViewPanelProps) {
               aria-label={`Zoom ${zoomPercent}%, reset to 100%`}
               onClick={() => props.onZoomChange(1)}
               className={cn(
-                "min-w-12 rounded-control px-1 text-center font-mono text-[11px] tabular-nums hover:text-foreground",
+                "min-w-12 rounded-full px-1 text-center font-mono text-[11px] tabular-nums hover:text-foreground",
                 zoomPercent === 100 ? "text-muted-foreground" : "text-foreground",
               )}
             >

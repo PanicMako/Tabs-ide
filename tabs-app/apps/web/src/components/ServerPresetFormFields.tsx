@@ -157,7 +157,7 @@ export function ServerPresetFormFields(props: {
       className={
         variant === "card"
           ? cn(
-              "space-y-3 rounded-surface border border-border/70 p-4",
+              "space-y-3 rounded-2xl border border-border/70 p-4",
               isEditing && "border-primary/50 ring-1 ring-primary/30",
             )
           : "space-y-4"
@@ -239,7 +239,7 @@ export function ServerPresetFormFields(props: {
               <span className="text-[11px] text-muted-foreground/70">Auto-detected from label</span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 rounded-surface border border-border/60 bg-muted/20 p-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-muted/20 p-1.5">
             {PRESET_ICON_OPTIONS.map((opt) => {
               const IconComp = opt.icon;
               const isSelected =
@@ -257,7 +257,7 @@ export function ServerPresetFormFields(props: {
                     }))
                   }
                   className={cn(
-                    "flex size-7 items-center justify-center rounded-small border text-xs transition cursor-pointer",
+                    "flex size-7 items-center justify-center rounded-lg border text-xs transition cursor-pointer",
                     isSelected
                       ? "border-primary/50 bg-primary/15 text-foreground shadow-xs"
                       : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -364,7 +364,7 @@ export function ServerPresetFormFields(props: {
         />
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-surface border border-border/70 px-3 py-3">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 px-3 py-3">
         <div>
           <div className="text-sm font-medium text-foreground">Auto-start</div>
           <div className="text-xs text-muted-foreground">
@@ -420,7 +420,7 @@ export function ServerPresetFormFields(props: {
             <div className="flex items-center justify-between gap-4">
               <div className="text-sm font-medium text-foreground">Target Browser</div>
               <OrbitGroup
-                className="tabs-segmented inline-flex items-center rounded-control w-fit"
+                className="tabs-segmented inline-flex items-center rounded-full w-fit"
                 role="group"
                 aria-label="Target browser"
               >
@@ -434,7 +434,7 @@ export function ServerPresetFormFields(props: {
                   }
                   aria-pressed={preset.previewOpenTarget !== "external"}
                   className={cn(
-                    "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                    "text-xs px-3 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                     preset.previewOpenTarget !== "external"
                       ? "font-semibold"
                       : "text-muted-foreground hover:text-foreground",
@@ -452,7 +452,7 @@ export function ServerPresetFormFields(props: {
                   }
                   aria-pressed={preset.previewOpenTarget === "external"}
                   className={cn(
-                    "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                    "text-xs px-3 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                     preset.previewOpenTarget === "external"
                       ? "font-semibold"
                       : "text-muted-foreground hover:text-foreground",
@@ -463,7 +463,7 @@ export function ServerPresetFormFields(props: {
               </OrbitGroup>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-surface border border-border/70 px-3 py-3">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 px-3 py-3">
               <div>
                 <div className="text-sm font-medium text-foreground">Auto-switch to browser</div>
                 <div className="text-xs text-muted-foreground">
@@ -501,7 +501,7 @@ export function ServerPresetFormFields(props: {
                 return (
                   <div
                     key={dep.id}
-                    className="flex items-center justify-between gap-3 rounded-surface border border-border/40 bg-muted/20 px-3 py-2.5"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border/40 bg-muted/20 px-3 py-2.5"
                   >
                     <span className="text-sm font-medium text-foreground">
                       {dep.label || "Untitled Preset"}
@@ -523,7 +523,7 @@ export function ServerPresetFormFields(props: {
               })}
           </div>
         ) : (
-          <div className="text-xs text-muted-foreground/60 italic border border-border/40 rounded-surface px-3 py-3 text-center bg-muted/20">
+          <div className="text-xs text-muted-foreground/60 italic border border-border/40 rounded-xl px-3 py-3 text-center bg-muted/20">
             No other presets available to depend on.
           </div>
         )}

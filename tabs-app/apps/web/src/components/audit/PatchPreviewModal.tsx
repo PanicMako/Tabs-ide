@@ -41,13 +41,13 @@ export function PatchPreviewModal({ finding, isOpen, onClose }: PatchPreviewModa
             <span className="text-foreground font-semibold">{fix.affectedFiles.join(", ")}</span>
           </div>
 
-          <pre className="p-4 bg-muted/60 rounded-control border border-border overflow-x-auto text-foreground">
+          <pre className="p-4 bg-muted/60 rounded-lg border border-border overflow-x-auto text-foreground">
             {fix.replacementPatch.split("\n").map((line, idx) => {
               let color = "text-muted-foreground";
               if (line.startsWith("+") && !line.startsWith("+++"))
-                color = "text-success bg-success/10 font-semibold";
+                color = "text-emerald-500 bg-emerald-500/10 font-semibold";
               else if (line.startsWith("-") && !line.startsWith("---"))
-                color = "text-destructive bg-destructive/10 font-semibold";
+                color = "text-red-500 bg-red-500/10 font-semibold";
               else if (line.startsWith("@")) color = "text-foreground font-bold";
 
               return (

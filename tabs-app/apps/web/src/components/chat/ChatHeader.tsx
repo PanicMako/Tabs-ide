@@ -433,7 +433,7 @@ function BranchSelectorControl({
               <button
                 type="button"
                 disabled={!isGitRepo || branches.length === 0}
-                className="surface-control flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 group data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+                className="surface-control flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 group data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
               />
             }
           >
@@ -454,13 +454,13 @@ function BranchSelectorControl({
                 )}
               >
                 {(aheadCount ?? 0) > 0 && (
-                  <span className="flex items-center gap-0.5">
+                  <span className="flex items-center gap-0.5 text-amber-500 font-semibold">
                     <ArrowUpIcon className="size-2.5" />
                     {aheadCount}
                   </span>
                 )}
                 {hasBehind && (
-                  <span className="flex items-center gap-0.5">
+                  <span className="flex items-center gap-0.5 text-sky-500 font-semibold">
                     <ArrowDownIcon className="size-2.5" />
                     {behindCount}
                   </span>
@@ -480,7 +480,7 @@ function BranchSelectorControl({
             align="start"
             side="bottom"
             sideOffset={4}
-            className="workspace-branch-picker w-(--anchor-width) p-0 overflow-hidden shadow-lg border border-border/60 rounded-surface bg-popover/95 backdrop-blur-md"
+            className="workspace-branch-picker w-(--anchor-width) p-0 overflow-hidden shadow-2xl border border-border/80 rounded-xl bg-popover/95 backdrop-blur-md"
           >
             {/* Search bar */}
             <div className="flex items-center gap-2 border-b border-border/60 px-2.5 py-1.5 bg-muted/20">
@@ -498,7 +498,7 @@ function BranchSelectorControl({
                 <button
                   type="button"
                   onClick={() => setSearch("")}
-                  className="size-4 flex items-center justify-center text-muted-foreground hover:text-foreground rounded-small"
+                  className="size-4 flex items-center justify-center text-muted-foreground hover:text-foreground rounded"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -512,7 +512,7 @@ function BranchSelectorControl({
                   setSearch("");
                   setNewWorktreeOpen(true);
                 }}
-                className="gap-2 rounded-control bg-primary/10 text-primary hover:bg-primary/20 font-medium py-1.5"
+                className="gap-2 rounded-md bg-primary/10 text-primary hover:bg-primary/20 font-medium py-1.5"
               >
                 <FolderGit2Icon className="size-3.5 shrink-0 text-primary" />
                 <span className="flex-1 text-xs">New worktree…</span>
@@ -531,7 +531,7 @@ function BranchSelectorControl({
                     <div
                       key={b.name}
                       className={cn(
-                        "workspace-branch-result group/item flex items-center gap-1.5 rounded-control px-2 py-1.5 transition-colors hover:bg-accent/40",
+                        "workspace-branch-result group/item flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/40",
                         b.current && "bg-accent/30 font-medium",
                       )}
                     >
@@ -543,13 +543,13 @@ function BranchSelectorControl({
                         className="flex flex-1 items-center gap-2 min-w-0 text-left disabled:cursor-default"
                       >
                         {checkoutMutation.isPending && checkoutMutation.variables === b.name ? (
-                          <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                          <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
                         ) : (
                           <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground group-hover/item:text-foreground" />
                         )}
                         <span className="flex-1 truncate text-xs font-mono">{b.name}</span>
                         {b.current && (
-                          <span className="flex items-center gap-1 text-[11px] text-muted-foreground shrink-0">
+                          <span className="flex items-center gap-1 text-[10px] text-primary shrink-0">
                             <CheckIcon className="size-3" />
                             <span>current</span>
                           </span>
@@ -568,7 +568,7 @@ function BranchSelectorControl({
                         >
                           {wbStat.behindCount > 0 && (
                             <span
-                              className="flex items-center"
+                              className="flex items-center text-amber-500 font-semibold"
                               title={`${wbStat.behindCount} commits behind ${b.name}`}
                             >
                               <ArrowDownIcon className="size-2.5" />
@@ -577,7 +577,7 @@ function BranchSelectorControl({
                           )}
                           {wbStat.aheadCount > 0 && (
                             <span
-                              className="flex items-center"
+                              className="flex items-center text-emerald-500 font-semibold"
                               title={`${wbStat.aheadCount} commits ahead of ${b.name}`}
                             >
                               <ArrowUpIcon className="size-2.5" />
@@ -603,15 +603,15 @@ function BranchSelectorControl({
                                   : `Pin ${b.name} for comparison (${pinnedBranches.length}/${MAX_PINNED_BRANCHES})`
                               }
                               className={cn(
-                                "size-6 shrink-0 rounded-small flex items-center justify-center transition",
+                                "size-6 shrink-0 rounded flex items-center justify-center transition",
                                 isThisPinned
-                                  ? "text-foreground hover:bg-accent opacity-100"
+                                  ? "text-sky-500 hover:bg-sky-500/20 opacity-100"
                                   : "opacity-0 group-hover/item:opacity-60 hover:!opacity-100 hover:bg-accent text-muted-foreground hover:text-foreground focus-visible:opacity-100",
                               )}
                             />
                           }
                         >
-                          <Pin className={cn("size-3", isThisPinned && "fill-current")} />
+                          <Pin className={cn("size-3", isThisPinned && "fill-sky-500")} />
                         </TooltipTrigger>
                         <TooltipPopup side="left">
                           {isThisPinned
@@ -634,7 +634,7 @@ function BranchSelectorControl({
                                 }}
                                 aria-label={`Merge ${b.name} into ${currentBranch ?? "current branch"}`}
                                 className={cn(
-                                  "size-6 shrink-0 rounded-small flex items-center justify-center hover:bg-accent text-muted-foreground hover:text-foreground transition focus-visible:opacity-100",
+                                  "size-6 shrink-0 rounded flex items-center justify-center hover:bg-accent text-muted-foreground hover:text-foreground transition focus-visible:opacity-100",
                                   isMerging && mergingBranch === b.name
                                     ? "opacity-100"
                                     : "opacity-0 group-hover/item:opacity-60 hover:!opacity-100",
@@ -671,7 +671,7 @@ function BranchSelectorControl({
                   disabled={pullMutation.isPending}
                   onClick={handlePull}
                   aria-label={`Pull ${behindCount} commit${behindCount === 1 ? "" : "s"} from upstream`}
-                  className="surface-control flex size-8 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+                  className="surface-control flex size-8 shrink-0 items-center justify-center rounded-lg text-sky-500 hover:bg-sky-500/10 transition-colors disabled:opacity-40"
                 />
               }
             >
@@ -696,7 +696,7 @@ function BranchSelectorControl({
                   type="button"
                   onClick={onOpenDivergence}
                   aria-label="Open Divergence space in Git view"
-                  className="surface-control flex size-8 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors"
+                  className="surface-control flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors"
                 />
               }
             >
@@ -714,14 +714,19 @@ function BranchSelectorControl({
             <div
               key={branchName}
               className={cn(
-                "workspace-pinned-branch flex min-w-0 items-center justify-between gap-2 rounded-control border px-3 py-2 text-xs transition-colors",
-                behind > 0 && ahead > 0 ? "text-warning" : "text-foreground",
-                "border-border/60 bg-muted/20",
+                "workspace-pinned-branch flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs transition-colors",
+                behind > 0
+                  ? "text-amber-600 dark:text-amber-400"
+                  : ahead > 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : isCurrent
+                      ? "text-sky-600 dark:text-sky-400"
+                      : "text-muted-foreground",
               )}
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <Pin className="size-3 shrink-0 fill-current opacity-80" />
-                <span className="truncate text-[11px] leading-tight font-[family-name:var(--font-ui-meta)]">
+                <span className="truncate text-[10px] leading-tight font-mono">
                   {isCurrent ? (
                     <span>
                       Current branch (<strong>{branchName}</strong>)
@@ -730,13 +735,13 @@ function BranchSelectorControl({
                     <>
                       vs <strong>{branchName}</strong>:
                       {behind > 0 && (
-                        <span className="ml-1">↓ {behind} behind</span>
+                        <span className="text-amber-500 font-semibold ml-1">+{behind} behind</span>
                       )}
                       {ahead > 0 && (
-                        <span className="ml-1">↑ {ahead} ahead</span>
+                        <span className="text-emerald-500 font-normal ml-1">+{ahead} ahead</span>
                       )}
                       {behind === 0 && ahead === 0 && (
-                        <span className="ml-1 text-muted-foreground">Synced</span>
+                        <span className="text-emerald-500 font-medium ml-1">✓ Synced</span>
                       )}
                     </>
                   )}
@@ -750,7 +755,7 @@ function BranchSelectorControl({
                     variant="outline"
                     disabled={isMerging}
                     onClick={() => void handleMergeBranch(branchName)}
-                    className="h-5 px-1.5 text-[11px] shrink-0 gap-1"
+                    className="h-5 px-1.5 text-[10px] shrink-0 gap-1 text-amber-600 dark:text-amber-400"
                   >
                     {isMerging && mergingBranch === branchName ? (
                       <Loader2 className="size-2.5 animate-spin" />
@@ -769,7 +774,7 @@ function BranchSelectorControl({
                         type="button"
                         onClick={() => handlePinBranch(branchName)}
                         aria-label={`Unpin ${branchName}`}
-                        className="size-5 rounded-small flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-accent transition-colors"
+                        className="size-5 rounded flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-accent transition-colors"
                       />
                     }
                   >
@@ -807,7 +812,7 @@ function BranchSelectorControl({
                   if (e.key === "Enter") handleCreateWorktree();
                 }}
                 placeholder="e.g. feature/my-feature"
-                className="w-full rounded-control border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50"
               />
             </div>
             <DialogFooter>
@@ -1185,7 +1190,7 @@ export const ChatHeader = memo(function ChatHeader({
                 title={`Run ${script.name}`}
                 aria-label={`Run ${script.name}`}
                 onClick={() => onRunScript(script)}
-                className="surface-control flex h-8 w-full min-w-0 items-center gap-2 rounded-control px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                className="surface-control flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <PlayIcon aria-hidden="true" className="size-3 shrink-0" />
                 <span className="truncate">{script.name}</span>
@@ -1240,24 +1245,24 @@ export const ChatHeader = memo(function ChatHeader({
 
           {showChanges && (
             <WorkingTreeChangeBreakdown workingTree={vcs.status?.workingTree}>
-              <button
-                type="button"
-                disabled={!isGitRepo}
-                className="surface-control flex h-8 w-full items-center gap-2 rounded-control px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
-                onClick={() => {
-                  if (!diffOpen) onToggleDiff();
-                }}
-              >
-                <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
-                <span className="flex-1 text-left">Changes</span>
+            <button
+              type="button"
+              disabled={!isGitRepo}
+              className="surface-control flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
+              onClick={() => {
+                if (!diffOpen) onToggleDiff();
+              }}
+            >
+              <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+              <span className="flex-1 text-left">Changes</span>
                 {vcs.status?.workingTree && (
                   <PullRequestDiffStat
                     additions={vcs.status.workingTree.insertions}
                     deletions={vcs.status.workingTree.deletions}
                     className="gap-2 text-[11px] font-medium"
                   />
-                )}
-              </button>
+              )}
+            </button>
             </WorkingTreeChangeBreakdown>
           )}
 
@@ -1266,7 +1271,7 @@ export const ChatHeader = memo(function ChatHeader({
             <button
               type="button"
               onClick={handleOpenGitDivergence}
-              className="flex h-7 w-full items-center justify-between rounded-control px-2 text-[11px] text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors group"
+              className="flex h-7 w-full items-center justify-between rounded-lg px-2 text-[11px] text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors group"
             >
               <span className="flex items-center gap-1.5">
                 <Telescope className="size-3 text-primary shrink-0" />
@@ -1359,7 +1364,7 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {isEditingTitle ? (
             <div
-              className="flex items-center rounded-control border border-border bg-background pl-2 pr-1 py-0.5 gap-1.5 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/40"
+              className="flex items-center rounded-lg border border-border bg-background pl-2 pr-1 py-0.5 gap-1.5 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/40"
               onClick={(event) => event.stopPropagation()}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) void commitHeaderRename();
@@ -1397,7 +1402,7 @@ export const ChatHeader = memo(function ChatHeader({
                   }}
                   aria-label="Cancel rename"
                   title="Cancel (Esc)"
-                  className="flex size-5 items-center justify-center rounded-small text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                  className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                 >
                   <XIcon className="size-3 stroke-[2.5]" />
                 </button>
@@ -1411,7 +1416,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-label="Confirm rename"
                   title="Save (Enter)"
                   className={cn(
-                    "flex size-5 items-center justify-center rounded-small transition active:scale-95 cursor-pointer",
+                    "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
                     editingTitle.trim().length === 0
                       ? "opacity-30 cursor-not-allowed text-muted-foreground"
                       : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
@@ -1448,7 +1453,7 @@ export const ChatHeader = memo(function ChatHeader({
                   setEditingTitle(activeThreadTitle);
                   setEditingThreadKey(activeThreadKey);
                 }}
-                className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 p-0.5 rounded-small text-muted-foreground hover:text-foreground hover:bg-accent transition-opacity shrink-0"
+                className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-opacity shrink-0"
               >
                 <PencilIcon className="size-3" />
               </button>
@@ -1463,7 +1468,7 @@ export const ChatHeader = memo(function ChatHeader({
             </span>
           )}
           {!isSplitActive && !isGitRepo && activeProjectName && (
-            <span className="shrink-0 rounded-small bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
               No Git
             </span>
           )}
@@ -1475,7 +1480,7 @@ export const ChatHeader = memo(function ChatHeader({
             window.desktopBridge?.openPopoutWindow && (
               <button
                 type="button"
-                className="surface-control flex size-9 items-center justify-center rounded-control text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="surface-control flex size-9 items-center justify-center rounded-xl text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 aria-label="Pop out conversation"
                 title="Pop out conversation"
                 onClick={() =>
@@ -1517,7 +1522,7 @@ export const ChatHeader = memo(function ChatHeader({
                     aria-controls={`workspace-card-${activeThreadId}`}
                     onClick={() => setWorkspaceOpen((open) => !open)}
                     className={cn(
-                      "surface-control flex size-9 items-center justify-center rounded-control text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      "surface-control flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                       workspaceOpen && "bg-accent text-accent-foreground shadow-2xs",
                     )}
                   >
@@ -1534,7 +1539,7 @@ export const ChatHeader = memo(function ChatHeader({
             <TooltipTrigger
               render={
                 <Toggle
-                  className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border"
+                  className="size-9 rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border"
                   pressed={terminalOpen}
                   onPressedChange={onToggleTerminal}
                   aria-label="Toggle terminal drawer"
@@ -1557,7 +1562,7 @@ export const ChatHeader = memo(function ChatHeader({
             <TooltipTrigger
               render={
                 <Toggle
-                  className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
+                  className="size-9 rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
                   pressed={effectiveRightPanelOpen}
                   onPressedChange={handleToggleRightPanel}
                   aria-label="Toggle companion side panel"
@@ -1583,7 +1588,7 @@ export const ChatHeader = memo(function ChatHeader({
                         type="button"
                         aria-label={isMaximized ? "Restore split layout" : "Maximize pane"}
                         onClick={onToggleMaximize}
-                        className="flex size-7 items-center justify-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                        className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                       >
                         {isMaximized ? (
                           <Minimize2Icon className="size-3.5" />
@@ -1606,7 +1611,7 @@ export const ChatHeader = memo(function ChatHeader({
                         type="button"
                         aria-label={`Close ${activeThreadTitle}`}
                         onClick={onClosePane}
-                        className="flex size-7 items-center justify-center rounded-control text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-colors"
+                        className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/20 hover:text-destructive transition-colors"
                       >
                         <XIcon className="size-3.5" />
                       </button>

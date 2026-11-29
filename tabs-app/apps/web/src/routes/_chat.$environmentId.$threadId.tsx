@@ -193,7 +193,7 @@ const DiffPanelInlineSidebar = (props: {
         collapsible="offcanvas"
         className={cn(
           "border-l border-border bg-card text-foreground z-30 shadow-2xl",
-          !maximized && "rounded-l-surface border-y border-border overflow-hidden",
+          !maximized && "rounded-l-2xl border-y border-border overflow-hidden",
         )}
         resizable={
           maximized

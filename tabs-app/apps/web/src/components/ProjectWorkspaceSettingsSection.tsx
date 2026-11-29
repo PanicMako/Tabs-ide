@@ -245,7 +245,7 @@ function BrowserProfileSelector({
           Profile:
         </div>
         <Menu>
-          <MenuTrigger className="flex items-center justify-between gap-2 h-8 px-2.5 min-w-[200px] max-w-xs rounded-control border border-input bg-background hover:bg-accent/40 text-foreground text-xs shadow-xs transition-colors cursor-pointer outline-none focus:ring-1 focus:ring-ring">
+          <MenuTrigger className="flex items-center justify-between gap-2 h-8 px-2.5 min-w-[200px] max-w-xs rounded-md border border-input bg-background hover:bg-accent/40 text-foreground text-xs shadow-xs transition-colors cursor-pointer outline-none focus:ring-1 focus:ring-ring">
             <div className="flex items-center gap-2 truncate">
               <div
                 className="size-3 rounded-full shrink-0 ring-1 ring-border"
@@ -1255,7 +1255,7 @@ export function ProjectWorkspaceSettingsSection({
             <CardContent>
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <ProjectFavicon
                       project={{
                         workspaceRoot: activeProject.cwd,
@@ -1264,10 +1264,10 @@ export function ProjectWorkspaceSettingsSection({
                         projectIcon: activeProject.projectIcon,
                         environmentId: activeProject.environmentId,
                       }}
-                      className="size-7 shrink-0"
+                      className="size-6"
                     />
                     <div className="min-w-0">
-                      <div className="truncate text-lg font-semibold tracking-tight text-foreground">
+                      <div className="text-lg font-semibold text-foreground tracking-tight truncate">
                         {activeProject.name}
                       </div>
                       <div
@@ -1327,7 +1327,7 @@ export function ProjectWorkspaceSettingsSection({
             </CardHeader>
             <CardContent className="space-y-3 pt-0">
               {/* Toggle 1: Global default for all projects */}
-              <div className="flex items-center justify-between gap-4 rounded-surface border border-border/60 bg-muted/20 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-foreground">
@@ -1353,7 +1353,7 @@ export function ProjectWorkspaceSettingsSection({
 
               {/* Toggle 2: Current project override */}
               {activeProject && (
-                <div className="flex items-center justify-between gap-4 rounded-surface border border-border/60 bg-muted/20 px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-medium text-foreground">
@@ -1417,7 +1417,7 @@ export function ProjectWorkspaceSettingsSection({
                 </CardDescription>
               </div>
               {visibleToolsCount <= 1 ? (
-                <div className="inline-flex shrink-0 items-center gap-1.5 rounded-small border border-border/60 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
+                <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
                   <LockIcon className="size-3 text-muted-foreground/70" />
                   <span>Min. 1 tool required</span>
                 </div>
@@ -1448,12 +1448,12 @@ export function ProjectWorkspaceSettingsSection({
                       return (
                         <SortableToolRow key={tool.id} id={tool.id}>
                           {({ attributes, listeners }) => (
-                            <div className="rounded-surface border border-border/70 px-3 py-2">
+                            <div className="rounded-xl border border-border/70 px-3 py-2">
                               <div className="flex items-center gap-3">
                                 <button
                                   type="button"
                                   aria-label={`Drag to reorder ${tool.label}`}
-                                  className="-ms-1 shrink-0 cursor-grab touch-none rounded-control p-1 text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
+                                  className="-ms-1 shrink-0 cursor-grab touch-none rounded-md p-1 text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
                                   {...attributes}
                                   {...listeners}
                                 >
@@ -1468,7 +1468,7 @@ export function ProjectWorkspaceSettingsSection({
                                     {tool.kind === "testing" ? (
                                       <Tooltip>
                                         <TooltipTrigger
-                                          className="rounded-small border border-border/60 px-1.5 py-0.5 text-xs font-normal text-muted-foreground"
+                                          className="rounded border border-border/60 px-1.5 py-0.5 text-xs font-normal text-muted-foreground"
                                           aria-label="Testing early access information"
                                         >
                                           Early access
@@ -1480,7 +1480,7 @@ export function ProjectWorkspaceSettingsSection({
                                       </Tooltip>
                                     ) : null}
                                     {isLastToolLocked ? (
-                                      <span className="inline-flex items-center gap-1 rounded-small border border-border/50 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground font-normal">
+                                      <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground font-normal">
                                         <LockIcon className="size-2.5 text-muted-foreground/80" />
                                         <span>Required</span>
                                       </span>
@@ -1624,7 +1624,7 @@ export function ProjectWorkspaceSettingsSection({
                       </div>
                     </div>
                     <OrbitGroup
-                      className="tabs-segmented inline-flex items-center shrink-0 self-start sm:self-auto rounded-control w-fit"
+                      className="tabs-segmented inline-flex items-center shrink-0 self-start sm:self-auto rounded-full w-fit"
                       role="group"
                       aria-label="Project browser session isolation"
                     >
@@ -1633,7 +1633,7 @@ export function ProjectWorkspaceSettingsSection({
                         onClick={() => setBrowserPartitionModeDraft("shared")}
                         aria-pressed={browserPartitionModeDraft === "shared"}
                         className={cn(
-                          "text-xs px-3.5 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                          "text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                           browserPartitionModeDraft === "shared"
                             ? "font-semibold"
                             : "text-muted-foreground hover:text-foreground",
@@ -1646,7 +1646,7 @@ export function ProjectWorkspaceSettingsSection({
                         onClick={() => setBrowserPartitionModeDraft("isolated")}
                         aria-pressed={browserPartitionModeDraft === "isolated"}
                         className={cn(
-                          "text-xs px-3.5 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                          "text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                           browserPartitionModeDraft === "isolated"
                             ? "font-semibold"
                             : "text-muted-foreground hover:text-foreground",
@@ -1659,7 +1659,7 @@ export function ProjectWorkspaceSettingsSection({
                         onClick={() => setBrowserPartitionModeDraft("profile")}
                         aria-pressed={browserPartitionModeDraft === "profile"}
                         className={cn(
-                          "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                          "text-xs px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer",
                           browserPartitionModeDraft === "profile"
                             ? "font-semibold"
                             : "text-muted-foreground hover:text-foreground",
@@ -1906,7 +1906,7 @@ export function ProjectWorkspaceSettingsSection({
                                         </div>
                                       </div>
                                       <OrbitGroup
-                                        className="tabs-segmented inline-flex items-center shrink-0 self-start sm:self-auto rounded-control w-fit"
+                                        className="tabs-segmented inline-flex items-center shrink-0 self-start sm:self-auto rounded-full w-fit"
                                         role="group"
                                         aria-label="Tab browser session isolation"
                                       >
@@ -1919,7 +1919,7 @@ export function ProjectWorkspaceSettingsSection({
                                             (activeDraft.partitionMode ?? "shared") === "shared"
                                           }
                                           className={cn(
-                                            "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                                            "text-xs px-3 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                                             (activeDraft.partitionMode ?? "shared") === "shared"
                                               ? "font-semibold"
                                               : "text-muted-foreground hover:text-foreground",
@@ -1934,7 +1934,7 @@ export function ProjectWorkspaceSettingsSection({
                                           }
                                           aria-pressed={activeDraft.partitionMode === "isolated"}
                                           className={cn(
-                                            "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                                            "text-xs px-3 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                                             activeDraft.partitionMode === "isolated"
                                               ? "font-semibold"
                                               : "text-muted-foreground hover:text-foreground",
@@ -1949,7 +1949,7 @@ export function ProjectWorkspaceSettingsSection({
                                           }
                                           aria-pressed={activeDraft.partitionMode === "profile"}
                                           className={cn(
-                                            "text-xs px-3 py-1.5 rounded-control font-medium transition-colors cursor-pointer",
+                                            "text-xs px-3 py-1.5 rounded-full font-medium transition-colors cursor-pointer",
                                             activeDraft.partitionMode === "profile"
                                               ? "font-semibold"
                                               : "text-muted-foreground hover:text-foreground",

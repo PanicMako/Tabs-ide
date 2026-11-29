@@ -111,7 +111,7 @@ export const TestingOverview = memo(function TestingOverview({
         <button
           type="button"
           onClick={() => onNavigate("cases")}
-          className="group relative flex flex-col justify-between overflow-hidden rounded-surface border border-border/70 bg-card p-5 text-left shadow-sm transition duration-200 hover:border-primary/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/70 bg-card p-5 text-left shadow-sm transition duration-200 hover:border-primary/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span
             className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-primary/40 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -119,7 +119,7 @@ export const TestingOverview = memo(function TestingOverview({
           />
           <div>
             <div className="flex items-center justify-between gap-3">
-              <div className="flex size-9 items-center justify-center rounded-control border border-primary/20 bg-primary/10 text-foreground">
+              <div className="flex size-9 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-foreground">
                 <FolderSearchIcon aria-hidden="true" className="size-5" />
               </div>
               <Badge variant="success">Best for QA batches</Badge>
@@ -145,7 +145,7 @@ export const TestingOverview = memo(function TestingOverview({
         <button
           type="button"
           onClick={() => onNavigate("discover")}
-          className="group relative flex flex-col justify-between overflow-hidden rounded-surface border border-border/70 bg-card p-5 text-left shadow-sm transition duration-200 hover:border-sky-500/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/70 bg-card p-5 text-left shadow-sm transition duration-200 hover:border-sky-500/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span
             className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-sky-500/40 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -153,7 +153,7 @@ export const TestingOverview = memo(function TestingOverview({
           />
           <div>
             <div className="flex items-center justify-between gap-3">
-              <div className="flex size-9 items-center justify-center rounded-control border border-sky-500/20 bg-sky-500/10 text-sky-500">
+              <div className="flex size-9 items-center justify-center rounded-lg border border-sky-500/20 bg-sky-500/10 text-sky-500">
                 <GlobeIcon aria-hidden="true" className="size-5" />
               </div>
               <Badge
@@ -185,7 +185,7 @@ export const TestingOverview = memo(function TestingOverview({
           type="button"
           onClick={() => onNavigate(recommendedTestingSection)}
           disabled={recommendedTestingSection === "discover" && (status?.nodeCount ?? 0) === 0}
-          className="group relative flex flex-col justify-between overflow-hidden rounded-surface border border-border/70 bg-card p-5 text-left shadow-sm transition-all duration-200 hover:border-violet-500/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+          className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/70 bg-card p-5 text-left shadow-sm transition-all duration-200 hover:border-violet-500/50 hover:bg-muted/20 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
         >
           <span
             className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-violet-500/40 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -193,7 +193,7 @@ export const TestingOverview = memo(function TestingOverview({
           />
           <div>
             <div className="flex items-center justify-between gap-3">
-              <div className="flex size-9 items-center justify-center rounded-control border border-violet-500/20 bg-violet-500/10 text-violet-500">
+              <div className="flex size-9 items-center justify-center rounded-lg border border-violet-500/20 bg-violet-500/10 text-violet-500">
                 <HistoryIcon aria-hidden="true" className="size-5" />
               </div>
               <Badge
@@ -227,7 +227,7 @@ export const TestingOverview = memo(function TestingOverview({
       <Card>
         <CardContent className="grid gap-4 py-5 sm:grid-cols-3">
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-control border border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <div className="flex size-10 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400">
               <span className="text-xl font-bold">{reviewCaseCount}</span>
             </div>
             <div>
@@ -236,7 +236,7 @@ export const TestingOverview = memo(function TestingOverview({
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-control border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <div className="flex size-10 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <span className="text-xl font-bold">{acceptedCaseCount}</span>
             </div>
             <div>
@@ -245,7 +245,7 @@ export const TestingOverview = memo(function TestingOverview({
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-control border border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400">
+            <div className="flex size-10 items-center justify-center rounded-lg border border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400">
               <span className="text-xl font-bold">{blockedCaseCount}</span>
             </div>
             <div>

@@ -22,10 +22,10 @@ export function WorkspaceContextUsage({
   const percent = Math.max(0, Math.min(100, context?.usedPercentage ?? 0));
   const reported = context !== null && context !== undefined;
   return (
-    <section role="group" aria-label="Context window" className="space-y-2 pb-3">
+    <section role="group" aria-label="Context window" className="space-y-1.5 pb-3">
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="ws-heading p-0">Context</span>
-        <span className="flex items-baseline gap-2 font-[family-name:var(--font-ui-meta)] tabular-nums text-muted-foreground">
+        <span className="flex items-baseline gap-2 tabular-nums text-muted-foreground">
           {reported
             ? `${Math.round(percent)}% · ${formatContextWindowTokens(context.usedTokens)}${
                 context.maxTokens ? ` / ${formatContextWindowTokens(context.maxTokens)}` : ""

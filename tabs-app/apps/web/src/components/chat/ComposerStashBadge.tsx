@@ -30,7 +30,7 @@ export const ComposerStashBadge = memo(function ComposerStashBadge({
       aria-expanded={menuOpen}
       onClick={onToggleMenu}
       className={cn(
-        "shrink-0 gap-1 rounded-control px-1.5 h-6 text-xs font-medium transition-colors duration-200",
+        "shrink-0 gap-1 rounded-md px-1.5 h-6 text-xs font-medium transition-colors duration-200",
         pulsing
           ? "text-foreground bg-primary/10 shadow-xs ring-1 ring-primary/30"
           : menuOpen

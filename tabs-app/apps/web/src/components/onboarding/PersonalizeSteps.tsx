@@ -100,7 +100,7 @@ export function AppIconStep({
             You can change it anytime in Settings.
           </p>
         </div>
-        <div className="rounded-surface border border-white/15 bg-white/[.06] p-3 sm:p-4">
+        <div className="rounded-surface border border-white/15 bg-white/[.06] p-3 shadow-xl shadow-black/15 sm:p-4">
           <div role="group" aria-label="App icon style" className="grid grid-cols-3 gap-2">
             {ICONS.map((item) => (
               <button
@@ -109,7 +109,7 @@ export function AppIconStep({
                 aria-pressed={selected === item.id}
                 aria-label={`${item.label} app icon`}
                 onClick={() => onSelect(item.id)}
-                className={`relative flex min-w-0 flex-col items-center gap-3 rounded-control px-2 pb-5 pt-9 text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${selected === item.id ? "bg-white/15" : "hover:bg-white/10"}`}
+                className={`relative flex min-w-0 flex-col items-center gap-3 rounded-control px-2 pb-5 pt-9 text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${selected === item.id ? "bg-white/15 shadow-sm" : "hover:bg-white/10"}`}
               >
                 <span
                   aria-hidden="true"
@@ -120,7 +120,7 @@ export function AppIconStep({
                 <img
                   src={`/onboarding/app-icon-${item.id}.png`}
                   alt=""
-                  className="size-16 rounded-surface sm:size-24"
+                  className="size-16 rounded-surface shadow-md sm:size-24"
                 />
                 <span className="flex flex-col items-center gap-0.5 text-center">
                   <span className="text-xs font-semibold">{item.label}</span>
@@ -180,7 +180,7 @@ export function AppearanceStep({
           <div
             role="group"
             aria-label="Interface appearance"
-            className="mb-4 flex gap-1 rounded-surface border border-white/15 bg-white/[.06] p-1"
+            className="mb-4 flex gap-1 rounded-full border border-white/15 bg-white/[.06] p-1"
           >
             {MODES.map(({ id, label, icon: Icon }) => (
               <button
@@ -189,7 +189,7 @@ export function AppearanceStep({
                 aria-pressed={selected === id}
                 aria-label={`${label} appearance`}
                 onClick={() => onSelect(id)}
-                className={`inline-flex flex-1 items-center justify-center gap-2 rounded-control px-2 py-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${selected === id ? "bg-white text-neutral-800" : "text-white/80 hover:bg-white/10"}`}
+                className={`inline-flex flex-1 items-center justify-center gap-2 rounded-full px-2 py-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${selected === id ? "bg-white text-neutral-800 shadow-sm" : "text-white/80 hover:bg-white/10"}`}
               >
                 <Icon aria-hidden="true" className="size-3.5" />
                 {label}

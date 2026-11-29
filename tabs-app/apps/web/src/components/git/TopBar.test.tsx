@@ -48,20 +48,20 @@ describe("TopBar header tools", () => {
     // GitHub avatar URL is targeted
     expect(markup).toContain("https://github.com/mxyxyz9.png?size=48");
     // Status dot color for "ok" tone
-    expect(markup).toContain("bg-foreground/70");
+    expect(markup).toContain("bg-emerald-500");
   });
 
   it("renders warning tone for behind remote status", () => {
     const markup = renderToStaticMarkup(<TopBar {...defaultProps} accentDotTone="warn" />);
 
-    expect(markup).toContain("bg-muted-foreground");
+    expect(markup).toContain("bg-amber-500");
     expect(markup).toContain("Commits behind remote");
   });
 
   it("renders conflict tone for merge conflicts", () => {
     const markup = renderToStaticMarkup(<TopBar {...defaultProps} accentDotTone="bad" />);
 
-    expect(markup).toContain("bg-destructive");
+    expect(markup).toContain("bg-rose-500");
     expect(markup).toContain("Merge conflict detected");
   });
 
@@ -92,6 +92,6 @@ describe("TopBar header tools", () => {
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain('aria-label="Close Git terminal drawer"');
     expect(markup).toContain("Active");
-    expect(markup).not.toContain("animate-ping");
+    expect(markup).toContain("animate-ping");
   });
 });

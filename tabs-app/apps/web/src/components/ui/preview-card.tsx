@@ -32,7 +32,7 @@ function PreviewCardPopup({
       >
         <PreviewCardPrimitive.Popup
           className={cn(
-            "origin-(--transform-origin) rounded-surface border bg-popover text-popover-foreground shadow-lg outline-none",
+            "origin-(--transform-origin) rounded-lg border bg-popover text-popover-foreground shadow-lg outline-none",
             className,
           )}
           data-slot="preview-card-popup"

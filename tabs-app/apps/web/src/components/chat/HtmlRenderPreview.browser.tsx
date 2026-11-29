@@ -92,6 +92,10 @@ it("widens the artifact independently and refreshes an expired grant when expand
     await expect.poll(() => inlineFrame()?.style.height).toBe("260px");
     const workLog = view.container.querySelector("[data-work-log]")!;
     await expect.element(page.getByRole("button", { name: "Show 1 earlier step" })).toBeVisible();
+    const orderedSteps = workLog.querySelector("ol")!;
+    const rail = orderedSteps.querySelector(":scope > span")!.getBoundingClientRect();
+    const tile = orderedSteps.querySelector("li > span")!.getBoundingClientRect();
+    expect(Math.abs(rail.left + rail.width / 2 - (tile.left + tile.width / 2))).toBeLessThan(1);
     expect(workLog.contains(inlineFrame() ?? null)).toBe(false);
     expect(inlineFrame()?.clientWidth).toBeLessThanOrEqual(320);
     await view.rerender(timeline("full"));

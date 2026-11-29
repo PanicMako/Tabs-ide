@@ -89,7 +89,7 @@ export function PullRequestCheckStatusIcon({
   if (status === "queued" || status === "in_progress" || conclusion === "in_progress") {
     return (
       <Clock
-        className={`${className} text-muted-foreground animate-pulse shrink-0`}
+        className={`${className} text-amber-500 animate-pulse shrink-0`}
         aria-label="In progress"
       />
     );
@@ -100,11 +100,11 @@ export function PullRequestCheckStatusIcon({
     conclusion === "action_required" ||
     conclusion === "cancelled"
   ) {
-    return <XCircle className={`${className} text-destructive-foreground shrink-0`} aria-label="Failed" />;
+    return <XCircle className={`${className} text-red-500 shrink-0`} aria-label="Failed" />;
   }
   if (conclusion === "success" || conclusion === "neutral") {
     return (
-      <CheckCircle2 className={`${className} text-foreground shrink-0`} aria-label="Passed" />
+      <CheckCircle2 className={`${className} text-emerald-500 shrink-0`} aria-label="Passed" />
     );
   }
   if (conclusion === "skipped") {
@@ -138,10 +138,10 @@ export function PullRequestChecksRollupBadge({
     icon = <XCircle className="size-3 shrink-0" />;
   } else if (summary.state === "pending") {
     label = `${summary.pending} pending`;
-    icon = <Clock className="size-3 text-muted-foreground shrink-0" />;
+    icon = <Clock className="size-3 text-amber-500 shrink-0" />;
   } else if (summary.state === "success") {
     label = `${summary.passed}/${summary.total} passed`;
-    icon = <CheckCircle2 className="size-3 text-foreground shrink-0" />;
+    icon = <CheckCircle2 className="size-3 text-emerald-500 shrink-0" />;
   }
 
   return (
@@ -206,14 +206,14 @@ export function PullRequestChecksView({ checks }: { checks: ReadonlyArray<GitPul
   return (
     <div className="space-y-3">
       {/* Summary Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border/60 bg-muted/20 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
         <div className="flex items-center gap-2">
           {summary.state === "failure" ? (
-            <XCircle className="size-5 text-destructive-foreground" />
+            <XCircle className="size-5 text-red-500" />
           ) : summary.state === "pending" ? (
-            <Clock className="size-5 text-muted-foreground animate-pulse" />
+            <Clock className="size-5 text-amber-500 animate-pulse" />
           ) : (
-            <CheckCircle2 className="size-5 text-foreground" />
+            <CheckCircle2 className="size-5 text-emerald-500" />
           )}
           <div>
             <div className="text-sm font-medium text-foreground">
@@ -243,7 +243,7 @@ export function PullRequestChecksView({ checks }: { checks: ReadonlyArray<GitPul
             <Button
               size="sm"
               variant={filter === "failed" ? "secondary" : "ghost"}
-              className="h-7 text-xs px-2 text-destructive-foreground"
+              className="h-7 text-xs px-2 text-red-600 dark:text-red-400"
               onClick={() => setFilter("failed")}
             >
               Failed ({summary.failed})
@@ -253,7 +253,7 @@ export function PullRequestChecksView({ checks }: { checks: ReadonlyArray<GitPul
             <Button
               size="sm"
               variant={filter === "pending" ? "secondary" : "ghost"}
-              className="h-7 text-xs px-2 text-muted-foreground"
+              className="h-7 text-xs px-2 text-amber-600 dark:text-amber-400"
               onClick={() => setFilter("pending")}
             >
               Pending ({summary.pending})
@@ -263,7 +263,7 @@ export function PullRequestChecksView({ checks }: { checks: ReadonlyArray<GitPul
             <Button
               size="sm"
               variant={filter === "passed" ? "secondary" : "ghost"}
-              className="h-7 text-xs px-2 text-foreground"
+              className="h-7 text-xs px-2 text-emerald-600 dark:text-emerald-400"
               onClick={() => setFilter("passed")}
             >
               Passed ({summary.passed})
@@ -273,7 +273,7 @@ export function PullRequestChecksView({ checks }: { checks: ReadonlyArray<GitPul
       </div>
 
       {/* Checks List */}
-      <div className="divide-y divide-border/40 rounded-control border border-border/60 bg-card overflow-hidden">
+      <div className="divide-y divide-border/40 rounded-lg border border-border/60 bg-card overflow-hidden">
         {filteredChecks.map((check, index) => (
           <div
             key={`${index}:${check.workflowName ?? ""}:${check.name}`}

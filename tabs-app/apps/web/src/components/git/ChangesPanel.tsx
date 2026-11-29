@@ -108,7 +108,7 @@ export function FileRow({
       data-slot="git-file-row"
       className="git-file-row w-full border-b border-border/20 last:border-0"
     >
-      <div className="group w-full flex items-center gap-2 px-2.5 py-1.5 min-h-[34px] rounded-control hover:bg-muted/50 transition-colors">
+      <div className="group w-full flex items-center gap-2 px-2.5 py-1.5 min-h-[34px] rounded-md hover:bg-muted/50 transition-colors">
         <button
           type="button"
           onClick={toggleInlineDiff}
@@ -165,7 +165,7 @@ export function FileRow({
           }
           aria-expanded={expanded}
           title="Toggle inline diff preview"
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded-small bg-muted/50 border border-border/60 text-muted-foreground hover:text-foreground cursor-pointer"
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded bg-muted/50 border border-border/60 text-muted-foreground hover:text-foreground cursor-pointer"
         >
           <Eye size={10} />
         </button>
@@ -177,7 +177,7 @@ export function FileRow({
           }}
           aria-label={`Open full diff for ${f.path}`}
           title="Open full diff page"
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded-small bg-muted/50 border border-border/60 text-muted-foreground hover:text-foreground cursor-pointer"
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded bg-muted/50 border border-border/60 text-muted-foreground hover:text-foreground cursor-pointer"
         >
           <ExternalLink size={10} />
         </button>
@@ -191,7 +191,7 @@ export function FileRow({
               if (!isRowLoading) onDiscard(f);
             }}
             title="Discard changes to this file"
-            className={`${rowLoadingAction === "discard" ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded-small bg-muted/50 border border-border text-muted-foreground hover:text-foreground cursor-pointer disabled:pointer-events-none`}
+            className={`${rowLoadingAction === "discard" ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded bg-muted/50 border border-border text-muted-foreground hover:text-foreground cursor-pointer disabled:pointer-events-none`}
           >
             {rowLoadingAction === "discard" ? (
               <Loader2 size={10} className="animate-spin" />
@@ -209,7 +209,7 @@ export function FileRow({
             if (!isRowLoading) onToggleStage(f);
           }}
           title={staged ? "Unstage file" : "Stage file"}
-          className={`${rowLoadingAction === "stage" || rowLoadingAction === "unstage" ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded-small bg-muted/50 border border-border text-muted-foreground hover:text-foreground cursor-pointer disabled:pointer-events-none`}
+          className={`${rowLoadingAction === "stage" || rowLoadingAction === "unstage" ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity shrink-0 flex items-center justify-center w-5 h-5 rounded bg-muted/50 border border-border text-muted-foreground hover:text-foreground cursor-pointer disabled:pointer-events-none`}
         >
           {rowLoadingAction === "stage" || rowLoadingAction === "unstage" ? (
             <Loader2 size={10} className="animate-spin" />
@@ -222,7 +222,7 @@ export function FileRow({
       </div>
 
       {expanded && (
-        <div className="my-1.5 ml-6 p-2 rounded-small border border-border/50 bg-muted/40 max-h-72 overflow-auto custom-scrollbar">
+        <div className="my-1.5 ml-6 p-2 rounded border border-border/50 bg-muted/40 max-h-72 overflow-auto custom-scrollbar">
           {loadingDiff ? (
             <div className="text-[11px] text-muted-foreground/70 py-2">Loading diff preview…</div>
           ) : !diffLines || diffLines.length === 0 ? (
@@ -307,7 +307,7 @@ export function ConflictResolver({
               key={f.path}
               type="button"
               onClick={() => setActiveFile(fi)}
-              className={`w-full text-left px-2.5 py-2 rounded-control mb-1 transition-colors cursor-pointer ${
+              className={`w-full text-left px-2.5 py-2 rounded-lg mb-1 transition-colors cursor-pointer ${
                 activeFile === fi ? "bg-accent" : "hover:bg-muted/50"
               }`}
             >
@@ -335,7 +335,7 @@ export function ConflictResolver({
                     {h.header}
                   </span>
                   <span
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded-small shrink-0"
+                    className="text-[10px] font-mono px-1.5 py-0.5 rounded-full shrink-0"
                     style={
                       res
                         ? {
@@ -423,7 +423,7 @@ export function ConflictResolver({
                       value={manualText}
                       onChange={(e) => setManualText(e.target.value)}
                       minRows={4}
-                      className="w-full border border-border/60 rounded-control text-foreground/90 bg-background font-mono text-[11px] p-3 outline-none focus-blur-glow"
+                      className="w-full border border-border/60 rounded-lg text-foreground/90 bg-background font-mono text-[11px] p-3 outline-none focus-blur-glow"
                     />
                     <div className="flex items-center gap-2 mt-2">
                       <Button
@@ -886,7 +886,7 @@ export function ChangesPanel({
               if (e.key === "Escape") setFileFilter("");
             }}
             placeholder="Search changed files… (press Esc to clear)"
-            className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-control text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
+            className="w-full h-8 pl-8 pr-8 text-xs bg-muted/20 hover:bg-muted/30 focus:bg-background/80 border border-border/50 rounded-md text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow font-mono"
           />
           {fileFilter && (
             <button
@@ -894,7 +894,7 @@ export function ChangesPanel({
               onClick={() => setFileFilter("")}
               aria-label="Clear search"
               title="Clear search (Esc)"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded-small cursor-pointer transition-colors"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/50 hover:text-foreground p-0.5 rounded cursor-pointer transition-colors"
             >
               <X size={13} />
             </button>
@@ -1012,11 +1012,11 @@ export function ChangesPanel({
             amend ? "Leave blank to keep the previous message…" : "Summarize your change…"
           }
           minRows={3}
-          className="w-full border border-border/60 rounded-control bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow leading-relaxed"
+          className="w-full border border-border/60 rounded-lg bg-background text-foreground text-xs placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow leading-relaxed"
         />
 
         {/* Amend Option Bar with Switch */}
-        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-control border border-border/60 bg-muted/20">
+        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-border/60 bg-muted/20">
           <div className="space-y-0.5">
             <div className="text-xs font-medium text-foreground">Amend previous commit</div>
             <div className="text-[11px] text-muted-foreground/70">

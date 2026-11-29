@@ -704,7 +704,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
         </div>
 
         {/* Interactive Segmented Time Pill (Apple-style directly editable numbers) */}
-        <div className="flex items-center rounded-control border border-border/70 bg-muted/40 px-3 py-0.5 shadow-xs focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary transition">
+        <div className="flex items-center rounded-xl border border-border/70 bg-muted/40 px-2 py-0.5 shadow-xs focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary transition">
           <span className="mr-1.5 text-[11px] font-semibold text-muted-foreground select-none">
             {formattedDay},
           </span>
@@ -755,7 +755,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
           <button
             type="button"
             onClick={() => setPeriod(!isPM)}
-            className="ml-1 rounded-small px-1 text-[11px] font-bold text-foreground hover:bg-primary/10 transition-colors cursor-pointer select-none"
+            className="ml-1 rounded px-1 text-[11px] font-bold text-foreground hover:bg-primary/10 transition-colors cursor-pointer select-none"
             title="Toggle AM / PM (or press A / P)"
           >
             {isPM ? "PM" : "AM"}
@@ -765,7 +765,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
 
       {/* Day Selector Chips */}
       <OrbitGroup
-        className="tabs-segmented mt-3 flex items-center justify-between rounded-control w-full"
+        className="tabs-segmented mt-3 flex items-center justify-between rounded-full w-full"
         role="group"
         aria-label="Day preset"
       >
@@ -774,7 +774,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
           onClick={() => setDayPreset("today")}
           aria-pressed={dayMode === "today"}
           className={cn(
-            "flex-1 rounded-control py-1 text-xs font-medium transition cursor-pointer",
+            "flex-1 rounded-full py-1 text-xs font-medium transition cursor-pointer",
             dayMode === "today"
               ? "bg-background text-foreground shadow-xs ring-1 ring-border/50 font-semibold"
               : "text-muted-foreground hover:text-foreground",
@@ -787,7 +787,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
           onClick={() => setDayPreset("tomorrow")}
           aria-pressed={dayMode === "tomorrow"}
           className={cn(
-            "flex-1 rounded-control py-1 text-xs font-medium transition cursor-pointer",
+            "flex-1 rounded-full py-1 text-xs font-medium transition cursor-pointer",
             dayMode === "tomorrow"
               ? "bg-background text-foreground shadow-xs ring-1 ring-border/50 font-semibold"
               : "text-muted-foreground hover:text-foreground",
@@ -799,12 +799,12 @@ export const AppleTimePicker = memo(function AppleTimePicker({
 
       {/* Apple-style 3-Column Drum Wheel Container */}
       <div
-        className="relative my-3.5 flex items-center justify-center overflow-hidden rounded-control bg-muted/20 px-2"
+        className="relative my-3.5 flex items-center justify-center overflow-hidden rounded-xl bg-muted/20 px-2"
         style={{ height: `${CONTAINER_HEIGHT}px` }}
       >
         {/* Central Selection Highlight Lens (Precisely centered) */}
         <div
-          className="pointer-events-none absolute inset-x-2 rounded-surface bg-muted/80 ring-1 ring-border/60 shadow-xs"
+          className="pointer-events-none absolute inset-x-2 rounded-xl bg-muted/80 ring-1 ring-border/60 shadow-xs"
           style={{
             top: `${PADDING_Y}px`,
             height: `${ITEM_HEIGHT}px`,
@@ -845,7 +845,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
             type="button"
             onClick={() => setPeriod(false)}
             className={cn(
-              "w-full rounded-control py-1 text-center text-xs font-bold transition cursor-pointer",
+              "w-full rounded-lg py-1 text-center text-xs font-bold transition cursor-pointer",
               !isPM
                 ? "bg-primary text-primary-foreground shadow-xs ring-1 ring-primary/60"
                 : "text-muted-foreground hover:text-foreground bg-muted/40",
@@ -857,7 +857,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
             type="button"
             onClick={() => setPeriod(true)}
             className={cn(
-              "w-full rounded-control py-1 text-center text-xs font-bold transition cursor-pointer",
+              "w-full rounded-lg py-1 text-center text-xs font-bold transition cursor-pointer",
               isPM
                 ? "bg-primary text-primary-foreground shadow-xs ring-1 ring-primary/60"
                 : "text-muted-foreground hover:text-foreground bg-muted/40",
@@ -878,28 +878,28 @@ export const AppleTimePicker = memo(function AppleTimePicker({
           <button
             type="button"
             onClick={() => applyPreset("30m")}
-            className="rounded-control border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
+            className="rounded-lg border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
           >
             ⚡ In 30 mins
           </button>
           <button
             type="button"
             onClick={() => applyPreset("1h")}
-            className="rounded-control border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
+            className="rounded-lg border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
           >
             ⏰ In 1 hour
           </button>
           <button
             type="button"
             onClick={() => applyPreset("quota5am")}
-            className="rounded-control border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
+            className="rounded-lg border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
           >
             🌅 5:00 AM (Quota)
           </button>
           <button
             type="button"
             onClick={() => applyPreset("quota12am")}
-            className="rounded-control border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
+            className="rounded-lg border border-border/60 bg-muted/30 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
           >
             🌙 Midnight (12 AM)
           </button>
@@ -907,7 +907,7 @@ export const AppleTimePicker = memo(function AppleTimePicker({
       </div>
 
       {/* Countdown summary (Always positive) */}
-      <div className="mt-1 rounded-control bg-muted/40 px-2.5 py-1.5 text-center text-[11px] font-medium text-muted-foreground">
+      <div className="mt-1 rounded-lg bg-muted/40 px-2.5 py-1.5 text-center text-[11px] font-medium text-muted-foreground">
         {countdownSummary}
       </div>
 

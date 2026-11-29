@@ -10,11 +10,11 @@ export function AuditProgressView({
 }) {
   return (
     <div
-      className="p-8 border border-border rounded-surface flex flex-col items-center justify-center space-y-6 shadow-sm text-foreground"
+      className="p-8 border border-border rounded-xl flex flex-col items-center justify-center space-y-6 shadow-sm text-foreground"
       style={{ backgroundColor: "var(--bg-surface)" }}
     >
       {/* Animated Circular Squircle Spinner */}
-      <div className="relative w-24 h-24 bg-muted/40 rounded-surface border border-border flex items-center justify-center">
+      <div className="relative w-24 h-24 bg-muted/40 rounded-2xl border border-border flex items-center justify-center shadow-inner">
         <svg className="w-16 h-16 -rotate-90" viewBox="0 0 100 100">
           <circle cx="50" cy="50" r="40" fill="none" stroke="var(--border)" strokeWidth="6" />
           <circle
@@ -42,7 +42,7 @@ export function AuditProgressView({
       </div>
 
       {/* Execution Logs Output */}
-      <div className="w-full max-w-lg max-h-32 overflow-y-auto font-mono text-[11px] bg-muted/60 p-3 rounded-control border border-border text-foreground space-y-1">
+      <div className="w-full max-w-lg max-h-32 overflow-y-auto font-mono text-[11px] bg-muted/60 p-3 rounded-lg border border-border text-foreground space-y-1">
         {progressLogs.map((log, idx) => (
           <div key={idx} className="flex items-center justify-between">
             <span className="truncate max-w-xs">&gt; {log.message}</span>

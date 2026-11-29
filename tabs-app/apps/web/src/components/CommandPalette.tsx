@@ -1546,7 +1546,7 @@ function OpenCommandPaletteDialog(props: {
               type="button"
               disabled={isRemoteProjectCloning}
               aria-label="Back"
-              className="mr-2 flex size-6 items-center justify-center rounded-small text-muted-foreground hover:bg-foreground/7 hover:text-foreground"
+              className="mr-2 flex size-6 items-center justify-center rounded-full hover:bg-muted"
             >
               <ArrowLeftIcon className="size-4" />
             </button>
@@ -1573,7 +1573,7 @@ function OpenCommandPaletteDialog(props: {
                     <button
                       type="button"
                       disabled={isRemoteProjectLookingUp}
-                      className="flex items-center gap-1.5 rounded-control bg-accent border border-border/40 px-2 py-1 text-[10px] font-medium text-foreground hover:bg-accent/80 transition-colors pointer-events-auto"
+                      className="flex items-center gap-1.5 rounded-full bg-accent border border-border/40 px-2 py-1 text-[10px] font-medium text-foreground hover:bg-accent/80 transition-colors pointer-events-auto"
                       onClick={() => void handleLookupRepository()}
                     >
                       {isRemoteProjectLookingUp
@@ -1599,7 +1599,7 @@ function OpenCommandPaletteDialog(props: {
               <div className="px-2.5 pt-2 pb-1 text-[11px] text-muted-foreground [font-family:var(--font-section,var(--font-display))]">
                 Repository
               </div>
-              <div className="flex min-h-[34px] items-center gap-2.5 rounded-control border border-border/50 px-2.5 py-1.5">
+              <div className="flex min-h-8 items-center gap-2 rounded-lg px-2 py-1.5 bg-accent/30 border border-border/40">
                 {remoteProjectContext.icon}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="cmd-name truncate font-medium">

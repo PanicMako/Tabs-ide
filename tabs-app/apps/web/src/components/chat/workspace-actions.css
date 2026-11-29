@@ -16,6 +16,7 @@
   border: 1px solid var(--border);
   background: var(--card);
   border-radius: var(--radius-surface);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 .workspace-action-identity {
   display: flex;
@@ -63,8 +64,8 @@
   font-size: 13px;
 }
 .workspace-action-tabs > button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
-  color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
   flex: 1.6;
 }
 .workspace-action-tabs > button:not([aria-selected="true"]) > span {
@@ -179,23 +180,23 @@
 .workspace-action-tabs > button[aria-selected="true"] {
   flex: 1 1 auto;
   padding-inline: 12px;
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
-  color: var(--foreground);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .workspace-git > .workspace-branch-card {
   padding: 12px;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-thumbnail);
 }
 .workspace-branch-card > div:first-child {
   min-width: 0;
 }
 .workspace-branch-card .workspace-pinned-branch {
-  border-radius: var(--radius-control);
+  border-radius: 999px;
   padding: 10px 14px;
 }
 .workspace-pull-request {
   padding: 14px 18px;
-  border-radius: var(--radius-surface) !important;
+  border-radius: var(--radius-thumbnail) !important;
 }
 .workspace-pull-request > span {
   overflow-wrap: anywhere;

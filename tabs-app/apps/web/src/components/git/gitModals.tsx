@@ -88,7 +88,7 @@ export function ResetModal({
           <DialogTitle>Reset to this commit</DialogTitle>
         </DialogHeader>
         <DialogPanel className="space-y-4">
-          <div className="text-xs font-mono text-foreground/90 px-3 py-2 rounded-control bg-muted/50 border border-border">
+          <div className="text-xs font-mono text-foreground/90 px-3 py-2 rounded-lg bg-muted/50 border border-border">
             {commit.shortSha} — {commit.subject}
           </div>
           <div className="flex flex-col gap-2">
@@ -97,7 +97,7 @@ export function ResetModal({
                 key={m.id}
                 type="button"
                 onClick={() => setMode(m.id)}
-                className="text-left px-3 py-2.5 rounded-control border transition-colors cursor-pointer"
+                className="text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer"
                 style={{
                   borderColor:
                     mode === m.id
@@ -418,7 +418,7 @@ export function SearchableBranchSelect({
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-3 py-2 text-xs bg-background border border-border/80 rounded-control text-foreground outline-none focus:ring-1 focus:ring-primary transition-all text-left"
+        className="w-full flex items-center justify-between px-3 py-2 text-xs bg-background border border-border/80 rounded-lg text-foreground outline-none focus:ring-1 focus:ring-primary transition-all text-left"
       >
         <span className="font-mono text-xs truncate">{value || placeholder}</span>
         <ChevronDown
@@ -428,7 +428,7 @@ export function SearchableBranchSelect({
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 w-full mt-1.5 bg-popover border border-border rounded-surface shadow-2xl z-[350] overflow-hidden">
+        <div className="absolute top-full left-0 w-full mt-1.5 bg-popover border border-border rounded-xl shadow-2xl z-[350] overflow-hidden">
           {/* Internal Search Input */}
           <div className="p-2 border-b border-border bg-muted/20">
             <div className="relative">
@@ -442,7 +442,7 @@ export function SearchableBranchSelect({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search branches…"
-                className="w-full bg-background border border-border/60 rounded-control pl-8 pr-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow"
+                className="w-full bg-background border border-border/60 rounded-md pl-8 pr-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow"
               />
             </div>
           </div>
@@ -592,12 +592,12 @@ export function CreatePRModal({
               </div>
 
               {/* Branch Direction Arrow Pill */}
-              <div className="flex items-center justify-between p-2.5 rounded-surface border border-border/70 bg-card/50 text-xs font-mono">
-                <span className="px-2 py-1 rounded-small bg-muted/50 border border-border text-foreground/90 font-medium truncate max-w-[100px]">
+              <div className="flex items-center justify-between p-2.5 rounded-xl border border-border/70 bg-card/50 text-xs font-mono">
+                <span className="px-2 py-1 rounded bg-muted/50 border border-border text-foreground/90 font-medium truncate max-w-[100px]">
                   {base}
                 </span>
                 <span className="text-muted-foreground/70 text-sm font-sans">&larr;</span>
-                <span className="px-2 py-1 rounded-small bg-muted/50 border border-border text-foreground font-medium truncate max-w-[100px]">
+                <span className="px-2 py-1 rounded bg-muted/50 border border-border text-foreground font-medium truncate max-w-[100px]">
                   {head}
                 </span>
               </div>
@@ -628,7 +628,7 @@ export function CreatePRModal({
                   PR Visibility
                 </label>
                 <OrbitGroup
-                  className="tabs-segmented grid grid-cols-2 text-xs rounded-control w-full"
+                  className="tabs-segmented grid grid-cols-2 text-xs rounded-full w-full"
                   role="group"
                   aria-label="Pull request visibility"
                 >
@@ -886,7 +886,7 @@ export function DeviceAuthModal({
         <DialogPanel className="space-y-4">
           <p className="text-xs text-muted-foreground/80 leading-relaxed">{subtitle}</p>
           <div
-            className="border border-border rounded-control p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="border border-border rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             style={{ backgroundColor: "var(--bg-base)" }}
           >
             <p className="text-[11px] text-muted-foreground">
@@ -1033,7 +1033,7 @@ function SearchableTagSelect({
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-3 py-2 text-xs bg-background border border-border/80 rounded-control text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
+        className="w-full flex items-center justify-between px-3 py-2 text-xs bg-background border border-border/80 rounded-lg text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
       >
         <span className="font-mono text-xs truncate">{displayLabel}</span>
         <ChevronDown
@@ -1043,7 +1043,7 @@ function SearchableTagSelect({
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 w-full mt-1.5 bg-popover border border-border rounded-surface shadow-2xl z-[350] overflow-hidden">
+        <div className="absolute top-full left-0 w-full mt-1.5 bg-popover border border-border rounded-xl shadow-2xl z-[350] overflow-hidden">
           {/* Internal Search Input */}
           <div className="p-2 border-b border-border bg-muted/20">
             <div className="relative">
@@ -1057,7 +1057,7 @@ function SearchableTagSelect({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search tags…"
-                className="w-full bg-background border border-border/60 rounded-control pl-8 pr-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow"
+                className="w-full bg-background border border-border/60 rounded-md pl-8 pr-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus-blur-glow"
               />
             </div>
           </div>
@@ -1071,7 +1071,7 @@ function SearchableTagSelect({
                 setOpen(false);
                 setSearch("");
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-control text-xs text-foreground/90 font-mono hover:bg-accent hover:text-accent-foreground font-semibold border-b border-border/40 transition-colors text-left"
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-foreground/90 font-mono hover:bg-accent hover:text-accent-foreground font-semibold border-b border-border/40 transition-colors text-left"
             >
               + Create new tag…
             </button>
@@ -1090,7 +1090,7 @@ function SearchableTagSelect({
                     setOpen(false);
                     setSearch("");
                   }}
-                  className="w-full flex items-center justify-between px-3 py-1.5 rounded-control text-xs text-foreground/80 hover:bg-accent hover:text-accent-foreground font-mono transition-colors text-left"
+                  className="w-full flex items-center justify-between px-3 py-1.5 rounded-md text-xs text-foreground/80 hover:bg-accent hover:text-accent-foreground font-mono transition-colors text-left"
                 >
                   <span className="truncate">{t.name}</span>
                   {value === t.name && (
@@ -1198,7 +1198,7 @@ export function DraftReleaseModal({
                   Release Type
                 </label>
                 <OrbitGroup
-                  className="tabs-segmented grid grid-cols-2 text-xs rounded-control w-full"
+                  className="tabs-segmented grid grid-cols-2 text-xs rounded-full w-full"
                   role="group"
                   aria-label="Release type"
                 >

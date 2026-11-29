@@ -26,7 +26,6 @@
 }
 .cmp-tab {
   display: grid;
-  border-radius: var(--radius-small);
   width: 30px;
   height: 28px;
   flex: 1 0 30px;
@@ -83,8 +82,7 @@
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  padding: 6px 10px;
-  border-radius: var(--radius-control);
+  padding: 6px 14px;
   text-align: left;
   font-family: var(--font-row, var(--font-sans));
   font-size: 13px;
@@ -141,7 +139,6 @@
 }
 .cmp-seg-item {
   flex: 1 1 auto;
-  border-radius: var(--radius-small);
   font-family: var(--font-ui-meta, var(--font-sans));
   padding: 4px 10px;
   font-size: 12px;
@@ -184,8 +181,7 @@
   align-items: center;
   gap: 10px;
   min-height: 40px;
-  padding: 6px 10px;
-  border-radius: var(--radius-control);
+  padding: 6px 14px;
   text-align: left;
   font-family: var(--font-row, var(--font-sans));
   color: var(--foreground);

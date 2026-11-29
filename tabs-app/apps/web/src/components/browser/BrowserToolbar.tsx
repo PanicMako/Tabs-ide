@@ -58,12 +58,10 @@ function ActionMenu({
             <span className={action.active ? "text-foreground" : "text-muted-foreground"}>
               {action.icon}
             </span>
-            <span className="flex min-w-0 flex-col [font-family:var(--font-row,var(--font-sans))]">
+            <span className="flex min-w-0 flex-col">
               <span>{action.label}</span>
               {action.description && (
-                <span className="text-[11px] text-muted-foreground [font-family:var(--font-supporting,var(--font-sans))]">
-                  {action.description}
-                </span>
+                <span className="text-[11px] text-muted-foreground">{action.description}</span>
               )}
             </span>
           </MenuItem>
@@ -209,9 +207,7 @@ export function BrowserToolbar(props: {
               }
             />
             <PopoverPopup align="end" className="w-80" viewportClassName="space-y-3 p-3">
-              <PopoverTitle className="text-sm [font-family:var(--font-section,var(--font-display))]">
-                Browser view
-              </PopoverTitle>
+              <PopoverTitle className="text-sm">Browser view</PopoverTitle>
               {viewControls}
             </PopoverPopup>
           </Popover>

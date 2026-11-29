@@ -97,7 +97,7 @@ export const MasterDetailItem = forwardRef<HTMLDivElement, MasterDetailItemProps
           <span className="truncate">{label}</span>
           {isUnsaved ? (
             <span
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-info"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-blue-500"
               title="Unsaved changes"
             >
               <span className="sr-only">(unsaved changes)</span>
@@ -110,7 +110,7 @@ export const MasterDetailItem = forwardRef<HTMLDivElement, MasterDetailItemProps
               type="button"
               variant="ghost"
               size="icon"
-              className="h-6 w-4 hover:bg-muted cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground p-0 rounded-small flex items-center justify-center"
+              className="h-6 w-4 hover:bg-muted cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground p-0 flex items-center justify-center"
               {...dragHandleProps.attributes}
               {...dragHandleProps.listeners}
             >
@@ -124,7 +124,7 @@ export const MasterDetailItem = forwardRef<HTMLDivElement, MasterDetailItemProps
               type="button"
               variant="ghost"
               size="icon"
-              className="h-4 w-4 hover:bg-muted p-0 rounded-small flex items-center justify-center"
+              className="h-4 w-4 hover:bg-muted p-0 flex items-center justify-center"
               disabled={!canMoveUp}
               onClick={(e) => {
                 e.stopPropagation();
@@ -137,7 +137,7 @@ export const MasterDetailItem = forwardRef<HTMLDivElement, MasterDetailItemProps
               type="button"
               variant="ghost"
               size="icon"
-              className="h-4 w-4 hover:bg-muted p-0 rounded-small flex items-center justify-center"
+              className="h-4 w-4 hover:bg-muted p-0 flex items-center justify-center"
               disabled={!canMoveDown}
               onClick={(e) => {
                 e.stopPropagation();

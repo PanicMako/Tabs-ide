@@ -73,7 +73,9 @@ describe("CompactModelPicker", () => {
     const onOptions = vi.fn();
     await mount(vi.fn(), onOptions);
     await page.getByRole("button", { name: /Claude Opus 4.6/ }).click();
-    await expect.element(page.getByRole("option", { name: /Claude Haiku 4.5/ })).toBeVisible();
+    const row = page.getByRole("option", { name: /Claude Haiku 4.5/ });
+    await expect.element(row).toBeVisible();
+    expect(getComputedStyle(row.element()).paddingInlineStart).toBe("14px");
     await page.getByRole("radio", { name: "Low" }).click();
     expect(onOptions).toHaveBeenCalledWith([{ id: "effort", value: "low" }]);
   });

@@ -130,7 +130,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     >
       <div
         ref={listRef}
-        className="relative flex min-h-0 w-full flex-col overflow-hidden rounded-surface border border-border/60 bg-popover/96 shadow-lg backdrop-blur-xs"
+        className="relative flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border/80 bg-popover/96 shadow-xl backdrop-blur-xs"
         data-composer-command-menu="true"
       >
         <CommandList
@@ -147,14 +147,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     {heading}
                   </div>
                 ) : null}
-                <ComposerCommandMenuItem
+            <ComposerCommandMenuItem
                   optionId={props.listId ? `${props.listId}-${item.id}` : undefined}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  onSelect={props.onSelect}
-                />
+              item={item}
+              triggerKind={props.triggerKind}
+              resolvedTheme={props.resolvedTheme}
+              isActive={props.activeItemId === item.id}
+              onSelect={props.onSelect}
+            />
               </Fragment>
             );
           })}
@@ -166,14 +166,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                 ? "Searching pull requests..."
                 : (props.pullRequestError ?? "No matching pull requests.")
               : props.isLoading
-                ? props.triggerKind === "skill"
-                  ? "Searching skills..."
-                  : "Searching workspace files..."
-                : props.triggerKind === "path"
+              ? props.triggerKind === "skill"
+                ? "Searching skills..."
+                : "Searching workspace files..."
+              : props.triggerKind === "path"
                   ? "No matching files, folders, conversations, or models."
-                  : props.triggerKind === "skill"
-                    ? "No matching skills."
-                    : "No matching command."}
+                : props.triggerKind === "skill"
+                  ? "No matching skills."
+                  : "No matching command."}
           </p>
         )}
       </div>
@@ -277,13 +277,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <MessageSquareIcon aria-hidden="true" className="size-4 text-muted-foreground" />
       ) : null}
       {props.item.type === "slash-command" ? (
-        <BotIcon className="size-4 text-muted-foreground" />
+        <BotIcon className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "provider-slash-command" ? (
-        <BotIcon className="size-4 text-muted-foreground" />
+        <BotIcon className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "skill" ? (
-        <BlocksIcon className="size-4 text-muted-foreground" />
+        <BlocksIcon className="size-4 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "model" ? (
         props.item.driverKind ? (
@@ -303,7 +303,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <span className="cm-item-name">
           {isSlashSkill ? (
             <>
-              <span className="text-muted-foreground">/skill:</span>
+              <span className="text-muted-foreground/70">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
           ) : (

@@ -154,7 +154,7 @@ export function WallpaperGalleryModal({
                 <img
                   src={active.url}
                   alt=""
-                  className="aspect-video w-full rounded-surface bg-muted object-cover"
+                  className="aspect-video w-full rounded-xl bg-muted object-cover"
                 />
                 <figcaption className="grid gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
@@ -296,7 +296,7 @@ export function WallpaperGalleryModal({
                   })}
                 </ul>
               ) : (
-                <div className="rounded-surface border border-border bg-card p-5">
+                <div className="rounded-xl border border-border bg-card p-5">
                   <p className="text-sm font-medium">
                     {category === "Custom" && !search
                       ? "No custom wallpapers yet"

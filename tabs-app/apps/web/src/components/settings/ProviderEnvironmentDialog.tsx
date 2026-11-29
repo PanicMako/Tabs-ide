@@ -118,7 +118,9 @@ export function ProviderEnvironmentDialog(props: {
           <div className="grid gap-3">
             {rows.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {allManaged ? "Your organization sets this agent's environment." : "No variables yet."}
+                {allManaged
+                  ? "Your organization sets this agent's environment."
+                  : "No variables yet."}
               </p>
             ) : null}
             {rows.map((row, index) =>

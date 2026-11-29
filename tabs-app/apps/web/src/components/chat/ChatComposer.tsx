@@ -166,7 +166,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       {/* Error Banner */}
       {error && (
         <div className="pt-3 mx-auto max-w-(--chat-column-width)">
-          <div className="rounded-control border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
             {error}
           </div>
         </div>
@@ -175,7 +175,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       {/* Provider Status */}
       {availableProviders.find((p) => p.instanceId === provider && p.status !== "ready") && (
         <div className="pt-3 mx-auto max-w-(--chat-column-width)">
-          <div className="rounded-control border border-warning/50 bg-warning/10 p-3 text-sm text-warning">
+          <div className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm text-warning">
             Provider {provider} has limited availability
           </div>
         </div>

@@ -481,7 +481,7 @@ function FilePreview({
             type="button"
             aria-pressed={!sourceMode}
             onClick={() => setSourceMode(false)}
-            className="rounded-control px-3 py-1 text-xs aria-pressed:bg-muted"
+            className="rounded-lg px-3 py-1 text-xs aria-pressed:bg-muted"
           >
             Preview
           </button>
@@ -489,7 +489,7 @@ function FilePreview({
             type="button"
             aria-pressed={sourceMode}
             onClick={() => setSourceMode(true)}
-            className="rounded-control px-3 py-1 text-xs aria-pressed:bg-muted"
+            className="rounded-lg px-3 py-1 text-xs aria-pressed:bg-muted"
           >
             Source
           </button>

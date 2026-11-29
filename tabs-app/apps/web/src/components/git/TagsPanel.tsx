@@ -40,7 +40,7 @@ function TagCiStatus({ cwd, tagName }: { cwd: string; tagName: string }) {
 
   if (isLoading) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small text-[10px] font-mono text-muted-foreground/50 bg-muted/30 border border-border/30 select-none">
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono text-muted-foreground/50 bg-muted/30 border border-border/30 select-none">
         <Loader2 size={10} className="animate-spin text-muted-foreground/70 shrink-0" />
         <span>Checking…</span>
       </span>
@@ -76,7 +76,7 @@ function TagCiStatus({ cwd, tagName }: { cwd: string; tagName: string }) {
       target="_blank"
       rel="noopener noreferrer"
       title={`${latestRun.workflowName || latestRun.name} · ${latestRun.status} (${latestRun.conclusion ?? "running"})\nClick to view run on GitHub Actions`}
-      className="group/ci inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-control text-[10px] font-mono font-semibold border bg-muted/40 border-border/50 text-foreground/80 hover:bg-muted/70 hover:border-border/80 hover:text-foreground transition-all duration-150 shadow-xs cursor-pointer select-none shrink-0"
+      className="group/ci inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border bg-muted/40 border-border/50 text-foreground/80 hover:bg-muted/70 hover:border-border/80 hover:text-foreground transition-all duration-150 shadow-xs cursor-pointer select-none shrink-0"
     >
       {/* Vivid Semantic Icon */}
       {isRunning ? (
@@ -268,7 +268,7 @@ export function TagsPanel({
   return (
     <div className="space-y-3">
       {/* Top Controls Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-surface border border-border/60">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-xl border border-border/60">
         {/* Search Input */}
         <div className="relative flex-1 min-w-0">
           <Search
@@ -280,7 +280,7 @@ export function TagsPanel({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={`Search ${realTags.length} tag${realTags.length === 1 ? "" : "s"}…`}
-            className="w-full bg-background/80 border border-border/60 rounded-control pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/20 transition-all"
+            className="w-full bg-background/80 border border-border/60 rounded-lg pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/50 outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/20 transition-all"
           />
         </div>
 
@@ -348,7 +348,7 @@ export function TagsPanel({
             return (
               <div
                 key={tagName}
-                className="group/row flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-control hover:bg-muted/30 transition-colors duration-150 min-h-[42px]"
+                className="group/row flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg hover:bg-muted/30 transition-colors duration-150 min-h-[42px]"
               >
                 {/* Left: Tag Badge & Optional Commit Info */}
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -357,7 +357,7 @@ export function TagsPanel({
                     aria-label={`Copy tag ${tagName}`}
                     onClick={() => copyToClipboard(tagName)}
                     title="Click to copy tag name"
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-control border border-border/70 bg-muted/50 text-xs font-mono font-semibold text-foreground/90 shrink-0 cursor-pointer hover:bg-muted/80 transition-colors"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border/70 bg-muted/50 text-xs font-mono font-semibold text-foreground/90 shrink-0 cursor-pointer hover:bg-muted/80 transition-colors"
                   >
                     <Tag size={11} className="text-muted-foreground/60 shrink-0" />
                     <span>{tagName}</span>
@@ -369,7 +369,7 @@ export function TagsPanel({
 
                   {(subject || shortSha) && (
                     <div className="hidden lg:flex items-center gap-2 min-w-0 overflow-hidden">
-                      <span className="text-[11px] font-mono text-muted-foreground/60 bg-muted/30 px-1.5 py-0.5 rounded-small border border-border/40 shrink-0">
+                      <span className="text-[11px] font-mono text-muted-foreground/60 bg-muted/30 px-1.5 py-0.5 rounded border border-border/40 shrink-0">
                         {shortSha}
                       </span>
                       <span

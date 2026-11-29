@@ -192,7 +192,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                   )}
                   {item.intakeStatus === "cancellation_requested" && (
                     <span
-                      className="conv-meta ml-2 text-[11px] text-muted-foreground"
+                      className="conv-meta ml-2 text-[11px] font-medium text-amber-500"
                       data-testid="queue-cancelling-badge"
                     >
                       Cancelling...
@@ -218,7 +218,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                 {item.dispatchError && (
                   <p
                     role="alert"
-                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
+                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
                   >
                     {item.dispatchError}
                   </p>
@@ -227,7 +227,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                   <p
                     role="alert"
                     data-testid="queue-cancellation-error"
-                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
+                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
                   >
                     Cancellation failed:{" "}
                     {item.cancellationError || "Unable to cancel queued run on server."}
@@ -368,7 +368,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                       item.intakeStatus === "cancellation_requested"
                     }
                     onClick={() => void sendOrRetry(item)}
-                    className="h-7 cursor-pointer gap-1.5 px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                    className="h-6 gap-1 px-2 text-[11px] font-medium text-foreground hover:bg-accent cursor-pointer disabled:opacity-50"
                   >
                     <SendIcon className="size-3 text-foreground" />
                     <span>

@@ -119,7 +119,7 @@ export function PreviewAnnotationEditor(props: {
               </div>
               <div className="flex items-center gap-2" aria-label="Annotation tool">
                 <OrbitGroup
-                  className="tabs-segmented inline-flex items-center rounded-control w-fit"
+                  className="tabs-segmented inline-flex items-center rounded-full w-fit"
                   role="group"
                   aria-label="Annotation tool"
                 >
@@ -156,7 +156,7 @@ export function PreviewAnnotationEditor(props: {
                 </Button>
               </div>
             </div>
-            <div className="relative overflow-hidden rounded-surface border border-border/60 bg-muted/30">
+            <div className="relative overflow-hidden rounded-lg border border-border bg-muted/30">
               {screenshot ? (
                 <svg
                   viewBox={`0 0 ${width} ${height}`}
@@ -363,7 +363,7 @@ export function PreviewAnnotationEditor(props: {
                 {styleChanges.map((change) => (
                   <li
                     key={`${change.targetId}:${change.property}`}
-                    className="flex items-center justify-between gap-2 rounded-small border border-border/60 px-2 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-2 rounded border border-border/60 px-2 py-1.5 text-xs"
                   >
                     <span className="min-w-0 break-all font-mono">
                       {change.property}: {change.value}
@@ -404,14 +404,14 @@ export function PreviewAnnotationEditor(props: {
             onClick={async () => {
               const text = await commentSpeech.finish();
               if (text !== null) {
-                props.onAttach({
-                  ...annotation,
+              props.onAttach({
+                ...annotation,
                   comment: text.trim(),
-                  regions,
-                  strokes,
-                  styleChanges,
+                regions,
+                strokes,
+                styleChanges,
                 });
-              }
+            }
             }}
           >
             Attach to chat

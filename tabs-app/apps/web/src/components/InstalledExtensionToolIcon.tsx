@@ -55,7 +55,7 @@ export function InstalledExtensionToolIcon({
       src={image.data}
       alt=""
       aria-hidden="true"
-      className="size-4 shrink-0 rounded-small object-contain"
+      className="size-4 shrink-0 rounded-md object-contain"
       onError={() => setImage(null)}
     />
   ) : (

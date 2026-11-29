@@ -80,7 +80,7 @@ export function PullRequestFilterBar({
           aria-label={`${facet.label} filter`}
           value={filters[facet.key] ?? ""}
           onChange={(event) => setFacet(facet.key, event.target.value)}
-          className="h-8 rounded-control border border-border/60 bg-background px-2 text-xs text-foreground/90 outline-none"
+          className="h-8 rounded-md border border-border/60 bg-background px-2 text-xs text-foreground/90 outline-none"
         >
           {facet.options.map((option) => (
             <option key={option.value} value={option.value}>

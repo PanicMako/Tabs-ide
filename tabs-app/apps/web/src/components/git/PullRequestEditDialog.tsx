@@ -68,7 +68,7 @@ export function PullRequestEditForm({
             disabled={isPending}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Pull request title…"
-            className="w-full rounded-control border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
         </div>
 
@@ -79,7 +79,7 @@ export function PullRequestEditForm({
               Description
             </span>
             <OrbitGroup
-              className="tabs-segmented inline-flex items-center rounded-control w-fit"
+              className="tabs-segmented inline-flex items-center rounded-full w-fit"
               role="group"
               aria-label="Description editor mode"
             >
@@ -87,7 +87,7 @@ export function PullRequestEditForm({
                 type="button"
                 size="sm"
                 variant={activeTab === "write" ? "secondary" : "ghost"}
-                className="h-6 px-2.5 text-xs gap-1 rounded-control"
+                className="h-6 px-2.5 text-xs gap-1 rounded-full"
                 onClick={() => setActiveTab("write")}
                 aria-pressed={activeTab === "write"}
               >
@@ -98,7 +98,7 @@ export function PullRequestEditForm({
                 type="button"
                 size="sm"
                 variant={activeTab === "preview" ? "secondary" : "ghost"}
-                className="h-6 px-2.5 text-xs gap-1 rounded-control"
+                className="h-6 px-2.5 text-xs gap-1 rounded-full"
                 onClick={() => setActiveTab("preview")}
                 aria-pressed={activeTab === "preview"}
               >
@@ -117,10 +117,10 @@ export function PullRequestEditForm({
               disabled={isPending}
               onChange={(event) => setBody(event.target.value)}
               placeholder="Add description… (Markdown supported)"
-              className="w-full resize-y rounded-control border border-border bg-background p-3 text-sm font-mono text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full resize-y rounded-md border border-border bg-background p-3 text-sm font-mono text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           ) : (
-            <div className="min-h-[220px] max-h-[360px] overflow-y-auto rounded-control border border-border/70 bg-card p-3 text-sm">
+            <div className="min-h-[220px] max-h-[360px] overflow-y-auto rounded-md border border-border/70 bg-card p-3 text-sm">
               {body.trim() ? (
                 <ChatMarkdown text={body} cwd={cwd ?? undefined} />
               ) : (
@@ -129,8 +129,8 @@ export function PullRequestEditForm({
             </div>
           )}
           <p className="text-[11px] text-muted-foreground">
-            Tip: Press <kbd className="rounded-small border bg-muted px-1">⌘+Enter</kbd> or{" "}
-            <kbd className="rounded-small border bg-muted px-1">Ctrl+Enter</kbd> to save.
+            Tip: Press <kbd className="rounded border bg-muted px-1">⌘+Enter</kbd> or{" "}
+            <kbd className="rounded border bg-muted px-1">Ctrl+Enter</kbd> to save.
           </p>
         </div>
       </div>

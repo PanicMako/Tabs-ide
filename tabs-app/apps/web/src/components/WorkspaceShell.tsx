@@ -565,7 +565,7 @@ const THREAD_TREE_LINE = "color-mix(in srgb, var(--foreground) 20%, var(--backgr
 const THREAD_TREE_LINE_LIT = "color-mix(in srgb, var(--foreground) 78%, var(--background))";
 
 /**
- * One nested row's tree guide: the rail from the sibling above, a rounded-small
+ * One nested row's tree guide: the rail from the sibling above, a rounded
  * branch into the title, and (unless last) the rail on to the next sibling.
  * Segments abut exactly, so the rail reads as one unbroken line, and each part
  * lights on its own so only the path down to the open thread is bright.
@@ -705,7 +705,7 @@ function BrowserViewportSelector(props: {
       >
         <SelectTrigger
           size="xs"
-          className="min-w-[10rem] rounded-control border-border/70 bg-card/70 px-3 text-xs font-medium text-foreground shadow-none hover:bg-accent/50"
+          className="min-w-[10rem] rounded-full border-border/70 bg-card/70 px-3 text-xs font-medium text-foreground shadow-none hover:bg-accent/50"
         >
           {formatBrowserViewportLabel(props.browserState)}
         </SelectTrigger>
@@ -1503,7 +1503,7 @@ function ProjectTabs(props: {
                 style={interfaceStudyAccent(project.id)}
                 data-active={active ? "true" : undefined}
                 className={cn(
-                  "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-control border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
+                  "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
                   active
                     ? cn(
                         "relative -mb-px border-border bg-card text-card-foreground",
@@ -1519,7 +1519,7 @@ function ProjectTabs(props: {
                     render={
                       <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                         {isTabIconVisible && (
-                          <span className="flex size-4 shrink-0 items-center justify-center rounded-small overflow-hidden">
+                          <span className="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden">
                             <ProjectFavicon
                               project={{
                                 workspaceRoot: project.cwd,
@@ -1568,7 +1568,7 @@ function ProjectTabs(props: {
                 <button
                   type="button"
                   className={cn(
-                    "no-drag shrink-0 rounded-control p-1 transition duration-150 cursor-pointer",
+                    "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
                     active
                       ? "text-muted-foreground hover:bg-muted hover:text-foreground"
                       : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
@@ -1593,7 +1593,7 @@ function ProjectTabs(props: {
               data-slot="workspace-project-tab"
               data-active={active ? "true" : undefined}
               className={cn(
-                "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-control border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
+                "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
                 active
                   ? cn(
                       "relative -mb-px border-border bg-card text-card-foreground",
@@ -1620,7 +1620,7 @@ function ProjectTabs(props: {
               <button
                 type="button"
                 className={cn(
-                  "no-drag shrink-0 rounded-control p-1 transition duration-150 cursor-pointer",
+                  "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
                   active
                     ? "text-muted-foreground hover:bg-muted hover:text-foreground"
                     : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
@@ -1639,7 +1639,7 @@ function ProjectTabs(props: {
         {/* Integrated "+" button */}
         <button
           type="button"
-          className="no-drag mb-1 shrink-0 rounded-control p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
+          className="no-drag mb-1 shrink-0 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
           aria-label={t("New tab")}
           data-tour-new-tab
           onClick={props.onNewTab}
@@ -1661,7 +1661,7 @@ function ProjectTabs(props: {
             variant="ghost"
             size="sm"
             data-slot="workspace-settings-trigger"
-            className="shrink-0 rounded-control text-muted-foreground hover:text-foreground text-xs h-7 px-2.5"
+            className="shrink-0 rounded-full text-muted-foreground hover:text-foreground text-xs h-7 px-2.5"
             onClick={props.onOpenSettings}
           >
             <SettingsIcon className="size-3.5" />
@@ -1829,7 +1829,7 @@ function ProjectToolBar(props: {
           variant="ghost"
           size="sm"
           data-slot="workspace-settings-trigger"
-          className="shrink-0 rounded-control text-muted-foreground hover:text-foreground"
+          className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
           onClick={props.onOpenSettings}
         >
           <SettingsIcon className="size-4" />
@@ -2828,7 +2828,7 @@ function AgentsThreadList(props: {
                       aria-label={t("Expand sidebar")}
                       data-sidebar-toggle
                       onClick={toggleCollapsed}
-                      className="group relative flex size-8 shrink-0 items-center justify-center rounded-control bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="group relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
                   }
                 >
@@ -2850,7 +2850,7 @@ function AgentsThreadList(props: {
                       type="button"
                       aria-label={t("New thread")}
                       onClick={props.onCreateThread}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
                   }
                 >
@@ -2874,7 +2874,7 @@ function AgentsThreadList(props: {
                       aria-label={t("Collapse sidebar")}
                       data-sidebar-toggle
                       onClick={toggleCollapsed}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-control text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
                     />
                   }
                 >
@@ -2960,7 +2960,7 @@ function AgentsThreadList(props: {
                     setShowSnoozedView(false);
                   }}
                   className={cn(
-                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
+                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
                     activeTaskView
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
@@ -2987,7 +2987,7 @@ function AgentsThreadList(props: {
                     setShowSnoozedView(false);
                   }}
                   className={cn(
-                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
+                    "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
                     view === "current" && showSettledView && !showSnoozedView
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
@@ -3024,7 +3024,7 @@ function AgentsThreadList(props: {
                           setShowSnoozedView(false);
                         }}
                         className={cn(
-                          "group relative flex items-center justify-center pb-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-control",
+                          "group relative flex items-center justify-center pb-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
                           view === "archived"
                             ? "text-foreground font-semibold"
                             : "text-muted-foreground/60 hover:text-foreground",
@@ -3069,14 +3069,14 @@ function AgentsThreadList(props: {
                 }}
                 aria-label={t("Search tasks")}
                 placeholder={t("Search tasks…")}
-                className="h-8 w-full rounded-control border border-border/50 bg-muted/25 pl-8 pr-7 text-xs font-sans text-foreground placeholder:text-muted-foreground/50 shadow-2xs outline-none transition hover:border-border/80 hover:bg-muted/40 focus:border-border/90 focus:bg-background focus:ring-2 focus:ring-foreground/10"
+                className="h-8 w-full rounded-xl border border-border/50 bg-muted/25 pl-8 pr-7 text-xs font-sans text-foreground placeholder:text-muted-foreground/50 shadow-2xs outline-none transition hover:border-border/80 hover:bg-muted/40 focus:border-border/90 focus:bg-background focus:ring-2 focus:ring-foreground/10"
               />
               {threadSearch ? (
                 <button
                   type="button"
                   aria-label={t("Clear task search")}
                   onClick={() => setThreadSearch("")}
-                  className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
                 </button>
@@ -3100,12 +3100,12 @@ function AgentsThreadList(props: {
                 <button
                   type="button"
                   onClick={() => setShowSnoozedView(false)}
-                  className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
                   Back to active
                 </button>
-                <span className="rounded-small bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
                   {snoozedCount}
                 </span>
               </div>
@@ -3116,7 +3116,7 @@ function AgentsThreadList(props: {
               !olderHistory.loading &&
               !olderHistory.countsPending &&
               !collapsed && (
-                <div className="rounded-surface border border-dashed border-border/60 p-4 text-center text-xs text-muted-foreground/75 space-y-2.5">
+                <div className="rounded-xl border border-dashed border-border/60 p-4 text-center text-xs text-muted-foreground/75 space-y-2.5">
                   <p>
                     No tasks match “{threadSearch.trim()}” in{" "}
                     <span className="font-medium text-foreground">
@@ -3133,7 +3133,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(false);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedActionableCount} matching in Open</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -3149,7 +3149,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(true);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedSettledCount} matching in Done</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -3165,7 +3165,7 @@ function AgentsThreadList(props: {
                           setShowSettledView(false);
                           setShowSnoozedView(false);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-control border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
                       >
                         <span>View {searchedArchivedCount} matching in Archive</span>
                         <ArrowRightIcon className="size-3 text-muted-foreground" />
@@ -3184,7 +3184,7 @@ function AgentsThreadList(props: {
               !normalizedThreadSearch &&
               !collapsed &&
               !projectFolderLayout && (
-                <div className="rounded-surface border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
+                <div className="rounded-xl border border-dashed border-border/60 p-4 text-xs text-muted-foreground/60">
                   {view === "archived"
                     ? t("No archived threads.")
                     : showSnoozedView
@@ -3270,7 +3270,7 @@ function AgentsThreadList(props: {
                       marginLeft: `${rowIndent}px`,
                       width: `calc(100% - ${rowIndent}px)`,
                     }}
-                    className="relative flex h-7 items-center rounded-control px-2.5 text-left text-sm text-muted-foreground/70 hover:bg-accent/30 hover:text-foreground"
+                    className="relative flex h-7 items-center rounded-lg px-2.5 text-left text-sm text-muted-foreground/70 hover:bg-accent/30 hover:text-foreground"
                   >
                     <ThreadTreeGuide last railLit={false} branchLit={false} branchY={14} />
                     {entry.count} nested
@@ -3364,7 +3364,7 @@ function AgentsThreadList(props: {
                 <div className="space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-2">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border/60 bg-muted/40 text-foreground shadow-sm">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-foreground shadow-sm">
                         <ProviderIcon
                           instanceId={thread.modelSelection.instanceId}
                           provider={thread.session?.provider}
@@ -3380,7 +3380,7 @@ function AgentsThreadList(props: {
                         </span>
                       </span>
                     </div>
-                    <span className="shrink-0 rounded-small bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
                       {accessibleState}
                     </span>
                   </div>
@@ -3413,7 +3413,7 @@ function AgentsThreadList(props: {
                   </p>
                   <p className="text-muted-foreground/70">Local workspace · {thread.runtimeMode}</p>
                   {section === "snoozed" && wakeLabel && (
-                    <div className="flex items-center gap-2 rounded-control border border-info/25 bg-info/10 px-3.5 py-2 text-xs text-info">
+                    <div className="flex items-center gap-2 rounded-[calc(var(--radius-surface)-12px)] border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-700 dark:text-blue-300">
                       <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>Wakes automatically at {wakeLabel}</span>
                     </div>
@@ -3480,7 +3480,7 @@ function AgentsThreadList(props: {
                       rowIndent > 0 && !collapsed ? { marginLeft: `${rowIndent}px` } : undefined
                     }
                     className={cn(
-                      "group relative flex items-center rounded-control transition duration-150",
+                      "group relative flex items-center rounded-lg transition duration-150",
                       collapsed ? "justify-center" : "",
                       "bg-transparent hover:bg-accent/30",
                       !collapsed && section === "settled" && "opacity-75",
@@ -3522,7 +3522,7 @@ function AgentsThreadList(props: {
                                 props.onSelectThread(thread.id);
                               }}
                               className={cn(
-                                "relative flex size-9 items-center justify-center rounded-control transition-colors",
+                                "relative flex size-9 items-center justify-center rounded-lg transition-colors",
                                 active
                                   ? "text-foreground"
                                   : "text-muted-foreground/60 hover:bg-accent/40 hover:text-foreground",
@@ -3535,7 +3535,7 @@ function AgentsThreadList(props: {
                           )}
                           <span
                             aria-hidden="true"
-                            className="flex size-7 items-center justify-center rounded-control border border-border/50 bg-muted/35 text-muted-foreground"
+                            className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-muted/35 text-muted-foreground"
                           >
                             <ProviderIcon
                               instanceId={thread.modelSelection.instanceId}
@@ -3556,9 +3556,9 @@ function AgentsThreadList(props: {
                                     className={cn(
                                       "size-2 rounded-full",
                                       attn.tone === "red"
-                                        ? "bg-destructive"
+                                        ? "bg-red-400"
                                         : attn.tone === "amber"
-                                          ? "bg-warning"
+                                          ? "bg-amber-400"
                                           : "bg-primary",
                                     )}
                                   />
@@ -3582,7 +3582,7 @@ function AgentsThreadList(props: {
                             )}
                             onClick={(event) => event.stopPropagation()}
                           >
-                            <div className="group/rename-capsule relative flex items-center w-full rounded-control border border-primary/40 bg-card shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
+                            <div className="group/rename-capsule relative flex items-center w-full rounded-lg border border-primary/40 bg-zinc-900/90 shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
                               {section === "pinned" && (
                                 <PinIcon
                                   aria-hidden="true"
@@ -3630,7 +3630,7 @@ function AgentsThreadList(props: {
                                   }}
                                   aria-label={t("Cancel rename")}
                                   title={t("Cancel (Esc)")}
-                                  className="flex size-5 items-center justify-center rounded-small text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                                  className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                                 >
                                   <XIcon className="size-3 stroke-[2.5]" />
                                 </button>
@@ -3646,7 +3646,7 @@ function AgentsThreadList(props: {
                                   aria-label={t("Confirm rename")}
                                   title={t("Save (Enter)")}
                                   className={cn(
-                                    "flex size-5 items-center justify-center rounded-small transition active:scale-95 cursor-pointer",
+                                    "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
                                     renamingTitle.trim().length === 0
                                       ? "opacity-30 cursor-not-allowed text-muted-foreground"
                                       : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
@@ -3717,9 +3717,9 @@ function AgentsThreadList(props: {
                                       className={cn(
                                         "size-1.5 shrink-0 rounded-full",
                                         attn.tone === "red"
-                                          ? "bg-destructive"
+                                          ? "bg-red-400"
                                           : attn.tone === "amber"
-                                            ? "bg-warning"
+                                            ? "bg-amber-400"
                                             : "bg-primary",
                                       )}
                                     />
@@ -3732,7 +3732,7 @@ function AgentsThreadList(props: {
                                     startRename(thread);
                                   }}
                                   className={cn(
-                                    "truncate font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                                    "truncate text-sm font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
                                     inProjectFolder ? "text-xs" : "text-sm",
                                     active
                                       ? "text-foreground font-semibold"
@@ -3846,7 +3846,7 @@ function AgentsThreadList(props: {
                         )}
                         <div
                           className={cn(
-                            "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch gap-0.5 rounded-control p-0.5 border border-border/80 bg-card/95 shadow-sm backdrop-blur-md transition duration-150 ",
+                            "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch overflow-hidden rounded-full border border-border/80 bg-card/95 shadow-md shadow-black/15 backdrop-blur-md transition duration-150 dark:border-zinc-700/80 dark:bg-zinc-800/95 dark:shadow-black/50",
                             isRenaming
                               ? "hidden"
                               : openThreadMenuId === thread.id
@@ -3865,7 +3865,7 @@ function AgentsThreadList(props: {
                               }
                               title={entry.collapsed ? "Show nested" : "Hide nested"}
                               onClick={() => toggleParentCollapsed(thread.id)}
-                              className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                              className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                             >
                               {entry.collapsed ? (
                                 <ChevronRightIcon aria-hidden="true" className="size-3.5" />
@@ -3888,7 +3888,7 @@ function AgentsThreadList(props: {
                                       }
                                       aria-pressed={lifecycleEntry.pinnedAt !== null}
                                       className={cn(
-                                        "flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
+                                        "flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
                                         lifecycleEntry.pinnedAt &&
                                           "bg-primary/15 text-foreground hover:bg-primary/25 hover:text-foreground",
                                       )}
@@ -3934,7 +3934,7 @@ function AgentsThreadList(props: {
                                       aria-label={
                                         threadIsSnoozed ? t("Wake thread now") : t("Snooze thread")
                                       }
-                                      className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                                      className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "snooze")}
                                     />
                                   }
@@ -3959,7 +3959,7 @@ function AgentsThreadList(props: {
                                   aria-label={t("Thread actions for {title}", {
                                     title: thread.title,
                                   })}
-                                  className="flex h-full w-7 items-center rounded-small justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+                                  className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
                                 />
                               }
                             >
@@ -3975,7 +3975,7 @@ function AgentsThreadList(props: {
                                   document.activeElement.blur();
                                 }
                               }}
-                              className="min-w-48 rounded-surface border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
+                              className="min-w-48 rounded-xl border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
                             >
                               {!isArchived && (
                                 <>
@@ -4151,7 +4151,7 @@ function AgentsThreadList(props: {
                   )}
                   <button
                     type="button"
-                    className="min-h-8 w-full rounded-control border border-border px-2 text-xs"
+                    className="min-h-8 w-full rounded-lg border border-border px-2 text-xs"
                     disabled={olderHistory.loading}
                     onClick={olderHistory.error ? olderHistory.retry : olderHistory.loadMore}
                   >
@@ -4175,7 +4175,7 @@ function AgentsThreadList(props: {
                     aria-label={`Open ${snoozedCount} snoozed thread${snoozedCount === 1 ? "" : "s"}`}
                     onClick={() => setShowSnoozedView(true)}
                     className={cn(
-                      "flex items-center rounded-surface border border-border/50 bg-muted/25 text-muted-foreground transition-all hover:border-border hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center rounded-xl border border-border/50 bg-muted/25 text-muted-foreground transition-all hover:border-border hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       collapsed
                         ? "size-9 justify-center"
                         : "w-full justify-between px-3 py-2.5 shadow-sm",
@@ -4188,7 +4188,7 @@ function AgentsThreadList(props: {
                   {!collapsed && (
                     <>
                       <span className="text-xs font-semibold">Snoozed</span>
-                      <span className="rounded-small bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold">
+                      <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold">
                         {snoozedCount}
                       </span>
                     </>
@@ -4209,7 +4209,7 @@ function AgentsThreadList(props: {
                     type="button"
                     aria-label="Back to active threads"
                     onClick={() => setShowSnoozedView(false)}
-                    className="flex size-9 items-center justify-center rounded-control border border-border/50 bg-muted/25 text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex size-9 items-center justify-center rounded-xl border border-border/50 bg-muted/25 text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 }
               >
@@ -4371,12 +4371,12 @@ function CodeHostUnavailableView(props: {
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto bg-background/50">
       <div className="flex min-h-full items-center justify-center p-6 md:p-10">
         <div
-          className="relative w-full max-w-2xl overflow-hidden rounded-surface border border-border/70 bg-card/85 p-8 backdrop-blur-2xl md:p-10"
+          className="relative w-full max-w-2xl overflow-hidden rounded-lg border border-border/70 bg-card/85 p-8 shadow-2xl backdrop-blur-2xl md:p-10"
           style={{ fontFamily: "var(--font-sans)" }}
         >
           {/* Header Icon + Title */}
           <div className="relative mb-6">
-            <div className="mb-4 inline-flex size-14 items-center justify-center rounded-surface border border-border/70 bg-muted/40 text-foreground">
+            <div className="mb-4 inline-flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-primary shadow-sm">
               <CodeIcon className="size-7" />
             </div>
             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
@@ -4393,7 +4393,7 @@ function CodeHostUnavailableView(props: {
 
           {/* Copyable Build Command */}
           {!isProjectFolderMissing && (
-            <div className="relative mb-6 overflow-hidden rounded-surface border border-border/60 bg-muted/30 p-3.5 backdrop-blur-sm">
+            <div className="relative mb-6 overflow-hidden rounded-2xl border border-border/60 bg-muted/30 p-3.5 backdrop-blur-sm">
               <div className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 <span className="flex items-center gap-1.5">
                   <TerminalSquareIcon className="size-3.5 text-muted-foreground/80" />
@@ -4401,7 +4401,7 @@ function CodeHostUnavailableView(props: {
                 </span>
                 <span className="text-[10px] text-muted-foreground/60">One-time setup</span>
               </div>
-              <div className="flex items-center justify-between gap-3 rounded-surface border border-border/40 bg-background/80 px-3.5 py-2.5 font-mono text-xs text-foreground">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border/40 bg-background/80 px-3.5 py-2.5 font-mono text-xs text-foreground">
                 <code className="select-all overflow-x-auto whitespace-pre font-mono text-xs">
                   {buildCommand}
                 </code>
@@ -4410,12 +4410,12 @@ function CodeHostUnavailableView(props: {
                   variant="ghost"
                   size="xs"
                   onClick={handleCopy}
-                  className="shrink-0 gap-1.5 rounded-control text-xs font-sans text-muted-foreground hover:text-foreground"
+                  className="shrink-0 gap-1.5 rounded-full text-xs font-sans text-muted-foreground hover:text-foreground"
                 >
                   {copied ? (
                     <>
-                      <CheckIcon className="size-3.5 text-success" />
-                      <span className="text-success">Copied</span>
+                      <CheckIcon className="size-3.5 text-emerald-500" />
+                      <span className="text-emerald-500">Copied</span>
                     </>
                   ) : (
                     <>
@@ -4430,7 +4430,7 @@ function CodeHostUnavailableView(props: {
 
           {/* Unified Action Buttons */}
           <div className="relative flex flex-wrap items-center gap-2.5 pt-1">
-            <Button type="button" onClick={props.onOpenInEditor} className="gap-2 rounded-control">
+            <Button type="button" onClick={props.onOpenInEditor} className="gap-2 rounded-full">
               <ExternalLinkIcon className="size-3.5" />
               Open in External Editor
             </Button>
@@ -4438,7 +4438,7 @@ function CodeHostUnavailableView(props: {
               type="button"
               variant="outline"
               onClick={props.onRetry}
-              className="gap-2 rounded-control"
+              className="gap-2 rounded-full"
             >
               <RefreshCwIcon className="size-3.5" />
               Retry Connection
@@ -4447,7 +4447,7 @@ function CodeHostUnavailableView(props: {
               type="button"
               variant="outline"
               onClick={() => openWelcomeWizard()}
-              className="gap-2 rounded-control"
+              className="gap-2 rounded-full"
             >
               <CompassIcon className="size-3.5" />
               Open Setup Wizard
@@ -4482,14 +4482,14 @@ function CodeHostUnavailableView(props: {
             </div>
 
             {showDiagnostics && (
-              <div className="mt-3 space-y-2 rounded-surface border border-border/50 bg-muted/20 p-3.5 font-mono text-[11px] text-muted-foreground">
+              <div className="mt-3 space-y-2 rounded-xl border border-border/50 bg-muted/20 p-3.5 font-mono text-[11px] text-muted-foreground">
                 <div>
                   <span className="font-semibold text-foreground/80">Workspace Root: </span>
                   <span className="break-all">{props.project.cwd}</span>
                 </div>
                 <div>
                   <span className="font-semibold text-foreground/80">Diagnostic Info: </span>
-                  <p className="mt-1 whitespace-pre-wrap break-all rounded-small bg-background/50 p-2 font-mono text-[10px] text-muted-foreground/90">
+                  <p className="mt-1 whitespace-pre-wrap break-all rounded bg-background/50 p-2 font-mono text-[10px] text-muted-foreground/90">
                     {rawReason}
                   </p>
                 </div>
@@ -4623,7 +4623,7 @@ function FallbackCodeTool(props: { project: Project }) {
             </Button>
           </div>
 
-          <div className="rounded-surface border border-border/70 bg-background/70 p-4 text-sm">
+          <div className="rounded-2xl border border-border/70 bg-background/70 p-4 text-sm">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-medium text-foreground">Workspace Root</div>
@@ -4631,7 +4631,7 @@ function FallbackCodeTool(props: { project: Project }) {
               </div>
               <Badge variant="outline">Nonce {codeState.navigationNonce}</Badge>
             </div>
-            <div className="mt-4 rounded-surface border border-border/60 bg-background/80 p-3">
+            <div className="mt-4 rounded-xl border border-border/60 bg-background/80 p-3">
               <div className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
                 Current Handoff
               </div>
@@ -4650,15 +4650,15 @@ function FallbackCodeTool(props: { project: Project }) {
               placeholder="Search files and folders in this project"
             />
           </div>
-          <ScrollArea className="min-h-0 flex-1 rounded-surface border border-border/70">
+          <ScrollArea className="min-h-0 flex-1 rounded-xl border border-border/70">
             <div className="space-y-1 p-2">
               {trimmedQuery.length === 0 ? (
                 focusedRelativePath ? (
-                  <div className="rounded-surface border border-border/60 bg-background/70 p-2">
+                  <div className="rounded-xl border border-border/60 bg-background/70 p-2">
                     <div className="px-2 pb-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
                       Last Focused File
                     </div>
-                    <div className="flex items-center gap-2 rounded-control px-2 py-2">
+                    <div className="flex items-center gap-2 rounded-lg px-2 py-2">
                       <VscodeEntryIcon
                         pathValue={focusedRelativePath}
                         kind="file"
@@ -4687,7 +4687,7 @@ function FallbackCodeTool(props: { project: Project }) {
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-surface border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
+                  <div className="rounded-xl border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
                     Start typing to search the project tree. When Git or Agents hands a file off to
                     Code, it will appear here too.
                   </div>
@@ -4699,7 +4699,7 @@ function FallbackCodeTool(props: { project: Project }) {
                   <div
                     key={entry.path}
                     className={cn(
-                      "flex items-center gap-2 rounded-control border border-transparent px-2 py-2 transition-colors",
+                      "flex items-center gap-2 rounded-xl border border-transparent px-2 py-2 transition-colors",
                       focusedRelativePath === entry.path && entry.kind === "file"
                         ? "border-primary/40 bg-primary/10"
                         : "hover:border-border/70 hover:bg-accent/50",
@@ -4860,28 +4860,28 @@ function CodeWorkbenchSkeleton(props: { error: string | null }) {
         {[60, 80, 48, 70, 54, 66].map((width, index) => (
           <div
             key={index}
-            className="h-2.5 animate-pulse rounded-small bg-muted"
+            className="h-2.5 animate-pulse rounded bg-muted"
             style={{ width: `${width}%`, animationDelay: `${index * 90}ms` }}
           />
         ))}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3">
-          <div className="h-4 w-24 animate-pulse rounded-small bg-muted" />
-          <div className="h-4 w-20 animate-pulse rounded-small bg-muted/60" />
+          <div className="h-4 w-24 animate-pulse rounded bg-muted" />
+          <div className="h-4 w-20 animate-pulse rounded bg-muted/60" />
         </div>
         <div className="relative flex-1 p-5">
           <div className="flex flex-col gap-2.5">
             {rows.map((width, index) => (
               <div
                 key={index}
-                className="h-2.5 animate-pulse rounded-small bg-muted/70"
+                className="h-2.5 animate-pulse rounded bg-muted/70"
                 style={{ width: `${width}%`, animationDelay: `${index * 70}ms` }}
               />
             ))}
           </div>
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="rounded-surface border border-border/70 bg-background/90 px-5 py-4 text-sm text-muted-foreground shadow-lg backdrop-blur-sm">
+            <div className="rounded-2xl border border-border/70 bg-background/90 px-5 py-4 text-sm text-muted-foreground shadow-lg backdrop-blur-sm">
               {props.error ?? "Building your editor…"}
             </div>
           </div>
@@ -5441,7 +5441,7 @@ function DesktopCodeTool(props: { project: Project }) {
                 aria-pressed={showSideChatHistory}
                 onClick={() => setShowSideChatHistory((open) => !open)}
                 className={cn(
-                  "flex size-7 items-center justify-center rounded-control text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                   showSideChatHistory && "bg-accent text-foreground",
                 )}
               >
@@ -5451,7 +5451,7 @@ function DesktopCodeTool(props: { project: Project }) {
                 type="button"
                 aria-label={t("New chat thread")}
                 onClick={() => void onNewSideChatThread()}
-                className="flex size-7 items-center justify-center rounded-control text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <PlusIcon className="size-4" />
               </button>
@@ -5477,7 +5477,7 @@ function DesktopCodeTool(props: { project: Project }) {
                           setShowSideChatHistory(false);
                         }}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                          "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
                           thread.id === sideChatThreadId
                             ? "bg-accent/60 text-foreground"
                             : "text-muted-foreground",
@@ -6965,7 +6965,7 @@ function GitTool(props: {
           <div className="flex flex-col min-h-0 min-w-0 gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex items-center gap-3">
-                <div className="flex size-10 items-center justify-center rounded-surface bg-primary/10 text-foreground">
+                <div className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-foreground">
                   <GitBranchIcon className="size-5" />
                 </div>
                 <div className="min-w-0">
@@ -6983,7 +6983,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-control gap-1.5"
+                  className="rounded-full gap-1.5"
                   onClick={() => {
                     // Suggest the next patch version (e.g. 1.2.15 → 1.2.16) so a
                     // release is one click; still editable for minor/major bumps.
@@ -7003,7 +7003,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-control gap-1.5"
+                  className="rounded-full gap-1.5"
                   onClick={() => {
                     emitGitWorkspaceTelemetry("git_terminal_dock_toggled", {
                       open: !terminalOpen,
@@ -7018,7 +7018,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant={isBasicMode ? "outline" : "default"}
-                  className="rounded-control"
+                  className="rounded-full"
                   onClick={() => {
                     const nextMode = isBasicMode ? "advanced" : "basic";
                     if (nextMode === "advanced") {
@@ -7032,14 +7032,14 @@ function GitTool(props: {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-surface border border-border/40 bg-background/50 px-5 py-4 shadow-sm backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border/40 bg-background/50 px-5 py-4 shadow-sm backdrop-blur-xl">
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <Menu highlightItemOnHover={false}>
                   <MenuTrigger
                     render={
                       <button
                         type="button"
-                        className="flex items-center gap-2 rounded-control border border-border/50 bg-background/70 px-3 py-1.5 transition-colors hover:border-border hover:bg-background"
+                        className="flex items-center gap-2 rounded-full border border-border/50 bg-background/70 px-3 py-1.5 transition-colors hover:border-border hover:bg-background"
                       />
                     }
                   >
@@ -7113,7 +7113,7 @@ function GitTool(props: {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-control gap-1.5"
+                  className="rounded-full gap-1.5"
                   disabled={syncActionsDisabled}
                   onClick={handlePullLatest}
                   title="Download commits from the remote and merge them into your branch"
@@ -7121,7 +7121,7 @@ function GitTool(props: {
                   <ArrowDownIcon className="size-3.5" />
                   Pull
                   {behindCount > 0 ? (
-                    <span className="rounded-small bg-primary/15 px-1.5 text-[11px] font-semibold text-foreground">
+                    <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-semibold text-foreground">
                       {behindCount}
                     </span>
                   ) : null}
@@ -7129,7 +7129,7 @@ function GitTool(props: {
                 <Button
                   type="button"
                   size="sm"
-                  className="rounded-control gap-1.5"
+                  className="rounded-full gap-1.5"
                   disabled={syncActionsDisabled}
                   onClick={handlePushCurrentBranch}
                   title="Upload your local commits to the remote (e.g. GitHub)"
@@ -7137,7 +7137,7 @@ function GitTool(props: {
                   <ArrowUpIcon className="size-3.5" />
                   Push
                   {aheadCount > 0 ? (
-                    <span className="rounded-small bg-primary-foreground/20 px-1.5 text-[11px] font-semibold">
+                    <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px] font-semibold">
                       {aheadCount}
                     </span>
                   ) : null}
@@ -7146,7 +7146,7 @@ function GitTool(props: {
                   type="button"
                   size="icon-sm"
                   variant="ghost"
-                  className="rounded-control"
+                  className="rounded-full"
                   disabled={syncActionsDisabled}
                   onClick={handleFetchLatest}
                   aria-label="Fetch latest"
@@ -7158,7 +7158,7 @@ function GitTool(props: {
             </div>
 
             {currentOperation ? (
-              <div className="rounded-surface border border-warning/30 bg-warning/5 p-4">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-foreground">
@@ -7184,7 +7184,7 @@ function GitTool(props: {
                   <Button
                     type="button"
                     size="sm"
-                    className="rounded-control"
+                    className="rounded-full"
                     disabled={gitTaskInFlight !== null}
                     onClick={handleContinueOperation}
                   >
@@ -7195,7 +7195,7 @@ function GitTool(props: {
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="rounded-control"
+                      className="rounded-full"
                       disabled={gitTaskInFlight !== null}
                       onClick={handleSkipRebase}
                     >
@@ -7206,7 +7206,7 @@ function GitTool(props: {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-control text-destructive hover:text-destructive"
+                    className="rounded-full text-destructive hover:text-destructive"
                     disabled={gitTaskInFlight !== null}
                     onClick={() => void handleAbortOperation()}
                   >
@@ -7227,7 +7227,7 @@ function GitTool(props: {
             />
 
             <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(320px,0.82fr)_minmax(0,1fr)]">
-              <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5">
+              <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5">
                 <div className="mb-4 flex min-w-0 flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-semibold text-foreground">Changes</h3>
@@ -7237,7 +7237,7 @@ function GitTool(props: {
                       </Badge>
                     )}
                     {stagedFiles.length > 0 && (
-                      <span className="rounded-small bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                      <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                         {stagedFiles.length} staged
                       </span>
                     )}
@@ -7269,7 +7269,7 @@ function GitTool(props: {
 
                 <div className="space-y-4">
                   {conflictedFiles.length > 0 ? (
-                    <div className="rounded-surface border border-destructive/30 bg-destructive/5 p-4">
+                    <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
                       <div className="text-sm font-semibold text-foreground">
                         {conflictedFiles.length} merge conflict
                         {conflictedFiles.length === 1 ? "" : "s"} to resolve
@@ -7371,14 +7371,14 @@ function GitTool(props: {
                     onDiscardFile={handleDiscardFile}
                   />
                   {!hasWorkingTreeChanges ? (
-                    <div className="rounded-surface border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
+                    <div className="rounded-xl border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
                       {gitStatusQuery.isLoading ? "Loading changes..." : "Working tree is clean."}
                     </div>
                   ) : null}
                 </div>
               </div>
 
-              <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5 flex flex-col min-h-[500px]">
+              <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 backdrop-blur-xl shadow-sm p-5 flex flex-col min-h-[500px]">
                 <div className="flex min-w-0 flex-row items-start justify-between gap-4 border-b border-border/40 pb-4 mb-4">
                   <div className="min-w-0">
                     <h3 className="text-base font-semibold text-foreground">Diff</h3>
@@ -7518,7 +7518,7 @@ function GitTool(props: {
 
                   {resolverFilePath ? (
                     <div className="grid min-h-0 flex-1 gap-4 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-                      <div className="flex min-h-0 flex-col gap-3 rounded-surface border border-border/70 bg-background/40 p-4">
+                      <div className="flex min-h-0 flex-col gap-3 rounded-xl border border-border/70 bg-background/40 p-4">
                         {conflictedFiles.length > 1 ? (
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-3">
@@ -7552,7 +7552,7 @@ function GitTool(props: {
                                 </Button>
                               </div>
                             </div>
-                            <ScrollArea className="max-h-28 rounded-surface border border-border/70 bg-background/60">
+                            <ScrollArea className="max-h-28 rounded-xl border border-border/70 bg-background/60">
                               <div className="flex gap-2 p-2">
                                 {conflictedFiles.map((file) => (
                                   <Button
@@ -7609,7 +7609,7 @@ function GitTool(props: {
                         </div>
                         {resolverMode === "manual" ? (
                           conflictSnapshotQuery.isLoading ? (
-                            <div className="rounded-surface border border-border/70 bg-background/60 px-3 py-4 text-sm text-muted-foreground">
+                            <div className="rounded-xl border border-border/70 bg-background/60 px-3 py-4 text-sm text-muted-foreground">
                               Loading base / ours / theirs…
                             </div>
                           ) : (
@@ -7746,7 +7746,7 @@ function GitTool(props: {
                           ) : null}
                         </div>
                         {resolverMode === "ai" ? (
-                          <div className="rounded-surface border border-dashed border-border/70 bg-background/60 p-3 text-sm text-muted-foreground">
+                          <div className="rounded-xl border border-dashed border-border/70 bg-background/60 p-3 text-sm text-muted-foreground">
                             {!activeAgentsThread
                               ? "AI conflict fix uses this project's Agents runtime. Open Agents or create a thread, then generate the fix from this same panel."
                               : aiConflictState.status === "waiting"
@@ -7759,7 +7759,7 @@ function GitTool(props: {
                                     : "Use Generate Fix to send this conflicted file to the current Agents thread and review the returned proposal here."}
                           </div>
                         ) : conflictFileQuery.isLoading ? (
-                          <div className="rounded-surface border border-border/70 p-4 text-sm text-muted-foreground">
+                          <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
                             Loading conflicted file...
                           </div>
                         ) : (
@@ -7784,7 +7784,7 @@ function GitTool(props: {
                           </div>
                         )}
                       </div>
-                      <div className="flex min-h-0 flex-col rounded-surface border border-border/70 bg-background/40">
+                      <div className="flex min-h-0 flex-col rounded-xl border border-border/70 bg-background/40">
                         <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
                           <div>
                             <div className="text-sm font-medium text-foreground">Patch Preview</div>
@@ -7818,13 +7818,13 @@ function GitTool(props: {
                       </div>
                     </div>
                   ) : diffQuery.isLoading ? (
-                    <div className="rounded-surface border border-border/70 p-4 text-sm text-muted-foreground">
+                    <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
                       Loading diff...
                     </div>
                   ) : diffQuery.data ? (
                     <div className="flex min-h-0 flex-1 flex-col gap-3">
                       {selectedPath ? (
-                        <div className="rounded-surface border border-border/70 bg-background/40 p-3">
+                        <div className="rounded-xl border border-border/70 bg-background/40 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <div className="text-sm font-medium text-foreground">
@@ -7846,20 +7846,20 @@ function GitTool(props: {
                             )}
                           </div>
                           {hunkActionState.unavailableReason ? (
-                            <div className="mt-3 rounded-control border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
+                            <div className="mt-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
                               {hunkActionState.unavailableReason}
                             </div>
                           ) : selectedPatchHunks.length === 0 ? (
-                            <div className="mt-3 rounded-control border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
+                            <div className="mt-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
                               No hunks were parsed from this diff.
                             </div>
                           ) : (
-                            <ScrollArea className="mt-3 h-36 rounded-control border border-border/70">
+                            <ScrollArea className="mt-3 h-36 rounded-lg border border-border/70">
                               <div className="space-y-2 p-2">
                                 {selectedPatchHunks.map((hunk, index) => (
                                   <div
                                     key={`${selectedPath}:hunk:${hunk.deletionStart}:${hunk.additionStart}:${hunk.deletionLineIndex}:${hunk.additionLineIndex}`}
-                                    className="rounded-control border border-border/70 bg-card/40 px-3 py-2"
+                                    className="rounded-lg border border-border/70 bg-card/40 px-3 py-2"
                                   >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div>
@@ -7920,7 +7920,7 @@ function GitTool(props: {
                       />
                     </div>
                   ) : (
-                    <div className="space-y-3 rounded-surface border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
+                    <div className="space-y-3 rounded-xl border border-dashed border-border/80 p-4 text-sm text-muted-foreground">
                       {changedFiles.length > 0 ? (
                         <div className="space-y-2">
                           <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
@@ -7952,7 +7952,7 @@ function GitTool(props: {
               </div>
             </div>
 
-            <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
+            <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-base font-semibold text-foreground">History</h3>
                 <div className="flex items-center gap-2">
@@ -7986,11 +7986,11 @@ function GitTool(props: {
                 </div>
               </div>
               {historyCommits.length === 0 ? (
-                <div className="rounded-surface border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border/40 bg-muted/10 px-4 py-8 text-center text-sm text-muted-foreground">
                   {historyQuery.isLoading ? "Loading commits…" : "No commits yet."}
                 </div>
               ) : (
-                <ScrollArea className="max-h-[440px] rounded-surface border border-border/40">
+                <ScrollArea className="max-h-[440px] rounded-xl border border-border/40">
                   <div className="space-y-0.5 p-2">
                     {historyCommits.map((commit, index) => (
                       <button
@@ -8004,7 +8004,7 @@ function GitTool(props: {
                           );
                         }}
                         className={cn(
-                          "flex w-full gap-3 rounded-control px-3 py-2 text-left transition-colors hover:bg-accent",
+                          "flex w-full gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent",
                           activeHistoryCommit?.sha === commit.sha &&
                             !selectedPath &&
                             "bg-primary/10",
@@ -8061,7 +8061,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4 pt-6">
-                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     New Branch
                   </div>
@@ -8091,7 +8091,7 @@ function GitTool(props: {
                   </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-surface border border-border/70 bg-background/70 p-3">
+                  <div className="rounded-xl border border-border/70 bg-background/70 p-3">
                     <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                       Local
                     </div>
@@ -8099,7 +8099,7 @@ function GitTool(props: {
                       {localBranches.length}
                     </div>
                   </div>
-                  <div className="rounded-surface border border-border/70 bg-background/70 p-3">
+                  <div className="rounded-xl border border-border/70 bg-background/70 p-3">
                     <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                       Remote
                     </div>
@@ -8108,14 +8108,14 @@ function GitTool(props: {
                     </div>
                   </div>
                 </div>
-                <ScrollArea className="max-h-72 rounded-surface border border-border/70">
+                <ScrollArea className="max-h-72 rounded-xl border border-border/70">
                   <div className="space-y-1 p-2">
                     {branchesQuery.data?.branches.length ? (
                       branchesQuery.data.branches.map((branch: GitBranch) => (
                         <div
                           key={`${branch.isRemote ? "remote" : "local"}:${branch.name}`}
                           className={cn(
-                            "rounded-control border px-3 py-2 text-sm",
+                            "rounded-lg border px-3 py-2 text-sm",
                             branchToolsTarget === branch.name && !branch.isRemote
                               ? "border-primary/40 bg-primary/10"
                               : "border-border/60 bg-background/30",
@@ -8173,7 +8173,7 @@ function GitTool(props: {
                   </div>
                 </ScrollArea>
                 <Collapsible open={branchManagerOpen} onOpenChange={setBranchManagerOpen}>
-                  <div className="rounded-surface border border-border/70 bg-background/60">
+                  <div className="rounded-xl border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">Branch management</div>
@@ -8329,7 +8329,7 @@ function GitTool(props: {
               </CardHeader>
               <CardContent className="space-y-3 pt-6">
                 <Collapsible open={advancedActionsOpen} onOpenChange={setAdvancedActionsOpen}>
-                  <div className="rounded-surface border border-border/70 bg-background/60">
+                  <div className="rounded-xl border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">Merge / Rebase</div>
@@ -8348,7 +8348,7 @@ function GitTool(props: {
                     <CollapsibleContent className="border-t border-border/70">
                       <div className="space-y-3 p-3">
                         {currentOperation ? (
-                          <div className="rounded-control border border-border/70 bg-background/50 p-3 text-sm text-muted-foreground">
+                          <div className="rounded-lg border border-border/70 bg-background/50 p-3 text-sm text-muted-foreground">
                             The active {currentOperation.kind} is already surfaced in the main
                             workspace above.
                           </div>
@@ -8477,7 +8477,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 pt-6">
-                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     Revert / Cherry-pick
                   </div>
@@ -8515,7 +8515,7 @@ function GitTool(props: {
                     </Button>
                   </div>
                 </div>
-                <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3">
+                <div className="space-y-2 rounded-xl border border-border/70 bg-background/70 p-3">
                   <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     Create tag
                   </div>
@@ -8561,7 +8561,7 @@ function GitTool(props: {
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4 pt-6">
-                <ScrollArea className="max-h-80 rounded-surface border border-border/70">
+                <ScrollArea className="max-h-80 rounded-xl border border-border/70">
                   <div className="space-y-1 p-2">
                     {historyCommits.length ? (
                       historyCommits.map((commit, index) => (
@@ -8576,7 +8576,7 @@ function GitTool(props: {
                             );
                           }}
                           className={cn(
-                            "flex w-full gap-3 rounded-control px-3 py-2 text-left transition-colors hover:bg-accent",
+                            "flex w-full gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent",
                             activeHistoryCommit?.sha === commit.sha &&
                               !selectedPath &&
                               "bg-primary/10",
@@ -8641,7 +8641,7 @@ function GitTool(props: {
                   </div>
                 </ScrollArea>
                 <Collapsible open={stashPanelOpen} onOpenChange={setStashPanelOpen}>
-                  <div className="rounded-surface border border-border/70 bg-background/60">
+                  <div className="rounded-xl border border-border/70 bg-background/60">
                     <CollapsibleTrigger className="flex w-full min-w-0 items-center justify-between gap-3 px-3 py-3 text-left">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground">
@@ -8681,13 +8681,13 @@ function GitTool(props: {
                           </Button>
                         </div>
                         <Separator />
-                        <ScrollArea className="h-56 rounded-control border border-border/70">
+                        <ScrollArea className="h-56 rounded-lg border border-border/70">
                           <div className="space-y-2 p-2">
                             {stashEntries.length ? (
                               stashEntries.map((entry) => (
                                 <div
                                   key={entry.stashRef}
-                                  className="rounded-control border border-border/70 bg-card/40 p-2"
+                                  className="rounded-lg border border-border/70 bg-card/40 p-2"
                                 >
                                   <div className="text-sm font-medium text-foreground">
                                     {entry.stashRef}
@@ -8796,7 +8796,7 @@ function GitTool(props: {
                   </SelectPopup>
                 </Select>
               </label>
-              <div className="rounded-control bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+              <div className="rounded-md bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
                 {releaseVersion.trim().length > 0 && releaseBranch.trim().length > 0
                   ? `gh workflow run release.yml --ref ${releaseBranch.trim()} --field version=${releaseVersion.trim().replace(/^v/, "")}`
                   : "Type a version and pick a branch to enable the release."}
@@ -8989,10 +8989,10 @@ function GitChangeSection(props: {
     props.title === "Conflicts"
       ? "bg-destructive"
       : props.title === "Staged"
-        ? "bg-success"
+        ? "bg-emerald-500"
         : props.title === "Untracked"
-          ? "bg-info"
-          : "bg-warning";
+          ? "bg-sky-500"
+          : "bg-amber-500";
   if (props.files.length === 0) {
     return null;
   }
@@ -9015,7 +9015,7 @@ function GitChangeSection(props: {
             <div
               key={`${props.title}:${file.path}`}
               className={cn(
-                "group flex items-center gap-2.5 rounded-control border px-2.5 py-1.5 transition-colors",
+                "group flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5 transition-colors",
                 isSelected
                   ? "border-primary/40 bg-primary/10"
                   : "border-transparent hover:border-border/50 hover:bg-muted/30",
@@ -9141,7 +9141,7 @@ function GitConflictTextPane(props: {
   contents: string | null | undefined;
 }) {
   return (
-    <div className="min-h-0 rounded-surface border border-border/70 bg-background/60">
+    <div className="min-h-0 rounded-xl border border-border/70 bg-background/60">
       <div className="border-b border-border/70 px-3 py-2">
         <div className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
           {props.title}
@@ -9490,16 +9490,16 @@ function DesktopBrowserChrome(props: {
             {props.sessionState.pendingPermission ? (
               <div
                 role="alert"
-                className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-small bg-warning/10 border border-warning/25 text-xs text-foreground"
+                className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded bg-amber-500/10 border border-amber-500/25 text-xs text-foreground"
               >
                 <div className="flex items-center gap-2 min-w-0 truncate">
-                  <ShieldAlertIcon className="size-4 text-warning shrink-0" />
+                  <ShieldAlertIcon className="size-4 text-amber-500 shrink-0" />
                   <span className="truncate">
                     <strong className="font-semibold text-foreground">
                       {props.sessionState.pendingPermission.origin}
                     </strong>{" "}
                     wants access to{" "}
-                    <span className="font-semibold text-warning">
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">
                       {props.sessionState.pendingPermission.permission}
                     </span>
                   </span>
@@ -9559,7 +9559,7 @@ function DesktopBrowserChrome(props: {
               }
               address={
                 <form
-                  className="flex h-9 min-w-0 items-center gap-1 rounded-control border border-border/70 bg-muted/40 px-1.5 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
+                  className="flex h-9 min-w-0 items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-1.5 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
                   onSubmit={(event) => {
                     event.preventDefault();
                     props.submitDraftUrl();
@@ -9791,7 +9791,7 @@ function DesktopBrowserChrome(props: {
         createPortal(
           <div className="flex items-center gap-1.5 pr-1">
             {activeRecordingControls}
-            <div className="flex items-center rounded-control border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
+            <div className="flex items-center rounded-lg border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
               <div className="flex items-center">
                 <Tooltip>
                   <TooltipTrigger
@@ -9800,7 +9800,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
+                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
                         disabled={!props.sessionState.canGoBack}
                         onClick={() => void bridge?.goBackBrowserSession(sessionArg)}
                         aria-label="Back"
@@ -9820,7 +9820,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
+                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95 disabled:opacity-30 disabled:pointer-events-none"
                         disabled={!props.sessionState.canGoForward}
                         onClick={() => void bridge?.goForwardBrowserSession(sessionArg)}
                         aria-label="Forward"
@@ -9840,7 +9840,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
                         onClick={() => void bridge?.reloadBrowserSession(sessionArg)}
                         aria-label={
                           props.sessionState.loading
@@ -9874,7 +9874,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
                         onClick={() => props.setIsChromeExpanded(true)}
                         aria-label={`Show ${props.title} controls`}
                       >
@@ -9893,7 +9893,7 @@ function DesktopBrowserChrome(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        className="h-6 w-6 rounded-small text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
+                        className="h-6 w-6 rounded-md text-muted-foreground hover:bg-accent/80 hover:text-foreground transition duration-150 active:scale-95"
                         onClick={openExternally}
                         disabled={!openExternally}
                         aria-label={`Open ${props.title} externally`}
@@ -10444,10 +10444,10 @@ function DesktopBrowserTool(props: {
           </CardHeader>
           <CardContent className="pt-6">
             {isRemoteProject && urlPort !== null ? null : (
-              <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
-                <ExternalLinkIcon className="size-3.5" />
-                Open In Browser
-              </Button>
+            <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
+              <ExternalLinkIcon className="size-3.5" />
+              Open In Browser
+            </Button>
             )}
           </CardContent>
         </Card>
@@ -10479,7 +10479,7 @@ function DesktopBrowserTool(props: {
           ref={startupOverlayMotionRef}
           className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/80 backdrop-blur-xl"
         >
-          <div className="pointer-events-auto max-w-md w-full rounded-surface border border-border bg-card shadow-2xl p-5 space-y-5">
+          <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-5">
             <div className="flex items-center justify-between border-b border-border/60 pb-3.5">
               <div className="flex items-center gap-2.5">
                 <ServerIcon className="size-4 text-muted-foreground shrink-0" />
@@ -10490,7 +10490,7 @@ function DesktopBrowserTool(props: {
                   <p className="text-[11px] text-muted-foreground font-mono">{normalizedUrl}</p>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-small border border-primary/30 bg-primary/10 px-2.5 py-1 text-[10px] font-medium text-foreground">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[10px] font-medium text-foreground">
                 <Spinner className="size-3" />
                 Starting
               </span>
@@ -10761,7 +10761,7 @@ function EmbeddedBrowserTool(props: {
         </CardContent>
       </Card>
 
-      <div className="relative z-0 min-h-0 flex-1 overflow-hidden rounded-surface border border-border/70 bg-card p-1.5">
+      <div className="relative z-0 min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/70 bg-card p-1.5">
         {isLocalOffline ? (
           <UniversalDevServerOfflineNotice
             preset={matchingIdlePreset}
@@ -10791,7 +10791,7 @@ function EmbeddedBrowserTool(props: {
         ) : (
           <div className="flex h-full min-h-0 items-center justify-center overflow-hidden">
             <div
-              className="overflow-hidden rounded-control border border-border/70 bg-background shadow-lg"
+              className="overflow-hidden rounded-xl border border-border/70 bg-background shadow-lg"
               style={{
                 width: viewportWidth ? `min(${viewportWidth}px, 100%)` : "100%",
                 height: viewportHeight ? `min(${viewportHeight}px, 100%)` : "100%",
@@ -10885,7 +10885,7 @@ function UniversalDevServerOfflineNotice(props: {
       ref={motionRef}
       className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6 bg-background/80 backdrop-blur-xl"
     >
-      <div className="pointer-events-auto max-w-md w-full rounded-surface border border-border bg-card shadow-2xl p-5 space-y-5">
+      <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-border bg-card shadow-2xl p-5 space-y-5">
         {/* Header section with clean unboxed icon and subtle monotone pill */}
         <div className="flex items-center justify-between border-b border-border/60 pb-3.5">
           <div className="flex items-center gap-2.5">
@@ -10897,7 +10897,7 @@ function UniversalDevServerOfflineNotice(props: {
               <p className="text-[11px] text-muted-foreground font-mono">{props.url}</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-small border border-border bg-muted/50 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
             <span className="size-1.5 rounded-full bg-muted-foreground/60" />
             Not responding
           </span>
@@ -11548,7 +11548,7 @@ function CustomEmbedTool(props: {
         </CardContent>
       </Card>
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-surface border border-border/70 bg-card p-4">
+      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-border/70 bg-card p-4">
         {embedBlocked ? (
           <div className="flex h-full min-h-[24rem] items-center justify-center">
             <Card className="max-w-lg">
@@ -11567,7 +11567,7 @@ function CustomEmbedTool(props: {
             </Card>
           </div>
         ) : (
-          <div className="h-full overflow-hidden rounded-control border border-border/70 bg-background">
+          <div className="h-full overflow-hidden rounded-2xl border border-border/70 bg-background">
             {loading ? (
               <div className="flex h-12 items-center justify-center border-b border-border/70 bg-muted/30 text-sm text-muted-foreground">
                 <Spinner className="mr-2 size-4" />
@@ -11662,12 +11662,12 @@ function CustomProcessTool(props: {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div className="pointer-events-none absolute right-3 top-3 z-20">
-        <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-control border border-border/80 bg-background/80 p-0.5 shadow-sm backdrop-blur-sm">
+        <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background/80 shadow-sm backdrop-blur-sm">
           <Button
             type="button"
             size="icon-xs"
             variant="ghost"
-            className="rounded-small"
+            className="rounded-none"
             onClick={() => props.onRestartProcess(props.process.id)}
             aria-label={`Restart ${props.process.label}`}
           >
@@ -11679,7 +11679,7 @@ function CustomProcessTool(props: {
               type="button"
               size="icon-xs"
               variant="ghost"
-              className="rounded-small"
+              className="rounded-none"
               onClick={() => props.onStopProcess(props.process.id)}
               aria-label={`Stop ${props.process.label}`}
             >
@@ -11690,7 +11690,7 @@ function CustomProcessTool(props: {
               type="button"
               size="icon-xs"
               variant="ghost"
-              className="rounded-small"
+              className="rounded-none"
               onClick={() => props.onRunProcess(props.process.id)}
               aria-label={`Start ${props.process.label}`}
             >
@@ -12272,7 +12272,7 @@ function ServerTool(props: {
                           type="button"
                           onClick={() => selectPreset(preset.id)}
                           className={cn(
-                            "w-full flex items-center justify-between px-3 py-2.5 rounded-surface text-left text-sm transition-all border border-transparent cursor-pointer",
+                            "w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm transition-all border border-transparent cursor-pointer",
                             isSelected
                               ? "bg-accent text-accent-foreground font-medium border-border/70"
                               : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -12359,7 +12359,7 @@ function ServerTool(props: {
                     {/* Validation notice */}
                     {(!editingPresetDraft.label?.trim() ||
                       !editingPresetDraft.commands?.some((c: string) => c.trim().length > 0)) && (
-                      <div className="rounded-surface border border-border bg-muted px-3 py-2.5 text-xs text-muted-foreground leading-normal">
+                      <div className="rounded-xl border border-border bg-muted px-3 py-2.5 text-xs text-muted-foreground leading-normal">
                         Each preset needs a label and at least one command step before saving.
                       </div>
                     )}
@@ -12368,7 +12368,7 @@ function ServerTool(props: {
                   <div className="space-y-6">
                     <div>
                       <div className="flex items-center gap-3">
-                        <div className="flex size-10 items-center justify-center rounded-surface bg-muted/60 border border-border/60 shrink-0 text-foreground">
+                        <div className="flex size-10 items-center justify-center rounded-xl bg-muted/60 border border-border/60 shrink-0 text-foreground">
                           {resolvePresetIconElement(selectedPreset, "size-5")}
                         </div>
                         <div className="min-w-0">
@@ -12411,7 +12411,7 @@ function ServerTool(props: {
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                         Command Steps
                       </div>
-                      <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 font-mono text-xs leading-relaxed text-foreground space-y-1 max-h-48 overflow-y-auto">
+                      <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 font-mono text-xs leading-relaxed text-foreground space-y-1 max-h-48 overflow-y-auto">
                         {selectedPreset.commands.map((cmd, idx) => (
                           <div key={idx} className="truncate flex items-start gap-2">
                             <span className="text-muted-foreground/60 w-4 text-right shrink-0">
@@ -12436,7 +12436,7 @@ function ServerTool(props: {
                           <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                             Browser Tool Integration
                           </div>
-                          <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
+                          <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
                             <div className="flex justify-between border-b border-border/40 pb-3">
                               <span className="text-muted-foreground">URL Target</span>
                               {selectedPreset.previewUrl ? (
@@ -12469,7 +12469,7 @@ function ServerTool(props: {
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                           Configuration
                         </div>
-                        <div className="rounded-surface border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
+                        <div className="rounded-xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-foreground space-y-3">
                           <div
                             className={cn(
                               "flex justify-between",
@@ -13465,11 +13465,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       let api: Awaited<ReturnType<typeof environmentApi>>;
       try {
         api = await environmentApi(thread.environmentId);
-        await api.orchestration.dispatchCommand({
-          type: "thread.delete",
-          commandId: newCommandId(),
-          threadId: thread.id,
-        });
+      await api.orchestration.dispatchCommand({
+        type: "thread.delete",
+        commandId: newCommandId(),
+        threadId: thread.id,
+      });
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -13940,9 +13940,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   );
   const splitGitTerminal = useCallback(
     (direction: TerminalSplitDirection) => {
-      if (!gitTerminalThreadId) return;
+    if (!gitTerminalThreadId) return;
       storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`, direction);
-      setShellTerminalFocusRequestId((value) => value + 1);
+    setShellTerminalFocusRequestId((value) => value + 1);
     },
     [gitTerminalThreadId, storeSplitTerminal],
   );
@@ -14095,9 +14095,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   );
   const splitServerTerminal = useCallback(
     (direction: TerminalSplitDirection) => {
-      if (!serverThreadId) return;
+    if (!serverThreadId) return;
       storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`, direction);
-      setShellTerminalFocusRequestId((value) => value + 1);
+    setShellTerminalFocusRequestId((value) => value + 1);
     },
     [serverThreadId, storeSplitTerminal],
   );
@@ -16453,7 +16453,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             "workspace-content-host relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
             isInterfaceStudy &&
               !isSettingsSurfaceActive &&
-              "study-workspace-card rounded-surface bg-card relative z-1",
+              "study-workspace-card rounded-xl bg-card relative z-1",
           )}
         >
           <ToolErrorBoundary
