@@ -1,6 +1,7 @@
 import type { ThreadId } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { environmentApi } from "~/connection/environmentApiRegistry";
+import { useEnvironmentKind } from "~/connection/environmentKind";
 import { useActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 
 export const taskFolderQueryKey = (scope: string) => ["workspace", "task-folder", scope] as const;
@@ -8,8 +9,9 @@ export const taskFolderQueryKey = (scope: string) => ["workspace", "task-folder"
 export function useTaskFolderRepositories(threadId?: ThreadId | null) {
   const target = useActiveProjectTarget(threadId);
   const environmentId = target?.environmentId ?? undefined;
+  const isT3 = useEnvironmentKind(environmentId) === "t3";
   const taskTarget =
-    target?.threadId && target.cwd !== target.projectCwd
+    !isT3 && target?.threadId && target.cwd !== target.projectCwd
       ? { projectId: target.projectId, threadId: target.threadId }
       : null;
   const taskScope = JSON.stringify([

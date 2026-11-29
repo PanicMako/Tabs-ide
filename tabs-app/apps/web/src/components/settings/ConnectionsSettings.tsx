@@ -1,4 +1,5 @@
 import { OrbitGroup } from "../ui/orbit-group";
+import { useAtomValue } from "@effect/atom-react";
 import type { DesktopSshPasswordPromptRequest } from "@tabs/contracts";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -51,6 +52,8 @@ import {
   connectEnvironmentApi,
   connectedEnvironmentIds,
   disconnectEnvironmentApi,
+  onEnvironmentApiRegistryEvent,
+  remoteEnvironmentConnectionErrorsAtom,
 } from "~/connection/environmentApiRegistry";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { ManagedCloudConnections } from "./ManagedCloudConnections";
@@ -88,10 +91,12 @@ export function ConnectionsSettings() {
   const settingsAccessDescriptionId = useId();
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState("22");
+  const [useT3Server, setUseT3Server] = useState(false);
   const [savedConnections, setSavedConnections] = useState<readonly SavedManualConnection[]>([]);
   const [connectedIds, setConnectedIds] = useState<ReadonlySet<string>>(
     () => new Set(connectedEnvironmentIds()),
   );
+  const connectionErrors = useAtomValue(remoteEnvironmentConnectionErrorsAtom);
   const [isLoadingSavedConnections, setIsLoadingSavedConnections] = useState(isDesktop);
   const [connectingEnvironmentId, setConnectingEnvironmentId] = useState<string | null>(null);
   const [removingEnvironmentId, setRemovingEnvironmentId] = useState<string | null>(null);
@@ -151,9 +156,13 @@ export function ConnectionsSettings() {
           : [...current, request],
       );
     });
+    const unsubscribeRegistry = onEnvironmentApiRegistryEvent(() =>
+      setConnectedIds(new Set(connectedEnvironmentIds())),
+    );
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeRegistry();
     };
   }, [isDesktop]);
 
@@ -197,6 +206,7 @@ export function ConnectionsSettings() {
     setIsAddOpen(false);
     setPairingCode("");
     setRequestSettingsAccess(false);
+    setUseT3Server(false);
   };
 
   const handleAddEnvironment = async () => {
@@ -235,12 +245,17 @@ export function ConnectionsSettings() {
         const at = sshHost.lastIndexOf("@");
         const hostname = at >= 0 ? sshHost.slice(at + 1) : sshHost;
         const username = at >= 0 ? sshHost.slice(0, at) : null;
-        await registerManualSsh({
+        const environmentId = await registerManualSsh({
           alias: sshHost,
           hostname,
           username,
           port: Number.parseInt(sshPort, 10),
+          ...(useT3Server ? { serverProduct: "t3" } : {}),
         });
+        if (useT3Server) {
+          setSavedConnections(await listManualConnections());
+          await connectEnvironmentApi(environmentId);
+        }
       }
       setSavedConnections(await listManualConnections());
       toastManager.add({
@@ -526,7 +541,7 @@ export function ConnectionsSettings() {
                             : "bg-muted-foreground/35",
                         )}
                       />
-                      {connection.kind === "ssh" ? (
+                      {connection.kind === "ssh" || connection.kind === "t3" ? (
                         <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
                       ) : (
                         <Link2Icon className="size-4 shrink-0 text-muted-foreground" />
@@ -542,10 +557,13 @@ export function ConnectionsSettings() {
                           className="truncate text-[11px] text-muted-foreground/80"
                           style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
                         >
-                          {connection.kind.toUpperCase()} · {connection.environmentId}
+                          {connection.kind === "t3" ? "SSH" : connection.kind.toUpperCase()} ·{" "}
+                          {connection.environmentId}
                         </div>
                       </div>
-                      <EnvironmentTriageButton environmentId={connection.environmentId} />
+                      {connection.kind !== "t3" ? (
+                        <EnvironmentTriageButton environmentId={connection.environmentId} />
+                      ) : null}
                       <Button
                         size="sm"
                         variant="secondary"
@@ -625,16 +643,26 @@ export function ConnectionsSettings() {
                         )}
                       </Button>
                     </div>
-                    <div className="mt-2 space-y-1.5 pl-[34px]">
-                      <ServerVersionStatus environmentId={connection.environmentId} />
-                      <ConnectedEnvironmentManagedPolicy environmentId={connection.environmentId} />
-                      {connection.kind !== "relay" ? (
-                        <StandaloneReleaseTracks
+                    {connection.kind === "t3" ? (
+                      connectionErrors.get(connection.environmentId) ? (
+                        <p role="status" className="mt-2 pl-[34px] text-xs text-destructive">
+                          {connectionErrors.get(connection.environmentId)}
+                        </p>
+                      ) : null
+                    ) : (
+                      <div className="mt-2 space-y-1.5 pl-[34px]">
+                        <ServerVersionStatus environmentId={connection.environmentId} />
+                        <ConnectedEnvironmentManagedPolicy
                           environmentId={connection.environmentId}
-                          label={connection.label}
                         />
-                      ) : null}
-                    </div>
+                        {connection.kind !== "relay" ? (
+                          <StandaloneReleaseTracks
+                            environmentId={connection.environmentId}
+                            label={connection.label}
+                          />
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -800,6 +828,14 @@ export function ConnectionsSettings() {
                           Uses local SSH config files, credentials, and secure port-forwarding
                           tunnels.
                         </span>
+                        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold">
+                          <Checkbox
+                            checked={useT3Server}
+                            disabled={isSavingConnection}
+                            onCheckedChange={setUseT3Server}
+                          />
+                          Use T3 Code on this host
+                        </label>
                       </div>
                     )}
 

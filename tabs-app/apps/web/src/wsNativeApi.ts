@@ -5,7 +5,13 @@ import type {
   SourceControlSignInInput,
   SourceControlStarredInput,
 } from "@tabs/contracts";
-import { VcsBranchStatus, type VcsStatusInput } from "@tabs/contracts";
+import {
+  VcsBranchStatus,
+  VcsListRefsResult,
+  VcsStatusResult,
+  type VcsListRefsInput,
+  type VcsStatusInput,
+} from "@tabs/contracts";
 import { mergeProviderWorkspaceSnapshots } from "@tabs/shared/providerWorkspaceSnapshots";
 import {
   hasOmittedBodies,
@@ -70,6 +76,10 @@ import { providerUsageSnapshots } from "./providerUsageSnapshots";
 import * as Schema from "effect/Schema";
 
 import { showContextMenuFallback } from "./contextMenuFallback";
+import {
+  decodeT3ServerConfig,
+  decodeT3ServerConfigStreamEvent,
+} from "./connection/sshEnvironmentCompatibility";
 import { WsTransport } from "./wsTransport";
 import { showCustomConfirm } from "./lib/customConfirm";
 
@@ -299,6 +309,7 @@ export function createWsNativeApi(options?: {
   if (singleton && instance) return instance.api;
 
   const transport = options?.transport ?? new WsTransport();
+  const stockT3 = transport.environmentKind === "t3";
 
   let verifiedTransferConnection: {
     environmentId: string;
@@ -455,8 +466,8 @@ export function createWsNativeApi(options?: {
   let workspaceProviders = singleton ? (latestV2Providers?.providers ?? []) : [];
   transport.subscribeRpc<ServerConfigStreamEvent>(
     WS_METHODS.subscribeServerConfig,
-    () => ({ workspaceSnapshotsOnDemand: true }),
-    Schema.decodeUnknownSync(ServerConfigStreamEvent),
+    () => (stockT3 ? {} : { workspaceSnapshotsOnDemand: true }),
+    stockT3 ? decodeT3ServerConfigStreamEvent : Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
         streamConfigEnvironmentId = event.config.environment.environmentId;
@@ -1010,9 +1021,11 @@ export function createWsNativeApi(options?: {
     },
     server: {
       getConfig: async () => {
-        const config = await transport.request<ServerConfig>(WS_METHODS.serverGetConfig, {
-          workspaceSnapshotsOnDemand: true,
-        });
+        const rawConfig = await transport.request<ServerConfig>(
+          WS_METHODS.serverGetConfig,
+          stockT3 ? {} : { workspaceSnapshotsOnDemand: true },
+        );
+        const config = stockT3 ? decodeT3ServerConfig(rawConfig) : rawConfig;
         const generation =
           config.environment.capabilities.projectTransfer === true
             ? transport.getOpenConnectionGeneration()
@@ -1278,6 +1291,17 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.scheduledTasksGetWebhookDelivery, input),
     },
     orchestration: {
+      launchThread: (input) => {
+        const workspaceStrategy = input.workspaceStrategy;
+        if (!stockT3 || workspaceStrategy.type !== "worktree") {
+          return transport.request(ORCHESTRATION_V2_WS_METHODS.launchThread, input);
+        }
+        const { repositoryPaths: _repositoryPaths, ...rootWorktree } = workspaceStrategy;
+        return transport.request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+          ...input,
+          workspaceStrategy: { ...rootWorktree, repositories: [] },
+        });
+      },
       getSnapshot: async (environmentId?: string) => {
         const { appAtomRegistry } = await import("./state/atomRegistry");
         const { readModelStateAtom } = await import("./state/readModel");
@@ -1367,6 +1391,10 @@ export function createWsNativeApi(options?: {
             ...(normalized.force !== undefined ? { force: normalized.force } : {}),
           });
         }
+        if (stockT3 && normalized?.type === "run.interrupt") {
+          const { holdQueue: _holdQueue, ...interrupt } = normalized;
+          return transport.request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, interrupt);
+        }
         return transport.request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, normalized);
       },
       getTurnDiff: (input) => transport.request(ORCHESTRATION_WS_METHODS.getTurnDiff, input),
@@ -1429,6 +1457,11 @@ export function createWsNativeApi(options?: {
       stopWorkflow: (input) => transport.request(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, input),
       stopSubagent: (input) => transport.request(ORCHESTRATION_V2_WS_METHODS.stopSubagent, input),
       getThreadProjection: async (input) => {
+        if (stockT3) {
+          return transport.request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+            threadId: input.threadId,
+          });
+        }
         const complete = (projection: OrchestrationV2ThreadProjection) =>
           !(projection.turnItems ?? []).some(hasOmittedBodies) &&
           !(projection.visibleTurnItems ?? []).some((row) => hasOmittedBodies(row.item)) &&
@@ -1574,9 +1607,13 @@ export function createWsNativeApi(options?: {
             () => {
               if (!isFirst) options?.onResubscribe?.();
               isFirst = false;
-              return {
+              const resume = {
                 threadId,
                 ...(lastSeenSequence !== undefined ? { afterSequence: lastSeenSequence } : {}),
+              };
+              if (stockT3) return resume;
+              return {
+                ...resume,
                 acceptDedupedBodies: !recovering,
                 acceptVersionedLiveBodies: !recovering,
                 acceptBoundedSnapshot: recovering
@@ -1751,14 +1788,25 @@ export function createWsNativeApi(options?: {
         ),
     } as any,
     vcs: {
-      listRefs: async () => ({ refs: [], activeRef: null }),
+      listRefs: async (input: VcsListRefsInput) => {
+        if (!stockT3) return { refs: [], activeRef: null };
+        const result = await transport.request(WS_METHODS.vcsListRefs, input);
+        return Schema.decodeUnknownSync(VcsListRefsResult)(result);
+      },
       createWorktree: async () => ({ path: "", branch: "" }),
       removeWorktree: async () => {},
       createRef: async () => ({ ref: "" }),
       switchRef: async () => ({ ref: "" }),
       init: async () => {},
       pull: async () => ({ success: true }),
-      refreshStatus: async () => ({ clean: true, changes: [] }),
+      refreshStatus: async (input: VcsStatusInput) => {
+        if (!stockT3) return { clean: true, changes: [] };
+        const status = await transport.request(WS_METHODS.vcsRefreshStatus, {
+          cwd: input.cwd,
+          localOnly: true,
+        });
+        return Schema.decodeUnknownSync(VcsStatusResult)(status);
+      },
       onStatus: () => () => {},
       refreshBranch: async (input: VcsStatusInput) => {
         if (await supportsBranchStatus())

@@ -35,6 +35,7 @@ export class SshConnectionTarget extends Schema.TaggedClass<SshConnectionTarget>
   {
     ...ConnectionTargetBase,
     connectionId: Schema.String,
+    environmentKind: Schema.optionalKey(Schema.Literals(["tabs", "t3"])),
   },
 ) {}
 

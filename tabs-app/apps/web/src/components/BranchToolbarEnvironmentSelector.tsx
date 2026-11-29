@@ -5,6 +5,7 @@ import type { Project } from "../types";
 import {
   connectedEnvironmentIds,
   environmentConfig,
+  environmentKind,
   onEnvironmentApiRegistryEvent,
 } from "../connection/environmentApiRegistry";
 import { toastManager } from "./ui/toast";
@@ -13,7 +14,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./u
 export function resolveComposerMachines(
   project: Project,
   projects: readonly Project[],
-  environments: readonly ExecutionEnvironmentDescriptor[],
+  environments: readonly Pick<ExecutionEnvironmentDescriptor, "environmentId" | "label">[],
 ) {
   const key = project.repositoryIdentity
     ? repositoryGroupingKeyOf(project.repositoryIdentity)
@@ -31,6 +32,18 @@ export function resolveComposerMachines(
               candidate.repositoryIdentity != null &&
               repositoryGroupingKeyOf(candidate.repositoryIdentity) === key,
           ) ?? null),
+  }));
+}
+
+/** Both composer selectors and draft spreading use only authenticated connections. */
+export function connectedComposerMachines(project: Project, projects: readonly Project[]) {
+  const environments = connectedEnvironmentIds().flatMap((id) => {
+    const descriptor = environmentConfig(id)?.environment;
+    return descriptor ? [descriptor] : [];
+  });
+  return resolveComposerMachines(project, projects, environments).map((option) => ({
+    ...option,
+    kind: environmentKind(option.environmentId),
   }));
 }
 
@@ -62,11 +75,9 @@ export function BranchToolbarEnvironmentSelector({
   const [pending, setPending] = useState(false);
   useEffect(() => onEnvironmentApiRegistryEvent(() => setRevision((value) => value + 1)), []);
   const options = useMemo(() => {
-    const environments = connectedEnvironmentIds().flatMap((id) => {
-      const descriptor = environmentConfig(id)?.environment;
-      return descriptor ? [descriptor] : [];
-    });
-    return resolveComposerMachines(project, projects, environments);
+    // Read the registry again when a connection changes independently of project state.
+    void revision;
+    return connectedComposerMachines(project, projects);
   }, [project, projects, revision]);
   const active = options.find((option) => option.environmentId === project.environmentId);
   const items = options.map((option) => ({ value: option.environmentId, label: option.label }));

@@ -11,6 +11,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { WorkspaceCompatibilityError, WorkspaceCompatibilityRpcGroup } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import { makeGitCore } from "./git/Layers/GitCore.ts";
+import { fetchBranchHandoff } from "./git/fetchBranchHandoff.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import { GitVcsDriver } from "./vcs/GitVcsDriver.ts";
 import { GitEnvironment } from "./git/Services/GitEnvironment.ts";
@@ -144,17 +145,41 @@ export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
     "workspaceCleanup.threadWorktree": cleanup.threadWorktree,
     "workspaceCleanup.history": cleanup.history,
     "terminal.list": () => terminalManager.list(),
-    "git.fetch": (input) =>
-      legacyGit.fetchLatest(input).pipe(
+    "git.fetch": (input) => {
+      const { branchHandoff } = input;
+      return (
+        branchHandoff
+          ? withWorkspaceLease(
+              input.cwd,
+              Effect.gen(function* () {
+                const project = yield* projects.findActiveByWorkspaceRoot(input.cwd);
+                if (project._tag === "None") {
+                  return yield* new WorkspaceCompatibilityError({
+                    operation: "Fetch branch locally",
+                    detail:
+                      "Add the matching repository as a local project before fetching the branch.",
+                  });
+                }
+                return yield* fetchBranchHandoff(
+                  legacyGit.execute,
+                  project.value.workspaceRoot,
+                  branchHandoff,
+                );
+              }),
+            )
+          : legacyGit.fetchLatest(input)
+      ).pipe(
         Effect.tap(() => refreshStatus(input)),
-        Effect.mapError(
-          (error) =>
-            new WorkspaceCompatibilityError({
-              operation: "git.fetch",
-              detail: error instanceof Error ? error.message : "Workspace operation failed.",
-            }),
+        Effect.mapError((error) =>
+          error instanceof WorkspaceCompatibilityError
+            ? error
+            : new WorkspaceCompatibilityError({
+                operation: "git.fetch",
+                detail: error instanceof Error ? error.message : "Workspace operation failed.",
+              }),
         ),
-      ),
+      );
+    },
     "git.pull": (input) =>
       legacyGit.pullCurrentBranch(input.cwd).pipe(
         Effect.tap(() => refreshStatus(input)),

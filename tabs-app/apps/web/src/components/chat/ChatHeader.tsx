@@ -88,7 +88,8 @@ import { useWorkspaceDetailsVisibility } from "../../state/settings";
 import { WorkspaceLookPane } from "./WorkspaceLookPane";
 import type { ContextWindowSnapshot } from "~/lib/contextWindow";
 import { toastManager } from "~/components/ui/toast";
-import { environmentApi } from "~/connection/environmentApiRegistry";
+import { environmentApi, remoteEnvironmentConfigsAtom } from "~/connection/environmentApiRegistry";
+import { useEnvironmentKind } from "~/connection/environmentKind";
 import { PullRequestDiffStat, WorkingTreeChangeBreakdown } from "../git/PullRequestChangeBreakdown";
 import { gitWorkspaceScopeKey } from "~/components/git/gitApiContext";
 import {
@@ -98,6 +99,7 @@ import {
 } from "~/components/git/pinnedBranches";
 import { useScopedStateStore } from "~/state/scopedStateStore";
 import { workspaceShellActions } from "~/state/workspaceShell";
+import { T3GitHandoff } from "./T3GitHandoff";
 
 interface ChatHeaderProps {
   workspaceActionsContainer?: HTMLElement | null | undefined;
@@ -729,12 +731,8 @@ function BranchSelectorControl({
                   ) : (
                     <>
                       vs <strong>{branchName}</strong>:
-                      {behind > 0 && (
-                        <span className="ml-1">↓ {behind} behind</span>
-                      )}
-                      {ahead > 0 && (
-                        <span className="ml-1">↑ {ahead} ahead</span>
-                      )}
+                      {behind > 0 && <span className="ml-1">↓ {behind} behind</span>}
+                      {ahead > 0 && <span className="ml-1">↑ {ahead} ahead</span>}
                       {behind === 0 && ahead === 0 && (
                         <span className="ml-1 text-muted-foreground">Synced</span>
                       )}
@@ -859,6 +857,7 @@ export const ChatHeader = memo(function ChatHeader({
   terminalAvailable,
   terminalOpen,
   terminalToggleShortcutLabel,
+  diffToggleShortcutLabel,
   gitCwd,
   environmentId,
   diffOpen,
@@ -877,6 +876,22 @@ export const ChatHeader = memo(function ChatHeader({
   surfaceAttention = false,
   surfaceShortcutLabel,
 }: ChatHeaderProps) {
+  const owningEnvironment = threadEnvironmentId ?? environmentId;
+  const isT3 = useEnvironmentKind(owningEnvironment) === "t3";
+  const t3Thread = useAtomValue(threadsAtom, (threads) =>
+    isT3
+      ? threads.find(
+          (thread) => thread.id === activeThreadId && thread.environmentId === owningEnvironment,
+        )
+      : undefined,
+  );
+  const canOpenT3PullRequests = useAtomValue(
+    remoteEnvironmentConfigsAtom,
+    (configs) =>
+      isT3 &&
+      owningEnvironment !== undefined &&
+      configs.get(owningEnvironment)?.environment.capabilities.pullRequests === true,
+  );
   const persistedConversation = useAtomValue(threadsAtom, (threads) =>
     threads.some(
       (thread) => thread.id === activeThreadId && thread.environmentId === environmentId,
@@ -895,11 +910,12 @@ export const ChatHeader = memo(function ChatHeader({
     (state) => state.entries[workspaceKey]?.open ?? state.entries[legacyWorkspaceKey]?.open,
   );
   const workspaceOpen =
-    savedOpen ??
-    (!rightPanelOpen &&
-      !isSplitActive &&
-      typeof window !== "undefined" &&
-      window.innerWidth >= 1440);
+    !isT3 &&
+    (savedOpen ??
+      (!rightPanelOpen &&
+        !isSplitActive &&
+        typeof window !== "undefined" &&
+        window.innerWidth >= 1440));
   const {
     usage: showUsage,
     context: showContext,
@@ -1020,9 +1036,9 @@ export const ChatHeader = memo(function ChatHeader({
     };
   }, [workspaceOpen, setWorkspaceOpen]);
 
-  const vcs = useVcs(gitCwd, environmentId);
+  const vcs = useVcs(isT3 ? null : gitCwd, environmentId);
   const pullRequest = useCheckoutPullRequest(
-    isGitRepo ? gitCwd : null,
+    !isT3 && isGitRepo ? gitCwd : null,
     vcs.status?.branch ?? null,
     environmentId,
   );
@@ -1469,6 +1485,22 @@ export const ChatHeader = memo(function ChatHeader({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {owningEnvironment &&
+            t3Thread?.worktreePath &&
+            t3Thread.branch?.startsWith("t3/") &&
+            (t3Thread.sidebarWork?.lastCompletedAt ||
+              (t3Thread.latestTurn && t3Thread.latestTurn.state !== "running")) &&
+            !t3Thread.sidebarWork?.running &&
+            !t3Thread.activeRunId && (
+              <T3GitHandoff
+                key={`${owningEnvironment}:${t3Thread.id}`}
+                branch={t3Thread.branch}
+                cwd={t3Thread.worktreePath}
+                environmentId={owningEnvironment}
+                thread={t3Thread}
+                allowPullRequests={canOpenT3PullRequests}
+              />
+            )}
           {!isConversationPopout &&
             persistedConversation &&
             environmentId &&
@@ -1497,7 +1529,7 @@ export const ChatHeader = memo(function ChatHeader({
               </button>
             )}
 
-          {onSurfaceChange && (
+          {!isT3 && onSurfaceChange && (
             <ThreadSurfaceSwitch
               surface={surface}
               onChange={onSurfaceChange}
@@ -1505,7 +1537,7 @@ export const ChatHeader = memo(function ChatHeader({
               shortcutLabel={surfaceShortcutLabel}
             />
           )}
-          {activeProjectName && (
+          {!isT3 && activeProjectName && (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1530,48 +1562,72 @@ export const ChatHeader = memo(function ChatHeader({
               </TooltipPopup>
             </Tooltip>
           )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toggle
-                  className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border"
-                  pressed={terminalOpen}
-                  onPressedChange={onToggleTerminal}
-                  aria-label="Toggle terminal drawer"
-                  disabled={!terminalAvailable}
-                >
-                  <PanelBottomIcon className="size-4" />
-                </Toggle>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {!terminalAvailable
-                ? "Terminal is unavailable until this thread has an active project."
-                : terminalToggleShortcutLabel
-                  ? `Toggle terminal drawer (${terminalToggleShortcutLabel})`
-                  : "Toggle terminal drawer"}
-            </TooltipPopup>
-          </Tooltip>
+          {isT3 ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    className="surface-control size-9 shrink-0 rounded-control"
+                    pressed={diffOpen}
+                    onPressedChange={onToggleDiff}
+                    aria-label="Toggle checkpoint diff"
+                  >
+                    <DiffIcon aria-hidden="true" className="size-3.5" />
+                  </Toggle>
+                }
+              />
+              <TooltipPopup side="bottom">
+                {diffToggleShortcutLabel
+                  ? `Checkpoint diff (${diffToggleShortcutLabel})`
+                  : "Checkpoint diff"}
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border"
+                    pressed={terminalOpen}
+                    onPressedChange={onToggleTerminal}
+                    aria-label="Toggle terminal drawer"
+                    disabled={!terminalAvailable}
+                  >
+                    <PanelBottomIcon className="size-4" />
+                  </Toggle>
+                }
+              />
+              <TooltipPopup side="bottom">
+                {!terminalAvailable
+                  ? "Terminal is unavailable until this thread has an active project."
+                  : terminalToggleShortcutLabel
+                    ? `Toggle terminal drawer (${terminalToggleShortcutLabel})`
+                    : "Toggle terminal drawer"}
+              </TooltipPopup>
+            </Tooltip>
+          )}
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toggle
-                  className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
-                  pressed={effectiveRightPanelOpen}
-                  onPressedChange={handleToggleRightPanel}
-                  aria-label="Toggle companion side panel"
-                >
-                  <PanelRightIcon className="size-3.5" />
-                </Toggle>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {rightPanelShortcutLabel
-                ? `Toggle companion side panel (${rightPanelShortcutLabel})`
-                : "Toggle companion side panel (Browser, Files, Terminal, Diffs, PRs)"}
-            </TooltipPopup>
-          </Tooltip>
+          {!isT3 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    className="size-9 rounded-control border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
+                    pressed={effectiveRightPanelOpen}
+                    onPressedChange={handleToggleRightPanel}
+                    aria-label="Toggle companion side panel"
+                  >
+                    <PanelRightIcon className="size-3.5" />
+                  </Toggle>
+                }
+              />
+              <TooltipPopup side="bottom">
+                {rightPanelShortcutLabel
+                  ? `Toggle companion side panel (${rightPanelShortcutLabel})`
+                  : "Toggle companion side panel (Browser, Files, Terminal, Diffs, PRs)"}
+              </TooltipPopup>
+            </Tooltip>
+          )}
 
           {isSplitActive && (
             <div className="flex items-center gap-1 border-l border-border/60 pl-1.5 ml-0.5">

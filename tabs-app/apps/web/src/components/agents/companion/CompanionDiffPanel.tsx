@@ -17,6 +17,7 @@ import {
   WrapTextIcon,
 } from "lucide-react";
 import { environmentApi } from "~/connection/environmentApiRegistry";
+import { useEnvironmentKind } from "~/connection/environmentKind";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleThreadPullRequests, threadPullRequestsOf } from "@tabs/shared/threadPullRequests";
 import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
@@ -189,6 +190,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
     taskFolder,
     repositories,
   } = useTaskFolderRepositories(threadId);
+  const isT3 = useEnvironmentKind(environmentId) === "t3";
   const [view, setView] = useState<(typeof views)[number][0]>("working");
   const [repositorySelection, setRepositorySelection] = useState<{
     scope: string;
@@ -223,11 +225,11 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
           parseChangeRequestUrl(link.url) !== null,
       )
     : [];
-  const canReview = view !== "turns" && cwd !== null;
+  const canReview = !isT3 && view !== "turns" && cwd !== null;
   const baseRef = selectedRepository?.baseRef;
   const scope = JSON.stringify([environmentId, cwd, baseRef]);
   const reviewQueries = gitBranchReviewQueries({
-    cwd: view === "branch" ? cwd : null,
+    cwd: !isT3 && view === "branch" ? cwd : null,
     environmentId,
     baseRef,
   });
@@ -279,6 +281,17 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
       breakdown: complete ? breakdown : undefined,
     };
   }, [branchStats, branchTruncated, patchStats, renderable]);
+  if (isT3) {
+    return (
+      <DiffWorkerPoolProvider>
+        <Suspense
+          fallback={<CompanionState kind="loading">Loading checkpoint diff...</CompanionState>}
+        >
+          <TurnDiff mode="sidebar" />
+        </Suspense>
+      </DiffWorkerPoolProvider>
+    );
+  }
   if (target)
     return (
       <div className="companion-workspace cd-diff-surface">
@@ -529,9 +542,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
           <DiffWorkerPoolProvider>
             {view === "turns" ? (
               <Suspense
-                fallback={
-                  <CompanionState kind="loading">Loading turn changes...</CompanionState>
-                }
+                fallback={<CompanionState kind="loading">Loading turn changes...</CompanionState>}
               >
                 <TurnDiff mode="sidebar" />
               </Suspense>

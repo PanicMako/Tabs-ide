@@ -69,7 +69,8 @@ export function parseSshResolveOutput(alias: string, stdout: string): DesktopSsh
 }
 
 export function targetConnectionKey(target: DesktopSshEnvironmentTarget): string {
-  return `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
+  const sshKey = `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
+  return target.serverProduct === "t3" ? `${sshKey}\u0000t3` : sshKey;
 }
 
 export function remoteStateKey(target: DesktopSshEnvironmentTarget): string {

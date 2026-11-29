@@ -1,3 +1,4 @@
+import { useEnvironmentKind } from "~/connection/environmentApiRegistry";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import type { ThreadId } from "@tabs/contracts";
@@ -15,9 +16,10 @@ import { useTeammatesData, useTeammatesEnabled } from "./useTeammates";
  * stream, toasts new notices, answers "open home chat" requests and draws the corner avatar
  * and the panel.
  */
-export function TeammatesHost() {
+export function TeammatesHost({ environmentId }: { environmentId?: string | undefined } = {}) {
   const enabled = useTeammatesEnabled();
-  if (!enabled) return null;
+  const kind = useEnvironmentKind(environmentId);
+  if (!enabled || kind === "t3") return null;
   return <EnabledHost />;
 }
 

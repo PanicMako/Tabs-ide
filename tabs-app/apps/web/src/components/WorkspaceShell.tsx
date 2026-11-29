@@ -326,7 +326,9 @@ import { APP_VERSION } from "../branding";
 import {
   environmentApi,
   environmentConfig,
+  environmentKind,
   isPrimaryEnvironment,
+  useEnvironmentKind,
 } from "../connection/environmentApiRegistry";
 import {
   BROWSER_SELECTION_REVIEW_EVENT,
@@ -802,17 +804,13 @@ function WorkspaceThreadCheckout({
     <div
       className={cn(
         "rounded-control border px-3.5 py-2.5 text-xs transition-colors",
-        isBranchMatch
-          ? "border-success/25 bg-success/10"
-          : "border-warning/25 bg-warning/10",
+        isBranchMatch ? "border-success/25 bg-success/10" : "border-warning/25 bg-warning/10",
       )}
     >
       <div
         className={cn(
           "flex items-center gap-1.5 font-semibold leading-none",
-          isBranchMatch
-            ? "text-success"
-            : "text-warning",
+          isBranchMatch ? "text-success" : "text-warning",
         )}
       >
         {isBranchMatch ? (
@@ -829,9 +827,7 @@ function WorkspaceThreadCheckout({
             title={checkedOut}
             className={cn(
               "max-w-[150px] truncate rounded-small px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
-              isBranchMatch
-                ? "bg-success/15 text-success"
-                : "bg-warning/15 text-warning",
+              isBranchMatch ? "bg-success/15 text-success" : "bg-warning/15 text-warning",
             )}
           >
             {checkedOut}
@@ -1421,6 +1417,7 @@ function TabBottomFillets() {
 }
 
 function ProjectTabs(props: {
+  environmentId?: string | undefined;
   projects: ReadonlyArray<Project>;
   openProjects: ReadonlyArray<Project>;
   activeProjectId: ProjectId | null;
@@ -1651,7 +1648,7 @@ function ProjectTabs(props: {
       {props.showSettings ? (
         <div className="no-drag mb-1 flex shrink-0 items-center gap-1">
           <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
-          <TeammateDock />
+          <TeammateDock environmentId={props.environmentId} />
           <AgentPhysicalInputIndicator />
           <TitlebarNotificationBell
             {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
@@ -1674,6 +1671,7 @@ function ProjectTabs(props: {
 }
 
 function ProjectToolBar(props: {
+  environmentId?: string | undefined;
   activeToolId: string;
   availableTools: ReadonlyArray<{
     id: string;
@@ -1823,7 +1821,7 @@ function ProjectToolBar(props: {
       </div>
       <div className="flex items-center gap-2">
         <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
-        <TeammateDock />
+        <TeammateDock environmentId={props.environmentId} />
         <Button
           type="button"
           variant="ghost"
@@ -8589,9 +8587,7 @@ function GitTool(props: {
                             <span
                               className={cn(
                                 "relative z-10 mt-0.5 size-2.5 rounded-full border bg-card shadow-sm",
-                                commit.isHead
-                                  ? "border-primary bg-primary"
-                                  : "border-primary/40",
+                                commit.isHead ? "border-primary bg-primary" : "border-primary/40",
                               )}
                             />
                           </div>
@@ -9940,7 +9936,8 @@ function DesktopBrowserChrome(props: {
       )}
       <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
         {props.children}
-        {pendingAnnotation?.projectId === props.projectId && pendingAnnotation.sessionId === props.sessionId ? (
+        {pendingAnnotation?.projectId === props.projectId &&
+        pendingAnnotation.sessionId === props.sessionId ? (
           <BrowserAnnotationDraft
             key={pendingAnnotation.annotation.id}
             projectId={pendingAnnotation.projectId}
@@ -12849,6 +12846,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     workspaceState.session.activeProjectId,
     routeProjectId === workspaceState.session.activeProjectId ? routeEnvironmentId : null,
   );
+  const isT3Project = useEnvironmentKind(activeProject?.environmentId) === "t3";
   const [activeProjectApi, setActiveProjectApi] = useState<Awaited<
     ReturnType<typeof environmentApi>
   > | null>(null);
@@ -12875,23 +12873,26 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   const resolvedTools = activeProjectSettings
     ? resolveProjectTools(activeProjectSettings, installedExtensions, activeProject?.id)
     : [];
+  const activeProjectTools = isT3Project
+    ? resolvedTools.filter((tool) => tool.kind === "agents")
+    : resolvedTools;
   const activeToolId = activeProject
-    ? (resolvedTools.find(
+    ? (activeProjectTools.find(
         (tool) => tool.id === workspaceState.session.activeToolIdByProjectId[activeProject.id],
       )?.id ??
-      resolvedTools[0]?.id ??
+      activeProjectTools[0]?.id ??
       "agents")
     : null;
   const activeTool = activeToolId
-    ? (resolvedTools.find((tool) => tool.id === activeToolId) ?? null)
+    ? (activeProjectTools.find((tool) => tool.id === activeToolId) ?? null)
     : null;
-  const activeToolSettings = resolvedTools;
+  const activeToolSettings = activeProjectTools;
   useTerminalAttachmentTargets(activeProject ? (activeProject.environmentId ?? null) : undefined);
   const projectBrowser = useProjectBrowserAttachmentTargets(
     activeProject && isPrimaryEnvironment(activeProject.environmentId)
       ? activeProject.id
       : undefined,
-    resolvedTools,
+    activeProjectTools,
   );
   const attachmentLocation = (() => {
     if (!activeProject || isActivePendingTab) return null;
@@ -12927,7 +12928,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     );
     return attachment ? projectToolSurfaceAttachmentFile(attachmentLocation, attachment) : null;
   };
-  const availableTools = resolvedTools.map((tool) => ({
+  const availableTools = activeProjectTools.map((tool) => ({
     id: tool.id,
     kind: tool.kind,
     label: tool.label,
@@ -12942,8 +12943,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       ) : undefined,
   }));
   useCodeHostPrewarm(
-    activeProject,
-    resolvedTools.some((tool) => tool.kind === "code"),
+    isT3Project ? null : activeProject,
+    activeProjectTools.some((tool) => tool.kind === "code"),
     workspaceState.session.openProjectIds,
   );
 
@@ -12983,6 +12984,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     async (projectId: ProjectId): Promise<boolean> => {
       const project = projects.find((p) => p.id === projectId);
       if (!project) return false;
+      if (environmentKind(project.environmentId) === "t3") return true;
       try {
         const api = await environmentApi(project.environmentId);
         await api.projects.filesystemBrowse({
@@ -15109,7 +15111,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         onSelectProject={(project) => void focusProject(project.id)}
       />
     );
-  } else if (activeTool?.kind === "agents") {
+  } else if (isT3Project || activeTool?.kind === "agents") {
     content = agentsTool;
   } else if (activeTool?.kind === "code") {
     content = codeTool;
@@ -15873,7 +15875,10 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       });
     } else if (id === "session-search") {
       openSessionSearch(query.trim());
-    } else if (id === "ask-teammate") {
+    } else if (
+      id === "ask-teammate" &&
+      environmentKind(routeEnvironmentId ?? activeProject?.environmentId) === "tabs"
+    ) {
       useTeammatesUiStore.getState().requestHome();
     } else if (activeProject && id === "scratch-terminal") {
       const id = `scratch-terminal-${randomUUID()}`;
@@ -16072,6 +16077,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   return (
     <QuickActionsHost
+      environmentId={routeEnvironmentId ?? activeProject?.environmentId}
       execute={runQuickAction}
       disabled={quickActionDisabled}
       projectPicker={{
@@ -16329,6 +16335,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         ) : (
           <>
             <ProjectTabs
+              environmentId={activeProject?.environmentId}
               projects={projects}
               openProjects={openProjects}
               activeProjectId={activeProject?.id ?? null}
@@ -16393,6 +16400,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
             activeProject &&
             availableTools.length >= 2 ? (
               <ProjectToolBar
+                environmentId={activeProject?.environmentId}
                 activeToolId={activeTool?.id ?? ""}
                 availableTools={availableTools}
                 attachmentFor={attachmentLocation ? projectToolAttachmentFor : undefined}

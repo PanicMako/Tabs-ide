@@ -1,3 +1,4 @@
+import { useEnvironmentKind } from "~/connection/environmentApiRegistry";
 import { overmindVisibleMessageText } from "@tabs/shared/overmind";
 import {
   ArrowDownIcon,
@@ -60,7 +61,12 @@ export interface MessageQueuePanelProps {
   className?: string | undefined;
 }
 
-export const MessageQueuePanel = memo(function MessageQueuePanel({
+export const MessageQueuePanel = memo(function MessageQueuePanel(props: MessageQueuePanelProps) {
+  const kind = useEnvironmentKind(props.environmentId);
+  return kind === "t3" ? null : <TabsMessageQueuePanel {...props} />;
+});
+
+function TabsMessageQueuePanel({
   activeThreadId,
   environmentId,
   onSendNow,
@@ -383,4 +389,4 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
       )}
     </div>
   );
-});
+}

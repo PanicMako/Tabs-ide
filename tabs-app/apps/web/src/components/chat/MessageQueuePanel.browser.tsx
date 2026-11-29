@@ -3,8 +3,10 @@ import "../agents/companion/companion.css";
 import { beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { ThreadId } from "@tabs/contracts";
+import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { MessageQueuePanel } from "./MessageQueuePanel";
+import { rememberEnvironmentKind } from "~/connection/environmentKind";
+import { AppAtomRegistryProvider } from "~/state/atomRegistry";
 import { useMessageQueueStore } from "~/stores/messageQueueStore";
 import { requestQueueShortcut, resetQueueShortcuts } from "~/lib/queueShortcuts";
 const fixture = vi.hoisted(() => ({
@@ -166,5 +168,38 @@ it("answers the queue shortcuts for its own thread only", async () => {
   } finally {
     await view.unmount();
     resetQueueShortcuts();
+  }
+});
+
+it("shows Tabs queue reorder and reconciliation controls only on Tabs", async () => {
+  const tabs = EnvironmentId.make("queue-tabs");
+  const worker = EnvironmentId.make("queue-worker");
+  rememberEnvironmentKind(worker, "t3");
+  const { queueByThread } = useMessageQueueStore.getState();
+  useMessageQueueStore.setState({
+    queueByThread: {
+      ...queueByThread,
+      [thread]: queueByThread[thread]!.map((item) => ({
+        ...item,
+        dispatchError: "Intake is uncertain",
+      })),
+    },
+  });
+  const panel = (environmentId: EnvironmentId) => (
+    <AppAtomRegistryProvider>
+      <MessageQueuePanel activeThreadId={thread} environmentId={environmentId} />
+    </AppAtomRegistryProvider>
+  );
+  const view = await render(panel(tabs));
+  try {
+    const move = page.getByRole("button", { name: "Move queued message 1 down" });
+    const retry = page.getByRole("button", { name: "Retry sending queued message 1" });
+    await expect.element(move).toBeVisible();
+    await expect.element(retry).toBeVisible();
+    await view.rerender(panel(worker));
+    await expect.element(move).not.toBeInTheDocument();
+    await expect.element(retry).not.toBeInTheDocument();
+  } finally {
+    await view.unmount();
   }
 });

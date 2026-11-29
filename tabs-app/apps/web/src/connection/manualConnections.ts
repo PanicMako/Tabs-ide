@@ -34,6 +34,11 @@ import { type ResolvedRemotePairingTarget, resolveRemotePairingTarget } from "@t
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/unstable/http";
+import {
+  classifySshEnvironmentDescriptor,
+  type SshEnvironmentKind,
+  verifySshEnvironment,
+} from "./sshEnvironmentCompatibility";
 
 const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeUnknownSync(CatalogJson);
@@ -43,7 +48,7 @@ const WEB_CONNECTION_CATALOG_KEY = "tabs:connection-catalog";
 export interface SavedManualConnection {
   readonly environmentId: string;
   readonly label: string;
-  readonly kind: "remote" | "ssh" | "relay";
+  readonly kind: "remote" | "ssh" | "relay" | "t3";
 }
 
 async function readCatalog() {
@@ -78,16 +83,31 @@ export async function removeRelayConnections(): Promise<void> {
 
 export async function listManualConnections(): Promise<readonly SavedManualConnection[]> {
   const catalog = await readCatalog();
-  return catalog.targets.map((target) => ({
-    environmentId: target.environmentId,
-    label: target.label,
-    kind:
-      target._tag === "SshConnectionTarget"
-        ? "ssh"
-        : target._tag === "RelayConnectionTarget"
-          ? "relay"
-          : "remote",
-  }));
+  const t3Count = catalog.targets.filter(
+    (target) => target._tag === "SshConnectionTarget" && target.environmentKind === "t3",
+  ).length;
+  return catalog.targets.map((target) => {
+    const { environmentId, label } = target;
+    if (target._tag === "SshConnectionTarget" && target.environmentKind === "t3") {
+      const profile = catalog.profiles.find((entry) => entry.connectionId === target.connectionId);
+      const hostname = profile?._tag === "SshConnectionProfile" ? profile.target.hostname : label;
+      return { environmentId, label: t3EnvironmentLabel(t3Count, hostname), kind: "t3" };
+    }
+    return {
+      environmentId,
+      label,
+      kind:
+        target._tag === "SshConnectionTarget"
+          ? "ssh"
+          : target._tag === "RelayConnectionTarget"
+            ? "relay"
+            : "remote",
+    };
+  });
+}
+
+export function t3EnvironmentLabel(count: number, hostname: string): string {
+  return count > 1 ? `T3 · ${hostname}` : "T3";
 }
 
 export const DIRECT_SETTINGS_PAIRING_SCOPES = [
@@ -224,28 +244,27 @@ async function registerRemoteBearerConnection(
 }
 
 export async function registerManualSsh(target: DesktopSshEnvironmentTarget) {
-  const bridge = window.desktopBridge;
-  if (!bridge) throw new Error("SSH environments are only available in the desktop app.");
-  const bootstrap = await bridge.ensureSshEnvironment(target, { issuePairingToken: true });
-  if (!bootstrap.pairingToken)
-    throw new Error("The SSH environment did not issue a pairing token.");
-  const descriptor = await bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl);
-  await bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, bootstrap.pairingToken);
+  const { descriptor, access, resolvedTarget } = await prepareSshConnection(target);
   const connectionId = `ssh:${descriptor.environmentId}`;
   const registration = new SshConnectionRegistration({
     target: new SshConnectionTarget({
       environmentId: descriptor.environmentId,
       label: descriptor.label,
       connectionId,
+      environmentKind: access.environmentKind,
     }),
     profile: new SshConnectionProfile({
       connectionId,
       environmentId: descriptor.environmentId,
       label: descriptor.label,
-      target: bootstrap.target,
+      target: resolvedTarget,
     }),
   });
   await writeCatalog(registerConnectionInCatalog(await readCatalog(), registration));
+  sshHttpAccess.set(descriptor.environmentId, {
+    pending: Promise.resolve(access),
+    expiresAt: Date.now() + 120_000,
+  });
   return descriptor.environmentId;
 }
 
@@ -285,6 +304,8 @@ type DirectConnectionPreparation = {
   readonly wsBaseUrl: string;
   readonly bearerToken: string;
   readonly connectionMethod: "direct" | "ssh";
+  readonly environmentKind: SshEnvironmentKind;
+  readonly sshHostname?: string;
 };
 
 type ManualCatalog = Awaited<ReturnType<typeof readCatalog>>;
@@ -301,30 +322,71 @@ export function invalidateManualConnectionHttpAccess(environmentId: string) {
   sshHttpAccess.delete(environmentId);
 }
 
-function prepareManualSshHttpAccess(profile: typeof SshConnectionProfile.Type) {
+function throwSshBridgeError(cause: unknown): never {
+  if (cause instanceof Error) {
+    const message = cause.message.replace(
+      /^Error invoking remote method '[^']+': (?:\w*Error: )?/,
+      "",
+    );
+    if (message !== cause.message) throw new Error(message, { cause });
+  }
+  throw cause;
+}
+
+async function prepareSshConnection(
+  target: DesktopSshEnvironmentTarget,
+  expectedEnvironmentId?: string,
+  expectedKind?: SshEnvironmentKind,
+) {
+  const bridge = window.desktopBridge;
+  if (!bridge) throw new Error("SSH environments are only available in the desktop app.");
+
+  const bootstrap = await bridge
+    .ensureSshEnvironment(target, { issuePairingToken: false })
+    .catch(throwSshBridgeError);
+  const { descriptor, environmentKind } = classifySshEnvironmentDescriptor(
+    await bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl).catch(throwSshBridgeError),
+  );
+  verifySshEnvironment(descriptor, environmentKind, expectedEnvironmentId, expectedKind);
+
+  const pairing = bootstrap.pairingToken
+    ? bootstrap
+    : await bridge
+        .ensureSshEnvironment(bootstrap.target, { issuePairingToken: true })
+        .catch(throwSshBridgeError);
+  if (pairing.httpBaseUrl !== bootstrap.httpBaseUrl || pairing.wsBaseUrl !== bootstrap.wsBaseUrl) {
+    throw new Error("The SSH tunnel changed while connecting. Try connecting again.");
+  }
+  if (!pairing.pairingToken) {
+    throw new Error("The SSH environment did not issue a pairing token.");
+  }
+  const session = await bridge
+    .bootstrapSshBearerSession(pairing.httpBaseUrl, pairing.pairingToken)
+    .catch((cause: unknown) => {
+      if (environmentKind !== "t3") throw cause;
+      throw new Error("Could not sign in to T3 Code through SSH. Try connecting again.");
+    });
+  const access: DirectConnectionPreparation = {
+    httpBaseUrl: pairing.httpBaseUrl,
+    wsBaseUrl: pairing.wsBaseUrl,
+    bearerToken: session.access_token,
+    connectionMethod: "ssh",
+    environmentKind,
+    sshHostname: pairing.target.hostname,
+  };
+  return { descriptor, access, resolvedTarget: pairing.target };
+}
+
+function prepareManualSshHttpAccess(
+  profile: typeof SshConnectionProfile.Type,
+  expectedKind?: SshEnvironmentKind,
+) {
   const cached = sshHttpAccess.get(profile.environmentId);
   if (cached && cached.expiresAt > Date.now()) return cached.pending;
 
-  const pending = (async (): Promise<DirectConnectionPreparation> => {
-    const bridge = window.desktopBridge;
-    if (!bridge) throw new Error("SSH environments are only available in the desktop app.");
-    const bootstrap = await bridge.ensureSshEnvironment(profile.target, {
-      issuePairingToken: true,
-    });
-    if (!bootstrap.pairingToken) {
-      throw new Error("The SSH environment did not issue a pairing token.");
-    }
-    const access = await bridge.bootstrapSshBearerSession(
-      bootstrap.httpBaseUrl,
-      bootstrap.pairingToken,
-    );
-    return {
-      httpBaseUrl: bootstrap.httpBaseUrl,
-      wsBaseUrl: bootstrap.wsBaseUrl,
-      bearerToken: access.access_token,
-      connectionMethod: "ssh",
-    };
-  })();
+  const pending = prepareSshConnection(profile.target, profile.environmentId, expectedKind).then(
+    ({ access }) => access,
+  );
   sshHttpAccess.set(profile.environmentId, { pending, expiresAt: Date.now() + 120_000 });
   void pending.catch(() => {
     if (sshHttpAccess.get(profile.environmentId)?.pending === pending) {
@@ -343,7 +405,7 @@ async function prepareManualHttpAccess(
     if (profile?._tag !== "SshConnectionProfile") {
       throw new Error("This SSH environment's saved connection details are incomplete.");
     }
-    return prepareManualSshHttpAccess(profile);
+    return prepareManualSshHttpAccess(profile, target.environmentKind);
   }
 
   const credential = catalog.credentials.find(
@@ -360,6 +422,7 @@ async function prepareManualHttpAccess(
     wsBaseUrl: profile.wsBaseUrl,
     bearerToken: credential.credential.token,
     connectionMethod: "direct",
+    environmentKind: "tabs",
   };
 }
 
@@ -395,23 +458,62 @@ export async function resolveManualPreparedHttpConnection(
   };
 }
 
-export async function resolveManualConnectionSocketUrl(environmentId: string): Promise<string> {
+export async function resolveManualConnectionSocket(
+  environmentId: string,
+  reconnectKind?: SshEnvironmentKind,
+): Promise<{
+  readonly socketUrl: string;
+  readonly environmentKind: SshEnvironmentKind;
+  readonly sshHostname?: string;
+}> {
   const catalog = await readCatalog();
   const target = catalog.targets.find((entry) => entry.environmentId === environmentId);
   if (!target) throw new Error("The saved environment no longer exists.");
   if (target._tag === "RelayConnectionTarget") {
     const { resolveRelayConnectionSocketUrl } = await import("~/cloud/runtime");
-    return resolveRelayConnectionSocketUrl(target.environmentId);
+    return {
+      socketUrl: await resolveRelayConnectionSocketUrl(target.environmentId),
+      environmentKind: "tabs",
+    };
   }
   const access = await prepareManualHttpAccess(catalog, target);
   try {
-    return await Effect.runPromise(
+    if (access.connectionMethod === "ssh") {
+      const bridge = window.desktopBridge;
+      if (!bridge) throw new Error("SSH environments are only available in the desktop app.");
+      const { descriptor, environmentKind } = classifySshEnvironmentDescriptor(
+        await bridge.fetchSshEnvironmentDescriptor(access.httpBaseUrl).catch(throwSshBridgeError),
+      );
+      verifySshEnvironment(
+        descriptor,
+        environmentKind,
+        environmentId,
+        reconnectKind ?? access.environmentKind,
+      );
+    }
+    const socketUrl = await Effect.runPromise(
       resolveRemoteWebSocketConnectionUrl(access).pipe(Effect.provide(FetchHttpClient.layer)),
-    );
+    ).catch((cause: unknown) => {
+      if (access.environmentKind !== "t3") throw cause;
+      throw new Error("Could not authorize the T3 Code WebSocket. Try connecting again.");
+    });
+    return {
+      socketUrl,
+      environmentKind: access.environmentKind,
+      ...(access.sshHostname === undefined ? {} : { sshHostname: access.sshHostname }),
+    };
   } catch (error) {
     invalidateManualConnectionHttpAccess(environmentId);
     throw error;
   }
+}
+
+export async function resolveManualConnectionSocketUrl(environmentId: string): Promise<string> {
+  const connection = await resolveManualConnectionSocket(environmentId);
+  if (connection.environmentKind === "t3") {
+    throw new Error("Connect to T3 Code from Settings → Connections.");
+  }
+  return connection.socketUrl;
 }
 
 export async function connectManualConnection(environmentId: string): Promise<never> {

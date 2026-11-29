@@ -505,6 +505,100 @@ const tabsPackage = {
 };
 
 describe.skipIf(process.platform === "win32")("SSH CLI selection in a shell", () => {
+  for (const provider of ["codex", "claude", null]) {
+    it(`refuses a T3 connection when t3 is missing and ${provider ?? "no provider"} is installed`, () =>
+      withShellFixture(({ bin, shell, unexpectedExecution }) => {
+        NodeFS.unlinkSync(NodePath.join(bin, "t3"));
+        if (provider) {
+          NodeFS.writeFileSync(
+            NodePath.join(bin, provider),
+            '#!/bin/sh\nprintf ran > "$TABS_TEST_UNEXPECTED"\n',
+            { mode: 0o700 },
+          );
+        }
+        const result = shell(buildRemoteLaunchScript(undefined, "t3"), ["test-t3"], {
+          PATH: `${bin}:/usr/bin:/bin`,
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.include(
+          result.stderr,
+          provider === "codex"
+            ? "found Codex CLI, but no T3 Code server (`t3`). Install T3 Code on that machine."
+            : provider === "claude"
+              ? "found Claude CLI, but no T3 Code server (`t3`). Install T3 Code on that machine."
+              : "T3 Code (`t3`) is missing from the SSH host.",
+        );
+        assert.isFalse(NodeFS.existsSync(unexpectedExecution));
+      }));
+  }
+
+  it("starts an installed T3 Code server and pairs with the same T3 home without system Node", () =>
+    withShellFixture(({ home, bin, shell, unexpectedExecution }) => {
+      const target = { ...shellTarget, serverProduct: "t3" } as const;
+      const t3Home = NodePath.join(home, "worker data");
+      const serveArgs = NodePath.join(home, "serve-args");
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "t3"),
+        `#!/bin/sh
+case "$1" in
+  serve)
+    printf "%s\\n" "$@" > "$TABS_TEST_SERVE_ARGS"
+    ;;
+  auth)
+    printf "%s\\n" "$@"
+    ;;
+  __ssh-helper)
+    case "$2" in
+      runtime-port) exit 1 ;;
+      pick-port) printf '39001\\n' ;;
+      wait-ready)
+        for i in $(seq 1 100); do
+          [ ! -s "$TABS_TEST_SERVE_ARGS" ] || exit 0
+          sleep 0.01
+        done
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "node"),
+        '#!/bin/sh\nprintf ran > "$TABS_TEST_UNEXPECTED"\nexit 1\n',
+        { mode: 0o700 },
+      );
+      const env = { T3CODE_HOME: t3Home, TABS_TEST_SERVE_ARGS: serveArgs };
+      assert.notEqual(remoteStateKey(shellTarget), remoteStateKey(target));
+      const launch = shell(buildRemoteLaunchScript(undefined, "t3"), [remoteStateKey(target)], env);
+      assert.equal(launch.status, 0, launch.stderr);
+      const { remotePort, serverKind } = JSON.parse(launch.stdout);
+      assert.equal(serverKind, "managed");
+      assert.equal(remotePort, 39001);
+      assert.deepEqual(NodeFS.readFileSync(serveArgs, "utf8").trim().split("\n"), [
+        "serve",
+        "--no-browser",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(remotePort),
+        "--base-dir",
+        t3Home,
+      ]);
+      const pairing = shell(buildRemotePairingScript(target), [], env);
+      assert.equal(pairing.status, 0, pairing.stderr);
+      assert.deepEqual(pairing.stdout.trim().split("\n"), [
+        "auth",
+        "pairing",
+        "create",
+        "--base-dir",
+        t3Home,
+        "--json",
+      ]);
+      assert.isFalse(NodeFS.existsSync(unexpectedExecution));
+    }));
+
   it("fails before port discovery when the host only has T3 and npm", () =>
     withShellFixture(({ home, shell, unexpectedExecution }) => {
       const legacyUserdata = NodePath.join(home, ".t3", "userdata");

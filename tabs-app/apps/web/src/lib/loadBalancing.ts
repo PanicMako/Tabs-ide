@@ -36,6 +36,31 @@ export function pickBalancedEnvironment(
   return usable.at(-1)?.environmentId ?? null;
 }
 
+export function pickBalancedComposerMachine<
+  T extends {
+    environmentId: string;
+    kind: "tabs" | "t3";
+    project: unknown;
+  },
+>(
+  enabled: boolean,
+  options: readonly T[],
+  weights: Readonly<Record<string, number>>,
+  random: number,
+): T | null {
+  if (!enabled) return null;
+  const usable = options.filter((option) => option.project && option.kind === "tabs");
+  if (usable.length < 2) return null;
+  const pickedId = pickBalancedEnvironment(
+    usable.map((option) => ({
+      environmentId: option.environmentId,
+      weight: weightFor(weights, option.environmentId),
+    })),
+    random,
+  );
+  return usable.find((option) => option.environmentId === pickedId) ?? null;
+}
+
 const SWITCH_QUIET_MS = 5_000;
 let lastMachineSwitchAt: number | null = null;
 

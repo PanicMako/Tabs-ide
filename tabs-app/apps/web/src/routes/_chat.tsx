@@ -1,4 +1,5 @@
-import { Outlet, createFileRoute } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { Outlet, createFileRoute, useParams } from "@tanstack/react-router";
 
 import { ComposerDictationIndicator } from "../components/chat/ComposerDictationIndicator";
 import { PullRequestLinkHost } from "../components/git/PullRequestLinkHost";
@@ -8,11 +9,18 @@ import { TeammatesHost } from "../components/teammates/TeammatesHost";
 import { WorkflowsDialog } from "../components/workflows/WorkflowsDialog";
 import { toastManager } from "../components/ui/toast";
 import { useT } from "../i18n/I18nProvider";
+import { projectsAtom } from "../state/threads";
+import { useWorkspaceActiveProjectId } from "../state/workspaceShell";
 import { m, msg } from "../i18n/messages";
 import { isPopoutMode, isConversationPopout } from "../lib/utils";
 
 function ChatRouteLayout() {
   const t = useT();
+  const { environmentId } = useParams({ strict: false });
+  const projectId = useWorkspaceActiveProjectId();
+  const projects = useAtomValue(projectsAtom);
+  const activeEnvironmentId =
+    environmentId ?? projects.find((project) => project.id === projectId)?.environmentId;
   if (isPopoutMode()) {
     return (
       <SidebarProvider defaultOpen={false}>
@@ -55,7 +63,7 @@ function ChatRouteLayout() {
     <SidebarProvider defaultOpen={false}>
       <WorkspaceShell agentsContent={<Outlet />} settingsContent={<Outlet />} />
       <ComposerDictationIndicator />
-      <TeammatesHost />
+      <TeammatesHost environmentId={activeEnvironmentId} />
       <PullRequestLinkHost />
       <WorkflowsDialog />
     </SidebarProvider>

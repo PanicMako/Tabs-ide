@@ -90,6 +90,8 @@ export const VcsRef = Schema.Struct({
   name: TrimmedNonEmptyStringSchema,
   isRemote: Schema.optional(Schema.Boolean),
   remoteName: Schema.optional(TrimmedNonEmptyStringSchema),
+  /** Full upstream ref from stock T3, such as refs/remotes/origin/feature. */
+  upstreamRef: Schema.optional(TrimmedNonEmptyStringSchema),
   current: Schema.Boolean,
   isDefault: Schema.Boolean,
   worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
@@ -725,6 +727,12 @@ export const GitTriggerReleaseWorkflowInput = Schema.Struct({
 });
 export const GitFetchInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
+  branchHandoff: Schema.optionalKey(
+    Schema.Struct({
+      branch: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(256)),
+      remoteUrl: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(4096)),
+    }),
+  ),
 });
 export const GitStageFilesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,

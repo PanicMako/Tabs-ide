@@ -59,6 +59,63 @@ function makeProject(environmentId: EnvironmentId, id: string, expanded = false)
 }
 
 describe("environment-scoped read model mutations", () => {
+  it("uses T3 app run ordinals and omits baseline and unfinished checkpoints", () => {
+    const timestamp = DateTime.makeUnsafe("2026-01-01T01:00:00Z");
+    const checkpoint = { capturedAt: timestamp, files: [], status: "ready" };
+    const projection = {
+      thread: {
+        id: threadId,
+        projectId: ProjectId.make("project-1"),
+        title: "Worker thread",
+        modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
+        createdAt: timestamp,
+      },
+      updatedAt: timestamp,
+      runs: [
+        { id: "completed", status: "completed" },
+        { id: "running", status: "running" },
+      ],
+      messages: [
+        {
+          id: "worker-answer",
+          role: "assistant",
+          runId: "completed",
+          text: "Finished",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          streaming: false,
+        },
+      ],
+      plans: [],
+      checkpoints: [
+        { ...checkpoint, id: "baseline", appRunOrdinal: null, runId: null, ordinalWithinScope: 0 },
+        {
+          ...checkpoint,
+          id: "finished",
+          appRunOrdinal: 4,
+          runId: "completed",
+          ordinalWithinScope: 1,
+        },
+        {
+          ...checkpoint,
+          id: "unfinished",
+          appRunOrdinal: 5,
+          runId: "running",
+          ordinalWithinScope: 2,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const stock = applyThreadProjection(makeState(), projection, remoteEnvironment, "t3");
+    expect(stock.threads[1]!.turnDiffSummaries).toMatchObject([
+      { turnId: "finished", checkpointTurnCount: 4, assistantMessageId: "worker-answer" },
+    ]);
+    const tabs = applyThreadProjection(makeState(), projection, remoteEnvironment);
+    expect(tabs.threads[1]!.turnDiffSummaries.map((entry) => entry.checkpointTurnCount)).toEqual([
+      0, 1, 2,
+    ]);
+  });
+
   it("classifies a live supersession and respects a bounded page's server decision", () => {
     const before = DateTime.makeUnsafe("2026-01-01T01:00:00Z");
     const cut = DateTime.makeUnsafe("2026-01-01T01:00:01Z");

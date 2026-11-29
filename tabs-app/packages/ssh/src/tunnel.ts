@@ -453,17 +453,35 @@ fi
 exec node "$TABS_ENTRY" "$@"
 `;
 
+const REMOTE_T3_RUNNER_SCRIPT = `#!/bin/sh
+set -eu
+if ! command -v t3 >/dev/null 2>&1; then
+  if command -v codex >/dev/null 2>&1; then
+    printf '%s\\n' 'found Codex CLI, but no T3 Code server (\`t3\`). Install T3 Code on that machine.' >&2
+  elif command -v claude >/dev/null 2>&1; then
+    printf '%s\\n' 'found Claude CLI, but no T3 Code server (\`t3\`). Install T3 Code on that machine.' >&2
+  else
+    printf '%s\\n' 'T3 Code (\`t3\`) is missing from the SSH host. Install it using https://t3.codes and add t3 to the remote PATH.' >&2
+  fi
+  exit 1
+fi
+if [ "\${1:-}" = "--tabs-ssh-check" ]; then
+  exit 0
+fi
+exec t3 "$@"
+`;
+
 export const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 STATE_DIR="$HOME/.tabs/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="\${TABS_HOME:-$HOME/.tabs}"
+DEFAULT_SERVER_HOME=@@T3_SERVER_HOME@@
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
 MANAGED_FILE="$STATE_DIR/managed"
 LOG_FILE="$STATE_DIR/server.log"
-RUNNER_FILE="$STATE_DIR/run-tabs.sh"
+RUNNER_FILE="$STATE_DIR/run-@@T3_SERVER_RUNNER@@.sh"
 RUNNER_NEXT="$STATE_DIR/run-tabs.next.$$"
 mkdir -p "$STATE_DIR"
 cleanup_runner_next() {
@@ -479,16 +497,27 @@ if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
 fi
 mv "$RUNNER_NEXT" "$RUNNER_FILE"
 chmod 700 "$RUNNER_FILE"
-if ! ensure_remote_node_path; then
+T3_STOCK_SSH_HELPERS=@@T3_STOCK_SSH_HELPERS@@
+if [ "$T3_STOCK_SSH_HELPERS" -eq 1 ]; then
+  "$RUNNER_FILE" --tabs-ssh-check
+elif ! ensure_remote_node_path; then
   printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
   exit 1
 fi
 pick_port() {
+  if [ "$T3_STOCK_SSH_HELPERS" -eq 1 ]; then
+    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
+    return
+  fi
   node - "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
 @@T3_PICK_PORT_SCRIPT@@
 NODE
 }
 wait_ready() {
+  if [ "$T3_STOCK_SSH_HELPERS" -eq 1 ]; then
+    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@"
+    return
+  fi
   node - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" <<'NODE'
 @@T3_WAIT_READY_SCRIPT@@
 NODE
@@ -502,6 +531,10 @@ wait_for_pid_exit() {
   done
 }
 resolve_default_runtime_port() {
+  if [ "$T3_STOCK_SSH_HELPERS" -eq 1 ]; then
+    "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
+    return
+  fi
   node - "$DEFAULT_RUNTIME_FILE" <<'NODE'
 const fs = require("node:fs");
 const runtimePath = process.argv[2] ?? "";
@@ -604,7 +637,7 @@ if [ -z "$REMOTE_PORT" ]; then
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
   printf 'managed\\n' >"$MANAGED_FILE"
   if ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
-    printf 'Remote Tabs server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
+    printf 'Remote @@T3_SERVER_PRODUCT@@ server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
     else
@@ -621,9 +654,9 @@ printf '{"remotePort":%s,"serverKind":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGE
 
 export const REMOTE_PAIRING_SCRIPT = `set -eu
 STATE_DIR="$HOME/.tabs/ssh-launch/@@T3_STATE_KEY@@"
-DEFAULT_SERVER_HOME="\${TABS_HOME:-$HOME/.tabs}"
+DEFAULT_SERVER_HOME=@@T3_SERVER_HOME@@
 mkdir -p "$STATE_DIR"
-RUNNER_FILE="$STATE_DIR/pair-tabs.$$"
+RUNNER_FILE="$STATE_DIR/pair-@@T3_SERVER_RUNNER@@.$$"
 trap 'rm -f "$RUNNER_FILE"' EXIT
 cat >"$RUNNER_FILE" <<'SH'
 @@T3_RUNNER_SCRIPT@@
@@ -680,10 +713,34 @@ export function buildRemoteNodeEnvScript(input?: RemoteTabsRunnerOptions): strin
   );
 }
 
-export function buildRemoteLaunchScript(input?: RemoteTabsRunnerOptions): string {
+function remoteRunnerPlaceholders(
+  serverProduct: DesktopSshEnvironmentTarget["serverProduct"],
+  input?: RemoteTabsRunnerOptions,
+) {
+  return serverProduct === "t3"
+    ? {
+        T3_RUNNER_SCRIPT: stripTrailingNewlines(REMOTE_T3_RUNNER_SCRIPT),
+        T3_SERVER_HOME: '"${T3CODE_HOME:-$HOME/.t3}"',
+        T3_SERVER_RUNNER: "t3",
+        T3_SERVER_PRODUCT: "T3 Code",
+        T3_STOCK_SSH_HELPERS: "1",
+      }
+    : {
+        T3_RUNNER_SCRIPT: buildRemoteTabsRunnerScript(input),
+        T3_SERVER_HOME: '"${TABS_HOME:-$HOME/.tabs}"',
+        T3_SERVER_RUNNER: "tabs",
+        T3_SERVER_PRODUCT: "Tabs",
+        T3_STOCK_SSH_HELPERS: "0",
+      };
+}
+
+export function buildRemoteLaunchScript(
+  input?: RemoteTabsRunnerOptions,
+  serverProduct?: DesktopSshEnvironmentTarget["serverProduct"],
+): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
-    T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
-    T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteTabsRunnerScript(input)),
+    ...remoteRunnerPlaceholders(serverProduct, input),
+    T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(serverProduct === "t3" ? undefined : input),
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
     T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
@@ -699,8 +756,8 @@ export function buildRemotePairingScript(
   input?: RemoteTabsRunnerOptions,
 ): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
+    ...remoteRunnerPlaceholders(target.serverProduct, input),
     T3_STATE_KEY: remoteStateKey(target),
-    T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteTabsRunnerScript(input)),
   });
 }
 
@@ -733,7 +790,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     });
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: ["sh", "-l", "-s", "--", remoteStateKey(target)],
-      stdin: buildRemoteLaunchScript(runner),
+      stdin: buildRemoteLaunchScript(runner, target.serverProduct),
       timeoutMs: REMOTE_LAUNCH_TIMEOUT_MS,
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1537,6 +1594,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
+      ...(target.serverProduct === "t3" ? { serverProduct: "t3" } : {}),
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
     };
@@ -1588,6 +1646,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
+      ...(target.serverProduct === "t3" ? { serverProduct: "t3" } : {}),
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
     };

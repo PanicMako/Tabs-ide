@@ -501,6 +501,8 @@ import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2GetThreadProjectionInput,
+  OrchestrationV2ThreadLaunchInput,
+  OrchestrationV2ThreadLaunchResult,
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ReconcileIntakeInput,
   OrchestrationV2SearchThreadInput,
@@ -820,6 +822,7 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   hostname: Schema.String,
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
+  serverProduct: Schema.optionalKey(Schema.Literal("t3")),
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
@@ -2650,6 +2653,9 @@ export interface EnvironmentApi {
     getBranchCommits: (input: ReviewBranchCommitsInput) => Promise<ReviewBranchCommitsResult>;
   };
   orchestration: {
+    launchThread: (
+      input: OrchestrationV2ThreadLaunchInput,
+    ) => Promise<OrchestrationV2ThreadLaunchResult>;
     dispatchCommand: (
       command: ClientOrchestrationCommand | OrchestrationV2Command,
     ) => Promise<{ sequence: number; runId?: RunId }>;

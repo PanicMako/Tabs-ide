@@ -598,7 +598,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
           <SearchIcon className="size-4" />
         </button>
 
-        <TeammateDock />
+        <TeammateDock environmentId={props.activeProject?.environmentId} />
         {/* Settings gear */}
         <button
           type="button"

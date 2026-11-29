@@ -94,7 +94,7 @@ export function queueWhen(
 export function ComposerSheet(props: {
   readonly kind: ComposerSheetKind;
   readonly drafts: ComposerDraftsModel;
-  readonly queue: ComposerQueueModel;
+  readonly queue?: ComposerQueueModel | undefined;
   readonly reducedMotion: boolean;
   readonly onClose: () => void;
 }) {
@@ -227,7 +227,7 @@ export function ComposerSheet(props: {
         </button>
       </>
     );
-  } else {
+  } else if (queue) {
     header = (
       <>
         <ListOrderedIcon className="size-3.5" aria-hidden="true" />
@@ -272,7 +272,7 @@ export function ComposerSheet(props: {
         Reorder or edit <ArrowUpRightIcon className="size-3" aria-hidden="true" />
       </button>
     );
-  }
+  } else return null;
 
   return (
     <div

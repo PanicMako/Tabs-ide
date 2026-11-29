@@ -3,20 +3,29 @@ import { gitWorkspaceScopeKey } from "../git/gitApiContext";
 import { useState } from "react";
 import { useWorkspaceActionsState } from "./workspaceActionsState";
 import "../../index.css";
-import { ThreadId } from "@tabs/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@tabs/contracts";
 import { beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ChatHeader } from "./ChatHeader";
-import { AppAtomRegistryProvider } from "../../state/atomRegistry";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../../state/atomRegistry";
 import { hydrateClientSettings } from "../../state/settings";
 import { WorkspaceDetailsMenu } from "./WorkspaceDetailsMenu";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { remoteEnvironmentConfigsAtom } from "../../connection/environmentApiRegistry";
+import { readModelStateAtom } from "../../state/readModel";
+import type { Project, Thread } from "../../types";
 
-const branchCalls = vi.hoisted(() => ({ checkout: vi.fn(async (_input: unknown) => ({})) }));
+const branchCalls = vi.hoisted(() => ({
+  checkout: vi.fn(async (_input: unknown) => ({})),
+  fetch: vi.fn(async (_input: unknown) => {}),
+  runStackedAction: vi.fn(async (_input: unknown) => ({ pr: {} })),
+}));
 
 beforeEach(() => {
   branchCalls.checkout.mockClear();
+  branchCalls.fetch.mockClear();
+  branchCalls.runStackedAction.mockClear();
   useWorkspaceActionsState.setState({ entries: {} });
 });
 
@@ -33,8 +42,22 @@ vi.mock("../../hooks/useThreadWorkspaceContext", () => ({
 
 vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
+  getPrimaryEnvironmentId: () => "tabs-local",
   environmentApi: async () => ({
+    vcs: {
+      listRefs: async () => ({
+        isRepo: true,
+        refs: [
+          {
+            name: "t3/worker-test",
+            current: true,
+            upstreamRef: "refs/remotes/origin/t3/worker-test",
+          },
+        ],
+      }),
+    },
     git: {
+      runStackedAction: branchCalls.runStackedAction,
       listBranches: async () => ({
         branches: [
           { name: "main", current: false },
@@ -56,6 +79,11 @@ vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
   }),
 }));
 
+vi.mock("~/connection/environmentKind", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentKind")>()),
+  useEnvironmentKind: (environmentId?: string) => (environmentId === "t3-worker" ? "t3" : "tabs"),
+}));
+
 vi.mock("../../hooks/useCheckoutPullRequest", () => ({
   useCheckoutPullRequest: () => ({
     data: {
@@ -75,7 +103,10 @@ vi.mock("../ui/sidebar", () => ({ SidebarTrigger: () => null }));
 vi.mock("../../nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../nativeApi")>()),
   readNativeApi: () => undefined,
-  ensureNativeApi: () => ({ server: { getConfig: async () => null } }),
+  ensureNativeApi: () => ({
+    server: { getConfig: async () => null },
+    git: { fetch: branchCalls.fetch },
+  }),
 }));
 vi.mock("../../state/settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/settings")>()),
@@ -100,6 +131,150 @@ vi.mock("~/state/vcs", () => ({
     error: null,
   }),
 }));
+
+it.each(["tabs-local", "t3-worker"])(
+  "shows the appropriate workspace controls for %s",
+  async (id) => {
+    const environmentId = EnvironmentId.make(id);
+    const threadId = ThreadId.makeUnsafe("worker-test");
+    const projectId = ProjectId.make("worker-project");
+    const localId = ProjectId.make("worker-project-clone");
+    const remoteUrl = "https://example.com/project/repo.git";
+    const project = {
+      id: projectId,
+      environmentId,
+      cwd: "/remote/repo",
+      repositoryIdentity: {
+        canonicalKey: "example.com/project/repo",
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+      },
+    } as Project;
+    const initial = appAtomRegistry.get(readModelStateAtom);
+    const oldConfigs = appAtomRegistry.get(remoteEnvironmentConfigsAtom);
+    const onToggleDiff = vi.fn();
+    appAtomRegistry.set(
+      remoteEnvironmentConfigsAtom,
+      new Map([
+        ...oldConfigs,
+        [environmentId, { environment: { capabilities: { pullRequests: true } } } as ServerConfig],
+      ]),
+    );
+    appAtomRegistry.set(readModelStateAtom, {
+      ...initial,
+      projects: [
+        project,
+        {
+          ...project,
+          id: localId,
+          name: "Local Repo",
+          environmentId: EnvironmentId.make("tabs-local"),
+          cwd: "/local/repo",
+        },
+      ],
+      threads: [
+        {
+          id: threadId,
+          environmentId,
+          projectId,
+          worktreePath: "/remote/worktree",
+          branch: "t3/worker-test",
+          latestTurn: { state: "completed" },
+        } as Thread,
+      ],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <QueryClientProvider client={client}>
+          <ChatHeader
+            activeThreadId={threadId}
+            activeThreadTitle="Worker run"
+            activeProjectName="Repo"
+            environmentId={id}
+            isGitRepo
+            openInCwd="/remote/worktree"
+            keybindings={[]}
+            availableEditors={[]}
+            terminalAvailable
+            terminalOpen={false}
+            terminalToggleShortcutLabel={null}
+            diffToggleShortcutLabel={null}
+            gitCwd="/remote/worktree"
+            diffOpen={false}
+            onToggleTerminal={vi.fn()}
+            onToggleDiff={onToggleDiff}
+            onStartOvermind={vi.fn()}
+          />
+        </QueryClientProvider>
+      </AppAtomRegistryProvider>,
+    );
+    try {
+      if (id === "t3-worker") {
+        await expect
+          .element(page.getByRole("button", { name: "Toggle workspace actions" }))
+          .not.toBeInTheDocument();
+        await expect
+          .element(page.getByRole("button", { name: "Plan with Overmind" }))
+          .not.toBeInTheDocument();
+        await page.getByRole("button", { name: "Toggle checkpoint diff" }).click();
+        expect(onToggleDiff).toHaveBeenCalledOnce();
+        const menu = page.getByRole("button", { name: "Git handoff for t3/worker-test" });
+        await menu.click();
+        await expect.element(page.getByRole("menuitem", { name: "Open PR" })).toBeVisible();
+        await page.getByRole("menuitem", { name: /Push branch/ }).click();
+        await expect
+          .poll(() => branchCalls.runStackedAction.mock.calls)
+          .toEqual([
+            [
+              expect.objectContaining({
+                cwd: "/remote/worktree",
+                action: "commit_push",
+                projectId,
+                threadId,
+              }),
+            ],
+          ]);
+        await menu.click();
+        await page.getByRole("menuitem", { name: /Open PR/ }).click();
+        await expect
+          .poll(() => branchCalls.runStackedAction.mock.calls[1])
+          .toEqual([
+            expect.objectContaining({
+              cwd: "/remote/worktree",
+              action: "commit_push_pr",
+              projectId,
+              threadId,
+            }),
+          ]);
+        await menu.click();
+        await page.getByRole("menuitem", { name: /Fetch branch locally/ }).click();
+        await expect
+          .poll(() => branchCalls.fetch.mock.calls)
+          .toEqual([
+            [
+              {
+                cwd: "/local/repo",
+                branchHandoff: { branch: "t3/worker-test", remoteUrl },
+              },
+            ],
+          ]);
+      } else {
+        await page.getByRole("button", { name: "Toggle workspace actions" }).click();
+        await page.getByRole("tab", { name: "Agents" }).click();
+        await expect
+          .element(page.getByRole("button", { name: "Plan with Overmind" }))
+          .toBeVisible();
+        await expect
+          .element(page.getByRole("button", { name: "Toggle checkpoint diff" }))
+          .not.toBeInTheDocument();
+      }
+    } finally {
+      await view.unmount();
+      appAtomRegistry.set(readModelStateAtom, initial);
+      appAtomRegistry.set(remoteEnvironmentConfigsAtom, oldConfigs);
+    }
+  },
+);
 
 it("shows workspace actions directly and allows the card to be tucked away", async () => {
   const onRunScript = vi.fn();

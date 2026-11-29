@@ -75,7 +75,7 @@ import {
   OpenAddProjectCommandPaletteProvider,
   type WorkspaceProjectSourceActions,
 } from "../commandPaletteContext";
-import { environmentApi } from "../connection/environmentApiRegistry";
+import { environmentApi, useEnvironmentKind } from "../connection/environmentApiRegistry";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { composerDraftsAtom, scopedComposerThreadId } from "../state/composerDrafts";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
@@ -460,6 +460,7 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectId = currentThread?.projectId ?? null;
   const currentProjectCwd = currentProject?.cwd ?? null;
   const currentEnvironmentId = currentProject?.environmentId ?? routeEnvironmentId;
+  const isT3Worker = useEnvironmentKind(currentEnvironmentId) === "t3";
   const triageEnvironment = useTriageEnvironment(currentEnvironmentId, true);
   const { start: startTriage } = useStartEnvironmentTriage(true);
 
@@ -1134,7 +1135,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (teammatesEnabled) {
+  if (teammatesEnabled && !isT3Worker) {
     const teammateName = activeTeammate?.name ?? "Notch";
     actionItems.push(
       {
@@ -1605,9 +1606,7 @@ function OpenCommandPaletteDialog(props: {
                   <span className="cmd-name truncate font-medium">
                     {remoteProjectContext.title}
                   </span>
-                  <span className="cmd-support truncate">
-                    {remoteProjectContext.description}
-                  </span>
+                  <span className="cmd-support truncate">{remoteProjectContext.description}</span>
                 </span>
               </div>
             </div>
