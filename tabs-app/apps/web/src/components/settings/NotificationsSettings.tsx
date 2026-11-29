@@ -254,10 +254,10 @@ function OsNotificationsSection() {
               return (
                 <div
                   key={item.key}
-                  className="flex items-start justify-between gap-3 p-2.5 rounded-xl border border-border/60 bg-background/50 hover:bg-background/80 transition-colors"
+                  className="flex items-start justify-between gap-3 p-2.5 rounded-surface border border-border/60 bg-background/50 hover:bg-background/80 transition-colors"
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="mt-0.5 rounded-md bg-muted p-1 text-muted-foreground shrink-0">
+                    <div className="mt-0.5 rounded-control bg-muted p-1 text-muted-foreground shrink-0">
                       <Icon className="size-3.5" />
                     </div>
                     <div className="min-w-0 space-y-0.5">
@@ -392,7 +392,7 @@ export function NotificationsSettings() {
           title="Auto-dismiss"
           description="Success and info notifications automatically dismiss after 7 seconds. Errors and warnings stay until manually dismissed."
           control={
-            <span className="text-xs text-muted-foreground font-medium rounded-full bg-muted px-2.5 py-1">
+            <span className="text-xs text-muted-foreground font-medium rounded-small bg-muted px-2.5 py-1">
               7s for success &amp; info
             </span>
           }
@@ -436,7 +436,7 @@ export function NotificationsSettings() {
                     type="button"
                     onClick={() => setFilter(opt.value)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer",
+                      "inline-flex items-center gap-1.5 rounded-control px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer",
                       filter === opt.value
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -526,7 +526,7 @@ export function NotificationsSettings() {
         {/* List */}
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-            <div className="flex size-12 items-center justify-center rounded-2xl bg-muted">
+            <div className="flex size-12 items-center justify-center rounded-surface bg-muted">
               {entries.length === 0 ? (
                 <BellIcon className="size-5 text-muted-foreground" />
               ) : (
@@ -583,7 +583,7 @@ export function NotificationsSettings() {
                   {/* Severity icon badge */}
                   <div
                     className={cn(
-                      "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border",
+                      "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-control border",
                       bgClass,
                     )}
                   >
@@ -607,7 +607,7 @@ export function NotificationsSettings() {
                       >
                         {entry.title || "(no title)"}
                       </span>
-                      <span className="rounded-full bg-muted/80 px-1.5 py-0.2 text-[9px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                      <span className="rounded-small bg-muted/80 px-1.5 py-0.2 text-[9px] font-medium uppercase tracking-wider text-muted-foreground/70">
                         {entry.type}
                       </span>
                     </div>

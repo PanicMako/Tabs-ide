@@ -18,7 +18,23 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { QuietList, QuietListRow } from "./QuietList";
 import { SettingsRow } from "./SettingsLayout";
+
+function describePreset(preset: SnoozePresetSetting): string {
+  if (preset.kind === "at") {
+    const day = preset.day.charAt(0).toUpperCase() + preset.day.slice(1);
+    return `${day} at ${preset.time}`;
+  }
+  const { minutes } = preset;
+  const [amount, unit] =
+    minutes % 1440 === 0
+      ? [minutes / 1440, "day"]
+      : minutes % 60 === 0
+        ? [minutes / 60, "hour"]
+        : [minutes, "minute"];
+  return `In ${amount} ${unit}${amount === 1 ? "" : "s"}`;
+}
 
 interface PresetRow {
   id: number;
@@ -68,9 +84,12 @@ export function SnoozePresetsSettings({
           <DialogPopup className="max-h-[75vh] overflow-auto">
             <DialogTitle>Snooze presets</DialogTitle>
             <DialogDescription>Choose a delay or a local time for each option.</DialogDescription>
-            <div className="mt-3 grid gap-2">
+            <div className="mt-3 grid gap-0">
               {rows.map(({ id, preset }, index) => (
-                <div key={id} className="flex flex-wrap gap-2">
+                <div
+                  key={id}
+                  className="flex flex-wrap items-center gap-2 border-b border-border/55 py-2.5 first:border-t"
+                >
                   <Select
                     value={preset.kind === "after" ? "after" : preset.day}
                     onValueChange={(value) => {
@@ -134,6 +153,7 @@ export function SnoozePresetsSettings({
                   <Button
                     size="xs"
                     variant="ghost"
+                    className="ml-auto"
                     aria-label={`Remove preset ${index + 1}`}
                     onClick={() => setRows((current) => current.filter((row) => row.id !== id))}
                   >
@@ -141,13 +161,18 @@ export function SnoozePresetsSettings({
                   </Button>
                 </div>
               ))}
+              {rows.length === 0 && (
+                <p className="quiet-list-empty">
+                  No presets. Add one, or restore the defaults, so Snooze has quick choices.
+                </p>
+              )}
               {hasDuplicate && (
-                <p role="status" className="text-sm text-muted-foreground">
+                <p role="status" className="quiet-list-note">
                   Choose a different time for each preset.
                 </p>
               )}
               {invalid && (
-                <p role="status" className="text-sm text-muted-foreground">
+                <p role="status" className="quiet-list-note">
                   Enter a valid time or a delay of 1 minute to 30 days.
                 </p>
               )}
@@ -188,6 +213,19 @@ export function SnoozePresetsSettings({
           </DialogPopup>
         </Dialog>
       }
-    />
+    >
+      <div className="mt-3" data-slot="snooze-presets-list">
+        <QuietList
+          aria-label="Current snooze presets"
+          empty="No presets yet. Edit snooze presets to add the wake times you use most."
+        >
+          {presets.length > 0
+            ? presets.map((preset) => (
+                <QuietListRow key={snoozePresetId(preset)} label={describePreset(preset)} />
+              ))
+            : null}
+        </QuietList>
+      </div>
+    </SettingsRow>
   );
 }

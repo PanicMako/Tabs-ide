@@ -1,4 +1,5 @@
 import { memo, useState, useId } from "react";
+import "./conversation-cards.css";
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
   buildProposedPlanMarkdownFilename,
@@ -126,12 +127,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="w-full rounded-xl border border-border/50 bg-card/60 overflow-hidden">
+    <div className="w-full rounded-surface border border-border/60 bg-card/40 overflow-hidden">
       {/* ── Header ── */}
       <div className="flex items-center justify-between gap-2 border-b border-border/50 px-5 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <ListChecksIcon className="size-3.5 shrink-0 text-muted-foreground/50" />
-          <span className="shrink-0 text-[11px] font-mono font-bold uppercase tracking-widest text-muted-foreground/60">
+          <ListChecksIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="conv-meta shrink-0 text-[11.5px] text-muted-foreground">
             Proposed plan
           </span>
           <span data-chat-find-text className="truncate text-sm font-medium text-foreground/80">

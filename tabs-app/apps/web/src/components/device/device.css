@@ -51,14 +51,14 @@
   font-size: 12px;
   color: var(--destructive);
   background: var(--dv-hover);
-  border-radius: var(--radius-joined);
+  border-radius: var(--radius-control);
 }
 
 /* Ledger: steps and devices */
 .dv-ledger {
   overflow: hidden;
   background: var(--card);
-  border-radius: var(--radius-joined);
+  border-radius: var(--radius-control);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 .dv-ledger-head {
@@ -186,7 +186,7 @@
   width: clamp(190px, 100%, 300px);
   padding: 9px;
   background: color-mix(in srgb, var(--foreground) 88%, var(--background));
-  border-radius: var(--radius-preview);
+  border-radius: var(--radius-surface);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--foreground) 35%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--background) 25%, transparent);
@@ -198,7 +198,7 @@
   position: relative;
   overflow: hidden;
   background: #000;
-  border-radius: var(--radius-joined);
+  border-radius: var(--radius-control);
   touch-action: none;
   user-select: none;
   cursor: pointer;
@@ -253,7 +253,7 @@
   gap: 2px;
   padding: 4px;
   background: var(--card);
-  border-radius: var(--radius-joined);
+  border-radius: var(--radius-control);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 .dv-rail-rule {
@@ -329,7 +329,7 @@
   gap: 2px;
   padding: 10px 12px;
   background: var(--card);
-  border-radius: var(--radius-joined);
+  border-radius: var(--radius-control);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 .dv-app strong {

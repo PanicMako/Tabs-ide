@@ -127,7 +127,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
       aria-label="Stashed Prompts"
       data-composer-stash-drawer="true"
       className={cn(
-        "absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-border/80 bg-popover/95 text-popover-foreground shadow-xl backdrop-blur-md",
+        "absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-surface border border-border/80 bg-popover/95 text-popover-foreground shadow-xl backdrop-blur-md",
         "origin-bottom",
         className,
       )}
@@ -137,7 +137,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
         <div className="flex items-center gap-1.5 font-medium text-foreground">
           <BookmarkIcon className="size-3.5 text-foreground" />
           <span>Stashed Prompts</span>
-          <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] tabular-nums text-muted-foreground">
+          <span className="rounded-small bg-muted px-1.5 py-0.2 text-[10px] tabular-nums text-muted-foreground">
             {entries.length}
           </span>
         </div>
@@ -175,7 +175,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
             {stashShortcutLabel ? (
               <span className="mt-1 block text-[11px]">
                 Press{" "}
-                <kbd className="rounded border border-border px-1 py-0.5 font-mono text-[10px]">
+                <kbd className="rounded-small border border-border px-1 py-0.5 font-mono text-[10px]">
                   {stashShortcutLabel}
                 </kbd>{" "}
                 with a prompt in the composer to stash it.
@@ -205,7 +205,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
                     if (highlightedId !== entry.id) setHighlightedId(entry.id);
                   }}
                   className={cn(
-                    "group relative flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors",
+                    "group relative flex items-center justify-between gap-2 rounded-control px-2.5 py-2 transition-colors",
                     isHighlighted ? "bg-accent text-accent-foreground" : "hover:bg-muted/50",
                   )}
                 >
@@ -226,7 +226,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
                           {timeVal} {timeSuffix ?? ""}
                         </span>
                         {isDifferentEnvironment && (
-                          <span className="rounded bg-muted px-1 text-[9px] font-mono text-muted-foreground">
+                          <span className="rounded-small bg-muted px-1 text-[9px] font-mono text-muted-foreground">
                             {entry.environmentId}
                           </span>
                         )}
@@ -260,7 +260,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu({
                             src={att.dataUrl}
                             alt=""
                             aria-hidden
-                            className="size-5 rounded border border-border/80 object-cover"
+                            className="size-5 rounded-small border border-border/80 object-cover"
                           />
                         ))}
                       </div>

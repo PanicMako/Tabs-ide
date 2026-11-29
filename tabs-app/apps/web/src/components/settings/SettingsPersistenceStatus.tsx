@@ -25,7 +25,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
             <Button
               size="xs"
               variant="outline"
-              className="h-6 px-2 text-xs text-foreground border-destructive/40 hover:bg-destructive/10"
+              className="h-6 px-2 text-xs text-foreground border-border/60 hover:bg-accent"
               onClick={() => {
                 void persistence.retry?.();
               }}
@@ -76,7 +76,7 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         role="status"
         className={cn("flex items-center gap-2 text-xs", className)}
       >
-        <span className="text-amber-500 font-medium">
+        <span className="text-foreground/80 font-medium">
           {labels ? t("Unsaved changes ({labels})", { labels }) : t("Unsaved changes")}
         </span>
       </div>

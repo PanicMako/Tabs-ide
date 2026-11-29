@@ -25,7 +25,10 @@
   div[class*="bg-card/50"],
 [data-agent-wallpaper="active"]:not([data-theme="light"])
   [data-timeline-root="true"]
-  div[class*="rounded-lg border border-border"] {
+  div[class*="rounded-lg border border-border"],
+[data-agent-wallpaper="active"]:not([data-theme="light"])
+  [data-timeline-root="true"]
+  div[class*="rounded-surface border border-border"] {
   background-color: rgba(14, 16, 24, 0.9) !important;
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
@@ -119,7 +122,7 @@
 
 /* Without a wallpaper the body is a plain sheet with one rounded corner under the header. */
 [data-wallpaper-shell="chat-area"]:not(:has([data-agent-wallpaper="active"])) .chat-workspace-body {
-  border-top-left-radius: var(--radius-tile) !important;
+  border-top-left-radius: var(--radius-small) !important;
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent) !important;
   border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent) !important;
   background-color: var(--background) !important;
@@ -154,7 +157,7 @@
  * print, veil) lives in this one backdrop, so there is a single clip rather than one per layer. */
 .agent-wallpaper-backdrop {
   top: 48px;
-  border-top-left-radius: var(--radius-tile);
+  border-top-left-radius: var(--radius-small);
   overflow: hidden;
 }
 
@@ -164,7 +167,10 @@
   div[class*="bg-card/50"],
 [data-agent-wallpaper="active"][data-theme="light"]
   [data-timeline-root="true"]
-  div[class*="rounded-lg border border-border"] {
+  div[class*="rounded-lg border border-border"],
+[data-agent-wallpaper="active"][data-theme="light"]
+  [data-timeline-root="true"]
+  div[class*="rounded-surface border border-border"] {
   background-color: rgba(255, 255, 255, 0.9) !important;
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
@@ -394,12 +400,12 @@
   margin-top: 1rem;
   margin-left: 1rem;
   padding: 0.8rem 1.35rem 0.65rem 1.5rem;
-  border-bottom-left-radius: var(--radius-tile);
+  border-bottom-left-radius: var(--radius-small);
 }
 [data-agent-wallpaper="active"] .user-message-content {
   padding: 0.7rem 2.7rem 0.7rem 1.35rem;
   border-right: none;
-  border-bottom-right-radius: var(--radius-tile);
+  border-bottom-right-radius: var(--radius-small);
 }
 [data-agent-wallpaper="active"]:not([data-theme="light"]) .user-message-content {
   color: #ffffff;

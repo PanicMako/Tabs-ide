@@ -195,7 +195,7 @@ function SolariTile({
     <div
       data-shape="tile"
       className={cn(
-        "relative flex h-[64px] w-[52px] items-center justify-center rounded-lg border text-[26px] font-light transition-[border-color,background-color,box-shadow] duration-150 ease-out",
+        "relative flex h-[64px] w-[52px] items-center justify-center rounded-control border text-[26px] font-light transition-[border-color,background-color,box-shadow] duration-150 ease-out",
         isBlock
           ? justSettled
             ? "border-white/90 bg-white/22 shadow-[0_0_0_1px_rgba(255,255,255,0.9)]"

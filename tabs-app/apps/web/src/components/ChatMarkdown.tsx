@@ -144,32 +144,32 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
   note: {
     label: "Note",
     Icon: InfoIcon,
-    borderClassName: "border-blue-500/70",
-    titleClassName: "text-blue-600 dark:text-blue-400",
+    borderClassName: "border-info/30 bg-info/8",
+    titleClassName: "text-info",
   },
   tip: {
     label: "Tip",
     Icon: LightbulbIcon,
-    borderClassName: "border-emerald-500/70",
-    titleClassName: "text-emerald-600 dark:text-emerald-400",
+    borderClassName: "border-success/30 bg-success/8",
+    titleClassName: "text-success",
   },
   important: {
     label: "Important",
     Icon: MessageSquareWarningIcon,
-    borderClassName: "border-purple-500/70",
-    titleClassName: "text-purple-600 dark:text-purple-400",
+    borderClassName: "border-primary/30 bg-primary/8",
+    titleClassName: "text-primary",
   },
   warning: {
     label: "Warning",
     Icon: TriangleAlertIcon,
-    borderClassName: "border-amber-500/70",
-    titleClassName: "text-amber-600 dark:text-amber-500",
+    borderClassName: "border-warning/30 bg-warning/8",
+    titleClassName: "text-warning",
   },
   caution: {
     label: "Caution",
     Icon: OctagonAlertIcon,
-    borderClassName: "border-red-500/70",
-    titleClassName: "text-red-600 dark:text-red-400",
+    borderClassName: "border-destructive/30 bg-destructive/8",
+    titleClassName: "text-destructive",
   },
 };
 
@@ -396,7 +396,7 @@ function MarkdownCodeBlock({
           </DialogHeader>
           <div
             data-wrap={wrapped ? "true" : "false"}
-            className="chat-markdown-codeblock flex-1 overflow-auto rounded-md border border-border/70 bg-background/50 p-3"
+            className="chat-markdown-codeblock flex-1 overflow-auto rounded-control border border-border/70 bg-background/50 p-3"
           >
             {children}
           </div>
@@ -718,10 +718,10 @@ function CodexArtifactTemplateCard({
       data-chat-markdown-artifact-template
       data-artifact-kind={artifactKind}
       data-skill-name={skillName}
-      className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
+      className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-surface border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground shadow-xs">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-control border border-border/70 bg-background text-muted-foreground shadow-xs">
           <Icon aria-hidden className="size-5" />
         </span>
         <div className="min-w-0">
@@ -910,7 +910,7 @@ function ChatMarkdown({
           <div
             role="note"
             className={cn(
-              "my-2 rounded-r-md border-l-2 pl-3 py-1.5 bg-muted/30 text-foreground/90",
+              "my-2 rounded-surface border px-3 py-2 text-foreground/90",
               alert.borderClassName,
             )}
           >

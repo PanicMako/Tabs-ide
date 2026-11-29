@@ -15,6 +15,7 @@ import { Input } from "../ui/input";
 import { SimpleSelect } from "../ui/simple-select";
 import { saveGitCafeToken } from "./GitCafeTokenSettings.logic";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import "./source-control-settings.css";
 import {
   resolveSelectedSourceControlEnvironment,
   resolveSourceControlEnvironments,
@@ -171,7 +172,7 @@ function GitCafeTokenRow({
           </Button>
         ) : (
           <form
-            className="flex items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (draft.trim()) void save(draft);

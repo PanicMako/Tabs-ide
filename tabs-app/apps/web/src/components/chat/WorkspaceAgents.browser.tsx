@@ -63,7 +63,8 @@ const fixture = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("../../connection/environmentApiRegistry", () => ({
+vi.mock("../../connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     orchestration: {
       dispatchCommand: fixture.dispatch,
@@ -304,7 +305,8 @@ it("delegates with provider and model chooser, preserving permissions and stoppi
     });
 
     fixture.stopSubagent.mockClear();
-    await page.getByRole("button", { name: "Stop subagent Review the change" }).click();
+    await page.getByRole("button", { name: /More actions for Review the change/ }).click();
+    await page.getByRole("menuitem", { name: "Stop subagent Review the change" }).click();
     await expect.poll(() => fixture.stopSubagent.mock.calls.length).toBe(1);
     expect(fixture.stopSubagent).toHaveBeenCalledWith({
       threadId: parent,
@@ -545,7 +547,8 @@ it("stops a pending child by parent task identity", async () => {
   );
   try {
     await page.getByRole("button", { name: /Sub-agents/ }).click();
-    await page.getByRole("button", { name: "Stop subagent Review the change" }).click();
+    await page.getByRole("button", { name: /More actions for Review the change/ }).click();
+    await page.getByRole("menuitem", { name: "Stop subagent Review the change" }).click();
     await expect.poll(() => fixture.stopSubagent.mock.calls.length).toBe(1);
     expect(fixture.stopSubagent).toHaveBeenCalledWith({
       threadId: parent,

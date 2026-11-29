@@ -76,9 +76,7 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
               size="sm"
               className={cn(
                 "relative shrink-0 px-2 sm:px-2.5",
-                recording
-                  ? "text-destructive"
-                  : "text-muted-foreground/70 hover:text-foreground/80",
+                recording ? "text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
               disabled={props.disabled || busy}
               aria-label={label}
@@ -91,7 +89,7 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
                 <>
                   <span
                     aria-hidden="true"
-                    className="absolute inset-1 rounded-full bg-destructive/15"
+                    className="absolute inset-1 rounded-full bg-foreground/10"
                     style={{ transform: `scale(${0.75 + Math.min(1, dictation.level) * 0.35})` }}
                   />
                   <SquareIcon className="relative size-3.5 fill-current" />
@@ -133,16 +131,16 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
           </DialogHeader>
           <DialogPanel className="space-y-3 text-sm">
             {model ? (
-              <div className="rounded-md border border-border/70 px-3 py-2">
+              <div className="rounded-control border border-border/70 px-3 py-2">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-medium">{model.name}</span>
                   <span className="text-xs text-muted-foreground">{formatBytes(model.size)}</span>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{model.description}</p>
                 {setup.downloading && (
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div className="mt-2 h-1 overflow-hidden rounded-small bg-muted">
                     <div
-                      className="h-full bg-primary transition-[width] duration-300"
+                      className="h-full bg-foreground/70 transition-[width] duration-300"
                       style={{ width: `${progress ?? 0}%` }}
                     />
                   </div>
@@ -151,7 +149,7 @@ function ComposerDictation(props: ComposerDictationButtonProps) {
             ) : (
               !setup.error && <p className="text-muted-foreground">{t("Loading speech models…")}</p>
             )}
-            {setup.error && <p className="text-destructive">{t(setup.error)}</p>}
+            {setup.error && <p className="text-muted-foreground">{t(setup.error)}</p>}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={setup.close}>

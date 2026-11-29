@@ -4,7 +4,7 @@ import {
   type OrchestrationThreadActivity,
   type ThreadId,
 } from "@tabs/contracts";
-import { ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ExternalLinkIcon, KeyRoundIcon } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { openInSystemBrowser } from "../../browserLinkTarget";
 import { Button } from "../ui/button";
@@ -19,6 +19,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import "./conversation-cards.css";
 
 type McpApi = EnvironmentApi["providerMcpSignIn"];
 type Notice = {
@@ -123,10 +124,22 @@ function McpSignInNotice({
     }
   };
 
-  if (status === "connected") return <p role="status">{server} connected</p>;
+  if (status === "connected") {
+    return (
+      <div className="conv-card-head">
+        <CheckIcon aria-hidden="true" className="conv-card-glyph" />
+        <p role="status" className="conv-card-title">
+          {server} connected
+        </p>
+      </div>
+    );
+  }
   return (
-    <div className="flex items-center justify-between gap-2">
-      <p className="min-w-0 break-words">{server} needs authorization</p>
+    <div className="conv-card-head">
+      <KeyRoundIcon aria-hidden="true" className="conv-card-glyph" />
+      <p className="conv-card-title min-w-0 flex-1 whitespace-normal break-words">
+        {server} needs authorization
+      </p>
       <Dialog
         open={open}
         onOpenChange={(next) => {
@@ -142,7 +155,7 @@ function McpSignInNotice({
       >
         <DialogTrigger
           render={
-            <Button type="button" size="sm" variant="outline" aria-label={`Sign in to ${server}`} />
+            <Button type="button" size="xs" variant="outline" aria-label={`Sign in to ${server}`} />
           }
         >
           Sign in
@@ -156,6 +169,7 @@ function McpSignInNotice({
             </DialogDescription>
           </DialogHeader>
           <form
+            className="flex min-h-0 flex-col"
             onSubmit={(event) => {
               event.preventDefault();
               if (authorizationUrl && !pending) void complete();
@@ -237,7 +251,7 @@ export function McpSignInNotices({
   return (
     <section
       aria-label="MCP server sign-in"
-      className="space-y-2 border-b border-border/60 px-3 py-2 text-sm"
+      className="space-y-1 border-b border-border/60 px-4 py-2 text-sm"
     >
       {notices.map((notice) => (
         <McpSignInNotice key={notice.id} api={api} threadId={threadId} notice={notice} />

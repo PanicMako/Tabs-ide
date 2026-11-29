@@ -461,9 +461,29 @@ export function PromptLinkReceiver({ ready }: { readonly ready: boolean }) {
             </DialogDescription>
           </DialogHeader>
           <DialogPanel aria-busy={busy}>
-            {busy && <p role="status">{t("Preparing draft…")}</p>}
+            <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-surface border border-border/60 px-4 py-3 text-sm">
+              <dt className="text-muted-foreground">{t("Repository")}</dt>
+              <dd className="m-0 min-w-0 truncate font-mono text-xs leading-5 text-foreground">
+                {choice.type === "clone"
+                  ? `${choice.repository.owner}/${choice.repository.name}`
+                  : choice.project.name}
+              </dd>
+              {choice.link.kind === "pull-request" && (
+                <>
+                  <dt className="text-muted-foreground">{t("Pull request")}</dt>
+                  <dd className="m-0 font-mono text-xs leading-5 text-foreground">
+                    #{choice.link.pullRequest.number}
+                  </dd>
+                </>
+              )}
+            </dl>
+            {busy && (
+              <p role="status" className="mt-3 text-sm text-muted-foreground">
+                {t("Preparing draft…")}
+              </p>
+            )}
             {error && (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="mt-3 text-sm text-destructive">
                 {error}
               </p>
             )}

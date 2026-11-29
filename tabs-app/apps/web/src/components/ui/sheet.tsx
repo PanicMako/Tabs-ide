@@ -94,7 +94,7 @@ function SheetPopup({
             side === "left" && "w-[calc(100%-(--spacing(12)))] max-w-md border-e",
             side === "right" && "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s",
             variant === "inset" &&
-              "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
+              "before:hidden sm:rounded-shell sm:border sm:before:rounded-shell sm:**:data-[slot=sheet-footer]:rounded-b-shell",
             className,
           )}
           data-slot="sheet-popup"

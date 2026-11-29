@@ -5104,6 +5104,8 @@ export const layer = Layer.unwrap(
     const agentFeedback = yield* Effect.serviceOption(AgentFeedback.AgentFeedback);
     const previewAutomationBroker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+    // Each connection rebuilds its RPC handlers, so server-lifetime services are captured here.
+    const textGenerators = yield* TextGenerators.TextGenerators;
     const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -5174,6 +5176,7 @@ export const layer = Layer.unwrap(
               Layer.provide(AgentSessionScanner.layer),
               Layer.provide(ProviderMaintenanceRunner.layer),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+              Layer.provide(Layer.succeed(TextGenerators.TextGenerators, textGenerators)),
               // One server-lifetime service means clients share the same PR caches, and a WS
               // mutation invalidates the HTTP diff cache that every client reads from.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
@@ -5184,7 +5187,10 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(
-                Layer.succeed(SourceControlDiscovery.SourceControlDiscovery, sourceControlDiscovery),
+                Layer.succeed(
+                  SourceControlDiscovery.SourceControlDiscovery,
+                  sourceControlDiscovery,
+                ),
               ),
             ),
           ),

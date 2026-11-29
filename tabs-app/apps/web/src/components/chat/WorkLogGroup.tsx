@@ -22,6 +22,7 @@ import type { WorkLogEntry } from "../../session-logic";
 import { cn } from "~/lib/utils";
 import { CommandOutputPanel } from "./CommandOutputPanel";
 import { McpAppFrame } from "./McpAppFrame";
+import "./conversation-cards.css";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { normalizeCompactToolLabel } from "./MessagesTimeline.logic";
@@ -134,7 +135,7 @@ function QuestionAttachmentLink({
     </>
   );
   const className =
-    "inline-flex max-w-full items-center gap-1 rounded-[var(--radius-control)] border border-border/70 px-1.5 py-0.5 text-xs";
+    "inline-flex max-w-full items-center gap-1 rounded-small border border-border/70 px-2 py-0.5 text-xs";
   return asset.data ? (
     <a
       className={cn(className, "hover:bg-muted hover:underline")}
@@ -187,7 +188,7 @@ const WorkStep = memo(function WorkStep(props: {
       <span
         aria-hidden="true"
         className={cn(
-          "relative z-10 mt-px flex size-[22px] shrink-0 items-center justify-center rounded-md ring-1 ring-inset ring-border/50",
+          "relative z-10 mt-px flex size-[22px] shrink-0 items-center justify-center rounded-small ring-1 ring-inset ring-border/50",
           tile,
           active && "ring-primary/50",
         )}
@@ -216,7 +217,7 @@ const WorkStep = memo(function WorkStep(props: {
             </span>
           )}
           {active && (
-            <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11px] leading-[22px] text-muted-foreground">
+            <span className="conv-meta ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11px] leading-[22px] text-muted-foreground">
               {ACTIVE_LABEL[kind]}
               <WorkingDots />
             </span>
@@ -243,19 +244,21 @@ const WorkStep = memo(function WorkStep(props: {
               type="button"
               onClick={() => setAppOpen((open) => !open)}
               aria-expanded={appOpen}
-              className="mt-0.5 rounded-[var(--radius-control)] text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+              className="mt-0.5 rounded-small text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
             >
               {appOpen ? "Hide MCP App" : "Show MCP App"}
             </button>
-            {appOpen && (
-              <McpAppFrame
-                key={app.attachmentId}
-                app={app}
-                target={appTarget}
-                environmentId={props.environmentId}
-                conversationThreadId={props.conversationThreadId}
-              />
-            )}
+            <AnimatedHeight>
+              {appOpen && (
+                <McpAppFrame
+                  key={app.attachmentId}
+                  app={app}
+                  target={appTarget}
+                  environmentId={props.environmentId}
+                  conversationThreadId={props.conversationThreadId}
+                />
+              )}
+            </AnimatedHeight>
           </>
         )}
         {commandTarget && (
@@ -264,18 +267,20 @@ const WorkStep = memo(function WorkStep(props: {
               type="button"
               onClick={() => setCommandOpen((open) => !open)}
               aria-expanded={commandOpen}
-              className="mt-0.5 rounded-[var(--radius-control)] text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+              className="mt-0.5 rounded-small text-xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
             >
               {commandOpen ? "Hide command output" : "Show command output"}
             </button>
-            {commandOpen && (
-              <CommandOutputPanel
-                {...commandTarget}
-                environmentId={props.environmentId}
-                fallback={entry.detail}
-                active={entry.commandRunning === true}
-              />
-            )}
+            <AnimatedHeight>
+              {commandOpen && (
+                <CommandOutputPanel
+                  {...commandTarget}
+                  environmentId={props.environmentId}
+                  fallback={entry.detail}
+                  active={entry.commandRunning === true}
+                />
+              )}
+            </AnimatedHeight>
           </>
         )}
         {failure && !commandOpen && (
@@ -285,7 +290,7 @@ const WorkStep = memo(function WorkStep(props: {
             aria-expanded={failureOpen}
             title={failureOpen ? "Show less" : "Show the whole error"}
             className={cn(
-              "mt-0.5 block w-full cursor-pointer whitespace-pre-wrap break-words rounded-[var(--radius-tile)] text-left font-mono text-[11px] leading-4 text-destructive/80 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "mt-0.5 block w-full cursor-pointer whitespace-pre-wrap break-words rounded-small text-left font-mono text-[11px] leading-4 text-destructive/80 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               !failureOpen && "line-clamp-3",
             )}
           >
@@ -299,7 +304,7 @@ const WorkStep = memo(function WorkStep(props: {
               return (
                 <span
                   key={`${entry.id}:${path}`}
-                  className="inline-flex max-w-72 items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 font-mono text-[10.5px] leading-4"
+                  className="inline-flex max-w-72 items-center rounded-small border border-border/50 bg-background/60 px-2 py-0.5 font-mono text-[10.5px] leading-4"
                   title={path}
                 >
                   <span className="truncate text-muted-foreground/70">{directory}</span>
@@ -347,19 +352,19 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
   return (
     <section
       data-work-log="true"
-      className="group/work relative w-full overflow-hidden rounded-[var(--radius-joined)] border border-border/60 bg-card/40"
+      className="group/work relative w-full overflow-hidden rounded-surface border border-border/60 bg-card/40"
       aria-label={summary}
     >
       <div
         data-work-log-head="true"
-        className="flex items-center gap-2 border-b border-border/50 px-3 py-2"
+        className="flex items-center gap-2 border-b border-border/50 px-4 py-2"
       >
         <button
           type="button"
           onClick={canToggle ? onToggle : undefined}
           aria-expanded={canToggle ? expanded : undefined}
           disabled={!canToggle}
-          className="flex min-w-0 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+          className="flex min-w-0 items-center gap-1.5 rounded-small text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
         >
           {canToggle && (
             <ChevronRightIcon
@@ -371,7 +376,7 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
           )}
           <span className="truncate text-xs font-medium text-foreground/70">{summary}</span>
         </button>
-        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/75">
+        <span className="conv-meta shrink-0 text-[11px] text-muted-foreground/75">
           {entries.length === 1 ? "1 step" : `${entries.length} steps`}
         </span>
         <span className="ml-auto opacity-0 transition-opacity duration-150 group-hover/work:opacity-100 group-focus-within/work:opacity-100">
@@ -379,24 +384,24 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
         </span>
       </div>
       <AnimatedHeight>
-        <ol className="relative px-3 py-1.5">
+        <ol className="relative px-4 py-1.5">
           {/* The rail: one hairline behind every step tile. */}
           <span
             aria-hidden="true"
-            className="absolute bottom-4 left-[22.5px] top-4 w-px bg-border"
+            className="absolute bottom-4 left-[26.5px] top-4 w-px bg-border"
           />
           {hidden > 0 && (
             <li className="relative flex gap-3 py-1">
               <span
                 aria-hidden="true"
-                className="relative z-10 flex size-[22px] shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-card text-muted-foreground/75"
+                className="relative z-10 flex size-[22px] shrink-0 items-center justify-center rounded-small border border-dashed border-border bg-card text-muted-foreground/75"
               >
                 <EllipsisIcon className="size-3" />
               </span>
               <button
                 type="button"
                 onClick={onToggle}
-                className="rounded-md text-[12px] leading-[22px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-small text-[12px] leading-[22px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Show {hidden} earlier {hidden === 1 ? "step" : "steps"}
               </button>

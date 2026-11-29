@@ -88,7 +88,7 @@ export function GitAccountMenu(props: {
         type="button"
         size="sm"
         variant="outline"
-        className="rounded-full gap-1.5"
+        className="rounded-control gap-1.5"
         onClick={() => window.open(GH_INSTALL_URL, "_blank", "noopener,noreferrer")}
       >
         <DownloadIcon className="size-3.5" />
@@ -107,7 +107,7 @@ export function GitAccountMenu(props: {
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-full gap-1.5 max-w-[220px]"
+            className="rounded-control gap-1.5 max-w-[220px]"
             disabled={!environmentQuery.data}
           />
         }
@@ -157,7 +157,7 @@ export function GitAccountMenu(props: {
                 <button
                   type="button"
                   aria-label={`Sign ${account.login} out`}
-                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
+                  className="shrink-0 rounded-small p-1 text-muted-foreground hover:text-destructive"
                   onClick={(event) => {
                     event.stopPropagation();
                     handleLogout(account);

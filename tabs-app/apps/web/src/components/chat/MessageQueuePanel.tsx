@@ -27,6 +27,7 @@ import { CompanionEmpty } from "../agents/companion/CompanionChrome";
 import { SchedulePicker } from "../ui/SchedulePicker";
 import { useMessageQueue, type MessageQueueOptions } from "./useMessageQueue";
 import { QueueLedgerView } from "./QueueLayouts";
+import "./conversation-cards.css";
 
 if (typeof window !== "undefined") {
   (window as any).__tabsMessageQueueStore = useMessageQueueStore;
@@ -185,13 +186,13 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     {timeVal} {timeSuffix ?? ""}
                   </time>
                   {item.isServerAuthoritative && (
-                    <span className="text-[10px] text-muted-foreground ml-auto font-mono">
+                    <span className="conv-meta ml-auto text-[11px] text-muted-foreground">
                       server
                     </span>
                   )}
                   {item.intakeStatus === "cancellation_requested" && (
                     <span
-                      className="text-[11px] text-amber-500 font-medium ml-2"
+                      className="conv-meta ml-2 text-[11px] text-muted-foreground"
                       data-testid="queue-cancelling-badge"
                     >
                       Cancelling...
@@ -217,7 +218,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                 {item.dispatchError && (
                   <p
                     role="alert"
-                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
                   >
                     {item.dispatchError}
                   </p>
@@ -226,7 +227,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                   <p
                     role="alert"
                     data-testid="queue-cancellation-error"
-                    className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+                    className="rounded-control border border-border/70 px-3 py-2 text-xs text-destructive"
                   >
                     Cancellation failed:{" "}
                     {item.cancellationError || "Unable to cancel queued run on server."}
@@ -303,7 +304,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                     <button
                       type="button"
                       onClick={() => handleUpdateSchedule(item, null)}
-                      className="text-[10px] text-muted-foreground hover:text-foreground underline cursor-pointer ml-1"
+                      className="conv-meta ml-1 cursor-pointer rounded-small text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
                     >
                       Clear time
                     </button>
@@ -367,7 +368,7 @@ export const MessageQueuePanel = memo(function MessageQueuePanel({
                       item.intakeStatus === "cancellation_requested"
                     }
                     onClick={() => void sendOrRetry(item)}
-                    className="h-6 gap-1 px-2 text-[11px] font-medium text-foreground hover:bg-accent cursor-pointer disabled:opacity-50"
+                    className="h-7 cursor-pointer gap-1.5 px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
                   >
                     <SendIcon className="size-3 text-foreground" />
                     <span>

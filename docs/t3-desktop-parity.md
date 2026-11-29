@@ -8,6 +8,24 @@ The screenshot shows a Codex thread with `/goa` typed. Both providers declare `g
 
 The corrected path uses one detector, ranks commands and invocable skills from the selected provider, and inserts the chosen command without submitting the message. A Chromium test mounts the full Tabs app, types `/goa`, checks the description, presses Enter and checks the draft. This covers both the symptom and the path that produced it. `/code` also reaches catalog search. Its results depend on the active provider and installed skills.
 
+## Local release smoke
+
+From the existing parity worktree on this Mac, the installed Tabs app supplies a Code OSS 1.146.0 runtime with the required preload, workbench, localization, and matching product configuration. The parity worktree has the source without compiled editor assets.
+
+```sh
+cd /Users/rushil.dev/Desktop/tabs/.worktrees/t3-desktop-parity/tabs-app
+TABS_CODE_OSS_BUILD_DIR="/Applications/Tabs.app/Contents/Resources/tabs-code-oss" bun run dev:desktop
+```
+
+Use the installed runtime for this local smoke. A production installer needs the release build’s compiled and staged Code OSS runtime, including its packaged extensions.
+
+1. Open a project in Code and open a file. Switch to Agents, start a Codex thread, type `/goa`, choose `/goal` with Enter, and confirm it stays in the draft until sent. Send a disposable goal and try Show and Clear.
+2. Copy a contextual prompt link and open it through the command palette’s **Open copied prompt link** action. Check that the correct project and model are selected and the draft stays unsent.
+3. If a second environment is available, link it through Settings → Connections, open a linked conversation, and interrupt the connection. The previous transcript should stay visible and read-only until a verified reconnect.
+4. In the installed release candidate, check the bundled Code tool and macOS URL and HTML associations. Publishing the public prompt landing page is a separate deployment check.
+
+The connected-environment picker is available in the parity worktree for manual testing. It reuses the verified address and asks for a code on standard connections. An existing access-management grant can mint a code and optionally link back. The Claude MCP Apps implementation is saved in ignored scratch for post-release validation with a compatible Claude daemon.
+
 ## Desktop feature comparison
 
 | Surface | What a T3 user can do | What the comparison found in Tabs |

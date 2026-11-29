@@ -13,6 +13,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { toastManager } from "~/components/ui/toast";
 import { renderMessageSlot, useT } from "~/i18n/I18nProvider";
+import "~/components/dialog-parts.css";
 
 const input = { provider: "github", host: "github.com" } as const;
 
@@ -79,15 +80,16 @@ export function GitHubRepositorySignInDialog({
             {t("Use a device code to sign GitHub CLI in on this environment.")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 px-5 pb-5">
+        <div className="dlg-body">
           {failure ? (
-            <p role="alert" className="text-sm text-destructive">
-              {failure}
-            </p>
+            <div role="alert" className="dlg-state" data-tone="error">
+              <p className="dlg-state-title">{t("Sign-in did not finish")}</p>
+              <p className="dlg-state-line">{failure}</p>
+            </div>
           ) : prompt ? (
             <>
-              <div className="flex items-center gap-3">
-                <code className="select-all text-lg tracking-wide">{prompt.userCode}</code>
+              <div className="dlg-code-line">
+                <code className="dlg-code">{prompt.userCode}</code>
                 <Button
                   size="sm"
                   variant="outline"
@@ -105,21 +107,21 @@ export function GitHubRepositorySignInDialog({
                   {copied ? t("Copied") : t("Copy code")}
                 </Button>
               </div>
-              <p role="status" className="text-sm text-muted-foreground">
+              <p role="status" className="dlg-state-line">
                 {t("Enter this code on GitHub, then return here. Sign-in completes automatically.")}
               </p>
             </>
           ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("Requesting a device code…")}
-            </p>
+            <div role="status" className="dlg-state">
+              <p className="dlg-state-title">{t("Requesting a device code…")}</p>
+            </div>
           )}
           {!onUseTerminal && (
-            <p className="text-sm text-muted-foreground">
+            <p className="dlg-state-line">
               {renderMessageSlot(
                 t("You can also run {command} in a terminal on this environment."),
                 "command",
-                <code>gh auth login</code>,
+                <code className="dlg-mono">gh auth login</code>,
               )}
             </p>
           )}

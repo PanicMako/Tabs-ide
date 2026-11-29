@@ -473,7 +473,7 @@ function PinModelPicker({
             {providersWithModels.length > 1 ? (
               <div className="pin-picker-filters">
                 <OrbitGroup
-                  className="tabs-segmented inline-flex items-center shrink-0 rounded-full"
+                  className="tabs-segmented inline-flex items-center shrink-0 rounded-control"
                   role="group"
                   aria-label="Provider filter"
                 >

@@ -4,12 +4,8 @@ import { Children, cloneElement, isValidElement, type ReactNode } from "react";
 import { environmentApi, isPrimaryEnvironment } from "../../connection/environmentApiRegistry";
 import { openInPreferredEditor } from "../../editorPreferences";
 import { readNativeApi } from "../../nativeApi";
-import {
-  CHAT_INLINE_CHIP_CLASS_NAME,
-  CHAT_INLINE_CHIP_LABEL_CLASS_NAME,
-  COMPOSER_INLINE_CHIP_ICON_CLASS_NAME,
-  SKILL_CHIP_ICON_SVG,
-} from "../composerInlineChip";
+import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
+import "./conversation-cards.css";
 import { Button } from "../ui/button";
 import {
   Popover,
@@ -84,15 +80,15 @@ function InlineSkillChip({
     <Popover>
       <PopoverTrigger
         aria-label={`Skill ${label}`}
-        className={`${CHAT_INLINE_CHIP_CLASS_NAME} cursor-pointer select-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+        className="inline-link-chip select-text"
         data-inline-skill={skill.name}
       >
         <span
           aria-hidden="true"
-          className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME}
+          className="inline-link-chip-icon"
           dangerouslySetInnerHTML={{ __html: SKILL_CHIP_ICON_SVG }}
         />
-        <span className={CHAT_INLINE_CHIP_LABEL_CLASS_NAME}>{label}</span>
+        <span>{label}</span>
       </PopoverTrigger>
       <PopoverPopup data-chat-find-ignore className="w-72 max-w-full">
         <PopoverTitle>{label}</PopoverTitle>

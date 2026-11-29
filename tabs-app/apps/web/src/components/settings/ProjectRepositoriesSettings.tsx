@@ -11,14 +11,21 @@ import {
   normalizeProjectPathForDispatch,
 } from "@tabs/shared/path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderIcon } from "lucide-react";
-import { type RefObject, useId, useRef, useState } from "react";
+import {
+  FolderIcon,
+  FolderXIcon,
+  GitBranchIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { projectWorkspaceFoldersQueryOptions } from "~/lib/projectReactQuery";
 import { newCommandId } from "~/lib/utils";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./WorkspaceGroup";
 import {
   Dialog,
   DialogClose,
@@ -40,7 +47,67 @@ const stateLabels: Record<WorkspaceFolder["state"], string> = {
   plain: "Folder",
   missing: "Missing",
 };
+const stateIcons: Record<WorkspaceFolder["state"], LucideIcon> = {
+  git: GitBranchIcon,
+  plain: FolderIcon,
+  missing: FolderXIcon,
+};
 const listLimit = 30;
+
+/** One line in the folder list: a quiet icon tile, the name, what it is and where it lives. */
+function FolderRow({
+  icon: Icon,
+  name,
+  kind,
+  path,
+  tone = "default",
+  action,
+}: {
+  readonly icon: LucideIcon;
+  readonly name: string;
+  readonly kind: string;
+  readonly path: string;
+  readonly tone?: "default" | "missing";
+  readonly action?: ReactNode;
+}) {
+  return (
+    <li className="group flex items-center gap-3 py-2.5">
+      <span
+        aria-hidden="true"
+        className={
+          tone === "missing"
+            ? "flex size-5 shrink-0 items-center justify-center text-destructive"
+            : "flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+        }
+      >
+        <Icon className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 items-baseline gap-2 text-sm">
+          <span
+            className="truncate font-medium text-foreground"
+            style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
+          >
+            {name}
+          </span>
+          <span
+            className={
+              tone === "missing"
+                ? "shrink-0 text-xs text-destructive"
+                : "shrink-0 text-xs text-muted-foreground"
+            }
+          >
+            {kind}
+          </span>
+        </p>
+        <p className="truncate font-mono text-xs text-muted-foreground/80" title={path}>
+          {path}
+        </p>
+      </div>
+      {action}
+    </li>
+  );
+}
 
 function folderName(path: string): string {
   const name = path.split(/[\\/]/).filter(Boolean).at(-1)?.trim() ?? "";
@@ -283,31 +350,39 @@ export function ProjectRepositoriesSettings({
     changeFolder.mutate(change);
   };
 
+  const scanning = repositories.isFetching || repositories.isPaused || busy;
+  const rootName = folderName(workspaceRoot) || workspaceRoot;
+
   return (
     <Card>
-      <CardHeader className="pb-3">
+      <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle className="text-sm font-semibold">Repositories and folders</CardTitle>
+          <div className="min-w-0">
+            <CardTitle>Repositories and folders</CardTitle>
             <CardDescription>
-              Discovered repositories and folders tracked for this project.
+              Everything agents can work in for this project. Nested repositories are found
+              automatically; add other folders by hand.
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <Button
-              size="xs"
+              size="icon-sm"
               variant="ghost"
-              aria-disabled={repositories.isFetching || repositories.isPaused || busy}
+              aria-label="Rescan repositories"
+              title="Rescan repositories"
+              aria-disabled={scanning}
               onClick={() => {
-                if (!repositories.isFetching && !repositories.isPaused && !busy)
-                  void queryClient.invalidateQueries({ queryKey: listKey });
+                if (!scanning) void queryClient.invalidateQueries({ queryKey: listKey });
               }}
             >
-              Rescan repositories
+              <RefreshCwIcon
+                aria-hidden="true"
+                className={repositories.isFetching ? "animate-spin motion-reduce:animate-none" : ""}
+              />
             </Button>
             <Button
               ref={addButton}
-              size="xs"
+              size="sm"
               variant="outline"
               aria-disabled={!canAdd}
               onClick={() => {
@@ -316,83 +391,88 @@ export function ProjectRepositoriesSettings({
                 setAdding(true);
               }}
             >
+              <PlusIcon aria-hidden="true" />
               Add folder
             </Button>
           </div>
         </div>
       </CardHeader>
       <CardContent>
+        <ul
+          aria-label="Project folders"
+          className="divide-y divide-border/55 border-t border-border/55"
+        >
+          <FolderRow icon={FolderIcon} name={rootName} kind="Project root" path={workspaceRoot} />
+          {folders.map((folder) => (
+            <FolderRow
+              key={folder.path}
+              icon={stateIcons[folder.state]}
+              name={folder.name}
+              kind={stateLabels[folder.state]}
+              path={folder.path}
+              tone={folder.state === "missing" ? "missing" : "default"}
+              action={
+                folder.discovered !== true ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                    aria-label={`Remove ${folder.name} from the project`}
+                    title="Remove from project"
+                    disabled={busy}
+                    onClick={() => apply({ untrack: folder.path })}
+                  >
+                    <XIcon aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <span className="shrink-0 text-xs text-muted-foreground/70">Found</span>
+                )
+              }
+            />
+          ))}
+        </ul>
         <p
           role="status"
           className={
             folders.length > 0 && !repositories.isError
               ? "sr-only"
-              : "text-sm text-muted-foreground"
+              : "pt-2.5 pb-1 text-xs text-muted-foreground"
           }
         >
           {status}
         </p>
-        {folders.length > 0 && (
-          <ul aria-label="Project folders" className="divide-y divide-border">
-            {folders.map((folder) => (
-              <li
-                key={folder.path}
-                className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    {folder.name}
-                    <Badge variant="outline">{stateLabels[folder.state]}</Badge>
-                  </p>
-                  <p className="break-all font-mono text-xs text-muted-foreground">{folder.path}</p>
-                </div>
-                {folder.discovered !== true && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    aria-label={`Remove ${folder.name} from the project`}
-                    disabled={busy}
-                    onClick={() => apply({ untrack: folder.path })}
-                  >
-                    Remove
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
         {suggestions.length > 0 && (
-          <ul
-            aria-label="Folders listed in the workspace file"
-            className="mt-3 divide-y divide-border border-t border-border"
-          >
-            {suggestions.map((folder) => (
-              <li
-                key={folder.path}
-                className="flex items-center justify-between gap-2 py-2 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    {folder.name}
-                    <Badge variant="outline">In workspace file</Badge>
-                  </p>
-                  <p className="break-all font-mono text-xs text-muted-foreground">{folder.path}</p>
-                </div>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  aria-label={`Add ${folder.name} to the project`}
-                  disabled={!canAdd}
-                  onClick={() => apply({ track: { path: folder.path, name: folder.name } })}
-                >
-                  Add
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <div className="mt-2 border-t border-border/60 pt-2.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              Listed in your workspace file
+            </p>
+            <ul aria-label="Folders listed in the workspace file" className="mt-1">
+              {suggestions.map((folder) => (
+                <FolderRow
+                  key={folder.path}
+                  icon={FolderIcon}
+                  name={folder.name}
+                  kind="Not tracked yet"
+                  path={folder.path}
+                  action={
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Add ${folder.name} to the project`}
+                      disabled={!canAdd}
+                      onClick={() => apply({ track: { path: folder.path, name: folder.name } })}
+                    >
+                      <PlusIcon aria-hidden="true" />
+                      Add
+                    </Button>
+                  }
+                />
+              ))}
+            </ul>
+          </div>
         )}
         {mutationError && !adding && (
-          <p role="alert" className="mt-3 text-sm text-destructive">
+          <p role="alert" className="pt-2 text-xs text-destructive">
             {mutationError}
           </p>
         )}

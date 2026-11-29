@@ -67,7 +67,7 @@ export function LoadBalancingSettings() {
                   type="number"
                   min={0}
                   max={100}
-                  className="w-20"
+                  className="w-20 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   aria-label={t("Weight for {machine}", { machine: machine.label })}
                   value={weightFor(weights, machine.id)}
                   onChange={(event) => {

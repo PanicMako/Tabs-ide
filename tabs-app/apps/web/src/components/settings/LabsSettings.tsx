@@ -222,7 +222,7 @@ export default function LabsSettings() {
                 (settingsOnly ? (
                   <span
                     data-slot="settings-study-theme-locked"
-                    className="inline-flex items-center text-xs font-medium text-muted-foreground bg-muted/60 border border-border/60 rounded-full px-3 py-1 capitalize"
+                    className="text-xs text-muted-foreground capitalize"
                   >
                     Matches theme ({resolvedTheme})
                   </span>
@@ -250,7 +250,7 @@ export default function LabsSettings() {
         {editorial && (
           <div
             data-slot="settings-study-scope"
-            className="mx-3 mb-3 overflow-hidden rounded-xl border border-border/60 bg-muted/25"
+            className="mx-3 mb-3 overflow-hidden rounded-surface border border-border/60 bg-muted/25"
           >
             <SettingsRow
               title="Settings page only"
@@ -279,20 +279,16 @@ export default function LabsSettings() {
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."
           status={
             isWallpaperEnabled ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
-                Enabled
-              </span>
+              <span className="text-[11px] font-medium text-foreground">Enabled</span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">
-                Disabled
-              </span>
+              <span className="text-[11px] text-muted-foreground">Disabled</span>
             )
           }
           control={
             <div className="flex items-center gap-3">
               {isWallpaperEnabled && activeWallpaper && (
                 <div
-                  className="relative h-7 w-12 overflow-hidden rounded-md border border-border shadow-xs shrink-0 hidden sm:block"
+                  className="relative h-7 w-12 overflow-hidden rounded-control border border-border/60 shrink-0 hidden sm:block"
                   title={`Active: ${activeWallpaper.label}`}
                 >
                   <img

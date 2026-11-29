@@ -11,6 +11,8 @@ import {
   feedbackTraceSummary,
 } from "../../lib/agentFeedback";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import "./conversation-cards.css";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 
 export function AgentFeedbackCard({
@@ -98,9 +100,9 @@ export function AgentFeedbackCard({
     <details
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="rounded-[var(--radius-surface)] border border-border bg-card p-3"
+      className="feedback-card"
     >
-      <summary ref={summaryRef} className="cursor-pointer text-sm font-medium">
+      <summary ref={summaryRef}>
         {t("Feedback for Tabs")} <span role="status">· {statusText}</span>
       </summary>
       <div
@@ -119,25 +121,24 @@ export function AgentFeedbackCard({
             .filter(([, value]) => value !== "")
             .map(([label, value]) => (
               <div key={label} className="contents">
-                <dt className="text-muted-foreground">{label}</dt>
+                <dt className="feedback-label">{label}</dt>
                 <dd className="whitespace-pre-wrap wrap-anywhere">{value}</dd>
               </div>
             ))}
         </dl>
         {hasConversationChoice && (
           <div className="grid gap-1">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
+            <label className="flex items-center gap-2.5">
+              <Checkbox
                 checked={includeConversation}
                 disabled={busy}
                 aria-describedby={feedback.conversationTrace ? conversationHintId : undefined}
-                onChange={(event) => setIncludeConversation(event.currentTarget.checked)}
+                onCheckedChange={(checked) => setIncludeConversation(checked === true)}
               />
               {t("Include the conversation preview")}
             </label>
             {feedback.conversationTrace && (
-              <p id={conversationHintId} className="pl-6 text-xs text-muted-foreground">
+              <p id={conversationHintId} className="pl-7 text-xs text-muted-foreground">
                 {feedbackConversationHint(feedback.conversationTrace, t)}
               </p>
             )}
@@ -145,7 +146,7 @@ export function AgentFeedbackCard({
         )}
         {previewTrace !== undefined && (
           <Collapsible>
-            <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <CollapsibleTrigger className="feedback-label flex items-center gap-1 rounded-small hover:text-foreground">
               <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden="true" />
               {feedbackTraceSummary(previewTrace, t)}
             </CollapsibleTrigger>
@@ -189,7 +190,7 @@ export function AgentFeedbackCard({
           </p>
         )}
         {canAnswer && (
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>
               {t("Later")}
             </Button>
@@ -197,6 +198,7 @@ export function AgentFeedbackCard({
               type="button"
               size="sm"
               variant="ghost"
+              className="text-muted-foreground"
               disabled={busy}
               onClick={() => void answer("decline")}
             >

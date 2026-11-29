@@ -495,9 +495,9 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
 
   return (
     <>
-      <div className="min-w-0 rounded-2xl border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
+      <div className="min-w-0 rounded-surface border border-border/40 bg-background/50 p-5 shadow-sm backdrop-blur-xl">
         {!branchList?.isRepo ? (
-          <div className="flex min-w-0 flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-border/60 bg-muted/20 p-8 text-center text-sm text-muted-foreground">
+          <div className="flex min-w-0 flex-col items-center justify-center gap-4 rounded-surface border border-dashed border-border/60 bg-muted/20 p-8 text-center text-sm text-muted-foreground">
             <div className="space-y-1.5">
               <div className="text-base font-medium text-foreground">
                 Initialize Git for this project
@@ -509,7 +509,7 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
             </div>
             <Button
               type="button"
-              className="rounded-full shadow-sm"
+              className="rounded-control shadow-sm"
               disabled={initMutation.isPending}
               onClick={() => initMutation.mutate()}
             >
@@ -520,7 +520,7 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-foreground">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-primary/10 text-foreground">
                   <GitCommitIcon className="size-4" />
                 </div>
                 <div className="min-w-0">
@@ -539,7 +539,7 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
                   </Badge>
                 ) : null}
                 {stagedFiles.length > 0 ? (
-                  <span className="rounded-md bg-muted/40 px-2 py-1 font-mono text-xs font-medium">
+                  <span className="rounded-control bg-muted/40 px-2 py-1 font-mono text-xs font-medium">
                     <span className="text-diff-addition font-medium">+{stagedInsertions}</span>
                     <span className="px-1 text-muted-foreground/40">/</span>
                     <span className="text-diff-deletion font-medium">-{stagedDeletions}</span>
@@ -580,7 +580,7 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-full gap-1.5"
+                    className="rounded-control gap-1.5"
                     disabled={action.disabled}
                     onClick={() => {
                       if (action.kind === "open_pr") {
@@ -600,7 +600,7 @@ export default function GitCommitComposer(props: GitCommitComposerProps) {
                 ))}
                 <Button
                   type="button"
-                  className="rounded-full gap-1.5 px-5 shadow-sm active:scale-95"
+                  className="rounded-control gap-1.5 px-5 shadow-sm active:scale-95"
                   disabled={!primaryAction || primaryAction.disabled}
                   onClick={() => {
                     if (!primaryAction) return;

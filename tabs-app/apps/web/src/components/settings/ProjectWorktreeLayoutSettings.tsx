@@ -8,7 +8,8 @@ import {
   WorktreeLayoutCommandText,
 } from "../chat/WorktreeLayoutApproval";
 import { Button } from "../ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import "./quiet-list.css";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./WorkspaceGroup";
 
 export function ProjectWorktreeLayoutSettings({
   environmentId,
@@ -47,21 +48,21 @@ export function ProjectWorktreeLayoutSettings({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm font-semibold">Worktree layout</CardTitle>
-        <CardDescription className="text-xs">
+        <CardTitle>Worktree layout</CardTitle>
+        <CardDescription>
           Commands from <code>tabs.json</code> or <code>t3.json</code> run on this project’s
           environment with your permissions. An approval applies to the command text shown here.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-4">
         {layout.isPending && (
-          <p role="status" className="text-sm">
+          <p role="status" className="quiet-list-meta">
             Loading commands…
           </p>
         )}
         {layout.isError && (
           <div className="flex items-center justify-between gap-2">
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-xs text-destructive">
               {layout.error.message}
             </p>
             <Button size="xs" variant="outline" onClick={() => void layout.refetch()}>
@@ -69,12 +70,15 @@ export function ProjectWorktreeLayoutSettings({
             </Button>
           </div>
         )}
+        {layout.data?.commands.length === 0 && (
+          <p className="quiet-list-meta">No layout commands are declared for this project.</p>
+        )}
         {layout.data?.commands.map((command) => (
           <div className="space-y-2" key={command.kind}>
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium">{WORKTREE_LAYOUT_COMMAND_TITLE[command.kind]}</p>
-                <p className="text-xs text-muted-foreground" role="status">
+                <p className="quiet-list-label">{WORKTREE_LAYOUT_COMMAND_TITLE[command.kind]}</p>
+                <p className="quiet-list-meta" role="status">
                   {command.approved ? "Approved" : "Needs approval"}
                 </p>
               </div>
@@ -92,7 +96,7 @@ export function ProjectWorktreeLayoutSettings({
           </div>
         ))}
         {save.isError && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-xs text-destructive">
             {save.error.message}
           </p>
         )}

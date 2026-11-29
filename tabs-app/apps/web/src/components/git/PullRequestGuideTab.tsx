@@ -32,7 +32,7 @@ function Excerpt({
 }) {
   const lines = excerptLines(patchOf(excerpt.path), excerpt);
   return (
-    <figure className="overflow-hidden rounded-md border border-border/70 bg-background">
+    <figure className="overflow-hidden rounded-control border border-border/70 bg-background">
       <figcaption className="border-b border-border/60 bg-muted/20 px-3 py-1.5">
         <div className="break-all font-mono text-[11px] font-semibold text-foreground">
           {excerpt.path}
@@ -112,7 +112,7 @@ function Stop({
         </div>
       ) : null}
       {stop.attention ? (
-        <div className="rounded-md border border-border/70 bg-muted/40 p-2.5 text-xs">
+        <div className="rounded-control border border-border/70 bg-muted/40 p-2.5 text-xs">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             {ATTENTION_LABEL[stop.attention.kind]}
           </p>
@@ -250,7 +250,7 @@ export function PullRequestGuideTab({
                 <button
                   type="button"
                   aria-current={position === index ? "step" : undefined}
-                  className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                  className={`flex w-full items-start gap-2 rounded-control px-2 py-1.5 text-left text-xs transition-colors ${
                     position === index
                       ? "bg-accent font-medium text-accent-foreground"
                       : "text-foreground hover:bg-muted/40"

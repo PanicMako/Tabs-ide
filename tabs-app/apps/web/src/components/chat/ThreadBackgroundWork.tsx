@@ -8,6 +8,8 @@ import { backgroundWorkHoldsCompletion } from "@tabs/shared/orchestrationV2Pendi
 import { TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useGsapEnter } from "~/hooks/useGsapSurface";
+
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { useT } from "~/i18n/I18nProvider";
 import { newCommandId } from "~/lib/utils";
@@ -21,6 +23,7 @@ import {
   DialogTrigger,
 } from "~/components/ui/dialog";
 import { CommandOutputPanel } from "~/components/chat/CommandOutputPanel";
+import "./conversation-cards.css";
 
 const STOP_RETRY_MS = 5_000;
 
@@ -47,6 +50,7 @@ export function ThreadBackgroundWork({
   const [stopRequest, setStopRequest] = useState<StopRequest | null>(null);
   const [stopError, setStopError] = useState<{ detail?: string } | null>(null);
   const submitting = useRef(false);
+  const enterRef = useGsapEnter<HTMLElement>("panel");
   const stopping =
     stopRequest !== null &&
     (!stopRequest.accepted || tasks.some((task) => stopRequest.taskIds.has(task.taskId)));
@@ -106,29 +110,30 @@ export function ThreadBackgroundWork({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {tasks.length > 0 && (
-        <section
-          aria-label={t("Background work")}
-          className="mb-2 flex flex-wrap items-center gap-x-2 rounded-[var(--radius-control)] border border-border/70 bg-card px-2.5 py-1 text-xs"
-        >
-          <TerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <div role="status" className="min-w-0 flex-1 truncate font-medium" title={title}>
-            {title}
+        <section ref={enterRef} aria-label={t("Background work")} className="conv-card mb-2">
+          <div className="conv-card-head">
+            <TerminalIcon aria-hidden="true" className="conv-card-glyph" />
+            <div role="status" className="conv-card-title flex-1" title={title}>
+              {title}
+            </div>
+            <div className="conv-card-actions">
+              <DialogTrigger render={<Button type="button" size="xs" variant="ghost" />}>
+                {t("Details")}
+              </DialogTrigger>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-label={stopping ? t("Stopping background work") : t("Stop background work")}
+                disabled={stopDisabled || stopping}
+                onClick={() => void stop()}
+              >
+                {stopping ? t("Stopping…") : t("Stop")}
+              </Button>
+            </div>
           </div>
-          <DialogTrigger render={<Button type="button" size="xs" variant="ghost" />}>
-            {t("Details")}
-          </DialogTrigger>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            aria-label={stopping ? t("Stopping background work") : t("Stop background work")}
-            disabled={stopDisabled || stopping}
-            onClick={() => void stop()}
-          >
-            {stopping ? t("Stopping…") : t("Stop")}
-          </Button>
           {stopError && (
-            <p role="alert" className="basis-full pb-1 text-destructive">
+            <p role="alert" className="conv-card-error">
               {t("Could not stop background work. {error}", {
                 error: stopError.detail ?? t("The environment rejected the request."),
               })}
@@ -182,12 +187,12 @@ export function ThreadBackgroundWork({
                     <li key={task.taskId} className="min-w-0 space-y-2 text-sm">
                       <div className="flex items-baseline justify-between gap-2">
                         <h3 className="break-words font-medium">{heading}</h3>
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span className="conv-card-meta shrink-0">
                           {statusLabel([task])}
                         </span>
                       </div>
-                      {commandText && (
-                        <pre className="whitespace-pre-wrap break-words rounded-[var(--radius-control)] border border-border bg-muted/20 p-2 text-xs">
+                      {commandText && !outputTarget && (
+                        <pre className="cmd-output-text rounded-surface border border-border/70 bg-muted/20 px-3 py-2">
                           <code>{commandText}</code>
                         </pre>
                       )}
@@ -196,6 +201,7 @@ export function ThreadBackgroundWork({
                           key={JSON.stringify([outputTarget.threadId, outputTarget.itemId])}
                           environmentId={environmentId}
                           {...outputTarget}
+                          command={commandText}
                           fallback={commandItem?.output}
                           active
                         />

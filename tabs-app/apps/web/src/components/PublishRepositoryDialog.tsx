@@ -45,11 +45,12 @@ import {
 import { Input } from "./ui/input";
 import { SimpleSelect } from "./ui/simple-select";
 import { toastManager } from "./ui/toast";
+import "./dialog-parts.css";
 
 const publishKey = (environmentId: string | undefined, cwd: string | null) =>
   ["publish-repository", environmentId ?? null, cwd] as const;
 const activePublishes = new Set<string>();
-const labelClass = "block space-y-1.5 text-sm font-medium";
+const labelClass = "dlg-label block space-y-1.5";
 
 export function usePublishRepositoryTarget(
   environmentId: string | undefined,
@@ -227,12 +228,12 @@ export function PublishRepositoryDialog({
           <DialogDescription>
             Create a remote repository and push committed changes on <strong>{branch}</strong>.
           </DialogDescription>
-          <p className="break-all text-xs text-muted-foreground">{cwd}</p>
+          <p className="dlg-mono break-all pt-1 text-muted-foreground">{cwd}</p>
         </DialogHeader>
         <DialogPanel>
           {outcome ? (
             <div className="space-y-3">
-              <p ref={summary} tabIndex={-1} className="font-medium">
+              <p ref={summary} tabIndex={-1} className="dlg-state-title outline-none">
                 {result?.status === "pushed"
                   ? "Repository published"
                   : result?.status === "remote_added"
@@ -241,7 +242,7 @@ export function PublishRepositoryDialog({
                       ? "Repository created"
                       : "Publish failed"}
               </p>
-              <p className="break-words text-sm text-muted-foreground">
+              <p className="dlg-state-line break-words">
                 {result ? describeResult(result) : failure?.message}
               </p>
               {result && (
@@ -258,7 +259,7 @@ export function PublishRepositoryDialog({
                 </Button>
               )}
               {linkError && (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="dlg-state-line text-destructive-foreground">
                   {linkError}
                 </p>
               )}
@@ -271,17 +272,20 @@ export function PublishRepositoryDialog({
               className="space-y-4"
             >
               {discovery.isPending ? (
-                <p role="status" className="text-sm text-muted-foreground">
-                  Checking providers on this environment...
-                </p>
-              ) : discovery.isError ? (
-                <div className="space-y-2">
-                  <p role="alert" className="text-sm text-destructive">
-                    Could not check providers on this environment.
+                <div role="status" className="dlg-state">
+                  <p className="dlg-state-title">Checking providers</p>
+                  <p className="dlg-state-line">
+                    Looking for GitHub, GitLab and others on this environment.
                   </p>
+                </div>
+              ) : discovery.isError ? (
+                <div role="alert" className="dlg-state" data-tone="error">
+                  <p className="dlg-state-title">Could not check providers</p>
+                  <p className="dlg-state-line">This environment did not answer. Try again.</p>
                   <Button
                     type="button"
                     variant="outline"
+                    className="dlg-state-action"
                     onClick={() => void discovery.refetch()}
                     disabled={discovery.isFetching}
                   >
@@ -312,7 +316,7 @@ export function PublishRepositoryDialog({
                     </div>
                   )}
                   {options.some((item) => !item.ready) && (
-                    <div className="space-y-1 text-sm text-muted-foreground">
+                    <div className="dlg-state-line space-y-1">
                       {options
                         .filter((item) => !item.ready)
                         .map((item) => (
@@ -331,9 +335,12 @@ export function PublishRepositoryDialog({
                     </div>
                   )}
                   {options.length === 0 && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      This environment offers no supported publishing providers.
-                    </p>
+                    <div role="status" className="dlg-state">
+                      <p className="dlg-state-title">No publishing providers</p>
+                      <p className="dlg-state-line">
+                        This environment offers no supported publishing providers.
+                      </p>
+                    </div>
                   )}
                 </>
               )}
@@ -376,13 +383,13 @@ export function PublishRepositoryDialog({
                     <p
                       id={`${fieldIds}-repository-error`}
                       role="alert"
-                      className="text-sm text-destructive"
+                      className="dlg-state-line text-destructive-foreground"
                     >
                       {errors.repositoryError}
                     </p>
                   )}
                   {orgVisibility || privateOnly ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="dlg-state-line">
                       {orgVisibility
                         ? "Visibility follows the Azure DevOps project settings."
                         : "Cursor Origin repositories are private."}
@@ -427,7 +434,7 @@ export function PublishRepositoryDialog({
                       <p
                         id={`${fieldIds}-remote-error`}
                         role="alert"
-                        className="text-sm text-destructive"
+                        className="dlg-state-line text-destructive-foreground"
                       >
                         {errors.remoteError}
                       </p>
@@ -454,13 +461,13 @@ export function PublishRepositoryDialog({
                 </fieldset>
               )}
               {mutation.isPending && (
-                <p role="status" className="text-sm text-muted-foreground">
+                <p role="status" className="dlg-state-line">
                   Publishing to {selection?.label ?? "the provider"}... You can close this dialog
                   while it runs.
                 </p>
               )}
               {failure && (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="dlg-state-line text-destructive-foreground">
                   {failure.message}
                 </p>
               )}

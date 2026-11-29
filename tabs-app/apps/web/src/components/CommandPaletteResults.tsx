@@ -29,7 +29,7 @@ interface CommandPaletteResultsProps {
 export function CommandPaletteResults(props: CommandPaletteResultsProps) {
   if (props.groups.length === 0) {
     return (
-      <div className="py-10 text-center text-sm text-muted-foreground">
+      <div className="cmd-empty">
         {props.emptyStateMessage ??
           (props.isActionsOnly
             ? "No matching actions."
@@ -69,20 +69,20 @@ function DisabledCommandPaletteResultRow(props: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
   return (
-    <div className="flex min-h-8 select-none items-center gap-2 rounded-lg px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
+    <div className="flex min-h-[34px] select-none items-center gap-2.5 rounded-control px-2.5 py-1.5 opacity-64 [font-family:var(--font-row,var(--font-sans))]">
       {props.item.icon}
       {props.item.description ? (
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 cmd-name">
             {props.item.titleLeadingContent}
             <span className="truncate">{props.item.title}</span>
           </span>
-          <span className="truncate text-muted-foreground/70 text-xs">
+          <span className="cmd-support truncate">
             {props.item.description}
           </span>
         </span>
       ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 cmd-name">
           {props.item.titleLeadingContent}
           <span className="truncate">{props.item.title}</span>
         </span>
@@ -106,10 +106,11 @@ function CommandPaletteResultRow(props: {
   return (
     <CommandItem
       value={props.item.value}
-      data-result-active={props.isActive ? "" : undefined}
+      data-result-active={props.isActive && !props.neutralHighlight ? "" : undefined}
       className={cn(
-        "cursor-pointer gap-2 hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
-        props.isActive && !props.neutralHighlight && "bg-accent! text-accent-foreground!",
+        "cursor-pointer gap-2.5",
+        // The keyboard/mouse highlight is the control-radius background from command-palette.css.
+        props.neutralHighlight && "data-highlighted:bg-transparent! data-result-active:bg-transparent!",
       )}
       onMouseDown={(event) => {
         event.preventDefault();
@@ -121,29 +122,29 @@ function CommandPaletteResultRow(props: {
       {props.item.icon}
       {props.item.description ? (
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 cmd-name">
             {props.item.titleLeadingContent}
             <span className="truncate">{props.item.title}</span>
           </span>
-          <span className="truncate text-muted-foreground/70 text-xs">
+          <span className="cmd-support truncate">
             {props.item.description}
           </span>
         </span>
       ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 cmd-name">
           {props.item.titleLeadingContent}
           <span className="truncate">{props.item.title}</span>
         </span>
       )}
       {props.item.titleTrailingContent}
       {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground/70">
+        <span className="cmd-meta min-w-12 text-right">
           {props.item.timestamp}
         </span>
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="ml-auto size-4 shrink-0 text-muted-foreground/50" />
+        <ChevronRightIcon className="ml-auto size-4 shrink-0 text-muted-foreground" />
       ) : null}
     </CommandItem>
   );

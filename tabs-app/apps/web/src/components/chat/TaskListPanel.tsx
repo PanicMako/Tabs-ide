@@ -58,7 +58,7 @@ export const TaskListPanel = memo(function TaskListPanel({ tasks }: TaskListPane
   return (
     <div
       className={cn(
-        "mx-auto mb-2 w-full min-w-0 max-w-(--chat-column-width) overflow-hidden rounded-2xl border border-border/40 bg-card/70 shadow-sm backdrop-blur-sm",
+        "mx-auto mb-2 w-full min-w-0 max-w-(--chat-column-width) overflow-hidden rounded-surface border border-border/40 bg-card/70 shadow-sm backdrop-blur-sm",
         "transition duration-200",
       )}
     >
@@ -66,7 +66,7 @@ export const TaskListPanel = memo(function TaskListPanel({ tasks }: TaskListPane
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-left transition-colors duration-150 hover:bg-muted/20"
+        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 rounded-surface text-left transition-colors duration-150 hover:bg-muted/20"
       >
         <div className="flex items-center gap-2.5">
           {/* Drag handle dots */}

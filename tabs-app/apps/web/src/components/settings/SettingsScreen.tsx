@@ -120,7 +120,7 @@ function NotificationsBadge() {
   const unreadCount = useUnreadNotificationCount();
   if (unreadCount === 0) return null;
   return (
-    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-bold text-primary-foreground tabular-nums">
+    <span className="flex h-4 min-w-4 items-center justify-center rounded-control bg-primary px-1 text-[9px] font-bold text-primary-foreground tabular-nums">
       {unreadCount > 99 ? "99+" : unreadCount}
     </span>
   );
@@ -888,7 +888,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                           ? `Plugins · ${providerActionSession.providerName}`
                           : `Signing in to ${providerActionSession.providerName}`}
                 </DialogTitle>
-                <code className="min-w-0 truncate rounded-md bg-muted px-2.5 py-0.5 text-[11px] font-mono text-muted-foreground">
+                <code className="min-w-0 truncate rounded-control bg-muted px-2.5 py-0.5 text-[11px] font-mono text-muted-foreground">
                   {providerActionSession.command}
                 </code>
                 <Button

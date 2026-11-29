@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { changePeerThreadShare, listPeerThreadShares } from "~/connection/peerLinks";
 import { Button } from "../ui/button";
+import "../dialog-parts.css";
 import {
   Dialog,
   DialogContent,
@@ -45,56 +46,67 @@ export function PeerThreadShareDialog({
           <DialogTitle>Share with linked environments</DialogTitle>
           <DialogDescription>Choose which environments can read “{title}”.</DialogDescription>
         </DialogHeader>
-        <DialogPanel className="space-y-2" aria-busy={update.isPending}>
+        <DialogPanel className="space-y-0" aria-busy={update.isPending}>
           {access.isPending && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading paired clients…
-            </p>
+            <div role="status" className="dlg-state">
+              <p className="dlg-state-title">Loading paired environments</p>
+              <p className="dlg-state-line">Checking who is paired to this server.</p>
+            </div>
           )}
           {access.error && (
-            <div role="alert" className="space-y-2 text-sm">
-              <p>{errorText(access.error)}</p>
-              <Button variant="outline" size="sm" onClick={() => void access.refetch()}>
+            <div role="alert" className="dlg-state" data-tone="error">
+              <p className="dlg-state-title">Could not load sharing</p>
+              <p className="dlg-state-line">{errorText(access.error)}</p>
+              <Button
+                className="dlg-state-action"
+                variant="outline"
+                size="sm"
+                onClick={() => void access.refetch()}
+              >
                 Retry
               </Button>
             </div>
           )}
           {access.data?.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              No environment is paired to this server. Create a pairing code in Settings →
-              Connections.
-            </p>
-          )}
-          {access.data?.map((peer) => (
-            <div
-              key={peer.sessionId}
-              className="flex items-center justify-between gap-2 border-t border-border py-2"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{peer.label}</p>
-                <p className="text-xs text-muted-foreground">
-                  {peer.owned ? "Started this thread" : peer.canRead ? "Can read" : "No access"}
-                </p>
-              </div>
-              {!peer.owned && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={update.isPending}
-                  aria-label={
-                    peer.canRead ? `Remove ${peer.label}'s access` : `Share with ${peer.label}`
-                  }
-                  onClick={() =>
-                    update.mutate({ sessionId: peer.sessionId, enabled: !peer.canRead })
-                  }
-                >
-                  {peer.canRead ? "Remove access" : "Share"}
-                </Button>
-              )}
+            <div className="dlg-state">
+              <p className="dlg-state-title">No linked environments</p>
+              <p className="dlg-state-line">
+                Create a pairing code in Settings → Connections, then come back to share this
+                thread.
+              </p>
             </div>
-          ))}
+          )}
+          {access.data && access.data.length > 0 && (
+            <ul className="dlg-list">
+              {access.data.map((peer) => (
+                <li key={peer.sessionId} className="dlg-row">
+                  <div className="dlg-row-text">
+                    <p className="dlg-row-title">{peer.label}</p>
+                    <p className="dlg-row-meta">
+                      {peer.owned ? "Started this thread" : peer.canRead ? "Can read" : "No access"}
+                    </p>
+                  </div>
+                  {!peer.owned && (
+                    <Button
+                      variant={peer.canRead ? "ghost" : "outline"}
+                      size="sm"
+                      disabled={update.isPending}
+                      aria-label={
+                        peer.canRead ? `Remove ${peer.label}'s access` : `Share with ${peer.label}`
+                      }
+                      onClick={() =>
+                        update.mutate({ sessionId: peer.sessionId, enabled: !peer.canRead })
+                      }
+                    >
+                      {peer.canRead ? "Remove access" : "Share"}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {update.error && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="dlg-state-line pt-3 text-destructive-foreground">
               {errorText(update.error)}
             </p>
           )}

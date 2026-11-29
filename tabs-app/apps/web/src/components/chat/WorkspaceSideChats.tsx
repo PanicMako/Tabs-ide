@@ -4,6 +4,7 @@ import { MessageSquareMoreIcon } from "lucide-react";
 import { useMemo } from "react";
 
 import { threadsAtom } from "~/state/threads";
+import "./workspace-actions.css";
 import { openPreferredSideThread, sideThreadAlternate } from "./useSideChat";
 
 /** Thread details: the side chats asked about this thread, each reopening as a right-panel tab. */
@@ -39,13 +40,13 @@ export function WorkspaceSideChats(props: {
       alternate,
     });
   return (
-    <section aria-label="Side chats" className="flex flex-col gap-0.5 px-2 py-1">
-      <h3 className="px-2 text-[11px] font-medium text-muted-foreground">Side chats</h3>
+    <section aria-label="Side chats" className="ws-list">
+      <h3 className="ws-heading">Side chats</h3>
       {sideChats.map((sideChat) => (
         <button
           key={sideChat.id}
           type="button"
-          className="flex min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs hover:bg-accent"
+          className="ws-row"
           onClick={(event) => openThread(sideChat, sideThreadAlternate(event))}
           onAuxClick={(event) => {
             if (event.button === 1) {
@@ -54,8 +55,8 @@ export function WorkspaceSideChats(props: {
             }
           }}
         >
-          <MessageSquareMoreIcon aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{sideChat.title}</span>
+          <MessageSquareMoreIcon aria-hidden="true" className="ws-row-icon size-3.5" />
+          <span className="ws-row-name">{sideChat.title}</span>
         </button>
       ))}
     </section>

@@ -61,7 +61,6 @@ export function PageLoadingState({
     >
       <div className="flex max-w-sm flex-col items-center">
         <div className="relative grid size-24 place-items-center">
-          <div className="absolute inset-3 rounded-full bg-primary/8 blur-2xl" aria-hidden="true" />
           <MercuryChromeLoader
             size={compact ? 52 : 68}
             color="var(--primary)"

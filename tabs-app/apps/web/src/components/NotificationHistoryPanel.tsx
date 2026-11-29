@@ -142,7 +142,7 @@ export function NotificationHistoryPanel({
           "no-drag relative flex items-center justify-center transition-colors cursor-pointer",
           isTitlebar
             ? "size-7 rounded-full text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-            : "size-7 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+            : "size-7 rounded-control text-muted-foreground hover:bg-accent hover:text-foreground",
           (open || active) && "bg-accent text-foreground",
         )}
       >
@@ -181,8 +181,8 @@ export function NotificationHistoryPanel({
           aria-label="Notification history"
           className={cn(
             "absolute z-[200] mt-2 flex flex-col overflow-hidden",
-            "w-[380px] max-w-[calc(100vw-24px)] rounded-2xl border border-border/80 bg-popover/95 backdrop-blur-xl shadow-2xl shadow-black/20",
-            "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)]",
+            "w-[380px] max-w-[calc(100vw-24px)] rounded-surface border border-border/80 bg-popover/95 backdrop-blur-xl shadow-2xl shadow-black/20",
+            "before:pointer-events-none before:absolute before:inset-0 before:rounded-surface",
             "before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             "right-0 top-full origin-top-right",
           )}
@@ -193,7 +193,7 @@ export function NotificationHistoryPanel({
               <BellIcon className="size-3.5 text-muted-foreground" />
               <span className="text-sm font-semibold text-foreground">Notifications</span>
               {entries.length > 0 && (
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                <span className="rounded-small bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
                   {entries.length}
                 </span>
               )}

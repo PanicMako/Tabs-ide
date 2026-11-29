@@ -3,11 +3,9 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2Icon,
   ExternalLinkIcon,
-  RadioIcon,
   RefreshCwIcon,
   ServerIcon,
   SquareIcon,
-  WifiOffIcon,
 } from "lucide-react";
 import type {
   DesktopPreviewTunnelTarget,
@@ -15,7 +13,7 @@ import type {
   EnvironmentId,
 } from "@tabs/contracts";
 import { isLoopbackHost } from "@tabs/shared/preview";
-import { Badge } from "~/components/ui/badge";
+import { Switch } from "~/components/ui/switch";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "../ui/toast";
@@ -175,12 +173,15 @@ export function ServerReadinessBadge({
     return null;
   }
 
-  const badgeVariant =
-    probeResult.state === "ready"
-      ? "outline"
-      : probeResult.state === "probing" || probing
-        ? "secondary"
-        : "destructive";
+  const stateKey: "ready" | "probing" | "down" =
+    probeResult.state === "ready" ? "ready" : probeResult.state === "probing" || probing ? "probing" : "down";
+  const dotClass =
+    stateKey === "ready"
+      ? "bg-emerald-500"
+      : stateKey === "probing"
+        ? "bg-muted-foreground/60"
+        : "bg-red-500";
+  const stateLabel = probing ? "Probing" : probeResult.state.replace(/_/g, " ");
 
   return (
     <Menu onOpenChange={onOpenChange}>
@@ -194,37 +195,26 @@ export function ServerReadinessBadge({
             aria-label={`Server on port ${currentPort}: ${probeResult.state}`}
             title={`Local dev server on port ${currentPort}: ${probeResult.state}. Click to inspect servers.`}
           >
-            {probeResult.state === "ready" ? (
-              <span className="flex items-center gap-1 text-emerald-500 dark:text-emerald-400">
-                <span className="relative flex size-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-                </span>
-                <span className={compact ? "sr-only" : "font-mono"}>{currentPort}</span>
-              </span>
-            ) : probeResult.state === "probing" || probing ? (
-              <span className="flex items-center gap-1 text-amber-500">
-                <RadioIcon className="size-3 animate-spin" />
-                <span className={compact ? "sr-only" : "font-mono"}>{currentPort}</span>
-              </span>
-            ) : (
-              <span className="flex items-center gap-1 text-red-500">
-                <WifiOffIcon className="size-3" />
-                <span className={compact ? "sr-only" : "font-mono"}>{currentPort}</span>
-              </span>
-            )}
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className={`size-1.5 shrink-0 rounded-full ${dotClass} ${stateKey === "probing" ? "motion-safe:animate-pulse" : ""}`}
+              />
+              <span className={compact ? "sr-only" : "font-mono"}>{currentPort}</span>
+            </span>
           </Button>
         }
       />
       <MenuPopup align="start" className="w-80 p-1 text-xs">
-        <div className="flex items-center justify-between border-b px-2 py-1.5 pb-2">
+        <div className="flex items-center justify-between border-b border-border/60 px-2 py-1.5 pb-2">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
             <ServerIcon className="size-3.5 text-foreground" />
             <span>Local Server Status</span>
           </div>
-          <Badge variant={badgeVariant} className="text-[10px] capitalize">
-            {probing ? "probing..." : probeResult.state}
-          </Badge>
+          <span className="flex items-center gap-1.5 text-[11px] capitalize text-muted-foreground">
+            <span aria-hidden="true" className={`size-1.5 rounded-full ${dotClass}`} />
+            {stateLabel}
+          </span>
         </div>
 
         <div className="space-y-1.5 p-2 text-[11px] text-muted-foreground">
@@ -237,18 +227,17 @@ export function ServerReadinessBadge({
           {probeResult.latencyMs !== undefined && (
             <div className="flex justify-between">
               <span>Readiness Latency:</span>
-              <span className="font-mono text-emerald-500">{probeResult.latencyMs} ms</span>
+              <span className="font-mono text-foreground">{probeResult.latencyMs} ms</span>
             </div>
           )}
           {probeResult.httpStatus !== undefined && <div>HTTP {probeResult.httpStatus}</div>}
           {probeResult.error && <div>{probeResult.error}</div>}
           <div className="flex items-center justify-between pt-1">
             <span>Auto-reload on connect:</span>
-            <input
-              type="checkbox"
+            <Switch
               checked={autoReload}
-              onChange={(e) => setAutoReload(e.target.checked)}
-              className="size-3.5 rounded accent-primary"
+              onCheckedChange={(checked) => setAutoReload(checked)}
+              aria-label="Auto-reload on connect"
             />
           </div>
         </div>

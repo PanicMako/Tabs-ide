@@ -294,7 +294,7 @@ it("keeps separate actions inside the chat pane and restores the selected sectio
         expect(pin.getBoundingClientRect().right).toBeLessThan(
           branchCard.getBoundingClientRect().right - 6,
         );
-        expect(parseFloat(getComputedStyle(pin).borderTopLeftRadius)).toBeGreaterThanOrEqual(16);
+        expect(parseFloat(getComputedStyle(pin).borderTopLeftRadius)).toBe(10);
         expect(pin.scrollWidth).toBeLessThanOrEqual(pin.clientWidth + 1);
       }
       const pr = document.querySelector<HTMLElement>(".workspace-pull-request")!;

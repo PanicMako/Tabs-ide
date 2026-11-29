@@ -52,7 +52,7 @@ export function ComposerEffortBars({
       {Array.from({ length: count }, (_, index) => (
         <span
           key={index}
-          className="w-0.5 bg-current"
+          className="w-0.5 rounded-small bg-current"
           style={{
             height: maxHeight - (count - 1 - index) * heightStep,
             opacity: index < filled ? 1 : 0.4,

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createWsNativeApi, getWsTransport } from "~/wsNativeApi";
 import { showCustomConfirm } from "~/lib/customConfirm";
 import { Button } from "../ui/button";
+import { QuietList, QuietListRow } from "./QuietList";
 
 export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstanceId }) {
   const [auth, setAuth] = useState<ProviderAuthState | null>(null);
@@ -57,33 +58,41 @@ export function CodexSavedSignIns({ instanceId }: { instanceId: ProviderInstance
   return (
     <section
       aria-label="Incomplete ChatGPT sign-ins"
-      className="grid gap-2 border-t border-border/60 px-4 py-3 sm:px-5"
+      className="border-t border-border px-4 py-4 sm:px-5"
     >
-      <h4 className="text-xs font-medium">Incomplete ChatGPT sign-ins</h4>
+      <h4 className="quiet-list-heading">Incomplete ChatGPT sign-ins</h4>
+      <p className="quiet-list-meta">
+        These sign-ins were started but never finished. Remove them to tidy up; finished accounts
+        are not affected.
+      </p>
       {visibleError && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="quiet-list-note" data-tone="error">
           {visibleError}
         </p>
       )}
-      <ul className="grid gap-2">
-        {removable.map((method) => (
-          <li key={method.id} className="flex items-center justify-between gap-3 text-xs">
-            <span className="min-w-0 truncate" title={method.name}>
-              {method.name}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={active || removing !== null}
-              aria-label={`Remove ${method.name}`}
-              onClick={() => void remove(method.id, method.name)}
-            >
-              {removing === method.id ? "Removing…" : "Remove"}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <div className="mt-3">
+        <QuietList>
+          {removable.map((method) => (
+            <QuietListRow
+              key={method.id}
+              label={method.name}
+              title={method.name}
+              actions={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={active || removing !== null}
+                  aria-label={`Remove ${method.name}`}
+                  onClick={() => void remove(method.id, method.name)}
+                >
+                  {removing === method.id ? "Removing…" : "Remove"}
+                </Button>
+              }
+            />
+          ))}
+        </QuietList>
+      </div>
     </section>
   );
 }

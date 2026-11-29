@@ -13,11 +13,15 @@ import {
   invalidateAfterAccountChange,
 } from "~/lib/gitReactQuery";
 
+import { EllipsisIcon } from "lucide-react";
+
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SimpleSelect, type SimpleSelectOption } from "../ui/simple-select";
 import { GitHubRepositorySignInDialog } from "./GitHubRepositorySignInDialog";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import "./source-control-settings.css";
 
 const defaultHost = "github.com";
 
@@ -80,7 +84,7 @@ export function SourceControlAccountSettings({
           refreshDiscovery={isPrimary ? onPrimaryAccountChanged : undefined}
         />
       ) : (
-        <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
+        <p role="status" className="sc-status">
           {t("The selected environment is disconnected.")}
         </p>
       )}
@@ -185,27 +189,23 @@ function GitHubHostAccounts({
         }
       />
       {query.isPending ? (
-        <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
+        <p role="status" className="sc-status">
           {t("Loading GitHub accounts…")}
         </p>
       ) : query.isError ? (
-        <p role="alert" className="px-5 py-4 text-sm text-destructive">
+        <p role="alert" className="sc-status" data-tone="error">
           {t("Could not load GitHub accounts for this environment.")}
         </p>
       ) : !github?.cliInstalled ? (
-        <p className="px-5 py-4 text-sm text-muted-foreground">
+        <p className="sc-status">
           {t("Install GitHub CLI on this environment to manage accounts.")}
         </p>
       ) : (
         [...byHost].map(([host, accounts]) => (
-          <SettingsRow
-            key={host}
-            title={host}
-            description={
-              accounts.length > 0 ? t("GitHub CLI accounts") : t("No stored GitHub CLI accounts.")
-            }
-            control={
-              host === defaultHost && (
+          <div key={host} data-slot="github-host-accounts">
+            <div className="flex items-center justify-between gap-3 border-t border-border/60 pr-5">
+              <p className="sc-host-head">{host}</p>
+              {host === defaultHost && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -217,52 +217,76 @@ function GitHubHostAccounts({
                 >
                   {accounts.length > 0 ? t("Add GitHub account") : t("Sign in to GitHub")}
                 </Button>
-              )
-            }
-          >
-            {accounts.map((account) => (
-              <div
-                key={account.authLogin ?? account.login}
-                className="mt-2 flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <RedactedSensitiveText
-                    value={account.login}
-                    ariaLabel={t("Toggle GitHub account name visibility")}
-                    revealTooltip={t("Reveal GitHub account")}
-                    hideTooltip={t("Hide GitHub account")}
-                  />
-                  {account.active && <span>{t("Active")}</span>}
-                </div>
-                <div className="flex items-center gap-2">
-                  {!account.active && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void changeAccount(account, "switch")}
-                    >
-                      {t("Make active")}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void changeAccount(account, "sign-out")}
-                  >
-                    {t("Sign out")}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </SettingsRow>
+              )}
+            </div>
+            {accounts.length === 0 ? (
+              <p className="sc-meta px-5 pb-3">{t("No stored GitHub CLI accounts.")}</p>
+            ) : (
+              <ul className="sc-list">
+                {accounts.map((account) => (
+                  <li key={account.authLogin ?? account.login} className="sc-account">
+                    <span className="sc-avatar" aria-hidden="true">
+                      {account.login.slice(0, 1)}
+                    </span>
+                    <div className="sc-account-text">
+                      <span className="sc-account-login">
+                        <RedactedSensitiveText
+                          value={account.login}
+                          ariaLabel={t("Toggle GitHub account name visibility")}
+                          revealTooltip={t("Reveal GitHub account")}
+                          hideTooltip={t("Hide GitHub account")}
+                        />
+                      </span>
+                      {account.active ? <span className="sc-meta">{t("Active")}</span> : null}
+                    </div>
+                    <div className="sc-account-actions">
+                      {!account.active && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void changeAccount(account, "switch")}
+                        >
+                          {t("Make active")}
+                        </Button>
+                      )}
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={t("Account actions for {account}", {
+                                account: account.login,
+                              })}
+                            />
+                          }
+                        >
+                          <EllipsisIcon aria-hidden="true" />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <MenuItem
+                            variant="destructive"
+                            onClick={() => void changeAccount(account, "sign-out")}
+                          >
+                            {t("Sign out")}
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ))
       )}
       {status && (
         <p
           role={status.error ? "alert" : "status"}
-          className={status.error ? "px-5 py-3 text-sm text-destructive" : "px-5 py-3 text-sm"}
+          className="sc-status"
+          data-tone={status.error ? "error" : undefined}
         >
           {status.message}
         </p>

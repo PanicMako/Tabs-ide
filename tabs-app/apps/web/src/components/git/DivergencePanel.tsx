@@ -409,7 +409,7 @@ export function DivergencePanel({
       </div>
 
       {/* Pinned target branches banner */}
-      <div className="flex items-center justify-between gap-2 bg-muted/40 border border-border/70 rounded-lg px-3 py-2 mb-4 text-xs">
+      <div className="flex items-center justify-between gap-2 bg-muted/40 border border-border/70 rounded-control px-3 py-2 mb-4 text-xs">
         <div className="flex items-center gap-2 flex-wrap">
           <Pin
             size={13}
@@ -483,7 +483,7 @@ export function DivergencePanel({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search branches by name..."
-            className="w-full pl-8 pr-8 py-1.5 text-xs font-mono bg-muted/50 border border-border rounded-lg text-foreground outline-none focus:border-sky-500 transition-colors"
+            className="w-full pl-8 pr-8 py-1.5 text-xs font-mono bg-muted/50 border border-border rounded-control text-foreground outline-none focus:border-sky-500 transition-colors"
           />
           {searchQuery && (
             <button
@@ -500,7 +500,7 @@ export function DivergencePanel({
         <div className="flex items-center gap-2 shrink-0">
           {/* View Switcher — three tabs: Spotlight | Active | Archived */}
           <OrbitGroup
-            className="tabs-segmented inline-flex items-center h-8 rounded-full w-fit"
+            className="tabs-segmented inline-flex items-center h-8 rounded-control w-fit"
             role="group"
             aria-label="Branch view"
           >
@@ -548,7 +548,7 @@ export function DivergencePanel({
             <button
               type="button"
               onClick={() => setIsSelectMode(true)}
-              className="flex items-center gap-1.5 px-3 h-8 text-[11px] font-medium rounded-full border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer shadow-2xs"
+              className="flex items-center gap-1.5 px-3 h-8 text-[11px] font-medium rounded-control border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer shadow-2xs"
               title="Enter selection mode"
             >
               <MousePointerClick size={12} />
@@ -558,7 +558,7 @@ export function DivergencePanel({
             <button
               type="button"
               onClick={exitSelectMode}
-              className="flex items-center gap-1.5 px-3 h-8 text-[11px] font-medium rounded-full border border-sky-500/40 bg-sky-500/15 text-sky-700 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-300 transition-colors cursor-pointer shadow-2xs"
+              className="flex items-center gap-1.5 px-3 h-8 text-[11px] font-medium rounded-control border border-sky-500/40 bg-sky-500/15 text-sky-700 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-300 transition-colors cursor-pointer shadow-2xs"
             >
               <X size={12} />
               Done
@@ -569,7 +569,7 @@ export function DivergencePanel({
 
       {/* Bulk Operations Bar — only visible in selection mode with items selected */}
       {isSelectMode && selectedBranchNames.size > 0 && (
-        <div className="flex items-center justify-between bg-sky-500/10 dark:bg-sky-950/40 border border-sky-500/20 dark:border-sky-800/50 rounded-lg px-3.5 py-2.5 mb-4">
+        <div className="flex items-center justify-between bg-sky-500/10 dark:bg-sky-950/40 border border-sky-500/20 dark:border-sky-800/50 rounded-control px-3.5 py-2.5 mb-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -696,7 +696,7 @@ export function DivergencePanel({
               return (
                 <div
                   key={b.name}
-                  className={`flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-md transition-colors ${
+                  className={`flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-control transition-colors ${
                     isSelected ? "bg-accent" : "hover:bg-muted/50"
                   } ${idx === arr.length - 1 ? "" : "border-b border-border/50"}`}
                 >
@@ -782,7 +782,7 @@ export function DivergencePanel({
                           : `Pin ${b.name} as comparison target for Agents (${pinnedBranches.length}/${MAX_PINNED_BRANCHES})`
                       }
                       onClick={() => handleTogglePinTarget(b.name)}
-                      className={`p-1 rounded transition-colors cursor-pointer ${
+                      className={`p-1 rounded-small transition-colors cursor-pointer ${
                         isPinnedTarget
                           ? "text-sky-500 fill-sky-500/20 hover:bg-muted/50"
                           : "text-muted-foreground/70 hover:text-foreground hover:bg-muted/50"
@@ -800,7 +800,7 @@ export function DivergencePanel({
                       aria-pressed={isSpotlit}
                       title={isSpotlit ? "Remove from Spotlight" : "Add to Spotlight"}
                       onClick={() => handleToggleSpotlight(b.name)}
-                      className={`p-1 rounded transition-colors cursor-pointer ${
+                      className={`p-1 rounded-small transition-colors cursor-pointer ${
                         isSpotlit
                           ? "text-amber-600 dark:text-amber-400 hover:bg-muted/50"
                           : "text-muted-foreground/70 hover:text-foreground hover:bg-muted/50"
@@ -819,7 +819,7 @@ export function DivergencePanel({
                       }
                       title={activeView === "archived" ? "Remove from archive" : "Archive branch"}
                       onClick={() => handleToggleArchive(b.name)}
-                      className="p-1 rounded text-muted-foreground/70 hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+                      className="p-1 rounded-small text-muted-foreground/70 hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
                     >
                       {activeView === "archived" ? (
                         <ArchiveRestore size={14} />

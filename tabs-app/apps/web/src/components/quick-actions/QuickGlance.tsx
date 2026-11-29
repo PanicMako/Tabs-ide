@@ -49,7 +49,7 @@ export function QuickGlance(props: QuickGlanceProps) {
     void props.run(id, query).then(props.onClose, () => undefined);
   return (
     <section
-      className="qa-glance flex w-[min(30rem,calc(100vw-2rem))] max-h-[min(34rem,calc(100dvh-4rem))] flex-col overflow-hidden rounded-[22px] border border-border/70 bg-popover text-popover-foreground shadow-2xl"
+      className="qa-glance flex w-[min(30rem,calc(100vw-2rem))] max-h-[min(34rem,calc(100dvh-4rem))] flex-col overflow-hidden rounded-surface border border-border/70 bg-popover text-popover-foreground shadow-2xl"
       aria-label={TITLES[props.glance]}
       data-testid="quick-glance"
     >
@@ -67,7 +67,7 @@ export function QuickGlance(props: QuickGlanceProps) {
           <button
             type="button"
             onClick={() => go(fullPage)}
-            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex items-center gap-1 rounded-control px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             Open full page <ArrowUpRightIcon className="size-3.5" />
           </button>
@@ -124,9 +124,9 @@ function InboxGlance({ onOpen }: { onOpen: (item: InboxItem) => void }) {
             <button
               type="button"
               onClick={() => onOpen(item)}
-              className="flex w-full items-start gap-2.5 rounded-xl border border-border/60 bg-card/50 px-3 py-2 text-left hover:border-border hover:bg-accent/50"
+              className="flex w-full items-start gap-2.5 rounded-surface border border-border/60 bg-card/50 px-3 py-2 text-left hover:border-border hover:bg-accent/50"
             >
-              <Icon className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden />
+              <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-xs text-muted-foreground">
                   {item.projectName} · {item.threadTitle}
@@ -162,17 +162,17 @@ function AwayGlance({
       {projects.map((project) => (
         <article
           key={project.projectId}
-          className="rounded-xl border border-border/60 bg-card/50 px-3 py-2"
+          className="rounded-surface border border-border/60 bg-card/50 px-3 py-2"
         >
           <h3 className="text-sm font-medium">{project.projectName}</h3>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {project.finished.length ? (
-              <Stat icon={<CircleCheckIcon className="size-3.5 text-emerald-500" />}>
+              <Stat icon={<CircleCheckIcon className="size-3.5 text-muted-foreground" />}>
                 {project.finished.length} finished
               </Stat>
             ) : null}
             {project.waiting ? (
-              <Stat icon={<MessageCircleQuestionIcon className="size-3.5 text-amber-500" />}>
+              <Stat icon={<MessageCircleQuestionIcon className="size-3.5 text-muted-foreground" />}>
                 {project.waiting} waiting for you
               </Stat>
             ) : null}
@@ -193,7 +193,7 @@ function AwayGlance({
                 <button
                   type="button"
                   onClick={() => onOpen(thread.environmentId, thread.id)}
-                  className="w-full truncate rounded-md px-1 py-0.5 text-left text-xs hover:bg-accent"
+                  className="w-full truncate rounded-control px-1 py-0.5 text-left text-xs hover:bg-accent"
                 >
                   {thread.title || "Untitled conversation"}
                 </button>
@@ -245,7 +245,7 @@ function TogglesGlance() {
   const { appearanceMode, setAppearanceMode } = useTheme();
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-3 rounded-lg px-1 py-1.5">
+      <div className="flex items-center justify-between gap-3 rounded-control px-1 py-1.5">
         <span className="text-sm">Appearance</span>
         <SegmentedControl
           size="sm"
@@ -266,7 +266,7 @@ function TogglesGlance() {
           <label
             key={toggle.key}
             className={cn(
-              "flex cursor-pointer items-center justify-between gap-3 rounded-lg px-1 py-1.5 hover:bg-accent/40",
+              "flex cursor-pointer items-center justify-between gap-3 rounded-control px-1 py-1.5 hover:bg-accent/40",
             )}
           >
             <span className="flex min-w-0 flex-col">

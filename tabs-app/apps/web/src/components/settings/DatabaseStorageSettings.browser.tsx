@@ -37,6 +37,8 @@ it("refreshes the live measurements after a user reclaims unused space", async (
   await expect.element(page.getByText("1.0 KB", { exact: true })).toBeVisible();
   const button = page.getByRole("button", { name: "Reclaim database space" });
   await button.click();
+  expect(maintenance.reclaimDatabaseSpace).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Reclaim space" }).click();
   await expect.element(page.getByText("Database reclaim finished.")).toBeVisible();
   await expect.element(button).toBeDisabled();
   expect(maintenance.reclaimDatabaseSpace).toHaveBeenCalledOnce();

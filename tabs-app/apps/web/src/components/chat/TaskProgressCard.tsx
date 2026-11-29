@@ -133,14 +133,14 @@ export const TaskProgressCard = memo(function TaskProgressCard({
     : `Tasks (${completedCount}/${totalCount})`;
 
   return (
-    <div className="w-full rounded-xl border border-border/50 bg-card/60 overflow-hidden">
+    <div className="w-full rounded-surface border border-border/50 bg-card/60 overflow-hidden">
       {/* Header */}
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         aria-controls={contentId}
-        className="flex w-full items-center justify-between gap-2 px-4 py-3 rounded-xl text-left transition-colors hover:bg-muted/20"
+        className="flex w-full items-center justify-between gap-2 px-4 py-3 rounded-surface text-left transition-colors hover:bg-muted/20"
       >
         <div className="flex items-center gap-2">
           <ListChecksIcon className="size-3.5 text-muted-foreground/50 shrink-0" />

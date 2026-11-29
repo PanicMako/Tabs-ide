@@ -74,8 +74,18 @@ export function CompanionSourceEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {threadId && (
-        <div className="companion-toolbar">
+      <div className="flex min-h-9 shrink-0 items-center gap-3 border-b border-border/60 px-3 py-1.5">
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+          dir="rtl"
+          title={path}
+        >
+          <bdi>{path}</bdi>
+        </span>
+        <span className="shrink-0 text-[11px] text-muted-foreground/70">
+          {contents === savedContents ? "Saved" : "Unsaved changes"}
+        </span>
+        {threadId && (
           <Button
             type="button"
             variant="ghost"
@@ -89,8 +99,8 @@ export function CompanionSourceEditor({
             <MessageSquarePlus aria-hidden="true" />
             Comment on lines
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       {selection && (
         <ReviewLineRangeForm
           defaultRange={selection}

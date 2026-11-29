@@ -203,8 +203,8 @@ function OverrideRows({
   const browserPolicy = policyForLockedSetting(policy, "enableAgentBrowserAccess");
   return (
     <SettingsSection
-      title="This project"
-      description="Choose a different answer for this project only. Everything else follows the global setting."
+      title="Project overrides"
+      description="Settings where this project answers differently from everywhere else."
     >
       <SettingsRow
         title="Pull automatically"

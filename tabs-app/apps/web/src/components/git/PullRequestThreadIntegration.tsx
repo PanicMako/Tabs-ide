@@ -125,7 +125,7 @@ export function PullRequestThreadIntegration({
   };
 
   return (
-    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-3">
+    <div className="rounded-control border border-primary/25 bg-primary/5 p-3 space-y-3">
       {/* Header with counts and shortcut action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
@@ -155,7 +155,7 @@ export function PullRequestThreadIntegration({
           {linkedThreads.map((thread) => (
             <div
               key={thread.id}
-              className="flex items-center justify-between gap-2 p-2 rounded-md bg-card border border-border/60 hover:border-primary/40 transition text-xs"
+              className="flex items-center justify-between gap-2 p-2 rounded-control bg-card border border-border/60 hover:border-primary/40 transition text-xs"
             >
               <div className="min-w-0 flex-1 truncate">
                 <span className="font-medium text-foreground">{thread.title}</span>
@@ -205,7 +205,7 @@ export function PullRequestThreadIntegration({
               value={selectedThreadToLink}
               onChange={(e) => setSelectedThreadToLink(e.target.value)}
               disabled={isLinking}
-              className="h-7 w-full rounded-md border-border bg-background px-2.5 py-1 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="h-7 w-full rounded-control border-border bg-background px-2.5 py-1 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="">Link another agent thread…</option>
               {unlinkedThreads.map((t) => (

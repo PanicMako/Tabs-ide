@@ -1,8 +1,11 @@
 import type { OrchestrationV2ProviderGoal } from "@tabs/contracts";
+import { CheckIcon, GaugeIcon, OctagonAlertIcon, PauseIcon, TargetIcon } from "lucide-react";
 import { useState } from "react";
+import { useGsapEnter } from "../../hooks/useGsapSurface";
 import { formatDuration } from "../../session-logic";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import "./conversation-cards.css";
 
 const titles = {
   active: "Pursuing goal",
@@ -12,6 +15,15 @@ const titles = {
   budget_limited: "Goal reached its token budget",
   complete: "Goal complete",
 } satisfies Record<OrchestrationV2ProviderGoal["status"], string>;
+
+const glyphs = {
+  active: TargetIcon,
+  paused: PauseIcon,
+  blocked: OctagonAlertIcon,
+  usage_limited: GaugeIcon,
+  budget_limited: GaugeIcon,
+  complete: CheckIcon,
+} satisfies Record<OrchestrationV2ProviderGoal["status"], typeof TargetIcon>;
 
 type GoalControl = "/goal pause" | "/goal resume" | "/goal clear";
 
@@ -29,6 +41,8 @@ export function ThreadGoalStatus({
   onCommand: (text: GoalControl) => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
+  const enterRef = useGsapEnter<HTMLElement>("panel");
+  const Glyph = glyphs[goal.status];
   const submit = async (text: GoalControl) => {
     if (pending) return;
     setPending(true);
@@ -58,36 +72,38 @@ export function ThreadGoalStatus({
   if (goal.checks) usage.push(`${goal.checks} ${goal.checks === 1 ? "check" : "checks"}`);
   return (
     <section
+      ref={enterRef}
       aria-label="Thread goal"
-      className="mx-auto w-full max-w-3xl border-t border-border py-3 text-sm"
+      className="conv-card mx-auto my-2 w-full max-w-3xl"
     >
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <strong role="status" className="font-medium">
+      <div className="conv-card-head">
+        <Glyph aria-hidden="true" className="conv-card-glyph" />
+        <strong role="status" className="conv-card-title">
           {goal.status === "active" && !working ? "Goal set" : titles[goal.status]}
         </strong>
-        {usage.length > 0 && (
-          <span className="text-muted-foreground text-xs">{usage.join(" · ")}</span>
-        )}
-        {canPauseOrResume && goal.status !== "complete" && (
+        {usage.length > 0 && <span className="conv-card-meta">{usage.join(" · ")}</span>}
+        <div className="conv-card-actions">
+          {canPauseOrResume && goal.status !== "complete" && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disabled || pending}
+              onClick={() => void submit(goal.status === "active" ? "/goal pause" : "/goal resume")}
+            >
+              {goal.status === "active" ? "Pause goal" : "Resume goal"}
+            </Button>
+          )}
           <Button
             size="xs"
             variant="ghost"
             disabled={disabled || pending}
-            onClick={() => void submit(goal.status === "active" ? "/goal pause" : "/goal resume")}
+            onClick={() => void submit("/goal clear")}
           >
-            {goal.status === "active" ? "Pause goal" : "Resume goal"}
+            Clear goal
           </Button>
-        )}
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={disabled || pending}
-          onClick={() => void submit("/goal clear")}
-        >
-          Clear goal
-        </Button>
+        </div>
       </div>
-      <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{goal.objective}</p>
+      <p className="conv-card-body">{goal.objective}</p>
     </section>
   );
 }

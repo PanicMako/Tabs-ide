@@ -560,7 +560,7 @@ export function RecordIssueDialog({
 
         <div className="space-y-4 px-6 py-2">
           {/* Metadata bar */}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-2.5 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 rounded-control border bg-muted/40 p-2.5 text-xs text-muted-foreground">
             <span className="font-medium text-foreground">Target:</span>
             <span className="max-w-[200px] truncate font-mono text-[11px]" title={currentUrl}>
               {currentUrl}
@@ -589,7 +589,7 @@ export function RecordIssueDialog({
 
           {/* Recording Controls */}
           {phase === "idle" && (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-8 text-center">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-control border border-dashed py-8 text-center">
               <RadioIcon className="size-8 text-muted-foreground" />
               <div className="space-y-1">
                 <p className="text-sm font-medium">Ready to record issue reproduction</p>
@@ -610,7 +610,7 @@ export function RecordIssueDialog({
           )}
 
           {phase === "recording" && (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-red-500/30 bg-red-500/5 py-8 text-center">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-control border border-red-500/30 bg-red-500/5 py-8 text-center">
               <div className="flex items-center gap-2 text-sm font-semibold text-red-600 dark:text-red-400">
                 <span className="size-2.5 animate-ping rounded-full bg-red-500" />
                 Recording in progress…
@@ -640,7 +640,7 @@ export function RecordIssueDialog({
                 <button
                   type="button"
                   onClick={() => setActiveTab("steps")}
-                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  className={`rounded-control px-3 py-1.5 font-medium transition-colors ${
                     activeTab === "steps"
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground"
@@ -651,7 +651,7 @@ export function RecordIssueDialog({
                 <button
                   type="button"
                   onClick={() => setActiveTab("code")}
-                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  className={`rounded-control px-3 py-1.5 font-medium transition-colors ${
                     activeTab === "code"
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground"
@@ -662,7 +662,7 @@ export function RecordIssueDialog({
                 <button
                   type="button"
                   onClick={() => setActiveTab("evidence")}
-                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  className={`rounded-control px-3 py-1.5 font-medium transition-colors ${
                     activeTab === "evidence"
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground"
@@ -716,7 +716,7 @@ export function RecordIssueDialog({
                       </div>
                     </div>
 
-                    <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-md border p-2">
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-control border p-2">
                       {steps.length === 0 ? (
                         <p className="py-4 text-center text-xs text-muted-foreground">
                           No steps recorded yet.
@@ -725,7 +725,7 @@ export function RecordIssueDialog({
                         steps.map((step, idx) => (
                           <div
                             key={step.id}
-                            className="flex items-center gap-2 rounded border bg-card/60 p-1.5 text-xs"
+                            className="flex items-center gap-2 rounded-small border bg-card/60 p-1.5 text-xs"
                           >
                             <span className="w-5 text-muted-foreground">{idx + 1}.</span>
                             <Badge variant="outline" className="h-5 text-[10px] uppercase">
@@ -804,7 +804,7 @@ export function RecordIssueDialog({
                   </div>
 
                   {fragileLocatorsCount > 0 && (
-                    <div className="flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
+                    <div className="flex items-center gap-2 rounded-small border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
                       <AlertTriangleIcon className="size-4 shrink-0" />
                       <span>
                         {fragileLocatorsCount} step(s) use fragile positional locators. Consider
@@ -823,7 +823,7 @@ export function RecordIssueDialog({
                           setSelectedTaskId(val === "unassigned" ? "" : (val ?? ""))
                         }
                       >
-                        <SelectTrigger className="h-8 w-full rounded-md border bg-background px-2 text-xs">
+                        <SelectTrigger className="h-8 w-full rounded-control border bg-background px-2 text-xs">
                           <SelectValue placeholder="No task selected (unassigned)" />
                         </SelectTrigger>
                         <SelectPopup>
@@ -868,7 +868,7 @@ export function RecordIssueDialog({
                       Copy
                     </Button>
                   </div>
-                  <pre className="max-h-64 overflow-y-auto rounded-md border bg-muted/60 p-3 font-mono text-[11px] text-foreground">
+                  <pre className="max-h-64 overflow-y-auto rounded-control border bg-muted/60 p-3 font-mono text-[11px] text-foreground">
                     {generatedCode}
                   </pre>
                 </div>
@@ -877,7 +877,7 @@ export function RecordIssueDialog({
               {/* Evidence Tab */}
               {activeTab === "evidence" && (
                 <div className="space-y-3">
-                  <div className="rounded-lg border p-3">
+                  <div className="rounded-control border p-3">
                     <div className="flex items-center justify-between pb-2">
                       <span className="text-xs font-semibold">Verification Outcome</span>
                       <Badge
@@ -905,7 +905,7 @@ export function RecordIssueDialog({
                       <span className="text-[11px] font-medium text-muted-foreground">
                         Before (Recorded Failing State)
                       </span>
-                      <div className="flex h-36 items-center justify-center rounded-md border bg-muted/40 p-2 text-center text-xs text-muted-foreground">
+                      <div className="flex h-36 items-center justify-center rounded-control border bg-muted/40 p-2 text-center text-xs text-muted-foreground">
                         {beforeScreenshot ? (
                           <div className="space-y-1">
                             <span className="font-mono text-[10px]">
@@ -929,7 +929,7 @@ export function RecordIssueDialog({
                       <span className="text-[11px] font-medium text-muted-foreground">
                         After (Verification State)
                       </span>
-                      <div className="flex h-36 items-center justify-center rounded-md border bg-muted/40 p-2 text-center text-xs text-muted-foreground">
+                      <div className="flex h-36 items-center justify-center rounded-control border bg-muted/40 p-2 text-center text-xs text-muted-foreground">
                         {afterScreenshot ? (
                           <div className="space-y-1">
                             <span className="font-mono text-[10px]">

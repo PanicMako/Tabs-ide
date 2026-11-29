@@ -1,0 +1,186 @@
+/* Shared pieces for the Folio and Triage layouts. Neutral surfaces, hairlines, theme font roles. */
+
+.issue-state-glyph {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+/* Row meta: key, labels, relative time, assignee initials */
+.issue-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.issue-row-key {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.issue-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.issue-row-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.issue-row-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.issue-row-avatar {
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  color: var(--foreground);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+}
+
+/* Open by URL */
+.issue-url-row {
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.issue-url-row form {
+  padding: 12px 28px;
+}
+.issue-url-line {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.issue-url-line [data-slot="input-control"] {
+  flex: 1;
+  height: 28px;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+}
+.issue-url-line [data-slot="input-control"]:focus-within {
+  border-bottom-color: var(--foreground);
+}
+.issue-url-line input {
+  padding: 0 !important;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13px;
+}
+.issue-url-line input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+
+/* Empty states */
+.issue-nothing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+  height: 100%;
+  padding: 48px;
+}
+.issue-nothing-count {
+  font-family: var(--font-display);
+  font-size: 64px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -2px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  opacity: 0.14;
+}
+.issue-nothing-line {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13.5px;
+  color: var(--muted-foreground);
+}
+.issue-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 10px;
+}
+.issue-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.issue-hint-keys {
+  display: inline-flex;
+  gap: 3px;
+}
+.issue-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 40px 28px;
+}
+.issue-empty-title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.8px;
+  line-height: 1.15;
+}
+.issue-empty-line,
+.issue-empty-hosts {
+  max-width: 34ch;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+.issue-empty-hosts {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+}
+.issue-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-top: 8px;
+}
+
+/* A button that reads as a text link: no fill, no border */
+.issue-text-button[data-slot="button"] {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+  text-underline-offset: 4px;
+}
+.issue-text-button[data-slot="button"]::before {
+  display: none;
+}
+.issue-text-button[data-slot="button"]:hover {
+  background: transparent;
+  text-decoration-color: currentColor;
+}

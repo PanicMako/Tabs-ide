@@ -461,7 +461,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
       {error ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+          className="flex items-center justify-between gap-3 rounded-surface border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
         >
           <span>{error}</span>
           <Button
@@ -478,7 +478,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
       {status ? (
         <p
           role="status"
-          className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
+          className="rounded-surface border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
         >
           {status}
         </p>
@@ -810,7 +810,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                     {error}
                   </p>
                 ) : null}
-                <div className="extension-install-access rounded-xl border border-border bg-muted/30 p-4 text-sm">
+                <div className="extension-install-access rounded-surface border border-border bg-muted/30 p-4 text-sm">
                   <p className="flex items-center gap-2 font-medium">
                     <ShieldCheckIcon className="size-4 text-primary" aria-hidden="true" />
                     {preparedInstall.manifest.capabilities?.length
@@ -1510,7 +1510,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                               </div>
 
                               {/* Default profile row */}
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 p-3.5">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-surface border border-border/70 bg-muted/20 p-3.5">
                                 <div className="min-w-0">
                                   <div className="text-sm font-medium text-foreground">
                                     Default profile
@@ -1551,7 +1551,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                 <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-0.5">
                                   Configured profiles
                                 </div>
-                                <div className="divide-y divide-border/40 rounded-xl border border-border/70 bg-background/50 overflow-hidden">
+                                <div className="divide-y divide-border/40 rounded-surface border border-border/70 bg-background/50 overflow-hidden">
                                   {extension.profiles.map((profile) => {
                                     const isDefault =
                                       (extension.assignment.defaultProfileId ??
@@ -1570,7 +1570,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                             {profile.label}
                                           </span>
                                           {isDefault ? (
-                                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary shrink-0">
+                                            <span className="rounded-small bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary shrink-0">
                                               Default
                                             </span>
                                           ) : null}
@@ -1589,7 +1589,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                               </div>
 
                               {/* Create New Profile Box */}
-                              <div className="rounded-xl border border-dashed border-border/90 bg-muted/10 p-3.5 space-y-3">
+                              <div className="rounded-surface border border-dashed border-border/90 bg-muted/10 p-3.5 space-y-3">
                                 <div>
                                   <div className="text-sm font-medium text-foreground">
                                     Create a new profile
@@ -1669,7 +1669,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                 </p>
                               </div>
 
-                              <div className="divide-y divide-border/60 rounded-xl border border-border/80 bg-background/50 overflow-hidden">
+                              <div className="divide-y divide-border/60 rounded-surface border border-border/80 bg-background/50 overflow-hidden">
                                 {projects.length === 0 ? (
                                   <div className="p-4 text-center text-xs text-muted-foreground">
                                     No projects available in Tabs.
@@ -1762,7 +1762,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                       {/* Permissions checklist for this project */}
                                       {hasCapabilities ? (
                                         <Details className="border-t border-border/60 pt-2">
-                                          <Summary className="cursor-pointer rounded text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                                          <Summary className="cursor-pointer rounded-small text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
                                             Permissions{" "}
                                             <span className="sr-only">for {project.name}</span>
                                           </Summary>
@@ -1904,7 +1904,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                     Account profile
                                     <ExtensionChoice
                                       aria-label="Account profile"
-                                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
+                                      className="rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
                                       value={
                                         credentialProfileSelection[extension.id] ??
                                         extension.profiles[0]?.id ??
@@ -1931,7 +1931,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                     Service host
                                     <ExtensionChoice
                                       aria-label="Service host"
-                                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
+                                      className="rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
                                       value={
                                         credentialHostSelection[extension.id] ??
                                         extension.manifest.networkHosts?.[0] ??
@@ -1964,7 +1964,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                       Project
                                       <ExtensionChoice
                                         aria-label="Credential project"
-                                        className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
+                                        className="rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-normal"
                                         value={
                                           credentialProjectSelection[extension.id] ??
                                           projects[0]?.id ??
@@ -2039,7 +2039,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                           return (
                                             <div
                                               key={key}
-                                              className="space-y-2 rounded-xl border border-border/70 bg-muted/10 p-3.5"
+                                              className="space-y-2 rounded-surface border border-border/70 bg-muted/10 p-3.5"
                                             >
                                               <label className="block text-xs font-medium text-foreground">
                                                 {label} ({saved ? "Token saved" : "No token set"})
@@ -2178,7 +2178,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                               {availableUpdate(extension) &&
                               (!extension.updatesPinned ||
                                 Object.hasOwn(checkedUpdates, extension.id)) ? (
-                                <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
+                                <div className="flex items-center justify-between gap-3 rounded-surface border border-primary/20 bg-primary/5 px-4 py-3">
                                   <span
                                     role={
                                       Object.hasOwn(checkedUpdates, extension.id)
@@ -2345,7 +2345,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
               <label
                 htmlFor="uninstall-option-retain"
                 className={cn(
-                  "flex items-start gap-3 rounded-xl border p-3.5 transition-colors cursor-pointer select-none",
+                  "flex items-start gap-3 rounded-surface border p-3.5 transition-colors cursor-pointer select-none",
                   uninstallDataAction === "retain"
                     ? "border-primary/50 bg-primary/5 ring-1 ring-primary/20"
                     : "border-border/60 hover:bg-muted/30 hover:border-border",
@@ -2363,7 +2363,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                     <span className="text-sm font-medium text-foreground">
                       Retain local data and profiles
                     </span>
-                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                    <span className="rounded-small bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                       Recommended
                     </span>
                   </div>
@@ -2377,7 +2377,7 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
               <label
                 htmlFor="uninstall-option-delete"
                 className={cn(
-                  "flex items-start gap-3 rounded-xl border p-3.5 transition-colors select-none",
+                  "flex items-start gap-3 rounded-surface border p-3.5 transition-colors select-none",
                   !uninstallingExtension.dataDeletionAvailable
                     ? "opacity-50 cursor-not-allowed border-border/40 bg-muted/10"
                     : uninstallDataAction === "delete"

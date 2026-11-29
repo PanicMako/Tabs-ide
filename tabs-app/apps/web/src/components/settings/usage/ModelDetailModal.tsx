@@ -387,11 +387,11 @@ export function ModelDetailModal({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="max-w-2xl bg-card/95 border-border/80 backdrop-blur-2xl shadow-2xl rounded-3xl p-6 sm:p-7">
+      <DialogPopup className="max-w-2xl bg-card/95 border-border/80 backdrop-blur-2xl shadow-2xl rounded-shell p-6 sm:p-7">
         <DialogHeader className="space-y-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="size-8 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+              <div className="size-8 rounded-control bg-muted flex items-center justify-center text-foreground">
                 <ProviderIcon className="size-4.5" />
               </div>
               <div>
@@ -408,13 +408,13 @@ export function ModelDetailModal({
         <DialogPanel className="space-y-6 pt-4">
           {/* Top 3 Stat Cards */}
           <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="rounded-surface border border-border/60 bg-muted/20 p-3.5 space-y-1">
               <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
                 Cost
               </span>
               <div className="text-lg font-bold font-sans tabular-nums text-foreground">
                 {isUnpriced ? (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-small text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/30">
                     Unpriced
                   </span>
                 ) : (
@@ -423,7 +423,7 @@ export function ModelDetailModal({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="rounded-surface border border-border/60 bg-muted/20 p-3.5 space-y-1">
               <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
                 Tokens
               </span>
@@ -432,7 +432,7 @@ export function ModelDetailModal({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="rounded-surface border border-border/60 bg-muted/20 p-3.5 space-y-1">
               <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
                 Cache hit
               </span>
@@ -443,7 +443,7 @@ export function ModelDetailModal({
           </div>
 
           {/* Activity Chart */}
-          <div className="rounded-2xl border border-border/70 bg-card/40 backdrop-blur-sm p-4 space-y-3">
+          <div className="rounded-surface border border-border/70 bg-card/40 backdrop-blur-sm p-4 space-y-3">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-foreground">Token activity</span>
@@ -455,12 +455,12 @@ export function ModelDetailModal({
                 </span>
               </div>
               {windowPeriods.length > activePeriods.length && activePeriods.length > 1 ? (
-                <div className="flex items-center gap-1 bg-muted/40 p-0.5 rounded-lg border border-border/50 text-[11px]">
+                <div className="flex items-center gap-1 bg-muted/40 p-0.5 rounded-control border border-border/50 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setViewMode("window")}
                     className={cn(
-                      "px-2.5 py-0.5 rounded-md transition-all font-sans font-medium text-[11px]",
+                      "px-2.5 py-0.5 rounded-control transition-all font-sans font-medium text-[11px]",
                       viewMode === "window"
                         ? "bg-background text-foreground shadow-xs font-semibold"
                         : "text-muted-foreground hover:text-foreground",
@@ -472,7 +472,7 @@ export function ModelDetailModal({
                     type="button"
                     onClick={() => setViewMode("active")}
                     className={cn(
-                      "px-2.5 py-0.5 rounded-md transition-all font-sans font-medium text-[11px]",
+                      "px-2.5 py-0.5 rounded-control transition-all font-sans font-medium text-[11px]",
                       viewMode === "active"
                         ? "bg-background text-foreground shadow-xs font-semibold"
                         : "text-muted-foreground hover:text-foreground",
@@ -635,7 +635,7 @@ export function ModelDetailModal({
                 {/* Floating Tooltip */}
                 {activePoint && hoverIndex !== null ? (
                   <div
-                    className="pointer-events-none absolute z-30 flex flex-col gap-1.5 rounded-xl border border-border/80 bg-popover/95 p-3 shadow-xl backdrop-blur-md transition-all duration-75 text-xs"
+                    className="pointer-events-none absolute z-30 flex flex-col gap-1.5 rounded-surface border border-border/80 bg-popover/95 p-3 shadow-xl backdrop-blur-md transition-all duration-75 text-xs"
                     style={{
                       left: `${(activePoint.x / VIEW_WIDTH) * 100}%`,
                       top: `${(activePoint.y / VIEW_HEIGHT) * 100}%`,
@@ -730,7 +730,7 @@ export function ModelDetailModal({
                 ) : null}
               </div>
             ) : (
-              <div className="h-28 flex items-center justify-center text-xs text-muted-foreground/70 border border-dashed border-border/60 rounded-xl">
+              <div className="h-28 flex items-center justify-center text-xs text-muted-foreground/70 border border-dashed border-border/60 rounded-surface">
                 No activity recorded for this period
               </div>
             )}

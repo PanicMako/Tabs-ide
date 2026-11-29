@@ -52,7 +52,7 @@ export function Banner({
   return (
     <div
       data-slot="git-banner"
-      className="w-full flex items-center justify-between gap-4 rounded-lg border px-4 py-3 mb-4"
+      className="w-full flex items-center justify-between gap-4 rounded-control border px-4 py-3 mb-4"
       style={{ borderColor: c.border, backgroundColor: c.soft }}
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -121,7 +121,7 @@ export function Card({
   return (
     <div
       data-slot="git-card"
-      className={`border border-border rounded-lg ${className}`}
+      className={`border border-border rounded-control ${className}`}
       style={{ backgroundColor: "var(--bg-surface)", ...style }}
       onClick={onClick}
     >
@@ -179,13 +179,13 @@ export function StatPill({ ins, del }: { ins: number; del: number }) {
   return (
     <span className="flex items-center gap-1.5 text-[11px] font-mono shrink-0">
       <span
-        className="px-1.5 py-0.5 rounded"
+        className="px-1.5 py-0.5 rounded-small"
         style={{ backgroundColor: "var(--sem-emerald-soft)", color: "var(--sem-emerald)" }}
       >
         +{ins}
       </span>
       <span
-        className="px-1.5 py-0.5 rounded"
+        className="px-1.5 py-0.5 rounded-small"
         style={{ backgroundColor: "var(--sem-red-soft)", color: "var(--sem-red)" }}
       >
         -{del}
@@ -222,7 +222,7 @@ export function Dropdown({
       {trigger(() => setOpen((o) => !o))}
       {open && (
         <div
-          className={`absolute top-full mt-2 ${align === "right" ? "right-0" : "left-0"} ${width} rounded-xl shadow-2xl overflow-hidden z-50 border border-border`}
+          className={`absolute top-full mt-2 ${align === "right" ? "right-0" : "left-0"} ${width} rounded-surface shadow-2xl overflow-hidden z-50 border border-border`}
           style={{ backgroundColor: "var(--bg-surface)" }}
         >
           {children}
@@ -270,7 +270,7 @@ export function InlineForm({
 
   return (
     <div
-      className={`flex items-center gap-2 bg-muted/50 border border-border/60 rounded-lg px-2.5 py-2 focus-blur-glow-within ${className || "mb-2"}`}
+      className={`flex items-center gap-2 bg-muted/50 border border-border/60 rounded-control px-2.5 py-2 focus-blur-glow-within ${className || "mb-2"}`}
     >
       <input
         autoFocus
@@ -361,7 +361,7 @@ export const Field = ({
 export const TextInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
   <input
     {...props}
-    className={`w-full border border-border/60 rounded-lg text-foreground text-xs placeholder:text-muted-foreground/50 px-3 py-2 outline-none focus-blur-glow ${props.className || ""}`}
+    className={`w-full border border-border/60 rounded-control text-foreground text-xs placeholder:text-muted-foreground/50 px-3 py-2 outline-none focus-blur-glow ${props.className || ""}`}
     style={{ backgroundColor: "var(--bg-base)" }}
   />
 );
@@ -480,17 +480,17 @@ export function DiffSummaryCard({
         : "Working tree changes";
 
   return (
-    <div className="rounded-xl border border-primary/20 bg-card p-4 shadow-lg space-y-3 mb-4 relative">
+    <div className="rounded-surface border border-primary/20 bg-card p-4 shadow-lg space-y-3 mb-4 relative">
       <div className="flex items-center justify-between border-b border-border/50 pb-2.5">
         <div className="flex items-center gap-2 flex-wrap">
           <Wand2 className="size-4 text-foreground shrink-0" />
           <span className="text-xs font-semibold text-foreground tracking-tight">
             AI Diff Summary
           </span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-foreground border border-primary/20">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-small bg-primary/10 text-foreground border border-primary/20">
             {scopeLabel}
           </span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-muted/80 text-muted-foreground border border-border/60">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-small bg-muted/80 text-muted-foreground border border-border/60">
             {activeModelDisplay}
           </span>
         </div>
@@ -508,7 +508,7 @@ export function DiffSummaryCard({
       </div>
 
       {wasTruncated && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-control border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs">
           <AlertTriangle className="size-3.5 shrink-0" />
           <span>
             {truncatedReason ||

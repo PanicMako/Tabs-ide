@@ -1050,12 +1050,12 @@ export function BrowserProfilesSettings() {
                 </div>
 
                 <Details className="group mt-3">
-                  <Summary className="w-fit cursor-pointer rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4">
+                  <Summary className="w-fit cursor-pointer rounded-control text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4">
                     Profile details<span className="sr-only"> for {profile.label}</span>
                   </Summary>
                   <div className="mt-3 space-y-3">
                     {/* Assigned tabs */}
-                    <div className="rounded-lg bg-muted/40 border border-border/50 p-2.5 text-xs space-y-1.5">
+                    <div className="rounded-control bg-muted/40 border border-border/50 p-2.5 text-xs space-y-1.5">
                       <div className="font-medium text-foreground flex items-center justify-between">
                         <span className="flex items-center gap-1.5 text-muted-foreground">
                           <LayersIcon className="size-3.5 text-foreground/70" />
@@ -1070,7 +1070,7 @@ export function BrowserProfilesSettings() {
                           {usage.map((u) => (
                             <span
                               key={`${u.projectName}:${u.tabName}`}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-background/80 border border-border/60 text-[11px] text-foreground"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-control bg-background/80 border border-border/60 text-[11px] text-foreground"
                             >
                               <span className="font-medium">{u.projectName}:</span>
                               <span className="text-muted-foreground">{u.tabName}</span>
@@ -1085,7 +1085,7 @@ export function BrowserProfilesSettings() {
                     </div>
 
                     {/* Cookie Domains & Heuristic Sessions */}
-                    <div className="rounded-lg bg-muted/30 border border-border/50 p-2.5 text-xs space-y-2">
+                    <div className="rounded-control bg-muted/30 border border-border/50 p-2.5 text-xs space-y-2">
                       <div className="font-medium text-foreground flex items-center justify-between">
                         <span className="flex items-center gap-1.5 text-muted-foreground">
                           <ShieldCheckIcon className="size-3.5 text-foreground" />
@@ -1103,12 +1103,12 @@ export function BrowserProfilesSettings() {
 
                       {/* Partition Metadata */}
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
-                        <span className="break-all bg-background/80 px-1.5 py-0.5 rounded border border-border/60">
+                        <span className="break-all px-1.5 py-0.5 rounded-small border border-border/60">
                           Partition:{" "}
                           {inspection?.partition ?? `persist:tabs-browser:profile:${profile.id}`}
                         </span>
                         {inspection && (
-                          <span className="break-all bg-background/80 px-1.5 py-0.5 rounded border border-border/60">
+                          <span className="break-all px-1.5 py-0.5 rounded-small border border-border/60">
                             {inspection.isPersistent
                               ? "Persistent partition"
                               : "In-memory partition"}
@@ -1130,7 +1130,7 @@ export function BrowserProfilesSettings() {
 
                       {/* State: Failed */}
                       {inspectionState.status === "failed" && (
-                        <div className="flex items-center justify-between p-2 rounded-md bg-destructive/10 border border-destructive/30 text-destructive text-xs">
+                        <div className="flex items-center justify-between p-2 rounded-control bg-destructive/10 border border-destructive/30 text-destructive text-xs">
                           <span>Inspection failed: {inspectionState.error ?? "Unknown error"}</span>
                           <Button
                             size="xs"
@@ -1163,11 +1163,11 @@ export function BrowserProfilesSettings() {
                                     {sessionHintDomains.map((item) => (
                                       <span
                                         key={item.domain}
-                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-primary/10 border border-primary/30 text-[11px] text-foreground group"
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small border border-border/60 text-[11px] text-foreground group"
                                         title="A session cookie was detected, but this is a heuristic and does not guarantee that an account is active or signed in."
                                       >
                                         <span
-                                          className="size-1.5 rounded-full bg-amber-500 shrink-0"
+                                          className="size-1.5 rounded-full bg-foreground/70 shrink-0"
                                           aria-hidden="true"
                                         />
                                         <span className="font-medium">{item.domain}</span>
@@ -1203,7 +1203,7 @@ export function BrowserProfilesSettings() {
                                     {otherDomains.map((item) => (
                                       <span
                                         key={item.domain}
-                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-background/90 border border-border/70 text-[11px] text-muted-foreground group"
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-control bg-background/90 border border-border/70 text-[11px] text-muted-foreground group"
                                       >
                                         <span>{item.domain}</span>
                                         <span className="text-[10px] opacity-60 font-mono">
@@ -1243,7 +1243,7 @@ export function BrowserProfilesSettings() {
                           {permissions.map((perm) => (
                             <span
                               key={`${perm.origin}-${perm.permission}`}
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-background/90 border border-border/70 text-[11px] text-foreground group"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-control bg-background/90 border border-border/70 text-[11px] text-foreground group"
                             >
                               <span className="font-mono text-[10px]">{perm.origin}</span>
                               <span className="text-[10px] font-medium text-foreground">
@@ -1338,7 +1338,7 @@ export function BrowserProfilesSettings() {
                     setTestingProfile(null);
                     refreshDomains();
                   }}
-                  className="size-7 text-muted-foreground hover:text-foreground cursor-pointer rounded-md hover:bg-accent/60 transition-colors"
+                  className="size-7 text-muted-foreground hover:text-foreground cursor-pointer rounded-control hover:bg-accent/60 transition-colors"
                   title="Close"
                   aria-label="Close profile session dialog"
                 >
@@ -1352,7 +1352,7 @@ export function BrowserProfilesSettings() {
           </DialogHeader>
 
           <div
-            className="flex items-start gap-2 px-3 py-2.5 bg-muted/30 border border-border/50 rounded-lg text-xs"
+            className="flex items-start gap-2 px-3 py-2.5 bg-muted/30 border border-border/50 rounded-control text-xs"
             role="note"
           >
             <ShieldCheckIcon
@@ -1484,7 +1484,7 @@ export function BrowserProfilesSettings() {
             </Button>
           </div>
 
-          <div className="rounded-lg border border-border/60 bg-muted/20 p-3 text-xs space-y-2">
+          <div className="rounded-control border border-border/60 bg-muted/20 p-3 text-xs space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-foreground">Cookie domains</span>
               <span className="text-[11px] text-muted-foreground" aria-live="polite">
@@ -1497,15 +1497,15 @@ export function BrowserProfilesSettings() {
                   <span
                     key={item.domain}
                     className={cn(
-                      "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px]",
+                      "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-small text-[11px]",
                       item.hasSessionHint
-                        ? "bg-amber-500/10 border border-amber-500/30 text-foreground font-medium"
-                        : "bg-background border border-border/70 text-muted-foreground",
+                        ? "border border-border text-foreground font-medium"
+                        : "border border-border/50 text-muted-foreground",
                     )}
                   >
                     {item.hasSessionHint && (
                       <span
-                        className="size-1.5 rounded-full bg-amber-500 shrink-0"
+                        className="size-1.5 rounded-full bg-foreground/70 shrink-0"
                         aria-hidden="true"
                       />
                     )}
@@ -1661,7 +1661,7 @@ export function BrowserProfilesSettings() {
 
           <DialogPanel className="space-y-3 py-2 text-xs">
             {importSources.length === 0 ? (
-              <div className="p-4 border rounded-md border-dashed text-center text-muted-foreground">
+              <div className="p-4 border rounded-control border-dashed text-center text-muted-foreground">
                 No supported desktop browsers detected on this system.
               </div>
             ) : (
@@ -1707,8 +1707,8 @@ export function BrowserProfilesSettings() {
                       BROWSER_IMPORT_FAILURE_COPY[s.unavailable] ??
                       "Source is currently unavailable.";
                     return (
-                      <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-md text-amber-600 dark:text-amber-400 space-y-1">
-                        <div className="font-medium flex items-center gap-1.5">
+                      <div className="p-3 border border-border/60 rounded-control text-muted-foreground space-y-1">
+                        <div className="font-medium flex items-center gap-1.5 text-foreground">
                           Browser database unavailable
                         </div>
                         <div className="text-[11px] leading-relaxed">{copy}</div>

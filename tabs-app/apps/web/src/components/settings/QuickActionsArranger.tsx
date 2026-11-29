@@ -234,7 +234,7 @@ export function QuickActionsArranger({
             <div
               role="group"
               aria-label={`Where ${action.label} appears`}
-              className="ml-1 flex rounded-full bg-muted p-0.5"
+              className="ml-1 flex rounded-control bg-muted p-0.5"
             >
               {ZONES.map((entry) => {
                 const locked = entry.zone === "hidden" && action.id === "customize";
@@ -257,7 +257,7 @@ export function QuickActionsArranger({
                       )
                     }
                     className={cn(
-                      "h-6 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-ring",
+                      "h-6 rounded-control px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-ring",
                       zone === entry.zone && "bg-background text-foreground shadow-xs",
                     )}
                   >
@@ -280,7 +280,7 @@ export function QuickActionsArranger({
           </div>
         </div>
         {open && (
-          <div className="mb-1 ml-8 mt-1 rounded-xl border border-border bg-muted/20">
+          <div className="mb-1 ml-8 mt-1 rounded-surface border border-border bg-muted/20">
             {isExtensionLauncherAction(action) ? (
               <p className="px-3 py-2.5 text-xs text-muted-foreground">
                 Added by {action.extension.displayName}. Opens its {action.extension.toolLabel} tool
@@ -334,7 +334,7 @@ export function QuickActionsArranger({
       </ol>
       <div className="qa-arr-library">
         {creatingId && (
-          <div className="rounded-xl border border-border bg-muted/20">
+          <div className="rounded-surface border border-border bg-muted/20">
             <QuickCustomActionForm
               key={creatingId}
               initial={newCustomActionDraft(creatingId)}

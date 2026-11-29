@@ -52,10 +52,8 @@ import {
   commitCustomTheme,
   getThemePreferenceAppearance,
   resolveActiveThemeId,
-  type ThemePreferenceMode,
   type ThemeHalves,
 } from "../../hooks/useTheme";
-import { SegmentedControl } from "../ui/segmented-control";
 import {
   useDebouncedSettingsUpdate,
   useSettings,
@@ -169,12 +167,12 @@ function StudioColorPickerPopover({
   return (
     <div
       ref={motionRef}
-      className="absolute top-full mt-2 right-0 z-50 w-64 origin-top-right rounded-2xl border border-border/80 bg-card p-3 shadow-2xl backdrop-blur-xl"
+      className="absolute top-full mt-2 right-0 z-50 w-64 origin-top-right rounded-surface border border-border/80 bg-card p-3 shadow-2xl backdrop-blur-xl"
       onClick={(e) => e.stopPropagation()}
     >
       <div
         ref={satValRef}
-        className="relative h-32 w-full rounded-xl cursor-crosshair overflow-hidden border border-black/10"
+        className="relative h-32 w-full rounded-surface cursor-crosshair overflow-hidden border border-black/10"
         style={{
           backgroundColor: `hsl(${hsv.h}, 100%, 50%)`,
           backgroundImage:
@@ -233,7 +231,7 @@ function StudioColorPickerPopover({
             <button
               type="button"
               onClick={() => setFormat(format === "hex" ? "rgb" : "hex")}
-              className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors cursor-pointer px-1 py-0.5 rounded bg-muted/60"
+              className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors cursor-pointer px-1 py-0.5 rounded-small bg-muted/60"
             >
               {format}
             </button>
@@ -241,7 +239,7 @@ function StudioColorPickerPopover({
           <div className="flex items-center gap-1.5">
             <span
               className={cn(
-                "text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border",
+                "text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-small border",
                 !contrastInfo.isLowContrast
                   ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
                   : "bg-amber-500/10 text-amber-500 border-amber-500/30",
@@ -253,7 +251,7 @@ function StudioColorPickerPopover({
               type="button"
               onClick={handleCopy}
               title="Copy hex code"
-              className="p-1 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+              className="p-1 rounded-control text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             >
               {copied ? (
                 <CheckIcon className="size-3.5 text-foreground" />
@@ -270,7 +268,7 @@ function StudioColorPickerPopover({
               type="text"
               value={value}
               onChange={(e) => onChange(e.target.value)}
-              className="w-full rounded-xl border border-border/80 bg-background px-3 py-1.5 text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 uppercase"
+              className="w-full rounded-surface border border-border/80 bg-background px-3 py-1.5 text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 uppercase"
             />
           </div>
         ) : (
@@ -287,7 +285,7 @@ function StudioColorPickerPopover({
                 onChange={(e) =>
                   onChange(rgbToHex(Number(e.target.value), currentRgb.g, currentRgb.b))
                 }
-                className="w-full rounded-lg border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+                className="w-full rounded-control border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
             </div>
             <div>
@@ -302,7 +300,7 @@ function StudioColorPickerPopover({
                 onChange={(e) =>
                   onChange(rgbToHex(currentRgb.r, Number(e.target.value), currentRgb.b))
                 }
-                className="w-full rounded-lg border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+                className="w-full rounded-control border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
             </div>
             <div>
@@ -317,7 +315,7 @@ function StudioColorPickerPopover({
                 onChange={(e) =>
                   onChange(rgbToHex(currentRgb.r, currentRgb.g, Number(e.target.value)))
                 }
-                className="w-full rounded-lg border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+                className="w-full rounded-control border border-border/80 bg-background py-1 text-center text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
             </div>
           </div>
@@ -364,8 +362,6 @@ const THEME_COLLECTION_ORDER = [
 export function ThemePickerGrid({
   activeTheme,
   activeResolvedThemeId,
-  appearanceMode,
-  onChangeAppearanceMode,
   themeHalves,
   customConfig,
   savedPresets,
@@ -383,8 +379,6 @@ export function ThemePickerGrid({
   extensionThemes?: readonly ExtensionThemePreset[];
   activeTheme: ThemePreference;
   activeResolvedThemeId?: ThemePreference;
-  appearanceMode?: ThemePreferenceMode;
-  onChangeAppearanceMode?: (mode: ThemePreferenceMode) => void;
   themeHalves?: ThemeHalves;
   customConfig: CustomThemeConfig;
   savedPresets: SavedCustomPreset[];
@@ -473,22 +467,6 @@ export function ThemePickerGrid({
         activeExtensionTheme?.name ??
         "Custom palette");
 
-  const resolvePaletteLabel = (id: ThemePreference): string => {
-    if (id === "custom") return activeSavedPalette?.name ?? "Custom";
-    if (id.startsWith("environment:")) {
-      return (
-        environmentThemes?.find((theme) => `environment:${theme.id}` === id)?.name ??
-        id.slice("environment:".length)
-      );
-    }
-    return THEME_DEFINITIONS[id as keyof typeof THEME_DEFINITIONS]?.name ?? id;
-  };
-  const baseHalf =
-    activeTheme === "system" ? null : getThemePreferenceAppearance(activeTheme, customConfig);
-  const lightHalfId =
-    themeHalves?.light ?? (baseHalf === "light" ? activeTheme : "tabs-monotone-light");
-  const darkHalfId = themeHalves?.dark ?? (baseHalf === "dark" ? activeTheme : "tabs-monotone");
-
   const curatedThemes: Array<{
     id: ThemePreference;
     name: string;
@@ -573,28 +551,6 @@ export function ThemePickerGrid({
 
   return (
     <div className="theme-collection">
-      {appearanceMode && onChangeAppearanceMode ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/50 px-3.5 py-2.5">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-foreground">Device appearance</div>
-            <div className="text-xs text-muted-foreground truncate">
-              {`Light: ${resolvePaletteLabel(lightHalfId)} · Dark: ${resolvePaletteLabel(darkHalfId)}`}
-            </div>
-          </div>
-          <SegmentedControl
-            size="sm"
-            orbitKind="theme"
-            aria-label="Device appearance mode"
-            value={appearanceMode}
-            onValueChange={(next) => onChangeAppearanceMode(next)}
-            options={[
-              { value: "system", label: "System" },
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
-            ]}
-          />
-        </div>
-      ) : null}
       <div className="theme-collection-layout">
         <div className="theme-collection-filter">
           <div role="group" aria-label="Filter themes by appearance">
@@ -714,14 +670,14 @@ export function ThemePickerGrid({
               return (
                 <div
                   key={preset.id}
-                  className="min-w-0 rounded-2xl border border-border bg-card p-3"
+                  className="min-w-0 rounded-surface border border-border bg-card p-3"
                 >
                   <button
                     type="button"
                     aria-label={`Use palette ${preset.name}`}
                     aria-pressed={isSelected}
                     onClick={() => onSelectTheme("custom", preset.config)}
-                    className="group block w-full cursor-pointer overflow-hidden rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-ring"
+                    className="group block w-full cursor-pointer overflow-hidden rounded-surface border border-border focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <span className="flex h-12" aria-hidden="true">
                       {(["background", "card", "border", "foreground", "primary"] as const).map(
@@ -822,7 +778,6 @@ export function ThemesSettings() {
   const {
     theme,
     setTheme,
-    appearanceMode,
     setAppearanceMode,
     themeHalves,
     setThemeHalf,
@@ -971,8 +926,6 @@ export function ThemesSettings() {
         <ThemePickerGrid
           activeTheme={theme}
           activeResolvedThemeId={activeThemeId}
-          appearanceMode={appearanceMode}
-          onChangeAppearanceMode={setAppearanceMode}
           themeHalves={themeHalves}
           customConfig={customThemeConfig}
           savedPresets={savedPresets}
@@ -1044,7 +997,7 @@ export function ThemesSettings() {
                 description: "Typography preferences restored to defaults.",
               });
             }}
-            className="gap-1.5 rounded-lg text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer h-6 px-2.5"
+            className="gap-1.5 rounded-control text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer h-6 px-2.5"
           >
             <RotateCcwIcon className="size-3" />
             Reset to Defaults
@@ -1122,7 +1075,7 @@ export function ThemesSettings() {
                           updateSettings({ fontFamilySans: val });
                         }}
                       >
-                        <SelectTrigger className="w-full text-xs rounded-xl bg-background border-border/80">
+                        <SelectTrigger className="w-full text-xs rounded-surface bg-background border-border/80">
                           <SelectValue placeholder="Select Interface Font" />
                         </SelectTrigger>
                         <SelectPopup align="end">
@@ -1153,7 +1106,7 @@ export function ThemesSettings() {
                           updateSettings({ fontFamilyCode: val });
                         }}
                       >
-                        <SelectTrigger className="w-full text-xs rounded-xl bg-background border-border/80">
+                        <SelectTrigger className="w-full text-xs rounded-surface bg-background border-border/80">
                           <SelectValue placeholder="Select Editor Font" />
                         </SelectTrigger>
                         <SelectPopup align="end">
@@ -1198,7 +1151,7 @@ export function ThemesSettings() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-3.5">
+                  <div className="space-y-2 rounded-surface border border-border/60 bg-card/40 p-3.5">
                     <div className="flex items-center justify-between">
                       <div>
                         <label className="text-xs font-semibold text-foreground block">
@@ -1208,7 +1161,7 @@ export function ThemesSettings() {
                           UI, tabs, sidebar, dialogs
                         </p>
                       </div>
-                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-md border border-border/50">
+                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-control border border-border/50">
                         {fontPreferences.fontSizeInterface ??
                           settings.fontSizeInterface ??
                           DEFAULT_INTERFACE_FONT_SIZE}{" "}
@@ -1243,7 +1196,7 @@ export function ThemesSettings() {
                     </div>
                   </div>
 
-                  <div className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-3.5">
+                  <div className="space-y-2 rounded-surface border border-border/60 bg-card/40 p-3.5">
                     <div className="flex items-center justify-between">
                       <div>
                         <label className="text-xs font-semibold text-foreground block">
@@ -1253,7 +1206,7 @@ export function ThemesSettings() {
                           Editor, code blocks, diffs
                         </p>
                       </div>
-                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-md border border-border/50">
+                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-control border border-border/50">
                         {fontPreferences.fontSizeCode ??
                           settings.fontSizeCode ??
                           DEFAULT_CODE_FONT_SIZE}{" "}
@@ -1288,7 +1241,7 @@ export function ThemesSettings() {
                     </div>
                   </div>
 
-                  <div className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-3.5">
+                  <div className="space-y-2 rounded-surface border border-border/60 bg-card/40 p-3.5">
                     <div className="flex items-center justify-between">
                       <div>
                         <label className="text-xs font-semibold text-foreground block">
@@ -1296,7 +1249,7 @@ export function ThemesSettings() {
                         </label>
                         <p className="text-[10px] text-muted-foreground">Message input area</p>
                       </div>
-                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-md border border-border/50">
+                      <span className="font-mono text-xs font-bold text-foreground bg-muted px-2 py-0.5 rounded-control border border-border/50">
                         {fontPreferences.fontSizePrompt ??
                           settings.fontSizePrompt ??
                           DEFAULT_PROMPT_FONT_SIZE}{" "}
@@ -1355,7 +1308,7 @@ export function ThemesSettings() {
                         })
                       }
                     >
-                      <SelectTrigger className="w-full text-xs rounded-xl bg-background border-border/80">
+                      <SelectTrigger className="w-full text-xs rounded-surface bg-background border-border/80">
                         <SelectValue placeholder="Inherit Interface Font" />
                       </SelectTrigger>
                       <SelectPopup align="end">

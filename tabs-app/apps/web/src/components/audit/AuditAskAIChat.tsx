@@ -40,17 +40,17 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
   return (
     <div
       ref={motionRef}
-      className="fixed inset-y-0 right-0 z-50 w-full max-w-md border-l border-border shadow-2xl flex flex-col text-foreground"
+      className="fixed inset-y-0 right-0 z-50 w-full max-w-md border-l border-border flex flex-col text-foreground"
       style={{ backgroundColor: "var(--bg-base)" }}
     >
       {/* Header */}
-      <div className="p-4 bg-purple-500/10 border-b border-purple-500/30 flex items-center justify-between">
+      <div className="p-4 bg-muted/40 border-b border-border flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-purple-700 dark:text-purple-300">
+          <h3 className="text-sm font-semibold text-foreground">
             Ask AI: Audit Context Assistant
           </h3>
           {selectedFinding && (
-            <p className="text-xs text-purple-600 dark:text-purple-400 font-mono truncate max-w-xs mt-0.5">
+            <p className="text-xs text-muted-foreground font-mono truncate max-w-xs mt-0.5">
               Target: {selectedFinding.title} ({selectedFinding.filePath})
             </p>
           )}
@@ -66,9 +66,9 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {messages.length === 0 ? (
-          <div className="text-xs text-muted-foreground italic p-4 text-center border border-dashed border-border rounded-lg">
+          <div className="text-xs text-muted-foreground italic p-4 text-center border border-dashed border-border rounded-control">
             Ask follow-up questions about this finding, such as:
-            <ul className="mt-2 text-left text-purple-500 space-y-1 not-italic">
+            <ul className="mt-2 text-left text-foreground space-y-1 not-italic">
               <li
                 onClick={() => setInputQuery("Why is this a security risk?")}
                 className="cursor-pointer hover:underline"
@@ -93,9 +93,9 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
           messages.map((m, idx) => (
             <div
               key={idx}
-              className={`p-3 rounded-lg text-xs leading-relaxed ${
+              className={`p-3 rounded-control text-xs leading-relaxed ${
                 m.sender === "user"
-                  ? "bg-purple-500/10 text-foreground border border-purple-500/30 ml-6"
+                  ? "bg-muted/40 text-foreground border border-border ml-6"
                   : "bg-muted/60 text-foreground border border-border mr-6"
               }`}
             >
@@ -119,7 +119,7 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
         />
         <Button
           onClick={handleSend}
-          className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3 py-1.5 rounded-lg"
+          className="text-xs"
         >
           Send
         </Button>

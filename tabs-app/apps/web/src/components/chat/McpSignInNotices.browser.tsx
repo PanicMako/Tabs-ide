@@ -1,3 +1,4 @@
+import "../../index.css";
 import { ProviderThreadId, ThreadId, type OrchestrationThreadActivity } from "@tabs/contracts";
 import { page } from "vitest/browser";
 import { expect, it, vi } from "vitest";

@@ -37,7 +37,7 @@ export const TestingReports = memo(function TestingReports() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2" aria-label="Available report actions">
-        <div className="flex gap-3 rounded-xl border border-border/70 bg-card p-4">
+        <div className="flex gap-3 rounded-surface border border-border/70 bg-card p-4">
           <FileCheck2Icon aria-hidden="true" className="mt-0.5 size-5 text-foreground" />
           <div>
             <p className="text-sm font-semibold">Share the latest run</p>
@@ -46,7 +46,7 @@ export const TestingReports = memo(function TestingReports() {
             </p>
           </div>
         </div>
-        <div className="flex gap-3 rounded-xl border border-border/70 bg-card p-4">
+        <div className="flex gap-3 rounded-surface border border-border/70 bg-card p-4">
           <SearchIcon aria-hidden="true" className="mt-0.5 size-5 text-foreground" />
           <div>
             <p className="text-sm font-semibold">Investigate one test</p>
@@ -147,7 +147,7 @@ export const TestingReports = memo(function TestingReports() {
               Show test history
             </Button>
             {traceability ? (
-              <div className="space-y-2 rounded-lg border border-border/70 p-4 text-sm">
+              <div className="space-y-2 rounded-control border border-border/70 p-4 text-sm">
                 <p className="font-medium">
                   {traceability.case.externalId}: {traceability.case.description}
                 </p>
@@ -178,7 +178,7 @@ export const TestingReports = memo(function TestingReports() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/40 p-4 text-xs">
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-control bg-muted/40 p-4 text-xs">
               {bugDraft}
             </pre>
           </CardContent>
@@ -194,14 +194,14 @@ export const TestingReports = memo(function TestingReports() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/40 p-4 text-xs">
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-control bg-muted/40 p-4 text-xs">
               {triageResult}
             </pre>
           </CardContent>
         </Card>
       ) : null}
 
-      <Details className="rounded-xl border border-border bg-card">
+      <Details className="rounded-surface border border-border bg-card">
         <Summary className="cursor-pointer px-6 py-5 text-base font-semibold">
           Advanced: discovered application states
         </Summary>
@@ -214,7 +214,7 @@ export const TestingReports = memo(function TestingReports() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="max-h-96 overflow-auto rounded-lg border border-border/70">
+            <div className="max-h-96 overflow-auto rounded-control border border-border/70">
               <table className="w-full text-left text-xs">
                 <caption className="sr-only">Stored application states and linked cases</caption>
                 <thead className="sticky top-0 bg-muted">

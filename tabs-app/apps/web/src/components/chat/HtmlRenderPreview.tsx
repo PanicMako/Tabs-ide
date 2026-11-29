@@ -38,6 +38,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { forwardHtmlRenderShortcut, htmlRenderShortcuts } from "../../keybindings";
 import { useKeybindings } from "../../state/settings";
 import { Button } from "../ui/button";
+import "./conversation-cards.css";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 
 const MIN_GRANT_LIFETIME_MS = 60_000;
@@ -234,16 +235,23 @@ function GrantedHtmlRender({
   }
 
   return (
-    <p
-      ref={placeholder}
-      role="status"
-      className="grid place-items-center px-3 py-4 text-xs text-muted-foreground"
+    <div
+      className="inline-frame-state"
+      data-tone={asset.isError ? "error" : "loading"}
       style={{
         minHeight: htmlRenderFrameHeight(reference, HTML_RENDER_COLUMN_WIDTH),
       }}
     >
-      {asset.isError ? "HTML preview unavailable." : "Loading HTML preview…"}
-    </p>
+      {!asset.isError && <span aria-hidden="true" className="inline-frame-skeleton" />}
+      <p ref={placeholder} role="status">
+        {asset.isError ? "HTML preview unavailable." : "Loading HTML preview…"}
+      </p>
+      {asset.isError && (
+        <Button size="xs" variant="outline" onClick={() => void asset.refetch()}>
+          Try again
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -332,10 +340,10 @@ export function HtmlRenderPreview({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <div className="min-w-0 overflow-hidden rounded-[var(--radius-surface)] border border-border/70 bg-background">
+      <div className="inline-frame">
         <GrantedHtmlRender environmentId={environmentId} reference={reference} />
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
-          <span className="truncate text-xs text-muted-foreground">{reference.title}</span>
+        <div className="inline-frame-foot">
+          <span className="truncate">{reference.title}</span>
           <DialogTrigger
             render={<Button size="xs" variant="ghost" />}
             aria-label={`Expand ${reference.title}`}

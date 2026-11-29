@@ -18,7 +18,11 @@ export function ServerVersionStatus({ environmentId }: { readonly environmentId?
   );
 
   return (
-    <div className="text-xs text-muted-foreground" role="status">
+    <div
+      className="text-xs text-muted-foreground/80 tabular-nums"
+      style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
+      role="status"
+    >
       {version
         ? t("Last reported server version {version}", { version })
         : t("Server version unavailable")}

@@ -90,7 +90,7 @@ function ColorChip(props: {
   return (
     <div
       className={cn(
-        "group/chip flex min-w-0 items-center rounded-[var(--radius-tile)] border transition-colors",
+        "group/chip flex min-w-0 items-center rounded-control border transition-colors",
         value
           ? "border-border bg-background/60"
           : "border-dashed border-border/70 bg-transparent hover:border-border",
@@ -103,13 +103,13 @@ function ColorChip(props: {
         onChange={onChange}
         trigger={{
           className:
-            "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[var(--radius-tile)] px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           children: (
             <>
               <span
                 aria-hidden="true"
                 className={cn(
-                  "size-7 shrink-0 rounded-[var(--radius-tile)] ring-1 ring-inset ring-foreground/15",
+                  "size-7 shrink-0 rounded-control ring-1 ring-inset ring-foreground/15",
                   !value &&
                     "bg-[repeating-linear-gradient(135deg,transparent_0_4px,var(--border)_4px_5px)]",
                 )}
@@ -230,7 +230,7 @@ export function UserThemeSettings() {
             spellCheck={false}
             rows={7}
             maxLength={USER_THEME_CSS_MAX_LENGTH}
-            className="w-full resize-y rounded-[var(--radius-tile)] border border-border bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full resize-y rounded-control border border-border bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             value={draft.css}
             onChange={(event) => setDraft((current) => ({ ...current, css: event.target.value }))}
             placeholder={".chat-markdown { line-height: 1.7; }"}

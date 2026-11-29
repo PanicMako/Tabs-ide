@@ -19,7 +19,9 @@ vi.mock("../state/extensions", () => {
   return { useInstalledExtensions: () => empty, refreshExtensions: vi.fn(async () => {}) };
 });
 vi.mock("./ProjectFavicon", () => ({ ProjectFavicon: () => null }));
-vi.mock("~/connection/environmentApiRegistry", () => ({
+// Keep the registry's real exports (the page also reads environment config); fake only the API.
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     workspace: {
       scanFolders: async () => ({ folders: [] }),

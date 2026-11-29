@@ -41,7 +41,7 @@ vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
 it("lets a project follow the global setting or answer differently", async () => {
   const view = await render(<ProjectOverrideSettings projectId={"project-1" as ProjectId} />);
   try {
-    await expect.element(page.getByText("This project", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Project overrides", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Pull automatically", { exact: true })).toBeVisible();
     await expect
       .element(page.getByText("Let agents use the browser", { exact: true }))

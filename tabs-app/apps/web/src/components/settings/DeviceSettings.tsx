@@ -124,7 +124,7 @@ export default function DeviceSettings() {
       {error && (
         <p
           role="alert"
-          className="rounded-2xl border border-destructive/30 bg-card px-4 py-3 text-xs leading-relaxed text-destructive-foreground sm:px-5"
+          className="rounded-surface border border-destructive/30 bg-card px-4 py-3 text-xs leading-relaxed text-destructive-foreground sm:px-5"
         >
           {error}
         </p>

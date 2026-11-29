@@ -390,7 +390,7 @@ export default function ProjectScriptsControl({
             <CardContent>
               <div className="space-y-2">
                 {scripts.length === 0 && (
-                  <p className="rounded-2xl border border-dashed border-border/60 px-4 py-6 text-center text-sm text-muted-foreground">
+                  <p className="rounded-surface border border-dashed border-border/60 px-4 py-6 text-center text-sm text-muted-foreground">
                     No actions yet. Add one to run a command from the chat header, at worktree
                     setup, or when a thread settles.
                   </p>
@@ -403,9 +403,9 @@ export default function ProjectScriptsControl({
                   return (
                     <div
                       key={script.id}
-                      className="flex items-center gap-3 rounded-2xl border border-border/60 bg-muted/20 px-3.5 py-2.5"
+                      className="flex items-center gap-3 rounded-surface border border-border/60 bg-muted/20 px-3.5 py-2.5"
                     >
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-muted/60 text-muted-foreground">
                         <ScriptIcon icon={script.icon} className="size-4" />
                       </span>
                       <div className="min-w-0 flex-1">
@@ -414,7 +414,7 @@ export default function ProjectScriptsControl({
                           {roleLabels(script).map((label) => (
                             <span
                               key={label}
-                              className="rounded-full border border-border/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground"
+                              className="rounded-small border border-border/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground"
                             >
                               {label}
                             </span>
@@ -680,7 +680,7 @@ export default function ProjectScriptsControl({
                             <button
                               key={entry.id}
                               type="button"
-                              className={`relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs ${
+                              className={`relative flex flex-col items-center gap-2 rounded-control border px-2 py-2 text-xs ${
                                 isSelected
                                   ? "border-primary/70 bg-primary/10"
                                   : "border-border/70 hover:bg-accent/60"
@@ -738,7 +738,7 @@ export default function ProjectScriptsControl({
                   onChange={(event) => setPreviewUrl(event.target.value)}
                 />
               </div>
-              <div className="divide-y divide-border/70 rounded-md border border-border/70 text-sm">
+              <div className="divide-y divide-border/70 rounded-control border border-border/70 text-sm">
                 <ScriptOptionSwitch
                   label="Run automatically on worktree creation"
                   checked={runOnWorktreeCreate}

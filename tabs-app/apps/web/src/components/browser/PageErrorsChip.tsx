@@ -54,7 +54,7 @@ export function PageErrorsChip({
             type="button"
             onClick={onSend}
             aria-label={`${label}. Send the latest to the agent`}
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/8 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            className="inline-flex h-6 items-center gap-1.5 rounded-control border border-destructive/30 bg-destructive/8 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
           >
             <BugIcon className="size-3" aria-hidden />
             <span className="tabular-nums">{label}</span>

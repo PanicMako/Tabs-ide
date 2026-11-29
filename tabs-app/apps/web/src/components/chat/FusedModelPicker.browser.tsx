@@ -258,7 +258,7 @@ test("shows a capitalized provider heading with an unboxed logo and quiet model-
     expect(status.element().children).toHaveLength(0);
     expect(getComputedStyle(status.element()).borderTopWidth).toBe("0px");
     expect(getComputedStyle(document.querySelector('span[title="Example default"]')!).color).toBe(
-      "rgb(59, 59, 59)",
+      "rgb(36, 36, 36)",
     );
   } finally {
     await screen.unmount();

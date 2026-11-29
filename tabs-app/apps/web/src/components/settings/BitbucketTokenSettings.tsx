@@ -15,6 +15,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SimpleSelect } from "../ui/simple-select";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import "./source-control-settings.css";
 import {
   encodeBitbucketTokenForEnvironment,
   planBitbucketEmailSave,
@@ -227,7 +228,7 @@ export function BitbucketTokenSettings({
           ) : (
             <form
               aria-label={t("Bitbucket access token settings")}
-              className="flex items-center gap-2"
+              className="flex flex-wrap items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 void saveAccessToken();
@@ -271,7 +272,7 @@ export function BitbucketTokenSettings({
           readOnly ? null : (
             <form
               aria-label={t("Atlassian account email settings")}
-              className="flex items-center gap-2"
+              className="flex flex-wrap items-center gap-2"
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
@@ -316,7 +317,7 @@ export function BitbucketTokenSettings({
         }
       >
         {emailError ? (
-          <p role="alert" className="mt-2 text-xs text-destructive">
+          <p role="alert" className="sc-meta mt-2 text-destructive">
             {emailError}
           </p>
         ) : null}
@@ -346,7 +347,7 @@ export function BitbucketTokenSettings({
           ) : (
             <form
               aria-label={t("Bitbucket API token settings")}
-              className="flex items-center gap-2"
+              className="flex flex-wrap items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 void saveApiToken();
@@ -377,7 +378,7 @@ export function BitbucketTokenSettings({
         }
       />
       {saveError && (
-        <p role="alert" className="px-4 pb-3 text-sm text-destructive">
+        <p role="alert" className="sc-status" data-tone="error">
           {saveError}
         </p>
       )}

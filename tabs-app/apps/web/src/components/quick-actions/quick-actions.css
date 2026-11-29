@@ -36,7 +36,7 @@
   min-width: 0;
   padding: 12px;
   background: var(--muted);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-surface);
 }
 .qa-preview .qa-radial-surface {
   flex: 0 1 560px;

@@ -78,7 +78,7 @@ function StartupPreviewOverlay({ loader, palette, theme, fontComboId, customFont
       <button
         type="button"
         aria-label="Close startup animation preview"
-        className="absolute right-5 top-5 z-[10001] rounded-full bg-black/40 p-2 text-white hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        className="absolute right-5 top-5 z-[10001] rounded-control bg-black/40 p-2 text-white hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         onClick={() => onCloseRef.current()}
       >
         <XIcon className="size-5" aria-hidden="true" />
@@ -156,7 +156,7 @@ function ClosePreviewOverlay({ loader, palette, theme, fontComboId, customFont, 
       <button
         type="button"
         aria-label="Close animation preview"
-        className="absolute right-5 top-5 z-10 rounded-full bg-black/40 p-2 text-white hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        className="absolute right-5 top-5 z-10 rounded-control bg-black/40 p-2 text-white hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         onClick={() => setIsExiting(true)}
       >
         <XIcon className="size-5" aria-hidden="true" />
@@ -422,7 +422,7 @@ export function AnimationsSettings() {
                 {animationTab === "startup" ? "Startup Animation" : "Close Animation"}
               </h3>
               <OrbitGroup
-                className="tabs-segmented inline-flex items-center rounded-full w-fit"
+                className="tabs-segmented inline-flex items-center rounded-control w-fit"
                 role="group"
                 aria-label="Animation preview"
               >
@@ -431,7 +431,7 @@ export function AnimationsSettings() {
                   aria-pressed={animationTab === "startup"}
                   onClick={() => setAnimationTab("startup")}
                   className={cn(
-                    "px-3 py-1.5 text-xs font-medium rounded-full transition-all whitespace-nowrap cursor-pointer",
+                    "px-3 py-1.5 text-xs font-medium rounded-control transition-all whitespace-nowrap cursor-pointer",
                     animationTab === "startup"
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground hover:bg-background/50",
@@ -444,7 +444,7 @@ export function AnimationsSettings() {
                   aria-pressed={animationTab === "close"}
                   onClick={() => setAnimationTab("close")}
                   className={cn(
-                    "px-3 py-1.5 text-xs font-medium rounded-full transition-all whitespace-nowrap cursor-pointer",
+                    "px-3 py-1.5 text-xs font-medium rounded-control transition-all whitespace-nowrap cursor-pointer",
                     animationTab === "close"
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground hover:bg-background/50",
@@ -457,7 +457,7 @@ export function AnimationsSettings() {
 
             {/* Live Preview Container */}
             <div className="px-4 sm:px-5">
-              <div className="relative mx-auto w-full max-w-2xl overflow-hidden rounded-xl border border-border shadow-sm">
+              <div className="relative mx-auto w-full max-w-2xl overflow-hidden rounded-surface border border-border shadow-sm">
                 <div
                   ref={previewViewport}
                   data-slot="animation-preview-viewport"
@@ -537,7 +537,7 @@ export function AnimationsSettings() {
               description={`Choose the visual aesthetic for the ${animationTab} animation.`}
               control={
                 <OrbitGroup
-                  className="tabs-segmented inline-flex items-center rounded-full w-fit"
+                  className="tabs-segmented inline-flex items-center rounded-control w-fit"
                   role="group"
                   aria-label="Animation style"
                 >
@@ -551,7 +551,7 @@ export function AnimationsSettings() {
                       onClick={() => setActiveStyle(option.value as any)}
                       aria-pressed={activeStyle === option.value}
                       className={cn(
-                        "px-3 py-1.5 text-sm font-medium rounded-full transition-all whitespace-nowrap cursor-pointer",
+                        "px-3 py-1.5 text-sm font-medium rounded-control transition-all whitespace-nowrap cursor-pointer",
                         activeStyle === option.value
                           ? "bg-background text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground hover:bg-background/50",
@@ -569,7 +569,7 @@ export function AnimationsSettings() {
               description={`Choose the color palette for the ${animationTab} animation.`}
               control={
                 <OrbitGroup
-                  className="tabs-segmented inline-flex items-center rounded-full w-fit"
+                  className="tabs-segmented inline-flex items-center rounded-control w-fit"
                   role="group"
                   aria-label="Animation palette"
                 >
@@ -583,7 +583,7 @@ export function AnimationsSettings() {
                       onClick={() => setActivePalette(option.value as any)}
                       aria-pressed={activePalette === option.value}
                       className={cn(
-                        "px-3 py-1.5 text-sm font-medium rounded-full transition-all whitespace-nowrap cursor-pointer",
+                        "px-3 py-1.5 text-sm font-medium rounded-control transition-all whitespace-nowrap cursor-pointer",
                         activePalette === option.value
                           ? "bg-background text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground hover:bg-background/50",
@@ -618,12 +618,12 @@ export function AnimationsSettings() {
                           Select a custom typography font for startup and close loader animations.
                         </p>
                       </div>
-                      <span className="text-[9px] font-bold tracking-widest px-2 py-0.5 rounded border border-primary/30 text-foreground bg-primary/5 uppercase">
+                      <span className="text-[9px] font-bold tracking-widest px-2 py-0.5 rounded-small border border-primary/30 text-foreground bg-primary/5 uppercase">
                         CUSTOM
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1.5 rounded-lg border border-border/60 bg-card p-3">
+                      <div className="space-y-1.5 rounded-control border border-border/60 bg-card p-3">
                         <label className="text-xs font-semibold text-foreground block">
                           Animation Display Font
                         </label>
@@ -637,7 +637,7 @@ export function AnimationsSettings() {
                             setActiveCustomFont(val);
                           }}
                         >
-                          <SelectTrigger className="w-full text-xs rounded-lg bg-background border-border/80">
+                          <SelectTrigger className="w-full text-xs rounded-control bg-background border-border/80">
                             <SelectValue placeholder="Select Display Font" />
                           </SelectTrigger>
                           <SelectPopup align="start">
@@ -650,7 +650,7 @@ export function AnimationsSettings() {
                         </Select>
                       </div>
 
-                      <div className="space-y-1.5 rounded-lg border border-border/60 bg-card p-3">
+                      <div className="space-y-1.5 rounded-control border border-border/60 bg-card p-3">
                         <label className="text-xs font-semibold text-foreground block">
                           Quick Display Picks
                         </label>
@@ -687,7 +687,7 @@ export function AnimationsSettings() {
                                 setActiveCustomFont(preset.font);
                               }}
                               className={cn(
-                                "px-2 py-1 text-[10px] font-semibold rounded border transition-all cursor-pointer",
+                                "px-2 py-1 text-[10px] font-semibold rounded-small border transition-all cursor-pointer",
                                 activeCustomFont === preset.font
                                   ? "border-primary bg-primary text-primary-foreground shadow-xs"
                                   : "border-border/60 bg-background text-muted-foreground hover:text-foreground hover:border-border",

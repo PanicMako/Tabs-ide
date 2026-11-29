@@ -32,14 +32,14 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 function stepStatusIcon(status: string): React.ReactNode {
   if (status === "completed") {
     return (
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
         <CheckIcon className="size-3" />
       </span>
     );
   }
   if (status === "inProgress") {
     return (
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400">
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
         <LoaderIcon className="size-3 animate-spin" />
       </span>
     );
@@ -127,7 +127,7 @@ const PlanSidebar = memo(function PlanSidebar({
         <div className="flex items-center gap-2">
           <Badge
             variant="secondary"
-            className="rounded-md bg-blue-500/10 px-1.5 py-0 text-[10px] font-semibold tracking-wide text-blue-600 dark:text-blue-400 uppercase"
+            className="rounded-small bg-muted px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
           >
             Plan
           </Badge>
@@ -198,9 +198,9 @@ const PlanSidebar = memo(function PlanSidebar({
                 <div
                   key={`${step.status}:${step.step}`}
                   className={cn(
-                    "flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-200",
-                    step.status === "inProgress" && "bg-blue-500/5",
-                    step.status === "completed" && "bg-emerald-500/5",
+                    "flex items-start gap-2.5 rounded-control px-2.5 py-2 transition-colors duration-200",
+                    step.status === "inProgress" && "bg-muted/60",
+                    step.status === "completed" && "bg-transparent opacity-70",
                   )}
                 >
                   <div className="mt-0.5">{stepStatusIcon(step.status)}</div>
@@ -239,7 +239,7 @@ const PlanSidebar = memo(function PlanSidebar({
                 </span>
               </button>
               {proposedPlanExpanded ? (
-                <div className="rounded-lg border border-border/50 bg-background/50 p-3">
+                <div className="rounded-control border border-border/50 bg-background/50 p-3">
                   <ChatMarkdown
                     text={displayedPlanMarkdown ?? ""}
                     cwd={markdownCwd}

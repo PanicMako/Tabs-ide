@@ -395,7 +395,7 @@ export const TestingCases = memo(function TestingCases({
         </CardHeader>
         <CardContent className="space-y-5">
           <div
-            className="grid grid-cols-1 gap-1.5 rounded-2xl border border-border/50 bg-muted/40 p-1.5 shadow-inner backdrop-blur-sm sm:grid-cols-2 xl:grid-cols-4"
+            className="grid grid-cols-1 gap-1.5 rounded-surface border border-border/50 bg-muted/40 p-1.5 shadow-inner backdrop-blur-sm sm:grid-cols-2 xl:grid-cols-4"
             role="radiogroup"
             aria-label="Choose how to add test cases"
           >
@@ -416,7 +416,7 @@ export const TestingCases = memo(function TestingCases({
                   aria-checked={isSelected}
                   onClick={() => setCaseIntakeMode(value)}
                   className={cn(
-                    "group relative flex flex-col items-start gap-1.5 rounded-xl p-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-none",
+                    "group relative flex flex-col items-start gap-1.5 rounded-surface p-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-none",
                     isSelected
                       ? "border border-foreground/30 bg-background text-foreground shadow-sm ring-1 ring-foreground/15 dark:border-foreground/35 dark:bg-accent dark:shadow-[0_0_5px_rgba(255,255,255,0.08)]"
                       : "border border-transparent text-muted-foreground hover:border-border/40 hover:bg-background/50 hover:text-foreground",
@@ -443,7 +443,7 @@ export const TestingCases = memo(function TestingCases({
           </div>
 
           {caseIntakeMode === "manual" ? (
-            <div className="space-y-4.5 rounded-xl border border-border/60 bg-muted/10 p-4">
+            <div className="space-y-4.5 rounded-surface border border-border/60 bg-muted/10 p-4">
               <div className="grid gap-3.5 sm:grid-cols-[14rem_minmax(0,1fr)]">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
@@ -515,9 +515,9 @@ export const TestingCases = memo(function TestingCases({
                   {manualCaseSteps.map((step, index) => (
                     <li
                       key={`manual-step-${index}`}
-                      className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-background/80 px-3 py-1.5 shadow-sm transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20 dark:bg-background/40"
+                      className="flex items-start gap-2.5 rounded-surface border border-border/70 bg-background/80 px-3 py-1.5 shadow-sm transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20 dark:bg-background/40"
                     >
-                      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground border border-border/40">
+                      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-small bg-muted text-xs font-semibold text-muted-foreground border border-border/40">
                         {index + 1}
                       </div>
                       <div className="min-w-0 flex-1 space-y-2">
@@ -560,7 +560,7 @@ export const TestingCases = memo(function TestingCases({
                         variant="ghost"
                         aria-label={`Delete new case step ${index + 1}`}
                         disabled={manualCaseSteps.length === 1}
-                        className="mt-0.5 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors disabled:opacity-30"
+                        className="mt-0.5 size-7 shrink-0 rounded-control text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors disabled:opacity-30"
                         onClick={() => {
                           setManualCaseSteps(
                             manualCaseSteps.filter((_, stepIndex) => stepIndex !== index),
@@ -600,7 +600,7 @@ export const TestingCases = memo(function TestingCases({
           ) : null}
 
           {caseIntakeMode === "excel" ? (
-            <div className="space-y-4 rounded-xl border border-border/60 bg-muted/10 p-4 sm:p-5">
+            <div className="space-y-4 rounded-surface border border-border/60 bg-muted/10 p-4 sm:p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div className="text-sm font-semibold text-foreground">
@@ -639,9 +639,9 @@ export const TestingCases = memo(function TestingCases({
                       void chooseWorkbook();
                     }
                   }}
-                  className="group flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-border/80 bg-background/60 px-4 py-7 text-center transition hover:border-primary/50 hover:bg-muted/20 focus:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 dark:bg-background/30"
+                  className="group flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-surface border-2 border-dashed border-border/80 bg-background/60 px-4 py-7 text-center transition hover:border-primary/50 hover:bg-muted/20 focus:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 dark:bg-background/30"
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-foreground transition-transform group-hover:scale-105">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-surface border border-primary/20 bg-primary/10 text-foreground transition-transform group-hover:scale-105">
                     <UploadCloudIcon className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
@@ -666,10 +666,10 @@ export const TestingCases = memo(function TestingCases({
                   </Button>
                 </div>
               ) : (
-                <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 transition dark:bg-emerald-950/10">
+                <div className="flex flex-col gap-3 rounded-surface border border-emerald-500/30 bg-emerald-500/5 p-4 transition dark:bg-emerald-950/10">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                         <FileSpreadsheetIcon className="h-5 w-5" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 space-y-0.5">
@@ -717,7 +717,7 @@ export const TestingCases = memo(function TestingCases({
               )}
 
               {workbookPath ? (
-                <div className="space-y-2 rounded-lg border border-border/60 bg-background/60 p-3">
+                <div className="space-y-2 rounded-control border border-border/60 bg-background/60 p-3">
                   <label
                     htmlFor="testing-workbook-group"
                     className="text-sm font-medium text-foreground"
@@ -779,7 +779,7 @@ export const TestingCases = memo(function TestingCases({
           ) : null}
 
           {caseIntakeMode === "story" ? (
-            <div className="space-y-4 rounded-xl border border-border/60 bg-muted/10 p-4 sm:p-5">
+            <div className="space-y-4 rounded-surface border border-border/60 bg-muted/10 p-4 sm:p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div className="text-sm font-semibold text-foreground">
@@ -804,10 +804,10 @@ export const TestingCases = memo(function TestingCases({
               </div>
 
               {storyFilePath ? (
-                <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition-all dark:bg-primary/10">
+                <div className="flex flex-col gap-3 rounded-surface border border-primary/30 bg-primary/5 p-4 transition-all dark:bg-primary/10">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-foreground">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-primary/20 bg-primary/10 text-foreground">
                         <BookOpenIcon className="h-5 w-5" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 space-y-0.5">
@@ -921,7 +921,7 @@ export const TestingCases = memo(function TestingCases({
           {caseIntakeMode === "graph" ? (
             <div className="space-y-4">
               {(status?.nodeCount ?? 0) > 0 ? (
-                <div className="rounded-xl border border-border/70 bg-card/40 p-5 space-y-4 shadow-sm">
+                <div className="rounded-surface border border-border/70 bg-card/40 p-5 space-y-4 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/40 pb-4">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
@@ -942,7 +942,7 @@ export const TestingCases = memo(function TestingCases({
                       </p>
                     </div>
                     {status?.targetUrl ? (
-                      <div className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-1.5 rounded-control border border-border/60 bg-muted/20 px-2.5 py-1 text-xs text-muted-foreground">
                         <GlobeIcon
                           className="h-3.5 w-3.5 text-muted-foreground/70"
                           aria-hidden="true"
@@ -958,7 +958,7 @@ export const TestingCases = memo(function TestingCases({
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/50 p-3.5">
+                    <div className="flex flex-col gap-1 rounded-control border border-border/50 bg-background/50 p-3.5">
                       <div className="flex items-center justify-between text-muted-foreground">
                         <span className="text-xs font-medium">Reachable States</span>
                         <LayersIcon className="h-3.5 w-3.5 text-foreground/70" aria-hidden="true" />
@@ -971,7 +971,7 @@ export const TestingCases = memo(function TestingCases({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/50 p-3.5">
+                    <div className="flex flex-col gap-1 rounded-control border border-border/50 bg-background/50 p-3.5">
                       <div className="flex items-center justify-between text-muted-foreground">
                         <span className="text-xs font-medium">Observed Transitions</span>
                         <GitBranchIcon
@@ -987,7 +987,7 @@ export const TestingCases = memo(function TestingCases({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/50 p-3.5">
+                    <div className="flex flex-col gap-1 rounded-control border border-border/50 bg-background/50 p-3.5">
                       <div className="flex items-center justify-between text-muted-foreground">
                         <span className="text-xs font-medium">Generated Cases</span>
                         <ListChecksIcon
@@ -1005,7 +1005,7 @@ export const TestingCases = memo(function TestingCases({
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/50 p-3.5">
+                    <div className="flex flex-col gap-1 rounded-control border border-border/50 bg-background/50 p-3.5">
                       <div className="flex items-center justify-between text-muted-foreground">
                         <span className="text-xs font-medium">Graph Sync</span>
                         <ActivityIcon
@@ -1026,7 +1026,7 @@ export const TestingCases = memo(function TestingCases({
                     <div
                       ref={graphFeedbackMotionRef}
                       className={cn(
-                        "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs",
+                        "flex items-center justify-between gap-3 rounded-control border px-3.5 py-2.5 text-xs",
                         graphFeedback.type === "success" &&
                           "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
                         graphFeedback.type === "info" &&
@@ -1057,7 +1057,7 @@ export const TestingCases = memo(function TestingCases({
                       <button
                         type="button"
                         onClick={() => setGraphFeedback(null)}
-                        className="text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors"
+                        className="text-muted-foreground hover:text-foreground p-0.5 rounded-small transition-colors"
                         aria-label="Dismiss notification"
                       >
                         <XIcon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1107,7 +1107,7 @@ export const TestingCases = memo(function TestingCases({
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border/80 bg-muted/10 p-8 text-center">
+                <div className="flex flex-col items-center justify-center gap-3 rounded-surface border border-dashed border-border/80 bg-muted/10 p-8 text-center">
                   <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-foreground">
                     <CompassIcon className="h-6 w-6" aria-hidden="true" />
                   </div>
@@ -1288,7 +1288,7 @@ const TestingImplementedInventory = memo(function TestingImplementedInventory({
           <div
             role="tree"
             aria-label="Implemented test inventory"
-            className="max-h-80 overflow-auto rounded-xl border border-border/60 p-2"
+            className="max-h-80 overflow-auto rounded-surface border border-border/60 p-2"
           >
             {flattenedTestInventory.map(({ node, depth }, index) => {
               const expandable = node.children.length > 0;
@@ -1340,7 +1340,7 @@ const TestingImplementedInventory = memo(function TestingImplementedInventory({
                     }
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     selectedTestNodeId === node.id && "bg-primary/10 text-foreground",
                   )}
                   style={{ paddingLeft: `${8 + depth * 18}px` }}
@@ -1366,7 +1366,7 @@ const TestingImplementedInventory = memo(function TestingImplementedInventory({
             })}
           </div>
         ) : (
-          <div className="max-h-80 overflow-auto rounded-xl border border-border/60">
+          <div className="max-h-80 overflow-auto rounded-surface border border-border/60">
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-card text-xs text-muted-foreground">
                 <tr>
@@ -1544,7 +1544,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
               </Card>
             ))}
           </div>
-          <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-surface border border-border/70 bg-card/60 p-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-1 items-center gap-2">
               <div className="relative flex-1 min-w-[200px] max-w-md">
                 <SearchIcon
@@ -1562,7 +1562,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                   <button
                     type="button"
                     onClick={() => setCaseSearch("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-muted-foreground hover:text-foreground p-0.5 rounded-small transition-colors"
                     aria-label="Clear search"
                   >
                     <XIcon className="size-3" />
@@ -1760,7 +1760,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
               </CardContent>
             </Card>
           ) : null}
-          <div className="grid min-h-[30rem] overflow-hidden rounded-xl border border-border/70 bg-card lg:grid-cols-[19rem_minmax(0,1fr)]">
+          <div className="grid min-h-[30rem] overflow-hidden rounded-surface border border-border/70 bg-card lg:grid-cols-[19rem_minmax(0,1fr)]">
             <div className="max-h-[40rem] overflow-auto border-b border-border/70 lg:border-b-0 lg:border-r">
               <div
                 className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5 text-xs text-muted-foreground"
@@ -1771,7 +1771,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                 </span>
                 <span className="flex items-center gap-2">
                   {caseFilter !== "all" || caseSearch ? (
-                    <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+                    <span className="rounded-small bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                       Filtered
                     </span>
                   ) : null}
@@ -1807,7 +1807,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                               return next;
                             })
                           }
-                          className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2 rounded-md text-left text-xs font-semibold text-muted-foreground hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2 rounded-control text-left text-xs font-semibold text-muted-foreground hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <span>{groupName}</span>
                           <ChevronDownIcon
@@ -1861,7 +1861,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                   return next;
                                 })
                               }
-                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2 rounded-md text-left text-xs font-semibold text-muted-foreground hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2 rounded-control text-left text-xs font-semibold text-muted-foreground hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <span>{testCase.groupName}</span>
                               <ChevronDownIcon
@@ -1936,7 +1936,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                 setEditingCaseId(null);
                               }}
                               className={cn(
-                                "min-w-0 flex-1 rounded-lg px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                "min-w-0 flex-1 rounded-control px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                 selectedCase?.id === testCase.id
                                   ? "bg-foreground/[0.06]"
                                   : "hover:bg-muted/50",
@@ -2005,7 +2005,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                   <CardContent className="space-y-4">
                     {selectedCase.reviewDecision === "pending" ? (
                       <div
-                        className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3"
+                        className="rounded-control border border-amber-500/35 bg-amber-500/10 p-3"
                         role="status"
                       >
                         <div className="text-sm font-semibold text-amber-800 dark:text-amber-300">
@@ -2017,7 +2017,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                       </div>
                     ) : (
                       <div
-                        className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3"
+                        className="rounded-control border border-emerald-500/30 bg-emerald-500/10 p-3"
                         role="status"
                       >
                         <div className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
@@ -2028,7 +2028,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                         </p>
                       </div>
                     )}
-                    <div className="space-y-3 rounded-lg border border-border/60 bg-muted/10 p-3">
+                    <div className="space-y-3 rounded-control border border-border/60 bg-muted/10 p-3">
                       <div>
                         <div className="text-sm font-medium text-foreground">
                           Organize this case
@@ -2150,9 +2150,9 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                             {editedSteps.map((step, index) => (
                               <li
                                 key={`edit-step-${index}`}
-                                className="flex items-start gap-2 rounded-xl border border-border/70 bg-background/80 px-3 py-1.5 shadow-sm transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20 dark:bg-background/40"
+                                className="flex items-start gap-2 rounded-surface border border-border/70 bg-background/80 px-3 py-1.5 shadow-sm transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20 dark:bg-background/40"
                               >
-                                <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground border border-border/40">
+                                <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-small bg-muted text-xs font-semibold text-muted-foreground border border-border/40">
                                   {index + 1}
                                 </div>
                                 <div className="min-w-0 flex-1 space-y-2">
@@ -2196,7 +2196,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                     variant="ghost"
                                     aria-label={`Move step ${index + 1} up`}
                                     disabled={index === 0}
-                                    className="size-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30"
+                                    className="size-7 rounded-control text-muted-foreground hover:text-foreground disabled:opacity-30"
                                     onClick={() => {
                                       moveEditedStep(index, -1);
                                       setEditedExpectedResults((current) => {
@@ -2217,7 +2217,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                     variant="ghost"
                                     aria-label={`Move step ${index + 1} down`}
                                     disabled={index === editedSteps.length - 1}
-                                    className="size-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30"
+                                    className="size-7 rounded-control text-muted-foreground hover:text-foreground disabled:opacity-30"
                                     onClick={() => {
                                       moveEditedStep(index, 1);
                                       setEditedExpectedResults((current) => {
@@ -2237,7 +2237,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                     size="icon-sm"
                                     variant="ghost"
                                     aria-label={`Insert step after ${index + 1}`}
-                                    className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                    className="size-7 rounded-control text-muted-foreground hover:text-foreground"
                                     onClick={() => {
                                       setEditedExpectedResults([
                                         ...editedExpectedResults.slice(0, index + 1),
@@ -2259,7 +2259,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                                     variant="ghost"
                                     aria-label={`Delete step ${index + 1}`}
                                     disabled={editedSteps.length === 1}
-                                    className="size-7 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                                    className="size-7 rounded-control text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
                                     onClick={() => {
                                       setEditedExpectedResults(
                                         editedExpectedResults.filter(
@@ -2317,7 +2317,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                             </li>
                           ))}
                         </ol>
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/10 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border/60 bg-muted/10 p-3">
                           <div>
                             <div className="text-sm font-medium text-foreground">
                               Locator context
@@ -2338,7 +2338,7 @@ const TestingCaseQueue = memo(function TestingCaseQueue({
                           </Button>
                         </div>
                         {selectedCase.mismatches.length > 0 ? (
-                          <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                          <div className="space-y-2 rounded-control border border-amber-500/30 bg-amber-500/5 p-3">
                             <div className="text-sm font-medium text-foreground">
                               Review findings
                             </div>

@@ -1,4 +1,5 @@
 import type { ManagedPolicySummary } from "@tabs/contracts";
+import { LockIcon } from "lucide-react";
 import { ManagedPolicyNotice } from "./ManagedPolicyNotice";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -115,7 +116,7 @@ export function SettingsSection({
       <div
         data-slot="settings-section-panel"
         className={cn(
-          "relative overflow-hidden rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+          "relative overflow-hidden rounded-surface border border-border/60 bg-card text-card-foreground",
           contentClassName,
         )}
       >
@@ -143,13 +144,14 @@ export function SettingsRow({
   /** A small live preview that sits on the title line, after the reset button. */
   titleAccessory?: ReactNode;
   control?: ReactNode;
+  /** Content rendered full-width beneath the row (lists, editors, forms), inside the same row. */
   children?: ReactNode;
 }) {
   const titleId = useId();
   const policyId = useId();
   return (
     <div
-      className="border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
+      className="border-t border-border/50 px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
       role={managedPolicy ? "group" : undefined}
       aria-labelledby={managedPolicy ? titleId : undefined}
@@ -168,6 +170,13 @@ export function SettingsRow({
               }}
             >
               {title}
+              {managedPolicy ? (
+                <LockIcon
+                  aria-hidden="true"
+                  data-slot="managed-policy-lock"
+                  className="size-3 shrink-0 text-muted-foreground/70"
+                />
+              ) : null}
             </h3>
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
               {managedPolicy ? null : resetAction}
@@ -176,15 +185,18 @@ export function SettingsRow({
               <span className="ml-1 inline-flex items-center">{titleAccessory}</span>
             ) : null}
           </div>
-          <p
-            className="text-xs text-muted-foreground/80 leading-relaxed font-normal"
-            style={{
-              fontFamily: "var(--font-supporting, var(--font-sans))",
-              fontWeight: "var(--font-supporting-weight, 400)" as React.CSSProperties["fontWeight"],
-            }}
-          >
-            {description}
-          </p>
+          {description ? (
+            <p
+              className="text-xs text-muted-foreground/80 leading-relaxed font-normal"
+              style={{
+                fontFamily: "var(--font-supporting, var(--font-sans))",
+                fontWeight:
+                  "var(--font-supporting-weight, 400)" as React.CSSProperties["fontWeight"],
+              }}
+            >
+              {description}
+            </p>
+          ) : null}
           {managedPolicy ? <ManagedPolicyNotice id={policyId} policy={managedPolicy} /> : null}
           {status ? (
             <div
@@ -315,20 +327,7 @@ export function SettingsSectionHeader({
       >
         {editorial && editorialSummary ? t(editorialSummary) : description}
       </p>
-      <div
-        data-slot="settings-divider"
-        className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-        style={{
-          background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)",
-        }}
-      />
-      <div
-        data-slot="settings-divider"
-        className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-        style={{
-          background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)",
-        }}
-      />
+      <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/60" />
     </div>
   );
 }

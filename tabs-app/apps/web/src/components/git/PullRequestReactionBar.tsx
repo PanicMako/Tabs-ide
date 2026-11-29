@@ -22,7 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 // Neutral pills: a pressed one is told apart by a stronger surface, not an accent outline.
 const PILL =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/70 px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-control px-1.5 text-xs [font-family:var(--font-ui-meta,var(--font-sans))] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const NO_PENDING: ReadonlyMap<PullRequestReactionContent, boolean> = new Map();
 
@@ -118,7 +118,7 @@ export function ReactionBar({
                 className={cn(
                   PILL,
                   reaction.viewerHasReacted
-                    ? "bg-muted text-foreground"
+                    ? "bg-accent text-foreground"
                     : "bg-transparent text-muted-foreground",
                   interactive ? "hover:bg-muted" : "cursor-default",
                 )}
@@ -158,7 +158,7 @@ export function ReactionBar({
                     aria-pressed={reacted}
                     aria-label={pullRequestReactionName(content)}
                     className={cn(
-                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex size-7 items-center justify-center rounded-control text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       reacted && "bg-muted",
                     )}
                     onClick={() => {

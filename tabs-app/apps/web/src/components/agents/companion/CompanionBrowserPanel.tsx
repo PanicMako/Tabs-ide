@@ -64,6 +64,7 @@ import {
   getDesktopHtmlGrant,
 } from "../../desktop/desktopBrowserLinks";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionState } from "./CompanionState";
 import { CompanionBrowserSession, emptyBrowserState } from "./browserSession";
 import { BrowserStartPage } from "./BrowserStartPage";
 import { displayAddress, resolveOmniboxInput } from "./browserOmnibox";
@@ -461,7 +462,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           />
         </button>
         <form
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-card px-2.5"
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control border border-border bg-card px-2.5"
           onSubmit={(event) => {
             event.preventDefault();
             command(() =>
@@ -523,7 +524,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                   <MenuRadioItem
                     key={label}
                     value={String(width)}
-                    className="min-w-0 flex-1 grid-cols-[0.75rem_1fr] gap-1 rounded-lg px-1.5 py-1 text-xs sm:text-xs data-checked:bg-muted data-checked:text-foreground [&_svg]:size-3 sm:[&_svg]:size-3"
+                    className="min-w-0 flex-1 grid-cols-[0.75rem_1fr] gap-1 rounded-control px-1.5 py-1 text-xs sm:text-xs data-checked:bg-muted data-checked:text-foreground [&_svg]:size-3 sm:[&_svg]:size-3"
                   >
                     {label}
                   </MenuRadioItem>
@@ -729,9 +730,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
             </Button>
           </div>
         ) : !ready ? (
-          <p role="status" className="p-6 text-sm text-muted-foreground">
-            Starting browser...
-          </p>
+          <CompanionState kind="loading">Starting browser...</CompanionState>
         ) : null}
       </div>
       {state.controller === "agent" && (

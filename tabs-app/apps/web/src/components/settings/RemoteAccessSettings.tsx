@@ -113,7 +113,7 @@ function QrImage({ value }: { readonly value: string }) {
       aria-label={t("Pairing link QR code")}
       viewBox={`0 0 ${cells.size} ${cells.size}`}
       shapeRendering="crispEdges"
-      className="size-36 shrink-0 rounded-[var(--radius-tile)] bg-white"
+      className="size-36 shrink-0 rounded-control bg-white"
     >
       <path d={cells.path} fill="#111" />
     </svg>
@@ -494,7 +494,7 @@ export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean
                         {displayName}
                       </span>
                       {client.current ? (
-                        <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+                        <span className="shrink-0 rounded-small border border-border px-1.5 text-[10px] text-muted-foreground">
                           {t("This device")}
                         </span>
                       ) : null}

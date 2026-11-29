@@ -2,6 +2,7 @@ import type { StandaloneServerReleaseTrack, StandaloneServerReleaseTracks } from
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "~/components/ui/button";
+import { SegmentedControl } from "~/components/ui/segmented-control";
 import {
   Dialog,
   DialogDescription,
@@ -53,9 +54,6 @@ export function StandaloneReleaseTracks({
   const [updateError, setUpdateError] = useState<string>();
   const [selected, setSelected] = useState<StandaloneServerReleaseTrack>();
   const installInFlight = useRef(false);
-  const backButton = useRef<HTMLButtonElement>(null);
-  const trackList = useRef<HTMLUListElement>(null);
-  const selectedChannel = useRef<StandaloneServerReleaseTrack["channel"] | undefined>(undefined);
 
   useEffect(() => {
     const read = api?.listStandaloneReleaseTracks;
@@ -78,18 +76,6 @@ export function StandaloneReleaseTracks({
       current = false;
     };
   }, [api, environment, open, refresh, supported]);
-
-  useEffect(() => {
-    if (selected) {
-      backButton.current?.focus();
-    } else if (selectedChannel.current) {
-      const channel = selectedChannel.current;
-      selectedChannel.current = undefined;
-      trackList.current
-        ?.querySelector<HTMLButtonElement>(`button[data-track="${channel}"]`)
-        ?.focus();
-    }
-  }, [selected]);
 
   const isInstalled = attempt !== undefined && installedVersion === attempt.targetVersion;
   const waiting = !isInstalled && attempt?.stage === "restarting";
@@ -162,7 +148,6 @@ export function StandaloneReleaseTracks({
       onOpenChange={(next) => {
         if (!next) {
           setSelected(undefined);
-          selectedChannel.current = undefined;
         }
         setOpen(next);
       }}
@@ -172,7 +157,6 @@ export function StandaloneReleaseTracks({
           <Button
             size="xs"
             variant="outline"
-            className="mt-2"
             aria-label={t("Server release tracks for {environment}", { environment: label })}
           />
         }
@@ -219,68 +203,76 @@ export function StandaloneReleaseTracks({
             <p className="text-sm text-muted-foreground" role="status">
               {t("No standalone Tabs server releases are available for this platform.")}
             </p>
-          ) : selected?.targetVersion ? (
-            <div className="space-y-2">
-              <p className="text-sm">
-                {t("Install {track} {version} and restart {environment}?", {
-                  track: trackNames[selected.channel],
-                  version: selected.targetVersion,
-                  environment: label,
-                })}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {t("This interrupts active agent turns and terminal sessions.")}
-              </p>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  ref={backButton}
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSelected(undefined)}
-                >
-                  {t("Back")}
-                </Button>
-                <Button type="button" size="sm" onClick={() => void runUpdate()}>
-                  {t("Install and restart")}
-                </Button>
-              </div>
-            </div>
           ) : (
-            <ul ref={trackList} className="space-y-2">
-              {tracks.map((track) => (
-                <li
-                  key={track.channel}
-                  className="flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div className="text-sm">
-                    <div className="font-medium">{trackNames[track.channel]}</div>
-                    <div className="text-muted-foreground">
+            <div className="space-y-4">
+              <SegmentedControl
+                aria-label={t("Release track")}
+                itemRole="button"
+                value={
+                  selected?.channel ??
+                  tracks.find((track) => track.targetVersion === installedVersion)?.channel ??
+                  tracks.find((track) => track.targetVersion)?.channel ??
+                  tracks[0]!.channel
+                }
+                onValueChange={(channel) => {
+                  const track = tracks.find((entry) => entry.channel === channel);
+                  setSelected(
+                    track?.targetVersion && track.targetVersion !== installedVersion && !busy
+                      ? track
+                      : undefined,
+                  );
+                }}
+                options={tracks.map((track) => ({
+                  value: track.channel,
+                  label: trackNames[track.channel],
+                  disabled: !track.targetVersion || busy,
+                  ariaLabel: track.targetVersion
+                    ? track.targetVersion === installedVersion
+                      ? `${trackNames[track.channel]} ${track.targetVersion}`
+                      : t("Select {track} {version}", {
+                          track: trackNames[track.channel],
+                          version: track.targetVersion,
+                        })
+                    : trackNames[track.channel],
+                }))}
+              />
+              <ul className="divide-y divide-border/50 border-y border-border/50">
+                {tracks.map((track) => (
+                  <li
+                    key={track.channel}
+                    className="flex items-center justify-between gap-3 py-2 text-sm"
+                  >
+                    <span className="font-medium">{trackNames[track.channel]}</span>
+                    <span className="text-muted-foreground tabular-nums">
                       {track.targetVersion ?? t("Unavailable")}
-                    </div>
-                  </div>
-                  {track.targetVersion === installedVersion ? (
-                    <span className="text-sm text-muted-foreground">{t("Installed")}</span>
-                  ) : track.targetVersion ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      aria-label={t("Select {track} {version}", {
-                        track: trackNames[track.channel],
-                        version: track.targetVersion,
-                      })}
-                      data-track={track.channel}
-                      onClick={() => {
-                        selectedChannel.current = track.channel;
-                        setSelected(track);
-                      }}
-                    >
-                      {t("Select")}
+                      {track.targetVersion === installedVersion ? <> · {t("Installed")}</> : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {selected?.targetVersion ? (
+                <div className="space-y-3">
+                  <p className="text-sm">
+                    {t("Install {track} {version} and restart {environment}?", {
+                      track: trackNames[selected.channel],
+                      version: selected.targetVersion,
+                      environment: label,
+                    })}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {t("This interrupts active agent turns and terminal sessions.")}
+                  </p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setSelected(undefined)}>
+                      {t("Back")}
                     </Button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+                    <Button type="button" size="sm" onClick={() => void runUpdate()}>
+                      {t("Install and restart")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           )}
           {supported && (tracks || lookupError !== undefined) && !selected && !busy ? (
             <Button

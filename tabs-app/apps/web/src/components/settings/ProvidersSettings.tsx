@@ -783,20 +783,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             </Button>
           </div>
         </div>
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:block hidden"
-          style={{
-            background: "linear-gradient(to right, rgba(255,255,255,0.25), transparent)",
-          }}
-        />
-        <div
-          data-slot="settings-divider"
-          className="h-[5px] w-full my-5 rounded-full dark:hidden block"
-          style={{
-            background: "linear-gradient(to right, rgba(0,0,0,0.12), transparent)",
-          }}
-        />
+        <div data-slot="settings-divider" className="my-5 h-px w-full bg-border/55" />
       </div>
 
       <PinnedModelsPanel
@@ -974,7 +961,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                 <button
                                   type="button"
                                   aria-label={`${providerDisplayName} update available`}
-                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
+                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
                                   onClick={() =>
                                     providerCard.updatePrompt?.command &&
                                     copyToClipboard(providerCard.updatePrompt.command, {
@@ -1009,7 +996,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                       },
                                     });
                                   }}
-                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/65 hover:text-foreground"
+                                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-muted-foreground/65 hover:text-foreground"
                                   aria-label={`Reset ${providerDisplayName} to default settings`}
                                 >
                                   <Undo2Icon className="size-3.5" />
@@ -1034,7 +1021,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             : null}
                         </span>
                         {providerCard.badgeLabel ? (
-                          <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+                          <span className="rounded-small bg-accent px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
                             {providerCard.badgeLabel}
                           </span>
                         ) : null}
@@ -1581,7 +1568,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         })()}
                         {/* Models Section */}
                         <div className="border-t border-border/60 px-4 py-4 sm:px-5">
-                          <div className="rounded-xl border border-border/50 bg-muted/10 overflow-hidden shadow-2xs">
+                          <div className="rounded-surface border border-border/50 bg-muted/10 overflow-hidden shadow-2xs">
                             {(() => {
                               const filterValue = modelFilters[providerCard.provider] ?? "";
                               const isFiltering = filterValue.trim().length > 0;
@@ -1864,7 +1851,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                               {(handle) => (
                                                 <div
                                                   className={cn(
-                                                    "group/modelrow flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-accent/40 transition-all",
+                                                    "group/modelrow flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-control hover:bg-accent/40 transition-all",
                                                     isHidden && "opacity-60 bg-muted/20",
                                                   )}
                                                 >
@@ -1872,7 +1859,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                     {!isFiltering ? (
                                                       <button
                                                         type="button"
-                                                        className="cursor-grab active:cursor-grabbing text-muted-foreground/30 group-hover/modelrow:opacity-100 opacity-0 hover:text-foreground transition-all p-0.5 rounded"
+                                                        className="cursor-grab active:cursor-grabbing text-muted-foreground/30 group-hover/modelrow:opacity-100 opacity-0 hover:text-foreground transition-all p-0.5 rounded-small"
                                                         aria-label={`Reorder ${model.name}`}
                                                         {...handle.attributes}
                                                         {...handle.listeners}
@@ -1893,7 +1880,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                     {capLabels.map((label) => (
                                                       <span
                                                         key={label}
-                                                        className="text-[9px] font-mono px-1.2 py-0.2 rounded bg-muted/60 text-muted-foreground border border-border/30 shrink-0"
+                                                        className="text-[9px] font-mono px-1.2 py-0.2 rounded-small bg-muted/60 text-muted-foreground border border-border/30 shrink-0"
                                                       >
                                                         {label}
                                                       </span>
@@ -1909,7 +1896,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                           : `Pin ${model.name}`
                                                       }
                                                       className={cn(
-                                                        "size-6 p-1 rounded-md flex items-center justify-center transition cursor-pointer",
+                                                        "size-6 p-1 rounded-small flex items-center justify-center transition cursor-pointer",
                                                         isPinned
                                                           ? "text-amber-500 hover:text-amber-600 bg-amber-500/10"
                                                           : "text-muted-foreground/40 opacity-0 group-hover/modelrow:opacity-100 hover:text-foreground hover:bg-muted",
@@ -1934,7 +1921,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                           render={
                                                             <button
                                                               type="button"
-                                                              className="size-6 p-1 rounded-md flex items-center justify-center text-muted-foreground/40 transition-colors hover:text-muted-foreground hover:bg-muted cursor-pointer"
+                                                              className="size-6 p-1 rounded-small flex items-center justify-center text-muted-foreground/40 transition-colors hover:text-muted-foreground hover:bg-muted cursor-pointer"
                                                               aria-label={`Details for ${model.name}`}
                                                             >
                                                               <InfoIcon className="size-3.5" />
@@ -2066,7 +2053,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
 
                             {/* Save Order Footer Bar */}
                             {providerCard.hasPendingOrderChanges ? (
-                              <div className="flex items-center justify-between p-2.5 bg-primary/10 border-t border-primary/20">
+                              <div className="flex items-center justify-between p-2.5 bg-muted/50 border-t border-border/55">
                                 <span className="text-xs text-foreground font-medium">
                                   Model preference order changed.
                                 </span>

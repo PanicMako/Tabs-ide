@@ -75,7 +75,7 @@ export function NewWorktreeSettings() {
         description="The folder new worktrees are created in. Each one is a full checkout, so pick a folder with room. Leave it empty to use Tabs' own folder."
         control={
           <Input
-            className="w-80"
+            className="w-full sm:w-80"
             aria-label="Worktrees folder"
             placeholder="Default location"
             value={directory}
@@ -163,7 +163,7 @@ export function NewWorktreeSettings() {
           description="How you want branches named. The model follows this for every new worktree."
           control={
             <Textarea
-              className="w-80"
+              className="w-full sm:w-80"
               aria-label="Branch naming instructions"
               rows={3}
               value={instructions}

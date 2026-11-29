@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionState } from "./CompanionState";
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
 import { summarizeLineChanges } from "~/components/git/changeBreakdownCounts";
 import { PullRequestChangeBreakdownStat } from "~/components/git/PullRequestChangeBreakdown";
@@ -529,45 +530,48 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
             {view === "turns" ? (
               <Suspense
                 fallback={
-                  <p role="status" className="companion-note">
-                    Loading turn changes...
-                  </p>
+                  <CompanionState kind="loading">Loading turn changes...</CompanionState>
                 }
               >
                 <TurnDiff mode="sidebar" />
               </Suspense>
             ) : cwd === null ? (
               taskFolderQuery.error ? (
-                <div role="alert" className="companion-note">
-                  <p>Could not load the task folder repositories.</p>
-                  <button
-                    type="button"
-                    className="underline"
-                    onClick={() => void taskFolderQuery.refetch()}
-                  >
-                    Retry
-                  </button>
-                </div>
+                <CompanionState
+                  kind="error"
+                  action={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void taskFolderQuery.refetch()}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
+                  Could not load the task folder repositories.
+                </CompanionState>
               ) : taskFolderQuery.isPending ? (
-                <p role="status" className="companion-note">
-                  Loading task repositories...
-                </p>
+                <CompanionState kind="loading">Loading task repositories...</CompanionState>
               ) : (
                 <CompanionEmpty kind="diff" title="No repositories">
                   This task folder has no Git checkouts.
                 </CompanionEmpty>
               )
             ) : activeQuery.error ? (
-              <div role="alert" className="companion-note">
-                <p>{activeQuery.error.message}</p>
-                <button type="button" className="underline" onClick={refresh}>
-                  Retry
-                </button>
-              </div>
+              <CompanionState
+                kind="error"
+                title="Could not load changes"
+                action={
+                  <Button size="sm" variant="outline" onClick={refresh}>
+                    Retry
+                  </Button>
+                }
+              >
+                {activeQuery.error.message}
+              </CompanionState>
             ) : activeQuery.isPending ? (
-              <p role="status" className="companion-note">
-                Loading changes...
-              </p>
+              <CompanionState kind="loading">Loading changes...</CompanionState>
             ) : !renderable ? (
               <CompanionEmpty kind="diff" title="All clear">
                 {view === "branch"

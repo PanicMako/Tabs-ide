@@ -2,6 +2,7 @@ import "~/components/git/GitToolV2.css";
 import type { ThreadId } from "@tabs/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionState } from "./CompanionState";
 import { memo, useState } from "react";
 import { parseChangeRequestUrl } from "@tabs/shared/changeRequestUrl";
 import { newCommandId } from "~/lib/utils";
@@ -65,21 +66,22 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
 
   if (taskTarget && taskFolderQuery.isPending) {
     return (
-      <p role="status" className="p-4 text-sm text-muted-foreground">
-        Loading task repositories…
-      </p>
+      <CompanionState kind="loading">Loading task repositories…</CompanionState>
     );
   }
   if (taskTarget && taskFolderQuery.isError) {
     return (
-      <div className="space-y-2 p-4">
-        <p role="alert" className="text-sm">
-          {toGitUserFacingErrorMessage(taskFolderQuery.error)}
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void taskFolderQuery.refetch()}>
-          Retry
-        </Button>
-      </div>
+      <CompanionState
+        kind="error"
+        title="Could not load the task repositories"
+        action={
+          <Button size="sm" variant="outline" onClick={() => void taskFolderQuery.refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        {toGitUserFacingErrorMessage(taskFolderQuery.error)}
+      </CompanionState>
     );
   }
 
@@ -95,26 +97,29 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
   // at once and the branch name fills in when status arrives.
   if (apiQuery.isPending)
     return (
-      <div role="status" className="p-6 text-sm text-muted-foreground">
-        Loading repository...
-      </div>
+      <CompanionState kind="loading">Loading repository...</CompanionState>
     );
   const error = apiQuery.error;
   if (error)
     return (
-      <div role="alert" className="p-6 text-sm">
-        <p>{toGitUserFacingErrorMessage(error)}</p>
-        <button
-          type="button"
-          className="mt-2 underline"
-          onClick={() => {
-            void apiQuery.refetch();
-            void status.refetch();
-          }}
-        >
-          Retry
-        </button>
-      </div>
+      <CompanionState
+        kind="error"
+        title="Could not open the repository"
+        action={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void apiQuery.refetch();
+              void status.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        }
+      >
+        {toGitUserFacingErrorMessage(error)}
+      </CompanionState>
     );
   const api = apiQuery.data ?? null;
   const branchName = status.isPending ? "" : (status.data?.branch ?? "Detached HEAD");

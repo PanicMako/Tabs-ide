@@ -260,6 +260,10 @@ describe("GitHubHostSettings", () => {
     );
 
     try {
+      // Token and account controls live behind a per-host disclosure.
+      const summaries = page.getByRole("button", { name: "Token and account" });
+      await summaries.nth(1).click();
+      await summaries.nth(0).click();
       // Pinning a gh account for github.com writes settings only and does not mutate global gh state.
       await expect
         .element(page.getByRole("combobox", { name: "GitHub CLI account for github.com" }))
@@ -576,7 +580,7 @@ describe("GitHubHostSettings", () => {
       await expect.element(page.getByRole("heading", { name: "Cuentas de GitHub" })).toBeVisible();
       await expect.element(page.getByRole("button", { name: "Activar" })).toBeVisible();
       await expect
-        .element(page.getByRole("button", { name: "Cerrar sesión" }).first())
+        .element(page.getByRole("button", { name: /Account actions for/ }).first())
         .toBeVisible();
 
       // Dedicated GitHub hosts section is also rendered and uses translated shared keys ("Entorno", "Guardar").

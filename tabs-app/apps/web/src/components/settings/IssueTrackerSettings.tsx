@@ -112,12 +112,12 @@ function EnvironmentTrackerAccounts({
   return (
     <>
       {connections.isPending && (
-        <p role="status" className="px-5 py-4 text-sm">
+        <p role="status" className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
           {t("Loading issue tracker accounts…")}
         </p>
       )}
       {connections.isError && (
-        <div className="flex items-center gap-2 px-5 py-4">
+        <div className="flex items-center gap-2 px-4 py-4 sm:px-5">
           <p role="alert" className="text-sm text-destructive">
             {t("Could not load issue tracker accounts.")}
           </p>
@@ -213,7 +213,7 @@ function EnvironmentTrackerAccounts({
               {editor && editor.key === trackerAccountKey(account) && (
                 <form
                   key={String(editor.add)}
-                  className="mt-4 grid gap-2"
+                  className="mt-4 grid gap-2 border-t border-border/50 pt-4"
                   onSubmit={async (event) => {
                     event.preventDefault();
                     const input = inputRef.current;
@@ -230,7 +230,7 @@ function EnvironmentTrackerAccounts({
                     if (success) closeEditor();
                   }}
                 >
-                  <label htmlFor={inputId} className="text-sm">
+                  <label htmlFor={inputId} className="text-xs font-medium text-foreground">
                     {editor.add ? t("API key for the new account") : account.credential.label}
                   </label>
                   <Input
@@ -256,12 +256,12 @@ function EnvironmentTrackerAccounts({
           );
         })}
       {writer.failure && (
-        <p role="alert" className="px-5 py-3 text-sm text-destructive">
+        <p role="alert" className="px-4 py-3 text-xs text-destructive sm:px-5">
           {writer.failure}
         </p>
       )}
       {(writer.busy || writer.status) && (
-        <p role="status" className="px-5 py-3 text-sm">
+        <p role="status" className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
           {writer.busy ? t("Saving…") : writer.status}
         </p>
       )}

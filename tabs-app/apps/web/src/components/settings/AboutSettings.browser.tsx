@@ -35,6 +35,7 @@ test("retries a failed update check from About and shows the resulting update", 
     }),
   );
   vi.stubGlobal("desktopBridge", {
+    getWsUrl: () => null,
     getCodeHostState: async () => null,
     getUpdateState: async () => failedCheck,
     onUpdateState: () => () => {},
@@ -71,6 +72,7 @@ test("checks the bundled server's desktop release and reports network failures",
       availableVersion: "2.3.0",
     });
   vi.stubGlobal("desktopBridge", {
+    getWsUrl: () => null,
     getCodeHostState: async () => null,
     getUpdateState: async () => idle,
     onUpdateState: () => () => {},
@@ -96,6 +98,7 @@ test("checks the bundled server's desktop release and reports network failures",
 test("offers Tabs releases when the bridge cannot read update state", async () => {
   const openExternal = vi.fn().mockResolvedValue(true);
   vi.stubGlobal("desktopBridge", {
+    getWsUrl: () => null,
     getCodeHostState: async () => null,
     getUpdateState: async () => {
       throw new Error("IPC disconnected");

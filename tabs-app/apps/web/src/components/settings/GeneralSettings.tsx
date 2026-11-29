@@ -933,33 +933,35 @@ export function GeneralSettings() {
                 triggerAriaLabel="Fallback model"
                 {...(fallbackSelection === null ? { triggerLabel: "None" } : {})}
                 onInstanceModelChange={(instanceId, model) => {
-                  updateSettings({ fallbackModelSelection: createModelSelection(instanceId, model) });
+                  updateSettings({
+                    fallbackModelSelection: createModelSelection(instanceId, model),
+                  });
                 }}
               />
               {fallbackSelection &&
                 fallbackEntry &&
                 (fallbackEntry.driverKind === "codex" ||
                   fallbackEntry.driverKind === "claudeAgent") && (
-                <TraitsPicker
-                  provider={fallbackEntry.driverKind === "codex" ? "codex" : "claudeAgent"}
-                  models={fallbackEntry.models}
-                  model={fallbackSelection.model}
-                  prompt=""
-                  onPromptChange={() => {}}
-                  modelOptions={fallbackSelection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerVariant="outline"
-                  onModelOptionsChange={(options) =>
-                    updateSettings({
-                      fallbackModelSelection: createModelSelection(
-                        fallbackSelection.instanceId,
-                        fallbackSelection.model,
-                        options,
-                      ),
-                    })
-                  }
-                />
-              )}
+                  <TraitsPicker
+                    provider={fallbackEntry.driverKind === "codex" ? "codex" : "claudeAgent"}
+                    models={fallbackEntry.models}
+                    model={fallbackSelection.model}
+                    prompt=""
+                    onPromptChange={() => {}}
+                    modelOptions={fallbackSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    triggerVariant="outline"
+                    onModelOptionsChange={(options) =>
+                      updateSettings({
+                        fallbackModelSelection: createModelSelection(
+                          fallbackSelection.instanceId,
+                          fallbackSelection.model,
+                          options,
+                        ),
+                      })
+                    }
+                  />
+                )}
             </div>
           }
         />

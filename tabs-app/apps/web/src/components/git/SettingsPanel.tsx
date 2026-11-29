@@ -588,7 +588,7 @@ export function SettingsPanel({
                   setGitignoreChanged(true);
                 }}
                 minRows={4}
-                className="w-full border border-border/60 rounded-lg text-foreground bg-background font-mono text-[11px] placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
+                className="w-full border border-border/60 rounded-control text-foreground bg-background font-mono text-[11px] placeholder:text-muted-foreground/50 p-3 outline-none focus-blur-glow"
               />
               <div className="mt-2.5">
                 <Button
@@ -765,7 +765,7 @@ export function SettingsPanel({
                     onChange={(e) => setCustomInstructions(e.target.value)}
                     placeholder="e.g. Focus on breaking API changes, security vulnerabilities, and database migration risks."
                     minRows={3}
-                    className="w-full border border-border/60 rounded-lg bg-background text-foreground text-xs p-2.5 outline-none focus-blur-glow leading-relaxed font-mono"
+                    className="w-full border border-border/60 rounded-control bg-background text-foreground text-xs p-2.5 outline-none focus-blur-glow leading-relaxed font-mono"
                   />
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <Button size="sm" onClick={handleSaveCustomInstructions}>

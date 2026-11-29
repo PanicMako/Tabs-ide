@@ -42,7 +42,7 @@ export function UsageProviderSettings({
         )}
       </div>
 
-      <div className="rounded-xl border border-border/60 bg-card overflow-hidden divide-y divide-border/40">
+      <div className="rounded-surface border border-border/60 bg-card overflow-hidden divide-y divide-border/40">
         {entries.length === 0 ? (
           <div className="p-4 text-xs text-muted-foreground text-center">
             No CLIProxyAPI usage hubs configured.

@@ -26,7 +26,7 @@ export function WorktreeLayoutCommandText({
 }) {
   return (
     <pre
-      className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-control border bg-muted/35 p-2 font-mono text-xs"
+      className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface border border-border/70 bg-muted/35 px-3 py-2 font-mono text-xs"
       tabIndex={0}
       aria-label={WORKTREE_LAYOUT_COMMAND_TITLE[command.kind]}
     >

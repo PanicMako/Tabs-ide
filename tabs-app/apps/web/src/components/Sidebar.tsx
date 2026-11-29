@@ -353,7 +353,7 @@ function ProjectSortMenu({
       <Tooltip>
         <TooltipTrigger
           render={
-            <MenuTrigger className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground" />
+            <MenuTrigger className="inline-flex size-5 cursor-pointer items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground" />
           }
         >
           <ArrowUpDownIcon className="size-3.5" />
@@ -430,7 +430,7 @@ function SortableProjectItem({
         transform: CSS.Translate.toString(transform),
         transition,
       }}
-      className={`group/menu-item relative rounded-md ${
+      className={`group/menu-item relative rounded-control ${
         isDragging ? "z-20 opacity-80" : ""
       } ${isOver && !isDragging ? "ring-1 ring-primary/40" : ""}`}
       data-sidebar="menu-item"
@@ -1714,7 +1714,7 @@ export default function Sidebar() {
           className={cn(
             "w-full",
             depth > 0 &&
-              "relative pl-3 before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-3.5 before:w-2.5 before:rounded-bl-sm before:border-b before:border-l before:border-border",
+              "relative pl-3 before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-3.5 before:w-2.5 before:rounded-bl-small before:border-b before:border-l before:border-border",
             depth > 0 &&
               !isLastChild &&
               "after:pointer-events-none after:absolute after:top-3.5 after:bottom-0 after:left-0 after:border-l after:border-border",
@@ -1772,7 +1772,7 @@ export default function Sidebar() {
                       <button
                         type="button"
                         aria-label={prStatus.tooltip}
-                        className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-full outline-hidden focus-visible:ring-1 focus-visible:ring-ring`}
+                        className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-control outline-hidden focus-visible:ring-1 focus-visible:ring-ring`}
                         onClick={(event) => openPrLink(event, prStatus.url, thread)}
                         onAuxClick={(event) => openPrLink(event, prStatus.url, thread)}
                       >
@@ -1784,11 +1784,9 @@ export default function Sidebar() {
                 </Tooltip>
               )}
               {threadStatus && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] ${threadStatus.colorClass}`}
-                >
+                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${threadStatus.dotClass} ${
+                    className={`size-1.5 rounded-full ${threadStatus.dotClass} ${
                       threadStatus.pulse ? "animate-pulse" : ""
                     }`}
                   />
@@ -1799,14 +1797,14 @@ export default function Sidebar() {
                 <PinIcon aria-label="Pinned" className="size-3 text-foreground" />
               )}
               {!threadStatus && isSnoozed(lifecycleEntry) && (
-                <Clock3Icon aria-label="Snoozed" className="size-3 text-blue-500" />
+                <Clock3Icon aria-label="Snoozed" className="size-3 text-muted-foreground" />
               )}
               {!threadStatus && isSettled(lifecycleEntry, thread.updatedAt ?? thread.createdAt) && (
                 <CircleCheckIcon aria-label="Done" className="size-3 text-muted-foreground/50" />
               )}
               {renamingThreadId === thread.id ? (
                 <div
-                  className="flex items-center w-full min-w-0 rounded-md border border-primary/40 bg-background pl-1.5 pr-1 py-0.5 gap-1 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40"
+                  className="flex w-full min-w-0 items-center gap-1 rounded-control border border-border bg-background py-0.5 pr-1 pl-1.5 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
                   onClick={(event) => event.stopPropagation()}
                   onBlur={(event) => {
                     if (
@@ -1827,7 +1825,7 @@ export default function Sidebar() {
                 >
                   <input
                     ref={renamingInputRef}
-                    className="min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-medium text-foreground focus:outline-none focus:ring-0"
+                    className="min-w-0 flex-1 border-none bg-transparent p-0 text-xs font-medium text-foreground [font-family:var(--font-row,var(--font-sans))] focus:ring-0 focus:outline-none"
                     value={renamingTitle}
                     onChange={(e) => setRenamingTitle(e.target.value)}
                     onKeyDown={(event) => {
@@ -1848,7 +1846,7 @@ export default function Sidebar() {
                       }}
                       aria-label="Cancel rename"
                       title="Cancel (Esc)"
-                      className="flex size-4.5 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                      className="flex size-4.5 items-center justify-center rounded-small text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
                     >
                       <XIcon className="size-2.5 stroke-[2.5]" />
                     </button>
@@ -1864,7 +1862,7 @@ export default function Sidebar() {
                       aria-label="Confirm rename"
                       title="Save (Enter)"
                       className={cn(
-                        "flex size-4.5 items-center justify-center rounded transition active:scale-95 cursor-pointer",
+                        "flex size-4.5 items-center justify-center rounded-small transition active:scale-95 cursor-pointer",
                         renamingTitle.trim().length === 0
                           ? "opacity-30 cursor-not-allowed text-muted-foreground"
                           : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
@@ -1899,6 +1897,7 @@ export default function Sidebar() {
                       inWorktree={thread.worktreePath !== null && thread.worktreePath !== undefined}
                       updatedAt={thread.updatedAt ?? thread.createdAt}
                       pinned={Boolean(lifecycleEntry.pinnedAt)}
+                      tags={thread.tags}
                       snoozed={isSnoozed(lifecycleEntry)}
                     />
                   </TooltipPopup>
@@ -1919,10 +1918,8 @@ export default function Sidebar() {
                 </span>
               )}
               <span
-                className={`text-[10px] ${
-                  isHighlighted
-                    ? "text-foreground/72 dark:text-foreground/82"
-                    : "text-muted-foreground/40"
+                className={`text-[10px] tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))] ${
+                  isHighlighted ? "text-foreground/70" : "text-muted-foreground/60"
                 }`}
               >
                 {formatRelativeTime(thread.updatedAt ?? thread.createdAt)}
@@ -1938,7 +1935,7 @@ export default function Sidebar() {
             >
               <span
                 aria-hidden="true"
-                className="mb-1.5 h-3 w-2.5 shrink-0 rounded-bl-sm border-b border-l border-border"
+                className="mb-1.5 h-3 w-2.5 shrink-0 rounded-bl-small border-b border-l border-border"
               />
               <span>{nestedCount} nested</span>
             </button>
@@ -2019,7 +2016,7 @@ export default function Sidebar() {
                 environmentId: project.environmentId,
               }}
             />
-            <span className="flex-1 truncate text-xs font-medium text-foreground/90">
+            <span className="flex-1 truncate text-xs font-medium text-foreground/90 [font-family:var(--font-section,var(--font-display))]">
               {project.name}
             </span>
             {appSettings.pinnedProjectIds.includes(project.id) &&
@@ -2042,7 +2039,7 @@ export default function Sidebar() {
                     />
                   }
                   showOnHover
-                  className="top-1 right-1 size-5 rounded-md p-0 text-muted-foreground/70 hover:bg-secondary hover:text-foreground"
+                  className="top-1 right-1 size-5 rounded-small p-0 text-muted-foreground/70 hover:bg-secondary hover:text-foreground"
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -2078,7 +2075,7 @@ export default function Sidebar() {
                   render={<button type="button" />}
                   data-thread-selection-safe
                   size="sm"
-                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[10px] text-muted-foreground/60 hover:bg-accent hover:text-muted-foreground/80"
+                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))] hover:bg-foreground/6 hover:text-foreground"
                   onClick={() => {
                     expandThreadListForProject(project.id);
                   }}
@@ -2093,7 +2090,7 @@ export default function Sidebar() {
                   render={<button type="button" />}
                   data-thread-selection-safe
                   size="sm"
-                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[10px] text-muted-foreground/60 hover:bg-accent hover:text-muted-foreground/80"
+                  className="h-6 w-full translate-x-0 justify-start px-2 text-left text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))] hover:bg-foreground/6 hover:text-foreground"
                   onClick={() => {
                     collapseThreadListForProject(project.id);
                   }}
@@ -2318,7 +2315,7 @@ export default function Sidebar() {
               <span className="truncate text-sm font-medium tracking-tight text-muted-foreground">
                 Code
               </span>
-              <span className="rounded-full bg-muted/50 px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-[0.18em] text-muted-foreground/60">
+              <span className="text-[10px] text-muted-foreground/70 [font-family:var(--font-ui-meta,var(--font-sans))]">
                 {APP_STAGE_LABEL}
               </span>
             </div>
@@ -2430,7 +2427,7 @@ export default function Sidebar() {
                       aria-label={desktopUpdateTooltip}
                       aria-disabled={desktopUpdateButtonDisabled || undefined}
                       disabled={desktopUpdateButtonDisabled}
-                      className={`inline-flex size-7 ml-auto mt-1.5 items-center justify-center rounded-md text-muted-foreground transition-colors ${desktopUpdateButtonInteractivityClasses} ${desktopUpdateButtonClasses}`}
+                      className={`inline-flex size-7 ml-auto mt-1.5 items-center justify-center rounded-control text-muted-foreground transition-colors ${desktopUpdateButtonInteractivityClasses} ${desktopUpdateButtonClasses}`}
                       onClick={handleDesktopUpdateButtonClick}
                     >
                       <RocketIcon className="size-3.5" />
@@ -2462,7 +2459,7 @@ export default function Sidebar() {
       <SidebarContent className="gap-0">
         {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
           <SidebarGroup className="px-2 pt-2 pb-0">
-            <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
+            <Alert variant="warning" className="rounded-surface border-warning/40 bg-warning/8">
               <TriangleAlertIcon />
               <AlertTitle>{t("Intel build on Apple Silicon")}</AlertTitle>
               <AlertDescription>{arm64IntelBuildWarningDescription}</AlertDescription>
@@ -2485,7 +2482,7 @@ export default function Sidebar() {
         ) : null}
         <SidebarGroup className="px-2 py-2">
           <div className="mb-1 flex items-center justify-between px-2">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60">
+            <span className="text-[11px] text-muted-foreground [font-family:var(--font-section,var(--font-display))] [font-style:var(--font-section-style)] [font-weight:var(--font-section-weight)] [letter-spacing:var(--font-section-tracking)] [text-transform:var(--font-section-transform)]">
               {t("Projects")}
             </span>
             <div className="flex items-center gap-1">
@@ -2508,7 +2505,7 @@ export default function Sidebar() {
                         shouldShowProjectPathEntry ? t("Cancel add project") : t("Add project")
                       }
                       aria-pressed={shouldShowProjectPathEntry}
-                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
+                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-small text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                       onClick={handleStartAddProject}
                     />
                   }
@@ -2531,7 +2528,7 @@ export default function Sidebar() {
               {isElectron && (
                 <button
                   type="button"
-                  className="mb-1.5 flex w-full items-center justify-center gap-2 rounded-md border border-border bg-secondary py-1.5 text-xs text-foreground/80 transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mb-1.5 flex w-full items-center justify-center gap-2 rounded-control border border-border bg-secondary py-1.5 text-xs text-foreground/80 transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                   onClick={() => void handlePickFolder()}
                   disabled={isPickingFolder || isAddingProject}
                 >
@@ -2542,7 +2539,7 @@ export default function Sidebar() {
               <div className="flex gap-1.5">
                 <input
                   ref={addProjectInputRef}
-                  className={`min-w-0 flex-1 rounded-md border bg-secondary px-2 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none ${
+                  className={`min-w-0 flex-1 rounded-control border bg-secondary px-2 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none ${
                     addProjectError
                       ? "border-red-500/70 focus:border-red-500"
                       : "border-border focus:border-ring"
@@ -2564,7 +2561,7 @@ export default function Sidebar() {
                 />
                 <button
                   type="button"
-                  className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:opacity-60"
+                  className="shrink-0 rounded-control bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:opacity-60"
                   onClick={handleAddProject}
                   disabled={!canAddProject}
                 >
@@ -2623,7 +2620,7 @@ export default function Sidebar() {
               {sortedProjects.map((project) => (
                 <SidebarMenuItem
                   key={`${project.environmentId}:${project.id}`}
-                  className="rounded-md"
+                  className="rounded-control"
                 >
                   {renderProjectItem(project, null)}
                 </SidebarMenuItem>

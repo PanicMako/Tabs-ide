@@ -36,7 +36,7 @@ export class ToolErrorBoundary extends Component<ToolErrorBoundaryProps, ToolErr
     return (
       <div className="flex h-full min-h-0 items-center justify-center overflow-auto p-6">
         <section
-          className="w-full max-w-lg rounded-xl border border-destructive/35 bg-card p-5 shadow-sm"
+          className="w-full max-w-lg rounded-surface border border-destructive/35 bg-card p-5 shadow-sm"
           role="alert"
         >
           <div className="flex items-start gap-3">
@@ -46,7 +46,7 @@ export class ToolErrorBoundary extends Component<ToolErrorBoundaryProps, ToolErr
               <p className="mt-1 text-sm text-muted-foreground">
                 The rest of Tabs is still running. Retry this panel or switch to another tool.
               </p>
-              <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
+              <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-control bg-muted/50 p-2 text-xs text-muted-foreground">
                 {this.state.error.message}
               </pre>
               <Button className="mt-4" size="sm" onClick={this.retry}>

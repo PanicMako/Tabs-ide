@@ -818,7 +818,7 @@ function TerminalActionButton({
         render={
           <button
             type="button"
-            className={cn("rounded-md", className)}
+            className={cn("rounded-control", className)}
             onClick={onClick}
             aria-label={label}
             aria-disabled={disabled || undefined}
@@ -1221,7 +1221,7 @@ export default function ThreadTerminalDrawer({
 
       {showControls && !hasTerminalSidebar && (
         <div className="pointer-events-none absolute right-2 top-2 z-20">
-          <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background/70">
+          <div className="pointer-events-auto inline-flex items-center rounded-control [&>*:first-child]:rounded-l-control [&>*:last-child]:rounded-r-control border border-border/80 bg-background/70">
             {renderSplitActions("p-1 text-foreground/90 transition-colors", "hover:bg-accent")}
             <TerminalQuickCommandsMenu
               target={quickCommandTarget}
@@ -1399,7 +1399,7 @@ export default function ThreadTerminalDrawer({
                       {showGroupHeaders && (
                         <button
                           type="button"
-                          className={`flex w-full items-center rounded px-1 py-0.5 text-[10px] uppercase tracking-[0.08em] ${
+                          className={`flex w-full items-center rounded-small px-1 py-0.5 text-[10px] uppercase tracking-[0.08em] ${
                             isGroupActive
                               ? "bg-accent/70 text-foreground"
                               : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
@@ -1424,7 +1424,7 @@ export default function ThreadTerminalDrawer({
                           return (
                             <div
                               key={terminalId}
-                              className={`group flex items-center gap-1 rounded px-1 py-0.5 text-[11px] ${
+                              className={`group flex items-center gap-1 rounded-small px-1 py-0.5 text-[11px] ${
                                 isActive
                                   ? "bg-accent text-foreground"
                                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
@@ -1450,7 +1450,7 @@ export default function ThreadTerminalDrawer({
                                     render={
                                       <button
                                         type="button"
-                                        className="inline-flex size-3.5 items-center justify-center rounded text-xs font-medium leading-none text-muted-foreground opacity-0 transition hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                                        className="inline-flex size-3.5 items-center justify-center rounded-small text-xs font-medium leading-none text-muted-foreground opacity-0 transition hover:bg-accent hover:text-foreground group-hover:opacity-100"
                                         onClick={() => requestCloseTerminal(terminalId)}
                                         aria-label={closeTerminalLabel}
                                       />

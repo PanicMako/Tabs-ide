@@ -14,6 +14,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import { patchServerSettings, useServerConfig } from "~/state/settings";
 
 import { Button } from "../ui/button";
+import { Details, Summary } from "../ui/disclosure";
 import { Input } from "../ui/input";
 import { SimpleSelect, type SimpleSelectOption } from "../ui/simple-select";
 import { Switch } from "../ui/switch";
@@ -28,6 +29,7 @@ import {
   type GitHubHostChange,
 } from "./GitHubHostSettings.logic";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import "./source-control-settings.css";
 import {
   resolveSelectedSourceControlEnvironment,
   resolveSourceControlEnvironments,
@@ -111,7 +113,7 @@ export function GitHubHostSettings({
           onPrimaryChanged={connected.isPrimary ? onPrimaryChanged : undefined}
         />
       ) : (
-        <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
+        <p role="status" className="sc-status">
           {t("The selected environment is disconnected.")}
         </p>
       )}
@@ -314,91 +316,99 @@ function GitHubHostSettingsPanel({
               />
             }
           >
-            <div className="mt-3 space-y-2.5">
-              {!readOnly ? (
-                hasToken ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">{t("Access token")}</span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={t("Remove token for {host}", { host })}
-                      disabled={saving}
-                      onClick={() => void applyChange({ kind: "token", host, draft: "" })}
-                    >
-                      {t("Remove token")}
-                    </Button>
-                  </div>
-                ) : (
-                  <form
-                    aria-label={t("GitHub access token settings for {host}", { host })}
-                    className="flex flex-wrap items-center gap-2"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (draft.trim()) void handleSaveHostToken(host, draft);
-                    }}
-                  >
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      aria-label={t("GitHub access token for {host}", { host })}
-                      placeholder={t("Paste token or op:// reference")}
-                      value={draft}
-                      disabled={saving}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setTokenDrafts((prev) => ({ ...prev, [host]: value }));
-                        if (error) setError(null);
+            <Details className="sc-advanced" defaultOpen={hasToken || pinnedAccount !== undefined}>
+              <Summary>{t("Token and account")}</Summary>
+              <div className="sc-advanced-body">
+                {!readOnly ? (
+                  hasToken ? (
+                    <div className="sc-field-row">
+                      <span className="sc-field-label">{t("Access token")}</span>
+                      <span className="sc-meta">{t("Saved on the server")}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={t("Remove token for {host}", { host })}
+                        disabled={saving}
+                        onClick={() => void applyChange({ kind: "token", host, draft: "" })}
+                      >
+                        {t("Remove token")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <form
+                      aria-label={t("GitHub access token settings for {host}", { host })}
+                      className="sc-field-row"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (draft.trim()) void handleSaveHostToken(host, draft);
                       }}
-                      className="w-56"
-                    />
-                    <Button size="sm" type="submit" disabled={saving || draft.trim().length === 0}>
-                      {t("Save")}
-                    </Button>
-                  </form>
-                )
-              ) : null}
-
-              {hostGroup && hostGroup.accounts.length > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">{t("GitHub CLI account")}</span>
-                  <SimpleSelect
-                    aria-label={t("GitHub CLI account for {host}", { host })}
-                    value={pinSelectValue}
-                    disabled={saving || readOnly || !enabled}
-                    options={accountOptions}
-                    onValueChange={(value) => {
-                      void applyChange({
-                        kind: "host",
-                        host,
-                        account: value === ACTIVE_CLI_ACCOUNT ? null : value,
-                      });
-                    }}
-                  />
-                </div>
-              ) : null}
-
-              {isStalePin ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-warning">
-                    {t(
-                      "Pinned account {account} is no longer signed in, so the active gh login is used.",
-                      { account: pinnedAccount },
-                    )}
-                  </p>
-                  {!readOnly ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => void applyChange({ kind: "host", host, account: null })}
                     >
-                      {t("Use active login")}
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        aria-label={t("GitHub access token for {host}", { host })}
+                        placeholder={t("Paste token or op:// reference")}
+                        value={draft}
+                        disabled={saving}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setTokenDrafts((prev) => ({ ...prev, [host]: value }));
+                          if (error) setError(null);
+                        }}
+                        className="w-56"
+                      />
+                      <Button
+                        size="sm"
+                        type="submit"
+                        disabled={saving || draft.trim().length === 0}
+                      >
+                        {t("Save")}
+                      </Button>
+                    </form>
+                  )
+                ) : null}
+
+                {hostGroup && hostGroup.accounts.length > 0 ? (
+                  <div className="sc-field-row">
+                    <span className="sc-field-label">{t("GitHub CLI account")}</span>
+                    <SimpleSelect
+                      aria-label={t("GitHub CLI account for {host}", { host })}
+                      value={pinSelectValue}
+                      disabled={saving || readOnly || !enabled}
+                      options={accountOptions}
+                      onValueChange={(value) => {
+                        void applyChange({
+                          kind: "host",
+                          host,
+                          account: value === ACTIVE_CLI_ACCOUNT ? null : value,
+                        });
+                      }}
+                    />
+                  </div>
+                ) : null}
+
+                {isStalePin ? (
+                  <div className="sc-field-row">
+                    <p className="sc-meta text-warning">
+                      {t(
+                        "Pinned account {account} is no longer signed in, so the active gh login is used.",
+                        { account: pinnedAccount },
+                      )}
+                    </p>
+                    {!readOnly ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={saving}
+                        onClick={() => void applyChange({ kind: "host", host, account: null })}
+                      >
+                        {t("Use active login")}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </Details>
           </SettingsRow>
         );
       })}
@@ -459,7 +469,7 @@ function GitHubHostSettingsPanel({
       ) : null}
 
       {error ? (
-        <p role="alert" className="px-5 py-3 text-sm text-destructive">
+        <p role="alert" className="sc-status" data-tone="error">
           {error}
         </p>
       ) : null}

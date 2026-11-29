@@ -16,6 +16,7 @@ import { environmentApi } from "../../connection/environmentApiRegistry";
 import { useTheme } from "../../hooks/useTheme";
 import { showCustomConfirm } from "../../lib/customConfirm";
 import { Button } from "../ui/button";
+import "./conversation-cards.css";
 
 type Json = import("effect/Schema").Json;
 const MAX_PENDING = 16;
@@ -351,21 +352,22 @@ export function McpAppFrame({
     setGeneration((value) => value + 1);
   };
   return (
-    <div className="mt-2 overflow-hidden rounded-[var(--radius-surface)] border border-border">
+    <div className="inline-frame mt-2">
       {appFiles.isError || bridgeFailed ? (
-        <div className="flex items-center gap-2 px-3 py-2 text-xs">
-          <span role="status">
+        <div className="inline-frame-state" data-tone="error">
+          <p role="status">
             {appFiles.isError ? "Could not load the MCP App." : "The MCP App could not connect."}
-          </span>
+          </p>
           <Button size="xs" variant="outline" onClick={retry}>
             Reload app
           </Button>
         </div>
       ) : null}
       {!src && !appFiles.isError && (
-        <p role="status" className="px-3 py-2 text-xs">
-          Loading MCP App…
-        </p>
+        <div className="inline-frame-state" data-tone="loading">
+          <span aria-hidden="true" className="inline-frame-skeleton" />
+          <p role="status">Loading MCP App…</p>
+        </div>
       )}
       {src && (
         <iframe

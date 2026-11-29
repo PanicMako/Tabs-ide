@@ -204,7 +204,7 @@ it("says so when the side chat was deleted elsewhere", async () => {
   seed([thread({ id: parentId })]);
   const view = await renderPane();
   try {
-    await expect.element(page.getByText("This side chat was deleted.")).toBeVisible();
+    await expect.element(page.getByText("This conversation is unavailable.")).toBeVisible();
   } finally {
     await view.unmount();
   }

@@ -1,6 +1,20 @@
-import type { PeerLinkAccess, PeerLinkInvite, PeerLinkSummary } from "@tabs/contracts";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  EnvironmentId,
+  PeerLinkAccess,
+  PeerLinkInvite,
+  PeerLinkSummary,
+} from "@tabs/contracts";
+import { EllipsisIcon } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { remoteEnvironmentConfigsAtom } from "~/connection/environmentApiRegistry";
+import type { SavedManualConnection } from "~/connection/manualConnections";
+import {
+  ConnectedPeerLinkNeedsCode,
+  connectedPeerOrigins,
+  linkConnectedPeerEnvironment,
+} from "~/connection/peerLinkSettings";
 import {
   createPeerLinkInvite,
   linkPeerEnvironment,
@@ -25,11 +39,45 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import { cn } from "~/lib/utils";
+
+/** One numbered step of the pairing flow. Plain numerals and a hairline, no badges. */
+function PairingStep({
+  index,
+  title,
+  children,
+}: {
+  readonly index: number;
+  readonly title: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-2 border-t border-border/50 pt-3 first:border-t-0 first:pt-0">
+      <h3
+        className="flex items-baseline gap-2 text-xs text-muted-foreground"
+        style={{ fontFamily: "var(--font-ui-meta, var(--font-sans))" }}
+      >
+        <span className="tabular-nums">{index}</span>
+        <span className="font-medium text-foreground">{title}</span>
+      </h3>
+      <div className="space-y-3 pl-4">{children}</div>
+    </section>
+  );
+}
+
+const STATUS_TONE: Record<PeerLinkSummary["status"], string> = {
+  reachable: "bg-success",
+  unreachable: "bg-muted-foreground/35",
+  expired: "bg-muted-foreground/35",
+  revoked: "bg-destructive",
+};
 
 const ACCESS_LABELS: Record<PeerLinkAccess, string> = {
   read: "Read threads",
@@ -94,12 +142,11 @@ function ClientPairingOption({
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={checked}
           disabled={disabled}
           aria-describedby={id}
-          onChange={(event) => onChange(event.currentTarget.checked)}
+          onCheckedChange={(next) => onChange(next === true)}
         />
         {t("Allow desktop client pairing")}
       </label>
@@ -115,12 +162,25 @@ function ClientPairingOption({
 function LinkDialog({
   onLinked,
   enabled,
+  targets,
+  linkBack,
 }: {
   readonly onLinked: () => void;
   readonly enabled: boolean;
+  readonly targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly linkBack: {
+    readonly environmentId: EnvironmentId;
+    readonly urls: readonly string[];
+  } | null;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState("");
+  const [alsoLinkBack, setAlsoLinkBack] = useState(false);
+  const [needsCode, setNeedsCode] = useState(false);
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
   const [access, setAccess] = useState<PeerLinkAccess>("read");
@@ -128,9 +188,19 @@ function LinkDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const submitting = useRef(false);
+  const target = targets.find(({ environmentId }) => environmentId === selectedId);
+  const manual = selectedId.length === 0;
+  const ready =
+    enabled &&
+    (manual ? url.trim().length > 0 : target !== undefined) &&
+    (!(manual || needsCode) || code.trim().length > 0);
 
   function close() {
     setOpen(false);
+    setSelectedId("");
+    setAlsoLinkBack(false);
+    setNeedsCode(false);
     setUrl("");
     setCode("");
     setAccess("read");
@@ -143,7 +213,7 @@ function LinkDialog({
       open={open}
       onOpenChange={(next) => {
         if (next) setOpen(true);
-        else if (!pending) close();
+        else if (!submitting.current) close();
       }}
     >
       <DialogTrigger render={<Button size="sm" variant="outline" disabled={!enabled} />}>
@@ -153,7 +223,9 @@ function LinkDialog({
         <DialogHeader>
           <DialogTitle>{t("Link environment")}</DialogTitle>
           <DialogDescription>
-            {t("Get a pairing code from Connections on the environment you want to reach.")}
+            {targets.length > 0 && !needsCode
+              ? t("Choose a connected environment or enter an address and pairing code.")
+              : t("Get a pairing code from Connections on the environment you want to reach.")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -162,59 +234,137 @@ function LinkDialog({
             aria-busy={pending}
             onSubmit={(event) => {
               event.preventDefault();
-              if (pending) return;
+              if (submitting.current || !ready) return;
+              submitting.current = true;
               setPending(true);
               setError(null);
-              void linkPeerEnvironment({
-                url: url.trim(),
-                pairingCode: code.trim(),
+              const invite = {
                 access,
                 ...(access === "operate" && allowClientPairing ? { allowClientPairing } : {}),
-              })
-                .then(({ label }) => {
+              };
+              const link =
+                target === undefined
+                  ? linkPeerEnvironment({
+                      ...invite,
+                      url: url.trim(),
+                      pairingCode: code.trim(),
+                    }).then((created) => ({ link: created, linkBackFailed: false }))
+                  : linkConnectedPeerEnvironment({
+                      invite,
+                      environmentId: target.environmentId,
+                      ...(needsCode ? { pairingCode: code.trim() } : {}),
+                      ...(!needsCode && alsoLinkBack && linkBack !== null ? { linkBack } : {}),
+                    });
+              void link
+                .then(({ link: { label }, linkBackFailed }) => {
                   close();
                   onLinked();
-                  toastManager.add({ type: "success", title: t("Linked {label}", { label }) });
+                  toastManager.add({
+                    type: linkBackFailed ? "warning" : "success",
+                    title: t("Linked {label}", { label }),
+                    ...(linkBackFailed
+                      ? { description: t("The other machine could not link back.") }
+                      : {}),
+                  });
                 })
-                .catch((failure: unknown) => setError(errorMessage(failure)))
-                .finally(() => setPending(false));
+                .catch((failure: unknown) => {
+                  if (failure instanceof ConnectedPeerLinkNeedsCode) setNeedsCode(true);
+                  setError(t(errorMessage(failure)));
+                })
+                .finally(() => {
+                  submitting.current = false;
+                  setPending(false);
+                });
             }}
           >
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor={`${id}-url`}>
-                {t("Environment address")}
-              </label>
-              <Input
-                id={`${id}-url`}
-                required
-                placeholder="https://example.ts.net"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                disabled={pending}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor={`${id}-code`}>
-                {t("Pairing code")}
-              </label>
-              <Input
-                id={`${id}-code`}
-                type="password"
-                autoComplete="off"
-                required
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                disabled={pending}
-              />
-            </div>
-            <AccessPicker value={access} onChange={setAccess} disabled={pending} />
-            {access === "operate" && (
-              <ClientPairingOption
-                checked={allowClientPairing}
-                disabled={pending}
-                onChange={setAllowClientPairing}
-              />
+            <PairingStep index={1} title={t("Choose the environment")}>
+              {(targets.length > 0 || !manual) && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" id={`${id}-environment`}>
+                    {t("Environment")}
+                  </label>
+                  <Select
+                    value={selectedId}
+                    disabled={pending}
+                    onValueChange={(next) => {
+                      setSelectedId(next ?? "");
+                      setAlsoLinkBack(false);
+                      setNeedsCode(false);
+                      setCode("");
+                      setError(null);
+                    }}
+                  >
+                    <SelectTrigger aria-labelledby={`${id}-environment`}>
+                      {target?.label ??
+                        (manual
+                          ? t("Enter address and pairing code")
+                          : t("Disconnected environment"))}
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {targets.map(({ environmentId, label }) => (
+                        <SelectItem key={environmentId} value={environmentId}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="">{t("Enter address and pairing code")}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </div>
+              )}
+              {manual && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" htmlFor={`${id}-url`}>
+                    {t("Environment address")}
+                  </label>
+                  <Input
+                    id={`${id}-url`}
+                    required
+                    placeholder="https://example.ts.net"
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    disabled={pending}
+                  />
+                </div>
+              )}
+            </PairingStep>
+            {(manual || needsCode) && (
+              <PairingStep index={2} title={t("Approve with the pairing code")}>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" htmlFor={`${id}-code`}>
+                    {t("Pairing code")}
+                  </label>
+                  <Input
+                    id={`${id}-code`}
+                    type="password"
+                    autoComplete="off"
+                    required
+                    value={code}
+                    onChange={(event) => setCode(event.target.value)}
+                    disabled={pending}
+                  />
+                </div>
+              </PairingStep>
             )}
+            <PairingStep index={manual || needsCode ? 3 : 2} title={t("Set access")}>
+              <AccessPicker value={access} onChange={setAccess} disabled={pending} />
+              {access === "operate" && (
+                <ClientPairingOption
+                  checked={allowClientPairing}
+                  disabled={pending}
+                  onChange={setAllowClientPairing}
+                />
+              )}
+              {target && linkBack && !needsCode && (
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={alsoLinkBack}
+                    disabled={pending}
+                    onCheckedChange={(next) => setAlsoLinkBack(next === true)}
+                  />
+                  {t("Also let {label} link back with this access", { label: target.label })}
+                </label>
+              )}
+            </PairingStep>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -224,7 +374,7 @@ function LinkDialog({
               <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>
                 {t("Cancel")}
               </DialogClose>
-              <Button type="submit" disabled={pending || !url.trim() || !code.trim()}>
+              <Button type="submit" disabled={pending || !ready}>
                 {pending ? t("Linking…") : t("Link")}
               </Button>
             </DialogFooter>
@@ -289,33 +439,37 @@ function InviteDialog({ enabled }: { readonly enabled: boolean }) {
                 .finally(() => setPending(false));
             }}
           >
-            <AccessPicker
-              value={access}
-              onChange={setAccess}
-              disabled={pending || invite !== null}
-            />
-            {access === "operate" && (
-              <ClientPairingOption
-                checked={allowClientPairing}
+            <PairingStep index={1} title={t("Choose what it can do")}>
+              <AccessPicker
+                value={access}
+                onChange={setAccess}
                 disabled={pending || invite !== null}
-                onChange={setAllowClientPairing}
               />
-            )}
+              {access === "operate" && (
+                <ClientPairingOption
+                  checked={allowClientPairing}
+                  disabled={pending || invite !== null}
+                  onChange={setAllowClientPairing}
+                />
+              )}
+            </PairingStep>
             {invite && (
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium" htmlFor={`${id}-invite`}>
-                  {t("Pairing code")}
-                </label>
-                <Input id={`${id}-invite`} readOnly value={invite.credential} />
-                <p className="text-xs text-muted-foreground">
-                  {t("Expires at {time}", {
-                    time: new Date(invite.expiresAt.epochMilliseconds).toLocaleTimeString([], {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }),
-                  })}
-                </p>
-              </div>
+              <PairingStep index={2} title={t("Enter the code on the other environment")}>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium" htmlFor={`${id}-invite`}>
+                    {t("Pairing code")}
+                  </label>
+                  <Input id={`${id}-invite`} readOnly value={invite.credential} />
+                  <p className="text-xs text-muted-foreground">
+                    {t("Expires at {time}", {
+                      time: new Date(invite.expiresAt.epochMilliseconds).toLocaleTimeString([], {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      }),
+                    })}
+                  </p>
+                </div>
+              </PairingStep>
             )}
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -351,9 +505,15 @@ function InviteDialog({ enabled }: { readonly enabled: boolean }) {
   );
 }
 
-export function LinkedEnvironmentsSettings() {
+export function LinkedEnvironmentsSettings({
+  connections,
+}: {
+  readonly connections: readonly SavedManualConnection[];
+}) {
   const t = useT();
-  const supported = useServerConfig()?.environment.capabilities.peerLinks === true;
+  const config = useServerConfig();
+  const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
+  const supported = config?.environment.capabilities.peerLinks === true;
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
   const [data, setData] = useState<Awaited<ReturnType<typeof listPeerLinks>> | null>(null);
@@ -376,6 +536,22 @@ export function LinkedEnvironmentsSettings() {
 
   if (!supported) return null;
 
+  const targets = connections.flatMap(({ environmentId, kind }) => {
+    const remote = remotes.get(environmentId);
+    if (
+      kind === "relay" ||
+      remote?.environment.environmentId !== environmentId ||
+      !remote.environment.capabilities.peerLinks ||
+      !remote.settings.linkedEnvironmentsEnabled ||
+      data?.links.some((link) => link.environmentId === environmentId)
+    )
+      return [];
+    return [remote.environment];
+  });
+  const urls = connectedPeerOrigins(
+    (config.directEndpoints ?? []).map(({ httpBaseUrl }) => httpBaseUrl),
+  );
+
   return (
     <SettingsSection
       title={t("Linked environments")}
@@ -386,6 +562,10 @@ export function LinkedEnvironmentsSettings() {
             <InviteDialog enabled={settings.linkedEnvironmentsEnabled} />
             <LinkDialog
               enabled={settings.linkedEnvironmentsEnabled}
+              targets={targets}
+              linkBack={
+                urls.length > 0 ? { environmentId: config.environment.environmentId, urls } : null
+              }
               onLinked={() => {
                 void refresh();
               }}
@@ -420,7 +600,7 @@ export function LinkedEnvironmentsSettings() {
         />
       )}
       {!error && !data && (
-        <p className="px-5 py-4 text-sm text-muted-foreground" role="status">
+        <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5" role="status">
           {t("Loading linked environments…")}
         </p>
       )}
@@ -431,30 +611,61 @@ export function LinkedEnvironmentsSettings() {
         />
       )}
       {data?.links.map((link) => (
-        <SettingsRow
+        <div
           key={link.environmentId}
-          title={link.label}
-          description={[
-            t(ACCESS_LABELS[link.access]),
-            ...(link.allowClientPairing ? [t("Desktop client pairing")] : []),
-            t(LINK_STATUS[link.status]),
-            link.urls.join(", "),
-          ].join(" · ")}
-          control={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!settings.linkedEnvironmentsEnabled}
-                aria-label={t("View threads on {label}", { label: link.label })}
-                onClick={() => openLinkedThread({ environmentId: link.environmentId })}
+          data-slot="linked-environment-row"
+          className="flex items-center gap-3 border-t border-border/50 px-4 py-3 first:border-t-0 sm:px-5"
+        >
+          <span
+            role="img"
+            aria-label={t(LINK_STATUS[link.status])}
+            className={cn("size-2 shrink-0 rounded-full", STATUS_TONE[link.status])}
+          />
+          <div className="min-w-0 flex-1">
+            <div
+              className="truncate text-[13px] font-medium text-foreground"
+              style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
+            >
+              {link.label}
+            </div>
+            <div
+              className="truncate text-[11px] text-muted-foreground/80"
+              style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
+            >
+              {[
+                t(ACCESS_LABELS[link.access]),
+                ...(link.allowClientPairing ? [t("Desktop client pairing")] : []),
+                t(LINK_STATUS[link.status]),
+                link.urls.join(", "),
+              ].join(" · ")}
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!settings.linkedEnvironmentsEnabled}
+            aria-label={t("View threads on {label}", { label: link.label })}
+            onClick={() => openLinkedThread({ environmentId: link.environmentId })}
+          >
+            {t("Threads")}
+          </Button>
+          {data.canManage && (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={busy !== null}
+                    aria-label={t("More actions for {label}", { label: link.label })}
+                  />
+                }
               >
-                {t("Threads")}
-              </Button>
-              {data.canManage && (
-                <Button
-                  size="sm"
-                  variant="outline"
+                <EllipsisIcon className="size-3.5" aria-hidden="true" />
+              </MenuTrigger>
+              <MenuPopup align="end" className="min-w-36">
+                <MenuItem
+                  variant="destructive"
                   disabled={busy !== null}
                   aria-label={t("Unlink {label}", { label: link.label })}
                   onClick={() => {
@@ -488,11 +699,11 @@ export function LinkedEnvironmentsSettings() {
                   }}
                 >
                   {busy === link.environmentId ? t("Unlinking…") : t("Unlink")}
-                </Button>
-              )}
-            </div>
-          }
-        />
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          )}
+        </div>
       ))}
     </SettingsSection>
   );

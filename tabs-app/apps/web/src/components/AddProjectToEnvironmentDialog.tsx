@@ -29,6 +29,7 @@ import { Checkbox } from "./ui/checkbox";
 import {
   Dialog,
   DialogDescription,
+  DialogDetails,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -38,6 +39,7 @@ import {
 import { Input } from "./ui/input";
 import { SimpleSelect } from "./ui/simple-select";
 import { toastManager } from "./ui/toast";
+import "./dialog-parts.css";
 
 export function AddProjectToEnvironmentButton({ project }: { project: Project }) {
   const t = useT();
@@ -285,22 +287,28 @@ function AddProjectToEnvironmentDialog({
           </DialogHeader>
           <DialogPanel className="space-y-4">
             {connectionError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {connectionError}
-              </p>
+              <div role="alert" className="dlg-state" data-tone="error">
+                <p className="dlg-state-title">{t("Could not reach your environments")}</p>
+                <p className="dlg-state-line">{connectionError}</p>
+              </div>
             ) : null}
             {!environments && !connectionError ? (
-              <p role="status">{t("Checking connections…")}</p>
+              <div role="status" className="dlg-state">
+                <p className="dlg-state-title">{t("Checking connections…")}</p>
+              </div>
             ) : null}
             {environments?.length === 0 ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t("Add another environment in Connections settings to transfer this project.")}
-              </p>
+              <div role="status" className="dlg-state">
+                <p className="dlg-state-title">{t("No other environment")}</p>
+                <p className="dlg-state-line">
+                  {t("Add another environment in Connections settings to transfer this project.")}
+                </p>
+              </div>
             ) : null}
             {environments && environments.length > 0 && result === null ? (
               <>
                 <div className="space-y-1.5">
-                  <div className="text-sm font-medium">{t("Destination environment")}</div>
+                  <div className="dlg-label">{t("Destination environment")}</div>
                   <SimpleSelect
                     aria-label={t("Destination environment")}
                     className="w-full"
@@ -320,19 +328,19 @@ function AddProjectToEnvironmentDialog({
                   />
                 </div>
                 {targetError ? (
-                  <p role="alert" className="text-sm text-destructive">
+                  <p role="alert" className="dlg-state-line text-destructive-foreground">
                     {targetError}
                   </p>
                 ) : null}
                 {targetId && !checkedTargetId && !targetError ? (
-                  <p role="status" className="text-sm">
+                  <p role="status" className="dlg-state-line">
                     {t("Checking the destination environment…")}
                   </p>
                 ) : null}
                 <div className="space-y-1.5">
                   {cloneUrls.ssh && cloneUrls.https ? (
                     <>
-                      <div className="text-sm font-medium">{t("Clone protocol")}</div>
+                      <div className="dlg-label">{t("Clone protocol")}</div>
                       <SimpleSelect
                         aria-label={t("Clone protocol")}
                         disabled={busy || started}
@@ -348,11 +356,11 @@ function AddProjectToEnvironmentDialog({
                     </>
                   ) : null}
                   {cloneUrl ? (
-                    <p className="break-all font-mono text-xs text-muted-foreground">{cloneUrl}</p>
+                    <p className="dlg-mono break-all text-muted-foreground">{cloneUrl}</p>
                   ) : null}
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor={`${id}-path`} className="text-sm font-medium">
+                  <label htmlFor={`${id}-path`} className="dlg-label">
                     {t("Clone destination folder")}
                   </label>
                   <Input
@@ -365,7 +373,8 @@ function AddProjectToEnvironmentDialog({
                 {!showFiles ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
+                    className="-ms-2 self-start"
                     disabled={busy || started}
                     onClick={() => setShowFiles(true)}
                   >
@@ -373,8 +382,8 @@ function AddProjectToEnvironmentDialog({
                   </Button>
                 ) : (
                   <fieldset className="min-w-0 space-y-2" disabled={busy || started}>
-                    <legend className="text-sm font-medium">{t("Git-ignored files")}</legend>
-                    <p className="text-xs text-muted-foreground">
+                    <legend className="dlg-label">{t("Git-ignored files")}</legend>
+                    <p className="dlg-state-line">
                       {t(
                         "Only select files you want to send to this environment. Files can contain secrets. Choose up to {limit} files, 1 MiB each.",
                         { limit: PROJECT_TRANSFER_MAX_SELECTION },
@@ -392,11 +401,11 @@ function AddProjectToEnvironmentDialog({
                       }}
                     />
                     {fileError ? (
-                      <p role="alert" className="text-sm text-destructive">
+                      <p role="alert" className="dlg-state-line text-destructive-foreground">
                         {fileError}
                       </p>
                     ) : null}
-                    <p role="status" className="text-xs text-muted-foreground">
+                    <p role="status" className="dlg-state-line">
                       {!files && !fileError ? t("Looking for ignored files…") : null}
                       {files?.truncated
                         ? t("Only the first 200 matches are shown. Search to narrow the list.")
@@ -404,13 +413,16 @@ function AddProjectToEnvironmentDialog({
                       {files && files.files.length === 0 ? t("No matching ignored files.") : null}
                     </p>
                     {files && files.files.length > 0 ? (
-                      <ul className="max-h-44 space-y-1 overflow-y-auto">
+                      <ul className="dlg-list max-h-44 overflow-y-auto">
                         {files.files.map((file) => {
                           const tooLarge = file.byteLength > PROJECT_TRANSFER_MAX_FILE_BYTES;
                           const checked = selected.has(file.path);
                           return (
-                            <li key={file.path}>
-                              <label className="flex min-w-0 items-start gap-2 py-1 text-sm">
+                            <li
+                              key={file.path}
+                              className="border-b border-border/50 last:border-b-0"
+                            >
+                              <label className="dlg-mono flex min-w-0 items-start gap-2.5 py-1.5">
                                 <Checkbox
                                   checked={checked}
                                   disabled={
@@ -442,17 +454,14 @@ function AddProjectToEnvironmentDialog({
                       </ul>
                     ) : null}
                     {selected.size > 0 ? (
-                      <details className="text-sm">
-                        <summary className="cursor-pointer">
-                          {t("{count} selected files", { count: selected.size })}
-                        </summary>
-                        <ul className="max-h-28 overflow-y-auto">
+                      <DialogDetails title={t("{count} selected files", { count: selected.size })}>
+                        <ul className="scrollbar-themed max-h-28 overflow-y-auto">
                           {[...selected].map((path) => (
                             <li
                               key={path}
                               className="flex min-w-0 items-center justify-between gap-2"
                             >
-                              <span className="break-all">{path}</span>
+                              <span className="dlg-mono break-all">{path}</span>
                               <Button
                                 type="button"
                                 size="sm"
@@ -470,24 +479,26 @@ function AddProjectToEnvironmentDialog({
                             </li>
                           ))}
                         </ul>
-                      </details>
+                      </DialogDetails>
                     ) : null}
                   </fieldset>
                 )}
               </>
             ) : null}
             {progress ? (
-              <p role="status" className="text-sm break-all">
+              <p role="status" className="dlg-state-line break-all text-foreground">
                 {progress}
               </p>
             ) : null}
             {transferError ? (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="dlg-state-line text-destructive-foreground">
                 {transferError}
               </p>
             ) : null}
             {result?.failures.length === 0 ? (
-              <p role="status">{t("Project added to the destination environment.")}</p>
+              <p role="status" className="dlg-state-title">
+                {t("Project added to the destination environment.")}
+              </p>
             ) : null}
             {result && result.failures.length > 0 ? (
               <div role="alert" className="space-y-2 text-sm">

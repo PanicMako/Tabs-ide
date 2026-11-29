@@ -167,7 +167,7 @@ export function QuickSubActionsSettings({
       </Button>
       {draft && (
         <form
-          className="space-y-3 rounded-xl border border-border bg-background/60 p-4"
+          className="space-y-3 rounded-surface border border-border bg-background/60 p-4"
           onSubmit={(event) => {
             event.preventDefault();
             const next = { ...draft, label: draft.label.trim() };

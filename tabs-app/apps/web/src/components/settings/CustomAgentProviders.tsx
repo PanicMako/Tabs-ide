@@ -209,9 +209,7 @@ export function CustomAgentProviders(props: {
                           ? "Not installed"
                           : (live?.status ?? "Checking…")}
                     {preset?.badge ? (
-                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] text-amber-500">
-                        {preset.badge}
-                      </span>
+                      <span className="text-[11px] text-muted-foreground/80">· {preset.badge}</span>
                     ) : null}
                   </span>
                 }

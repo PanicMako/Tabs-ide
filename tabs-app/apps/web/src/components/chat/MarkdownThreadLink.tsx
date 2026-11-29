@@ -3,6 +3,7 @@ import { EnvironmentId, type ThreadId } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { MarkdownConversationLink } from "@tabs/shared/threadReference";
+import { MessageSquareIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { environmentConfig } from "../../connection/environmentApiRegistry";
 import {
@@ -17,6 +18,7 @@ import {
 import { projectsAtom, threadsAtom } from "../../state/threads";
 import { useT } from "../../i18n/I18nProvider";
 import { ProjectFavicon } from "../ProjectFavicon";
+import "./conversation-cards.css";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 
 export function MarkdownThreadLink({
@@ -124,6 +126,7 @@ export function MarkdownThreadLink({
         aria-description={description}
         data-chat-find-saved-label={title && label && title !== label ? label : undefined}
       >
+        <MessageSquareIcon aria-hidden="true" className="inline-link-chip-icon" />
         {content}
       </Link>
     );
@@ -149,7 +152,7 @@ export function MarkdownThreadLink({
       <button
         {...copy}
         type="button"
-        className="cursor-pointer text-primary underline underline-offset-2"
+        className="inline-link-chip text-primary"
         onClick={() =>
           openLinkedThread({
             environmentId: EnvironmentId.makeUnsafe(targetEnvironmentId),
@@ -158,6 +161,7 @@ export function MarkdownThreadLink({
           })
         }
       >
+        <MessageSquareIcon aria-hidden="true" className="inline-link-chip-icon" />
         {fallback}
       </button>
     );

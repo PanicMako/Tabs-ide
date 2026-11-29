@@ -41,6 +41,7 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import { useTheme } from "~/hooks/useTheme";
 import { StartTruncatedPath } from "~/components/StartTruncatedPath";
 import { CompanionEmpty } from "./CompanionChrome";
+import { CompanionState } from "./CompanionState";
 import { CompanionSourceFile } from "./CompanionSourceFile";
 import { CompanionSourceEditor } from "./CompanionSourceEditor";
 import { FontPreview } from "./FontPreview";
@@ -229,20 +230,19 @@ function Directory({
       {expanded && (
         <>
           {directory.isPending ? (
-            <p role="status" className="px-4 py-2 text-[11px] text-muted-foreground">
-              Loading folder...
-            </p>
+            <CompanionState kind="loading">Loading folder...</CompanionState>
           ) : directory.error ? (
-            <div role="alert" className="p-3 text-xs">
-              <p>{directory.error.message}</p>
-              <button
-                type="button"
-                className="mt-1 underline"
-                onClick={() => void directory.refetch()}
-              >
-                Retry folder
-              </button>
-            </div>
+            <CompanionState
+              kind="error"
+              title="Could not open this folder"
+              action={
+                <Button size="sm" variant="outline" onClick={() => void directory.refetch()}>
+                  Retry folder
+                </Button>
+              }
+            >
+              {directory.error.message}
+            </CompanionState>
           ) : entries.length === 0 ? (
             <p className="px-4 py-2 text-[11px] text-muted-foreground">Empty folder</p>
           ) : (
@@ -481,7 +481,7 @@ function FilePreview({
             type="button"
             aria-pressed={!sourceMode}
             onClick={() => setSourceMode(false)}
-            className="rounded-lg px-3 py-1 text-xs aria-pressed:bg-muted"
+            className="rounded-control px-3 py-1 text-xs aria-pressed:bg-muted"
           >
             Preview
           </button>
@@ -489,31 +489,34 @@ function FilePreview({
             type="button"
             aria-pressed={sourceMode}
             onClick={() => setSourceMode(true)}
-            className="rounded-lg px-3 py-1 text-xs aria-pressed:bg-muted"
+            className="rounded-control px-3 py-1 text-xs aria-pressed:bg-muted"
           >
             Source
           </button>
         </div>
       ) : null}
       {failed && (
-        <div role="alert" className="companion-note">
-          <p>{failed}</p>
-          <button
-            type="button"
-            className="mt-2 underline"
-            onClick={() => {
-              setError(null);
-              void (binary ? asset.refetch() : file.refetch());
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <CompanionState
+          kind="error"
+          title="Could not open this file"
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setError(null);
+                void (binary ? asset.refetch() : file.refetch());
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {failed}
+        </CompanionState>
       )}
       {loading && (binary ? !asset.data : !file.data) ? (
-        <p role="status" className="p-4 text-xs text-muted-foreground">
-          Loading file...
-        </p>
+        <CompanionState kind="loading">Loading file...</CompanionState>
       ) : (
         !failed && (
           <>
@@ -736,20 +739,19 @@ export const CompanionFilesPanel = memo(function CompanionFilesPanel({
             <div className="p-2">
               {query ? (
                 search.error ? (
-                  <div role="alert" className="companion-note">
-                    <p>{search.error.message}</p>
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => void search.refetch()}
-                    >
-                      Retry search
-                    </button>
-                  </div>
+                  <CompanionState
+                    kind="error"
+                    title="Search failed"
+                    action={
+                      <Button size="sm" variant="outline" onClick={() => void search.refetch()}>
+                        Retry search
+                      </Button>
+                    }
+                  >
+                    {search.error.message}
+                  </CompanionState>
                 ) : search.isFetching ? (
-                  <p role="status" className="p-3 text-xs text-muted-foreground">
-                    Searching...
-                  </p>
+                  <CompanionState kind="loading">Searching...</CompanionState>
                 ) : search.data?.entries.length ? (
                   <>
                     {search.data.entries.map((entry) => (

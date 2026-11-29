@@ -1030,7 +1030,7 @@ function GitPRsPanel({
             className={
               compact
                 ? "companion-pr-controls"
-                : "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-xl border border-border/60"
+                : "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card/60 p-3 rounded-surface border border-border/60"
             }
           >
             {/* Segmented Scope Control */}
@@ -1141,7 +1141,7 @@ function GitPRsPanel({
                       <Summary className="cursor-pointer text-[11px] text-muted-foreground/75 hover:text-foreground">
                         Technical details
                       </Summary>
-                      <pre className="mt-1 max-h-32 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[10px] text-muted-foreground whitespace-pre-wrap break-all">
+                      <pre className="mt-1 max-h-32 overflow-auto rounded-control bg-muted/50 p-2 font-mono text-[10px] text-muted-foreground whitespace-pre-wrap break-all">
                         {formatted.details}
                       </pre>
                     </Details>
@@ -1374,7 +1374,7 @@ function GitPRsPanel({
                       ) : detailQuery.isError ? (
                         <div
                           role="alert"
-                          className="rounded-lg border border-destructive/40 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                          className="rounded-control border border-destructive/40 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-xs text-destructive break-words [overflow-wrap:anywhere]">
@@ -1426,7 +1426,7 @@ function GitPRsPanel({
                                   aria-selected={detailTab === id}
                                   tabIndex={detailTab === id ? 0 : -1}
                                   className={cn(
-                                    "h-7 px-3 text-xs font-medium rounded-full transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
+                                    "h-7 px-3 text-xs font-medium rounded-control transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5",
                                     detailTab === id
                                       ? "text-foreground font-semibold"
                                       : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
@@ -1443,7 +1443,7 @@ function GitPRsPanel({
                             role="tabpanel"
                             aria-labelledby={`pr-${pr.n}-${detailTab}-tab`}
                             tabIndex={0}
-                            className="rounded-lg bg-muted/20 p-3 text-xs"
+                            className="rounded-control bg-muted/20 p-3 text-xs"
                           >
                             {detailTab === "summary" ? (
                               <div className="space-y-3">
@@ -1732,7 +1732,7 @@ function GitPRsPanel({
                                   <div className="grid min-h-72 gap-3 md:grid-cols-[minmax(13rem,0.32fr)_minmax(0,1fr)]">
                                     {/* Changed Files Sidebar with Search & Sort */}
                                     <div
-                                      className="flex max-h-[32rem] flex-col overflow-hidden rounded-md border border-border/70 bg-background"
+                                      className="flex max-h-[32rem] flex-col overflow-hidden rounded-control border border-border/70 bg-background"
                                       aria-label="Changed files"
                                     >
                                       {/* Filter & Sort Bar */}
@@ -1745,7 +1745,7 @@ function GitPRsPanel({
                                             onChange={(e) => setFileSearchQuery(e.target.value)}
                                             placeholder="Filter files…"
                                             aria-label="Filter changed files"
-                                            className="h-7 w-full rounded border border-border/70 bg-background pl-7 pr-2 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                            className="h-7 w-full rounded-small border border-border/70 bg-background pl-7 pr-2 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                                           />
                                         </div>
                                         <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
@@ -1758,7 +1758,7 @@ function GitPRsPanel({
                                             aria-label="Sort changed files"
                                             value={fileSortMode}
                                             onChange={(e) => setFileSortMode(e.target.value as any)}
-                                            className="h-6 rounded border-border/60 bg-background px-2 text-[10px]"
+                                            className="h-6 rounded-small border-border/60 bg-background px-2 text-[10px]"
                                           >
                                             <option value="path">Path (A-Z)</option>
                                             <option value="additions">Most additions</option>
@@ -1854,11 +1854,7 @@ function GitPRsPanel({
                                                       </Badge>
                                                       {fileThreads.length > 0 ? (
                                                         <span
-                                                          className={`flex items-center gap-0.5 rounded px-1 text-[9px] font-medium ${
-                                                            unresolvedThreads.length > 0
-                                                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                                              : "bg-muted text-muted-foreground"
-                                                          }`}
+                                                          className="flex items-center gap-0.5 text-[10px] text-muted-foreground"
                                                           title={`${fileThreads.length} discussion${fileThreads.length === 1 ? "" : "s"} (${unresolvedThreads.length} unresolved)`}
                                                         >
                                                           <AssistantBubbleIcon className="size-2.5" />
@@ -1884,7 +1880,7 @@ function GitPRsPanel({
                                     </div>
 
                                     {/* Diff and In-place Annotations View */}
-                                    <div className="min-w-0 overflow-hidden rounded-md border border-border/70 bg-background">
+                                    <div className="min-w-0 overflow-hidden rounded-control border border-border/70 bg-background">
                                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-2">
                                         <div className="flex items-center gap-2 min-w-0">
                                           <span className="break-all font-mono text-[11px] font-semibold">
@@ -1957,7 +1953,7 @@ function GitPRsPanel({
                                                       : line.kind === "deletion"
                                                         ? "bg-diff-deletion-line"
                                                         : line.kind === "header"
-                                                          ? "bg-blue-500/10 text-blue-700 dark:text-blue-300 font-bold"
+                                                          ? "bg-muted text-foreground font-semibold"
                                                           : ""
                                                   }`}
                                                 >
@@ -2058,7 +2054,7 @@ function GitPRsPanel({
                                                           }
                                                         }}
                                                         placeholder="Write your review comment… (⌘+Enter to submit, Esc to cancel)"
-                                                        className="min-h-16 w-full rounded-md border border-border bg-background p-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                        className="min-h-16 w-full rounded-control border border-border bg-background p-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                                                       />
                                                       <div className="flex items-center justify-between gap-2">
                                                         <span className="text-[10px] text-muted-foreground">
@@ -2117,7 +2113,7 @@ function GitPRsPanel({
                                       {selectedFile.patchTruncated ? (
                                         <p
                                           role="status"
-                                          className="border-t border-border/60 px-3 py-2 text-amber-700 dark:text-amber-400 text-xs"
+                                          className="border-t border-border/60 px-3 py-2 text-muted-foreground text-xs"
                                         >
                                           This patch was truncated to keep the review responsive.
                                           Open the pull request on the provider for the complete
@@ -2266,7 +2262,7 @@ function GitPRsPanel({
                                       readOnly={reviewSpeech.readOnly}
                                       maxLength={100_000}
                                       disabled={pendingAction !== null}
-                                      className="min-h-20 w-full rounded-lg border border-border bg-background p-2 text-xs"
+                                      className="min-h-20 w-full rounded-control border border-border bg-background p-2 text-xs"
                                       placeholder="Write a comment or review…"
                                       support={{
                                         mentions: capabilities?.mentions === true,
@@ -2495,29 +2491,19 @@ function GitPRsPanel({
                   >
                     <Card
                       className={
-                        compact ? "companion-pr-card" : "p-3.5 hover:bg-muted/20 transition-colors"
+                        compact ? "companion-pr-card" : "border-border/50 px-3 py-3 shadow-none"
                       }
                     >
                       <div className={compact ? "companion-pr-summary" : "flex items-center gap-3"}>
-                        <Badge
-                          variant={
-                            pr.state === "open"
-                              ? "success"
-                              : pr.state === "merged"
-                                ? "secondary"
-                                : pr.state === "closed"
-                                  ? "destructive"
-                                  : "outline"
-                          }
-                        >
-                          #{pr.n} {pr.state}
-                        </Badge>
+                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+                          #{pr.n} <span className="capitalize">{pr.state}</span>
+                        </span>
                         <div className="min-w-0 flex-1">
                           <div
                             className={
                               compact
                                 ? "companion-pr-title"
-                                : "text-xs font-semibold text-foreground/90 truncate"
+                                : "truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]"
                             }
                           >
                             {pr.title}{" "}
@@ -2525,33 +2511,21 @@ function GitPRsPanel({
                               <span className="text-muted-foreground">(draft)</span>
                             ) : null}
                           </div>
-                          <div className="text-[10px] font-mono text-muted-foreground/70 truncate">
+                          <div className="truncate text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                             {pr.branch}
                           </div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                             {pr.author ? <span>by @{pr.author}</span> : null}
                             {pr.checksState ? (
-                              <Badge
-                                variant={
-                                  pr.checksState === "passing"
-                                    ? "success"
-                                    : pr.checksState === "failing"
-                                      ? "destructive"
-                                      : "outline"
-                                }
-                              >
-                                Checks {pr.checksState}
-                              </Badge>
+                              <span>Checks {pr.checksState}</span>
                             ) : null}
                             {pr.reviewDecision ? (
-                              <Badge variant="outline">
-                                {pr.reviewDecision.replaceAll("_", " ")}
-                              </Badge>
+                              <span>{pr.reviewDecision.replaceAll("_", " ")}</span>
                             ) : null}
                             {pr.stackMembership ? (
-                              <Badge
-                                variant="outline"
-                                className="gap-1 text-[11px] font-normal cursor-pointer hover:bg-muted/60"
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 hover:text-foreground"
                                 title={`Stack #${pr.stackMembership.number} · Layer ${pr.stackMembership.position} of ${pr.stackMembership.size}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -2561,10 +2535,10 @@ function GitPRsPanel({
                               >
                                 <Layers className="size-3 text-foreground" aria-hidden="true" />
                                 {pr.stackMembership.position}/{pr.stackMembership.size}
-                              </Badge>
+                              </button>
                             ) : null}
                             {pr.mergeability === "conflicting" ? (
-                              <Badge variant="destructive">Conflicts</Badge>
+                              <span className="text-destructive-foreground">Conflicts</span>
                             ) : null}
                             {pr.changedFiles !== undefined ? (
                               <span>{pr.changedFiles} files</span>
@@ -2579,9 +2553,7 @@ function GitPRsPanel({
                               eager={expandedPrNumber === pr.n}
                             />
                             {pr.labels.slice(0, 3).map((label) => (
-                              <Badge key={label.name} variant="secondary">
-                                {label.name}
-                              </Badge>
+                              <span key={label.name}>{label.name}</span>
                             ))}
                           </div>
                         </div>
@@ -2666,7 +2638,7 @@ function GitPRsPanel({
               </div>
 
               {mergeIntent === "merge" ? (
-                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-border/60 bg-muted/20 mt-2">
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-control border border-border/60 bg-muted/20 mt-2">
                   <span className="text-xs text-foreground/90 font-medium">
                     Delete head branch after merging
                   </span>

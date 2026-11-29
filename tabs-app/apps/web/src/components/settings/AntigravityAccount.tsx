@@ -61,10 +61,10 @@ export function AntigravityAccount({
       className="border-t border-border/60 px-4 py-4 sm:px-5"
       aria-label="Antigravity Google account"
     >
-      <div className="rounded-xl border border-border/60 bg-muted/15 p-4 space-y-4">
+      <div className="rounded-surface border border-border/60 bg-muted/15 p-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background/70">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-surface border border-border/60 bg-background/70">
               <GoogleLogo className="size-5" />
             </div>
             <div className="min-w-0 space-y-1">
@@ -116,7 +116,7 @@ export function AntigravityAccount({
             {!signedIn && !active ? (
               <Button
                 size="sm"
-                className="gap-2 rounded-full cursor-pointer"
+                className="gap-2 rounded-control cursor-pointer"
                 onClick={() => void run("provider.auth.start", { instanceId })}
               >
                 Connect Google account <ArrowUpRightIcon className="size-3.5" />
@@ -125,7 +125,7 @@ export function AntigravityAccount({
             {active && auth?.authorizationUrl ? (
               <Button
                 size="sm"
-                className="gap-2 rounded-full cursor-pointer"
+                className="gap-2 rounded-control cursor-pointer"
                 onClick={() =>
                   void ensureNativeApi()
                     .shell.openExternal(auth.authorizationUrl!)
@@ -139,7 +139,7 @@ export function AntigravityAccount({
               <Button
                 size="sm"
                 variant="outline"
-                className="rounded-full cursor-pointer"
+                className="rounded-control cursor-pointer"
                 disabled={pending}
                 onClick={() =>
                   void run("provider.auth.cancel", { instanceId, flowId: auth.flowId })

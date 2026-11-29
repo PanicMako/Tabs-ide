@@ -70,7 +70,7 @@ export function ComposerCodeLanguageSelect({
       <SelectTrigger size="xs" variant="ghost" aria-label={`Code language: ${known?.[1] ?? raw}`}>
         <SelectValue>{known?.[1] ?? raw}</SelectValue>
       </SelectTrigger>
-      <SelectPopup side="top" className="max-h-64 min-w-40">
+      <SelectPopup side="top" className="max-h-64 min-w-40 font-[family-name:var(--font-row)]">
         {!known && <SelectItem value={current}>{raw}</SelectItem>}
         {languages.map(([id, label]) => (
           <SelectItem key={label} value={id}>

@@ -46,7 +46,7 @@ export function MicrophoneOrderList({
       <SortableContext items={keys} strategy={verticalListSortingStrategy}>
         <ol
           aria-label={t("Microphones, preferred first")}
-          className="my-3 divide-y divide-border/60 rounded-lg border border-border/60"
+          className="my-3 divide-y divide-border/60 rounded-control border border-border/60"
         >
           {order.map((entry, index) => {
             const key = microphoneEntryKey(entry);
@@ -102,7 +102,7 @@ function MicrophoneRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className="flex items-center gap-2 bg-background px-2 py-1.5 first:rounded-t-lg last:rounded-b-lg"
+      className="flex items-center gap-2 bg-background px-2 py-1.5 first:rounded-t-control last:rounded-b-control"
     >
       <span
         ref={setActivatorNodeRef}

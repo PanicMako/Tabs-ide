@@ -44,7 +44,7 @@ function CollectorEndpointRow({ entry }: { entry: (typeof OTLP_SIGNALS)[number] 
       control={
         <div className="flex flex-wrap items-center gap-2">
           <Input
-            className="w-72"
+            className="w-full sm:w-72"
             aria-label={`${entry.title} endpoint`}
             aria-invalid={problem !== null}
             placeholder={entry.placeholder}

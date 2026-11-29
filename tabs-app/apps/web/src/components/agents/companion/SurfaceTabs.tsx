@@ -237,7 +237,7 @@ export function SurfaceChooser({
                   title={disabled[id]}
                   aria-keyshortcuts={key.toUpperCase()}
                   className={cn(
-                    "surface-launcher flex w-fit min-w-0 items-center rounded-full px-5 text-left focus-visible:outline-2 focus-visible:outline-ring",
+                    "surface-launcher flex w-fit min-w-0 items-center rounded-control px-5 text-left focus-visible:outline-2 focus-visible:outline-ring",
                     disabled[id] !== undefined && "cursor-not-allowed opacity-45",
                   )}
                 >
@@ -245,7 +245,7 @@ export function SurfaceChooser({
                 </button>
                 <kbd
                   aria-hidden="true"
-                  className="surface-launcher-key rounded-md bg-white/5 px-2 py-0.5 font-mono text-xs text-[#85858f]"
+                  className="surface-launcher-key rounded-control bg-white/5 px-2 py-0.5 font-mono text-xs text-[#85858f]"
                 >
                   {key.toUpperCase()}
                 </kbd>
@@ -367,7 +367,7 @@ export function SurfaceTabs({
                 style={{ "--surface-tint": surface.tint } as CSSProperties}
                 key={id}
                 className={cn(
-                  "surface-tab flex shrink-0 items-center rounded-full border",
+                  "surface-tab flex shrink-0 items-center rounded-control border",
                   isSelected(id, kind)
                     ? "surface-tab-active border-transparent text-foreground"
                     : "border-transparent text-muted-foreground",
@@ -383,14 +383,14 @@ export function SurfaceTabs({
                   aria-controls="companion-surface-body"
                   id={`surface-tab-${id}`}
                   onClick={() => (instances ? onSelectInstance?.(id) : select(kind))}
-                  className="flex h-8 items-center gap-1 rounded-l-full pl-2 pr-1.5 surface-tab-label focus-visible:outline-2 focus-visible:outline-ring"
+                  className="flex h-8 items-center gap-1 rounded-l-control pl-2 pr-1.5 surface-tab-label focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   {renderedTabs.length <= 3 && (
                     <surface.Icon aria-hidden="true" className={cn("size-3.5", surface.color)} />
                   )}
                   {label}
                   {!!counts[kind] && (
-                    <span className="rounded-md bg-muted px-1.5 font-mono text-[10px] tabular-nums">
+                    <span className="rounded-control bg-muted px-1.5 font-mono text-[10px] tabular-nums">
                       {counts[kind]}
                     </span>
                   )}
@@ -440,7 +440,7 @@ export function SurfaceTabs({
           onClick={() => {
             onChooserChange(!choosing || renderedTabs.length === 0);
           }}
-          className="surface-control flex size-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
+          className="surface-control flex size-9 shrink-0 items-center justify-center rounded-control border border-dashed border-border text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
         >
           <PlusIcon aria-hidden="true" className="size-5" />
         </button>
@@ -452,7 +452,7 @@ export function SurfaceTabs({
           aria-label={maximized ? "Restore side panel" : "Expand side panel"}
           title={maximized ? "Restore side panel" : "Expand side panel"}
           aria-pressed={maximized}
-          className="surface-control flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
+          className="surface-control flex size-8 shrink-0 items-center justify-center rounded-control text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
         >
           {maximized ? (
             <Minimize2Icon aria-hidden="true" className="size-4" />
@@ -466,7 +466,7 @@ export function SurfaceTabs({
         aria-label="Close side panel"
         title="Close side panel"
         onClick={onClosePanel}
-        className="surface-control flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
+        className="surface-control flex size-9 shrink-0 items-center justify-center rounded-control text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [-webkit-app-region:no-drag]"
       >
         <XIcon aria-hidden="true" className="size-5" />
       </button>

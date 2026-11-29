@@ -215,7 +215,7 @@ export function ProjectIssueTrackerSettings({
                         "Issues from additional teams also list for this project; agents file new issues in the primary team above unless asked for another.",
                       )}
                     </p>
-                    <div className="grid max-h-40 gap-1.5 overflow-y-auto rounded-md border border-border p-2.5">
+                    <div className="grid max-h-40 gap-1.5 overflow-y-auto rounded-control border border-border p-2.5">
                       {additionalOptions.map((option) => {
                         const checked = normalizedAdditional.includes(option.key);
                         const label = `${option.name} (${option.key})`;

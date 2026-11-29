@@ -24,8 +24,10 @@ import { ReactionBar } from "../git/PullRequestReactionBar";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import "./issue-detail-editorial.css";
 import { Failure, TrackerSelect } from "./IssueControls";
 import { IssueForm, type IssueFields } from "./IssueForm";
+import { formatRelativeLong } from "./issueFormat";
 import { issueRef, safeIssueUrl, sameNames, trackerName, type IssueQueryKey } from "./issueLogic";
 
 export interface IssueThreadActions {
@@ -78,19 +80,24 @@ const azureDevOpsCommentReactions = [
   "heart",
 ] as const satisfies readonly IssueReactionContent[];
 
+export type IssuePresentation = "classic" | "editorial";
+
 export function IssueDetailView({
   selected,
   queryKey,
   api,
   props,
   onBack,
+  presentation = "classic",
 }: {
+  presentation?: IssuePresentation;
   selected: IssueRef;
   queryKey: IssueQueryKey;
   api: NativeApi;
   props: IssueThreadActions;
   onBack: () => void;
 }) {
+  const editorial = presentation === "editorial";
   const client = useQueryClient();
   const visibility = useAtomValue(threadTagVisibilityAtom);
   const [editing, setEditing] = useState(false);
@@ -215,11 +222,42 @@ export function IssueDetailView({
       thread.title.toLocaleLowerCase().includes(threadSearch.trim().toLocaleLowerCase()),
   );
 
+  const statusControl = issue && (
+    <TrackerSelect
+      label="Issue status"
+      disabled={action.isPending || (issue.tracker === "azure-devops" && issue.states.length < 2)}
+      value={issue.state.name}
+      options={issue.states.map((state) => ({ value: state.name, label: state.name }))}
+      onChange={(state) => {
+        if (!action.isPending && state !== issue.state.name)
+          action.mutate(async () => {
+            await api.issues.setState({ ...selected, state });
+            await refreshIssues();
+          });
+      }}
+    />
+  );
+  const editButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={editing || action.isPending}
+      onClick={() => {
+        action.reset();
+        setEditing(true);
+      }}
+    >
+      Edit
+    </Button>
+  );
+
   return (
     <section
       aria-label="Issue details"
       data-issue-environment={queryKey[1]}
       data-issue-project={selected.projectId}
+      data-presentation={editorial ? "editorial" : undefined}
       className="min-w-0 overflow-y-auto p-5"
     >
       <Button
@@ -228,6 +266,7 @@ export function IssueDetailView({
         variant="ghost"
         size="sm"
         className="mb-4 md:hidden"
+        data-slot="issue-back"
         onClick={onBack}
       >
         <ArrowLeftIcon aria-hidden="true" /> Issues
@@ -240,68 +279,108 @@ export function IssueDetailView({
       )}
       {issue && (
         <div className="grid gap-5">
-          <div className="grid gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-xs text-muted-foreground">{issue.displayKey}</span>
-              {issueUrl && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={action.isPending}
-                  onClick={() => action.mutate(() => api.shell.openExternal(issueUrl))}
-                >
-                  Open in {trackerName(issue.tracker)} <ExternalLinkIcon aria-hidden="true" />
-                </Button>
+          {editorial ? (
+            <header data-slot="issue-head">
+              <p data-slot="issue-meta">
+                <span data-slot="issue-key">{issue.displayKey}</span>
+                <span>{issue.state.name}</span>
+                <span>opened {formatRelativeLong(issue.createdAt)}</span>
+              </p>
+              <h3 data-slot="issue-title">{issue.title}</h3>
+              <div data-slot="issue-actions">
+                {included[0] ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={action.isPending}
+                    onClick={() =>
+                      action.mutate(() =>
+                        props.onOpenThread(included[0]!.id, included[0]!.projectId),
+                      )
+                    }
+                  >
+                    Open conversation
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate(() => props.onStartAgent(issue))}
+                  >
+                    Start conversation
+                  </Button>
+                )}
+                {statusControl}
+                {editButton}
+                {issueUrl && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate(() => api.shell.openExternal(issueUrl))}
+                  >
+                    Open in {trackerName(issue.tracker)} <ExternalLinkIcon aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+              <dl data-slot="issue-facts">
+                <div>
+                  <dt>Assignees</dt>
+                  <dd>{issue.assignees.length > 0 ? issue.assignees.join(", ") : "Unassigned"}</dd>
+                </div>
+                <div>
+                  <dt>Labels</dt>
+                  <dd>{issue.labels.length > 0 ? issue.labels.join(", ") : "None"}</dd>
+                </div>
+                <div>
+                  <dt>Updated</dt>
+                  <dd>
+                    <time dateTime={issue.updatedAt}>{formatRelativeLong(issue.updatedAt)}</time>
+                  </dd>
+                </div>
+              </dl>
+            </header>
+          ) : (
+            <div className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground">{issue.displayKey}</span>
+                {issueUrl && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate(() => api.shell.openExternal(issueUrl))}
+                  >
+                    Open in {trackerName(issue.tracker)} <ExternalLinkIcon aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+              <h3 className="break-words text-lg font-semibold">{issue.title}</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {statusControl}
+                {editButton}
+              </div>
+              {(issue.assignees.length > 0 || issue.labels.length > 0) && (
+                <dl className="grid gap-1 break-words text-sm text-muted-foreground">
+                  {issue.assignees.length > 0 && (
+                    <div>
+                      <dt className="inline font-medium text-foreground">Assignees </dt>
+                      <dd className="inline">{issue.assignees.join(", ")}</dd>
+                    </div>
+                  )}
+                  {issue.labels.length > 0 && (
+                    <div>
+                      <dt className="inline font-medium text-foreground">Labels </dt>
+                      <dd className="inline">{issue.labels.join(", ")}</dd>
+                    </div>
+                  )}
+                </dl>
               )}
             </div>
-            <h3 className="break-words text-lg font-semibold">{issue.title}</h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <TrackerSelect
-                label="Issue status"
-                disabled={
-                  action.isPending || (issue.tracker === "azure-devops" && issue.states.length < 2)
-                }
-                value={issue.state.name}
-                options={issue.states.map((state) => ({ value: state.name, label: state.name }))}
-                onChange={(state) => {
-                  if (!action.isPending && state !== issue.state.name)
-                    action.mutate(async () => {
-                      await api.issues.setState({ ...selected, state });
-                      await refreshIssues();
-                    });
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={editing || action.isPending}
-                onClick={() => {
-                  action.reset();
-                  setEditing(true);
-                }}
-              >
-                Edit
-              </Button>
-            </div>
-            {(issue.assignees.length > 0 || issue.labels.length > 0) && (
-              <dl className="grid gap-1 break-words text-sm text-muted-foreground">
-                {issue.assignees.length > 0 && (
-                  <div>
-                    <dt className="inline font-medium text-foreground">Assignees </dt>
-                    <dd className="inline">{issue.assignees.join(", ")}</dd>
-                  </div>
-                )}
-                {issue.labels.length > 0 && (
-                  <div>
-                    <dt className="inline font-medium text-foreground">Labels </dt>
-                    <dd className="inline">{issue.labels.join(", ")}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-          </div>
+          )}
           <Failure error={action.error} />
           {editing ? (
             <IssueForm
@@ -318,7 +397,9 @@ export function IssueDetailView({
               onSave={(fields) => saveEdits(issue, fields)}
             />
           ) : (
-            <IssueMarkdown text={issue.body} empty="No description" />
+            <div data-slot="issue-body">
+              <IssueMarkdown text={issue.body} empty="No description" />
+            </div>
           )}
           {issue.reactions && (
             <ReactionBar
@@ -330,6 +411,7 @@ export function IssueDetailView({
           {linkedPullRequests.length > 0 && (
             <section
               aria-label="Linked pull requests"
+              data-slot="issue-section"
               className="grid gap-2 border-t border-border pt-4"
             >
               <h4 className="text-sm font-semibold">Linked pull requests</h4>
@@ -366,7 +448,11 @@ export function IssueDetailView({
               </ul>
             </section>
           )}
-          <section className="grid gap-3 border-t border-border pt-4" aria-label="Agent work">
+          <section
+            className="grid gap-3 border-t border-border pt-4"
+            aria-label="Agent work"
+            data-slot="issue-section"
+          >
             <h4 className="text-sm font-semibold">Agent work</h4>
             {included.length > 0 && (
               <ul className="divide-y divide-border">
@@ -412,15 +498,28 @@ export function IssueDetailView({
               </ul>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={action.isPending}
-                onClick={() => action.mutate(() => props.onStartAgent(issue))}
-              >
-                Start agent work
-              </Button>
+              {!editorial && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate(() => props.onStartAgent(issue))}
+                >
+                  Start agent work
+                </Button>
+              )}
+              {editorial && included.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate(() => props.onStartAgent(issue))}
+                >
+                  Start another
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -477,6 +576,7 @@ export function IssueDetailView({
           <section
             className="grid gap-3 border-t border-border pt-4"
             aria-labelledby={activityHeadingId}
+            data-slot="issue-section"
           >
             <h4 id={activityHeadingId} className="text-sm font-semibold">
               Activity
@@ -507,7 +607,10 @@ export function IssueDetailView({
                     const { item } = entry;
                     return (
                       <li key={`comment:${item.id}`}>
-                        <article className="grid gap-1 border-b border-border pb-3 text-sm">
+                        <article
+                          data-slot="issue-comment"
+                          className="grid gap-1 border-b border-border pb-3 text-sm"
+                        >
                           <div className="flex flex-wrap items-baseline gap-2">
                             <strong>{item.author || "Unknown author"}</strong>
                             {timestamp}
@@ -586,6 +689,7 @@ export function IssueDetailView({
             )}
             <form
               className="grid justify-items-start gap-2"
+              data-slot="issue-composer"
               onSubmit={async (event) => {
                 event.preventDefault();
                 if (action.isPending) return;

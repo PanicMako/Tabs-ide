@@ -27,7 +27,8 @@ vi.mock("~/hooks/useActiveProjectTarget", () => ({
     environmentId: "environment",
   }),
 }));
-vi.mock("~/connection/environmentApiRegistry", () => ({
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   environmentApi: async () => ({ projects: api, assets: { createUrl: api.createUrl } }),
 }));
 vi.mock("~/workspaceShellStore", async (importOriginal) => ({

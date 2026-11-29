@@ -21,6 +21,7 @@ import { SimpleSelect } from "../ui/simple-select";
 import { Switch } from "../ui/switch";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import "./source-control-settings.css";
 import {
   prepareSourceControlTokenForEnvironment,
   readPinnedSourceControlConfig,
@@ -71,7 +72,7 @@ export function TanStackSourceSettings() {
       {connected && environment ? (
         <TanStackSourceHostSettings key={environment.environmentId} environment={environment} />
       ) : (
-        <p role="status" className="px-5 py-4 text-sm text-muted-foreground">
+        <p role="status" className="sc-status">
           {t("Connect the environment to manage its TanStack Source settings.")}
         </p>
       )}
@@ -321,7 +322,7 @@ function TanStackSourceHostSettings({
         }
       />
       {error ? (
-        <p role="alert" className="px-5 py-3 text-sm text-destructive">
+        <p role="alert" className="sc-status" data-tone="error">
           {error}
         </p>
       ) : null}

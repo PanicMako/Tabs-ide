@@ -12,13 +12,14 @@ import {
   type IssueTrackerConnectionList,
   type ServerConfig,
 } from "@tabs/contracts";
-import { expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useState } from "react";
 import type { Thread } from "../../types";
 import { IssueTrackerSettings } from "../settings/IssueTrackerSettings";
-import { IssuesDialog } from "./IssuesDialog";
+import { IssuesDialog as RealIssuesDialog, type IssuesLayoutOverride } from "./IssuesDialog";
+import type { IssuesDialogProps } from "./useIssueWorkspace";
 import { AppAtomRegistryProvider } from "../../state/atomRegistry";
 import { mockFieldDictation } from "../../test/mockFieldDictation";
 import { environmentApi } from "../../connection/environmentApiRegistry";
@@ -67,6 +68,15 @@ vi.mock("../../nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../nativeApi")>()),
   readNativeApi: () => api,
 }));
+
+beforeEach(() => {
+  localStorage.removeItem("tabs.issues.layout");
+});
+
+/** The Classic tests render the original layout through the test-only override. */
+function IssuesDialog(props: IssuesDialogProps & { layoutOverride?: IssuesLayoutOverride }) {
+  return <RealIssuesDialog layoutOverride="classic" {...props} />;
+}
 
 const environmentId = EnvironmentId.make("local-environment");
 const projectId = ProjectId.make("issue-project");
@@ -1277,4 +1287,436 @@ it("opens, edits, reacts to, and creates Azure Boards work items in the owning p
     await view.unmount();
     client.clear();
   }
+});
+
+describe("Folio layout", () => {
+  const second = {
+    ...issue,
+    key: "43",
+    displayKey: "#43",
+    title: "Announce the new tab order",
+    url: "https://github.com/tabs/example/issues/43",
+    updatedAt: "2026-11-24T10:00:00Z",
+  };
+  async function renderFolio(entries: readonly IssueDetail[] = [issue, second]) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    api.issues.trackers.mockResolvedValue([scope]);
+    api.issues.list.mockClear();
+    api.issues.list.mockResolvedValue({ entries, errors: [], nextCursor: null });
+    api.issues.detail.mockImplementation(async (ref: IssueRef) =>
+      ref.key === "43"
+        ? { ...second, nextCommentCursor: null }
+        : { ...issue, nextCommentCursor: null },
+    );
+    api.issues.templates.mockResolvedValue({ templates: [], blankIssuesEnabled: true });
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <QueryClientProvider client={client}>
+          <RealIssuesDialog
+            projectId={projectId}
+            environmentId={environmentId}
+            projectName="Tabs"
+            initialIssue={null}
+            threads={[]}
+            onClose={() => {}}
+            onStartAgent={async () => {}}
+            onOpenThread={async () => {}}
+            onLinkThread={async () => {}}
+            onUnlinkThread={async () => {}}
+          />
+        </QueryClientProvider>
+      </AppAtomRegistryProvider>,
+    );
+    return {
+      dispose: async () => {
+        await view.unmount();
+        client.clear();
+      },
+    };
+  }
+
+  it("shows the count, lists issues and opens the selected one", async () => {
+    const folio = await renderFolio();
+    try {
+      await expect.element(page.getByRole("heading", { name: "2 open" })).toBeVisible();
+      await page.getByRole("button", { name: /Restore keyboard focus/ }).click();
+      await expect.element(page.getByRole("region", { name: "Issue details" })).toBeVisible();
+      await expect
+        .element(page.getByRole("heading", { name: "Restore keyboard focus" }))
+        .toBeVisible();
+      expect(api.issues.detail).toHaveBeenCalledWith(reference);
+      await expect.element(page.getByRole("button", { name: "Start conversation" })).toBeVisible();
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("changes the status filter and keeps the sort control", async () => {
+    const folio = await renderFolio();
+    try {
+      await expect.element(page.getByRole("radio", { name: /^Open/ })).toBeChecked();
+      await page.getByRole("radio", { name: "Closed" }).click();
+      await expect
+        .poll(() => api.issues.list.mock.lastCall?.[0])
+        .toMatchObject({ state: "closed" });
+      await expect.element(page.getByRole("radio", { name: /^Closed/ })).toBeChecked();
+      await expect.element(page.getByRole("combobox", { name: "Sort issues" })).toBeVisible();
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("submits the search on Enter", async () => {
+    const folio = await renderFolio();
+    try {
+      await expect.element(page.getByRole("heading", { name: "2 open" })).toBeVisible();
+      const search = page.getByRole("searchbox", { name: "Search issues" });
+      await search.fill("focus");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => api.issues.list.mock.lastCall?.[0]).toMatchObject({ query: "focus" });
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("opens the new issue form", async () => {
+    const folio = await renderFolio();
+    try {
+      await page.getByRole("button", { name: "New issue" }).click();
+      await expect.element(page.getByRole("heading", { name: "New GitHub issue" })).toBeVisible();
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("opens an issue by URL from the overflow menu", async () => {
+    const folio = await renderFolio();
+    api.issues.resolveUrl.mockResolvedValue({ ...scope, key: "43" });
+    try {
+      await page.getByRole("button", { name: "More issue actions" }).click();
+      await page.getByRole("menuitem", { name: "Open by URL" }).click();
+      await page
+        .getByRole("textbox", { name: "Issue URL" })
+        .fill("https://github.com/tabs/example/issues/43");
+      await page.getByRole("button", { name: "Open issue" }).click();
+      await expect
+        .element(page.getByRole("heading", { name: "Announce the new tab order" }))
+        .toBeVisible();
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("moves through the list with the keyboard", async () => {
+    const folio = await renderFolio();
+    try {
+      const first = page.getByRole("button", { name: /Restore keyboard focus/ });
+      await expect.element(first).toBeVisible();
+      (first.element() as HTMLElement).focus();
+      await userEvent.keyboard("j");
+      await expect
+        .element(page.getByRole("button", { name: /Announce the new tab order/ }))
+        .toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .element(page.getByRole("heading", { name: "Announce the new tab order" }))
+        .toBeVisible();
+    } finally {
+      await folio.dispose();
+    }
+  });
+
+  it("persists the layout chosen in the overflow menu and offers only Folio and Triage", async () => {
+    const folio = await renderFolio();
+    try {
+      await page.getByRole("button", { name: "More issue actions" }).click();
+      await expect.element(page.getByRole("menuitemradio", { name: "Folio" })).toBeVisible();
+      await expect
+        .element(page.getByRole("menuitemradio", { name: "Classic" }))
+        .not.toBeInTheDocument();
+      await page.getByRole("menuitemradio", { name: "Triage" }).click();
+      expect(localStorage.getItem("tabs.issues.layout")).toBe("triage");
+    } finally {
+      await folio.dispose();
+    }
+  });
+});
+
+describe("Triage layout", () => {
+  const DAY = 86_400_000;
+  const today = {
+    ...issue,
+    updatedAt: new Date(Date.now() - 60_000).toISOString(),
+    labels: ["accessibility", "bug"],
+    assignees: ["avery"],
+  };
+  const lastWeek = {
+    ...issue,
+    key: "43",
+    displayKey: "#43",
+    title: "Announce the new tab order",
+    url: "https://github.com/tabs/example/issues/43",
+    updatedAt: new Date(Date.now() - 3 * DAY - 3_600_000).toISOString(),
+    labels: [],
+  };
+  const old = {
+    ...issue,
+    key: "44",
+    displayKey: "#44",
+    title: "Retire the legacy shortcuts",
+    url: "https://github.com/tabs/example/issues/44",
+    updatedAt: new Date(Date.now() - 40 * DAY).toISOString(),
+    labels: [],
+  };
+  const entries = [today, lastWeek, old];
+
+  async function renderTriage(onStartAgent: IssuesDialogProps["onStartAgent"] = async () => {}) {
+    localStorage.setItem("tabs.issues.layout", "triage");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    api.issues.trackers.mockResolvedValue([scope]);
+    api.issues.list.mockClear();
+    api.issues.list.mockResolvedValue({ entries, errors: [], nextCursor: null });
+    api.issues.detail.mockImplementation(async (ref: IssueRef) => ({
+      ...(entries.find((item) => item.key === ref.key) ?? today),
+      nextCommentCursor: null,
+    }));
+    api.issues.templates.mockResolvedValue({ templates: [], blankIssuesEnabled: true });
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <QueryClientProvider client={client}>
+          <RealIssuesDialog
+            projectId={projectId}
+            environmentId={environmentId}
+            projectName="Tabs"
+            initialIssue={null}
+            threads={[]}
+            onClose={() => {}}
+            onStartAgent={onStartAgent}
+            onOpenThread={async () => {}}
+            onLinkThread={async () => {}}
+            onUnlinkThread={async () => {}}
+          />
+        </QueryClientProvider>
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(page.getByRole("button", { name: /Restore keyboard focus/ }))
+      .toBeVisible();
+    return {
+      bar: page.getByRole("searchbox", { name: "Search issues" }),
+      dispose: async () => {
+        await view.unmount();
+        client.clear();
+      },
+    };
+  }
+  const lastList = () => api.issues.list.mock.lastCall?.[0];
+
+  it("groups issues by recency under Today, This week and Earlier", async () => {
+    const triage = await renderTriage();
+    try {
+      await expect.element(page.getByRole("heading", { name: /^Today/ })).toBeVisible();
+      await expect.element(page.getByRole("heading", { name: /^This week/ })).toBeVisible();
+      await expect.element(page.getByRole("heading", { name: /^Earlier/ })).toBeVisible();
+      await expect.element(page.getByText("3 open")).toBeVisible();
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("turns command bar tokens into filters and writes them back as removable text", async () => {
+    const triage = await renderTriage();
+    try {
+      await triage.bar.fill('is:closed label:"needs review" focus ring');
+      await expect
+        .poll(lastList)
+        .toMatchObject({ state: "closed", labels: ["needs review"], query: "focus ring" });
+      await expect
+        .element(page.getByRole("button", { name: "Remove filter is:closed" }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: 'Remove filter label:"needs review"' }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Remove filter is:closed" }).click();
+      await expect.poll(lastList).toMatchObject({ state: "open", labels: ["needs review"] });
+      await expect.element(triage.bar).toHaveValue('label:"needs review" focus ring');
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("applies sort and assignee tokens and plain text search on Enter", async () => {
+    const triage = await renderTriage();
+    try {
+      await triage.bar.fill("assignee:avery sort:new");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(lastList).toMatchObject({ assignee: "avery", sort: "created" });
+      await triage.bar.fill("focus");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(lastList).toMatchObject({ query: "focus" });
+      expect(lastList()).not.toHaveProperty("assignee");
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("reflects filters changed elsewhere in the bar", async () => {
+    const triage = await renderTriage();
+    try {
+      await page.getByRole("combobox", { name: "Filter by status" }).click();
+      await page.getByRole("option", { name: "Closed" }).click();
+      await expect.element(triage.bar).toHaveValue("is:closed");
+      await expect.poll(lastList).toMatchObject({ state: "closed" });
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("expands a row in place with Enter and collapses it with Escape", async () => {
+    const triage = await renderTriage();
+    try {
+      const first = page.getByRole("button", { name: /Restore keyboard focus/ });
+      (first.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      const details = page.getByRole("region", { name: "Issue details" });
+      await expect.element(details).toBeVisible();
+      await expect.element(first).toHaveAttribute("aria-expanded", "true");
+      expect(api.issues.detail).toHaveBeenCalledWith(reference);
+      // The expanded row stays open while focus moves on.
+      await userEvent.keyboard("{ArrowDown}");
+      await expect
+        .element(page.getByRole("button", { name: /Announce the new tab order/ }))
+        .toHaveFocus();
+      await expect.element(details).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(page.getByRole("region", { name: "Issue details" }))
+        .not.toBeInTheDocument();
+      await expect.element(first).toHaveAttribute("aria-expanded", "false");
+      // Escape was handled by the layout, so the dialog is still open.
+      await expect.element(triage.bar).toBeVisible();
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("opens one row at a time", async () => {
+    const triage = await renderTriage();
+    try {
+      await page.getByRole("button", { name: /Restore keyboard focus/ }).click();
+      await expect.element(page.getByRole("region", { name: "Issue details" })).toBeVisible();
+      await page.getByRole("button", { name: /Announce the new tab order/ }).click();
+      await expect
+        .element(page.getByRole("heading", { name: "Announce the new tab order" }))
+        .toBeVisible();
+      await expect
+        .poll(() => document.querySelectorAll('[aria-label="Issue details"]').length)
+        .toBe(1);
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("moves between rows with the arrow keys and back to the bar from the first row", async () => {
+    const triage = await renderTriage();
+    try {
+      const first = page.getByRole("button", { name: /Restore keyboard focus/ });
+      (first.element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect
+        .element(page.getByRole("button", { name: /Announce the new tab order/ }))
+        .toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect
+        .element(page.getByRole("button", { name: /Retire the legacy shortcuts/ }))
+        .toHaveFocus();
+      await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+      await expect.element(first).toHaveFocus();
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.element(triage.bar).toHaveFocus();
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("offers named row actions and starts a conversation from a row", async () => {
+    const onStart = vi.fn(async (_issue: IssueDetail) => {});
+    const triage = await renderTriage(onStart);
+    try {
+      await page.getByRole("button", { name: /Announce the new tab order/ }).hover();
+      const actions = page.getByRole("group", { name: "Actions for #43" });
+      await expect.element(actions.getByRole("button", { name: "Copy link" })).toBeVisible();
+      await expect.element(actions.getByRole("button", { name: "Open in browser" })).toBeVisible();
+      await actions.getByRole("button", { name: "Start conversation" }).click();
+      await expect
+        .poll(() => onStart.mock.calls[0]?.[0])
+        .toMatchObject({ key: "43", title: "Announce the new tab order" });
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("opens the new issue sheet and returns focus when Escape closes it", async () => {
+    const triage = await renderTriage();
+    try {
+      await page.getByRole("button", { name: "New issue" }).click();
+      await expect.element(page.getByRole("heading", { name: "New GitHub issue" })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(page.getByRole("heading", { name: "New GitHub issue" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: "New issue" })).toHaveFocus();
+      // The shortcut opens it again.
+      (triage.bar.element() as HTMLElement).blur();
+      await userEvent.keyboard("n");
+      await expect.element(page.getByRole("heading", { name: "New GitHub issue" })).toBeVisible();
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("opens an issue by URL from the overflow menu", async () => {
+    const triage = await renderTriage();
+    api.issues.resolveUrl.mockResolvedValue({ ...scope, key: "43" });
+    try {
+      await page.getByRole("button", { name: "More issue actions" }).click();
+      await page.getByRole("menuitem", { name: "Open by URL" }).click();
+      await page
+        .getByRole("textbox", { name: "Issue URL" })
+        .fill("https://github.com/tabs/example/issues/43");
+      await page.getByRole("button", { name: "Open issue" }).click();
+      await expect
+        .element(page.getByRole("heading", { name: "Announce the new tab order" }))
+        .toBeVisible();
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("switches back to Folio from the overflow menu", async () => {
+    const triage = await renderTriage();
+    try {
+      await page.getByRole("button", { name: "More issue actions" }).click();
+      await page.getByRole("menuitemradio", { name: "Folio" }).click();
+      await expect
+        .element(page.getByRole("radiogroup", { name: "Filter by status" }))
+        .toBeVisible();
+      expect(localStorage.getItem("tabs.issues.layout")).toBe("folio");
+    } finally {
+      await triage.dispose();
+    }
+  });
+
+  it("shows the keyboard legend", async () => {
+    const triage = await renderTriage();
+    try {
+      const legend = page.getByRole("contentinfo", { name: "Keyboard shortcuts" });
+      await expect.element(legend).toBeVisible();
+      await expect.element(legend).toHaveTextContent(/Move/);
+      await expect.element(legend).toHaveTextContent(/Expand/);
+      await expect.element(legend).toHaveTextContent(/Collapse/);
+    } finally {
+      await triage.dispose();
+    }
+  });
 });

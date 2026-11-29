@@ -49,10 +49,10 @@ export function QuitKeyOverlay() {
       style={{ opacity: 0 }}
       className="pointer-events-none fixed inset-x-0 bottom-8 z-[60] flex justify-center"
     >
-      <div className="w-72 border border-border bg-popover/80 px-4 py-3 text-sm text-popover-foreground backdrop-blur-md [border-radius:var(--radius-surface)]">
+      <div className="w-72 border border-border bg-popover/80 px-4 py-3 text-sm text-popover-foreground backdrop-blur-md rounded-surface">
         <div>{view.visible ? view.label : ""}</div>
         {view.visible && view.fill !== null && (
-          <div className="mt-2 h-1 w-full overflow-hidden bg-foreground/10 [border-radius:var(--radius-control)]">
+          <div className="mt-2 h-1 w-full overflow-hidden bg-foreground/10 rounded-full">
             <div className="h-full bg-foreground/70" style={{ width: `${view.fill * 100}%` }} />
           </div>
         )}

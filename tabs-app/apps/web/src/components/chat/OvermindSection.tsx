@@ -4,9 +4,20 @@ import {
   summarizeOvermindSubagents,
   type OvermindTaskRow,
 } from "@tabs/shared/overmind";
-import { useId, useState } from "react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleXIcon,
+} from "lucide-react";
+import gsap from "gsap";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
+import { MOTION_EASE } from "../../lib/motion";
+import { useSurfaceMotionSettings } from "../../panelAnimations";
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
 import type { ServerProvider } from "@tabs/contracts";
 import { SUBAGENT_ROLE_LABELS, SubagentTeamCard, type TeamModel } from "./OvermindWorkerPicker";
 import {
@@ -18,6 +29,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import "./composer-menu.css";
+import "./overmind.css";
 
 const ACTIVE_STATUSES = new Set(["pending", "running", "waiting", "starting", "queued"]);
 const FAILED_STATUSES = new Set(["failed", "interrupted", "cancelled"]);
@@ -46,6 +59,25 @@ function statusLabel(status: string): string {
     default:
       return status;
   }
+}
+
+function StatusGlyph({ status }: { readonly status: string }) {
+  const tone = FAILED_STATUSES.has(status) || status === "waiting" ? "attention" : "quiet";
+  const Icon =
+    status === "completed"
+      ? CircleCheckIcon
+      : status === "failed" || status === "interrupted" || status === "cancelled"
+        ? CircleXIcon
+        : status === "waiting"
+          ? CircleAlertIcon
+          : ACTIVE_STATUSES.has(status) && status !== "pending" && status !== "queued"
+            ? CircleDotIcon
+            : CircleDashedIcon;
+  return (
+    <span className="ovm-glyph" data-tone={tone} aria-hidden="true">
+      <Icon className="size-3.5" />
+    </span>
+  );
 }
 
 export interface OvermindSectionProps {
@@ -102,17 +134,20 @@ export function OvermindSection(props: OvermindSectionProps) {
 
   return (
     <div aria-label="Overmind" className="space-y-1">
-      <div className="flex items-center justify-between gap-2 px-2 pt-1">
+      <div className="ovm-head">
         <div className="min-w-0">
-          <p className="text-xs font-medium">Overmind</p>
+          <p className="ovm-title">Overmind</p>
           {summary === null && (
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Splits a big goal into parallel threads — research, design, build, test — and merges
-              the result. Each task shows up in the sidebar.
+            <p className="ovm-empty">
+              Splits a big goal into parallel threads (research, design, build, test) and merges the
+              result. Each task shows up in the sidebar.
             </p>
           )}
+          {summary === null && props.disabledReason !== null && (
+            <p className="ovm-empty">{props.disabledReason}.</p>
+          )}
           {summary !== null && (
-            <p className="truncate text-[11px] tabular-nums text-muted-foreground" role="status">
+            <p className="ovm-summary" role="status">
               {summary.done} of {summary.total} done
               {summary.active > 0 ? ` · ${summary.active} running` : ""}
               {summary.attention > 0 ? ` · ${summary.attention} need attention` : ""}
@@ -120,9 +155,10 @@ export function OvermindSection(props: OvermindSectionProps) {
             </p>
           )}
         </div>
-        <button
-          type="button"
-          className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+        <Button
+          variant="ghost"
+          size="xs"
+          className="shrink-0"
           disabled={props.disabled}
           title={props.disabledReason ?? "Plan a big goal and run it as parallel sub-threads"}
           onClick={() => {
@@ -131,27 +167,24 @@ export function OvermindSection(props: OvermindSectionProps) {
           }}
         >
           {tasks.length > 0 ? "New plan" : "Start"}
-        </button>
+        </Button>
       </div>
 
       {groups.map((group) => (
         <section
           key={group.role ?? "other"}
           aria-label={`${group.role ? SUBAGENT_ROLE_LABELS[group.role] : "Other"} tasks`}
-          className="pt-1"
         >
           {/* A plan from before task types has nothing to group by. */}
           {(group.role !== null || groups.length > 1) && (
-            <div className="flex items-baseline justify-between gap-2 px-2 pb-0.5 text-[11px] text-muted-foreground">
-              <span className="font-medium">
-                {group.role ? SUBAGENT_ROLE_LABELS[group.role] : "Other"}
-              </span>
-              <span className="tabular-nums">
+            <div className="cm-heading flex items-baseline justify-between gap-2">
+              <span>{group.role ? SUBAGENT_ROLE_LABELS[group.role] : "Other"}</span>
+              <span className="ovm-group-count">
                 {group.done} of {group.tasks.length}
               </span>
             </div>
           )}
-          <ul>
+          <ul className="cm-list">
             {group.tasks.map((task) => (
               <OvermindTaskItem
                 key={task.subagentId}
@@ -181,9 +214,9 @@ export function OvermindSection(props: OvermindSectionProps) {
               <label className="sr-only" htmlFor={goalInputId}>
                 Goal
               </label>
-              <textarea
+              <Textarea
                 id={goalInputId}
-                className="min-h-28 w-full resize-none rounded-[var(--radius-control)] border border-border/60 bg-background/40 p-3 text-sm placeholder:text-muted-foreground/60 focus:border-ring focus:outline-none"
+                className="min-h-28"
                 value={goal}
                 onChange={(event) => setGoal(event.target.value)}
                 placeholder="What should Overmind get done?"
@@ -194,7 +227,7 @@ export function OvermindSection(props: OvermindSectionProps) {
                 lead={props.lead ?? null}
               />
               {error !== null && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="ovm-field-error">
                   {error}
                 </p>
               )}
@@ -229,62 +262,89 @@ function OvermindTaskItem(props: {
 }) {
   const { task } = props;
   const [expanded, setExpanded] = useState(false);
+  const motion = useSurfaceMotionSettings();
+  const resultRef = useRef<HTMLSpanElement | null>(null);
+  const heightRef = useRef<number | null>(null);
   const failed = FAILED_STATUSES.has(task.status);
   const active = ACTIVE_STATUSES.has(task.status);
+  const attention = failed || task.status === "waiting";
   const result = task.result?.trim() ?? "";
+
+  // Opening and closing the result eases the row between its two heights.
+  useLayoutEffect(() => {
+    const node = resultRef.current;
+    if (!node) return;
+    const from = heightRef.current;
+    const to = node.getBoundingClientRect().height;
+    heightRef.current = to;
+    if (from === null || !motion.active || Math.abs(from - to) < 1) return;
+    gsap.fromTo(
+      node,
+      { height: from },
+      {
+        height: to,
+        duration: motion.seconds(0.6),
+        ease: MOTION_EASE.settle,
+        clearProps: "height",
+        overwrite: true,
+      },
+    );
+    return () => {
+      gsap.killTweensOf(node);
+      gsap.set(node, { clearProps: "height" });
+    };
+  }, [expanded, motion.active, motion.seconds]);
+
   return (
-    <li className="border-b border-border/40 px-2 py-1.5 text-xs last:border-b-0">
-      <div className="flex items-baseline gap-2">
-        <span className="min-w-0 flex-1 truncate font-medium" title={task.title}>
-          {task.title}
-        </span>
-        <span
-          className={
-            failed || task.status === "waiting"
-              ? "shrink-0 text-[10px] font-medium text-destructive"
-              : "shrink-0 text-[10px] text-muted-foreground"
-          }
-        >
-          {statusLabel(task.status)}
-        </span>
-      </div>
-      {result !== "" && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={expanded ? "Hide result" : "Show result"}
-          className="mt-0.5 block w-full min-w-0 text-left text-[11px] text-muted-foreground hover:text-foreground"
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? (
-            <span className="block whitespace-pre-wrap break-words">{result}</span>
-          ) : (
-            <span className="block truncate">{resultPreview(result)}</span>
+    <li className="ovm-row">
+      <StatusGlyph status={task.status} />
+      <div className="ovm-body">
+        <div className="flex items-baseline gap-2">
+          <span className="ovm-name min-w-0 flex-1">{task.title}</span>
+          <span className="ovm-status" data-tone={attention ? "attention" : "quiet"}>
+            {statusLabel(task.status)}
+          </span>
+        </div>
+        {result !== "" && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? "Hide result" : "Show result"}
+            className="ovm-result"
+            onClick={() => setExpanded(!expanded)}
+          >
+            <span ref={resultRef} className="block overflow-hidden">
+              {expanded ? (
+                <span className="block whitespace-pre-wrap break-words">{result}</span>
+              ) : (
+                <span className="block truncate">{resultPreview(result)}</span>
+              )}
+            </span>
+          </button>
+        )}
+        <div className="ovm-meta">
+          <span className="ovm-key">{task.taskKey}</span>
+          {task.childThreadId !== null && (
+            <button
+              type="button"
+              className="ovm-link"
+              onClick={() => props.onOpenThread(task.childThreadId!)}
+            >
+              Open
+            </button>
           )}
-        </button>
-      )}
-      <div className="mt-0.5 flex items-center gap-3 text-[11px] text-muted-foreground">
-        <span className="font-mono text-[10px]">{task.taskKey}</span>
-        {task.childThreadId !== null && (
-          <button
-            type="button"
-            className="hover:text-foreground"
-            onClick={() => props.onOpenThread(task.childThreadId!)}
-          >
-            Open
-          </button>
-        )}
-        {active && props.canStop && task.childThreadId !== null && (
-          <button
-            type="button"
-            className="hover:text-foreground"
-            aria-label={`Stop subagent ${task.title}`}
-            disabled={props.stopDisabled}
-            onClick={() => props.onStop(task.subagentId, task.childThreadId!)}
-          >
-            <span role="status">{props.stopping ? "Stopping…" : "Stop"}</span>
-          </button>
-        )}
+          {active && props.canStop && task.childThreadId !== null && (
+            <button
+              type="button"
+              className="ovm-link"
+              aria-label={`Stop subagent ${task.title}`}
+              disabled={props.stopDisabled}
+              onClick={() => props.onStop(task.subagentId, task.childThreadId!)}
+            >
+              <span role="status">{props.stopping ? "Stopping…" : "Stop"}</span>
+            </button>
+          )}
+        </div>
       </div>
     </li>
   );

@@ -83,7 +83,7 @@ function PatchViewerContent(props: {
       <div className="h-full overflow-auto p-3">
         <div className="space-y-2">
           <p className="text-[11px] text-muted-foreground/75">{renderablePatch.reason}</p>
-          <pre className="rounded-md border border-border/70 bg-background/70 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-all">
+          <pre className="rounded-control border border-border/70 bg-background/70 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-all">
             {renderablePatch.text}
           </pre>
         </div>
@@ -102,7 +102,7 @@ function PatchViewerContent(props: {
         return (
           <div
             key={fileKey}
-            className="mb-2 rounded-md first:mt-2 last:mb-0"
+            className="mb-2 rounded-control first:mt-2 last:mb-0"
             onClickCapture={(event) => {
               const nativeEvent = event.nativeEvent as MouseEvent;
               const composedPath = nativeEvent.composedPath?.() ?? [];

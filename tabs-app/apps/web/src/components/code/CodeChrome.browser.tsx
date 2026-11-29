@@ -384,7 +384,7 @@ it("pulls focus to the selected workspace tool and sharpens hovered or keyboard-
   }
 });
 
-it("keeps the light rail gutter on the workspace surface and rounds both search ends", async () => {
+it("keeps the light rail gutter on the workspace surface and rounds both search ends with the control radius", async () => {
   const snapshot = snapshotThemeState();
   vi.stubGlobal("desktopBridge", { setTheme: vi.fn(async () => {}) });
   try {
@@ -422,9 +422,7 @@ it("keeps the light rail gutter on the workspace surface and rounds both search 
     expect(gutter.backgroundColor).not.toBe(rail.backgroundColor);
     const search = getComputedStyle(document.querySelector(".code-quick-open")!);
     expect(search.borderTopLeftRadius).toBe(search.borderTopRightRadius);
-    expect(parseFloat(search.borderTopLeftRadius)).toBeGreaterThanOrEqual(
-      parseFloat(search.height) / 2,
-    );
+    expect(search.borderTopLeftRadius).toBe("10px");
     await view.unmount();
   } finally {
     restoreThemeSnapshot(snapshot);
@@ -503,8 +501,8 @@ it("moves the rail selection without moving targets and clears the native spotli
   rail.style.setProperty("--primary", "#0000ff");
   rail.style.setProperty("--vscode-focusBorder", "#ff0000");
   const glow = getComputedStyle(rail, "::before");
-  // Native focus-token overrides must color both halves of the shared glow.
-  expect(glow.backgroundImage).toContain("color(srgb 1 0 0");
+  // The rail no longer paints a coloured glow; the layer only keeps its geometry.
+  expect(glow.backgroundImage).toBe("none");
   expect(rail.clientTop + parseFloat(glow.top)).toBe(0);
   expect(parseFloat(getComputedStyle(rail).borderBottomWidth) + parseFloat(glow.bottom)).toBe(0);
   expect(glow.borderTopLeftRadius).toBe(getComputedStyle(rail).borderTopLeftRadius);

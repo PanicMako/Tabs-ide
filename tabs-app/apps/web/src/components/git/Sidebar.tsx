@@ -125,7 +125,7 @@ function RailTooltip({
       {children}
       <div className="pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-100 z-50">
         <div
-          className="flex flex-col gap-0.5 px-3 py-2 rounded-lg border border-border shadow-2xl"
+          className="flex flex-col gap-0.5 px-3 py-2 rounded-control border border-border shadow-2xl"
           style={{ backgroundColor: "var(--bg-surface)", width: "190px" }}
         >
           <span className="text-xs font-medium text-foreground">{title}</span>
@@ -204,7 +204,7 @@ export function Sidebar({
             type="button"
             aria-label="Expand source control sidebar"
             onClick={() => setCollapsed(false)}
-            className="group relative w-8 h-8 rounded-lg bg-muted/50 hover:bg-muted flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            className="group relative w-8 h-8 rounded-control bg-muted/50 hover:bg-muted flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
             <Github
               aria-hidden="true"
@@ -245,7 +245,7 @@ export function Sidebar({
                   aria-label={`${n.label}. ${n.desc}`}
                   data-panel={n.id}
                   onClick={() => setPanel(n.id)}
-                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition cursor-pointer ${
+                  className={`relative w-9 h-9 rounded-control flex items-center justify-center shrink-0 transition cursor-pointer ${
                     isActive ? "bg-accent" : "bg-muted/50 hover:bg-muted"
                   }`}
                 >
@@ -258,7 +258,7 @@ export function Sidebar({
                   <Icon aria-hidden="true" size={15} className="text-foreground/90" />
                   {count ? (
                     <span
-                      className="absolute -bottom-1 -right-1 h-4 px-1 rounded-full border border-border text-[9px] font-mono flex items-center justify-center"
+                      className="absolute -bottom-1 -right-1 h-4 px-1 rounded-control border border-border text-[9px] font-mono flex items-center justify-center"
                       style={{
                         minWidth: "16px",
                         color:
@@ -306,7 +306,7 @@ export function Sidebar({
           type="button"
           aria-label="Collapse source control sidebar"
           onClick={() => setCollapsed(true)}
-          className="w-7 h-7 rounded-lg bg-muted/50 hover:bg-muted border border-border flex items-center justify-center text-muted-foreground hover:text-foreground transition shrink-0 cursor-pointer"
+          className="w-7 h-7 rounded-control bg-muted/50 hover:bg-muted border border-border flex items-center justify-center text-muted-foreground hover:text-foreground transition shrink-0 cursor-pointer"
           title="Collapse sidebar"
         >
           <ChevronLeft aria-hidden="true" size={14} />
@@ -347,7 +347,7 @@ export function Sidebar({
                 {...tabProps(n, index)}
                 data-panel={n.id}
                 onClick={() => setPanel(n.id)}
-                className={`group relative w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                className={`group relative w-full flex items-center gap-2.5 px-3 py-2 rounded-control text-left transition-colors cursor-pointer ${
                   isActive ? "bg-muted" : "hover:bg-muted/50"
                 }`}
               >
@@ -373,7 +373,7 @@ export function Sidebar({
                 </span>
                 {count ? (
                   <span
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-muted/50 border border-border/50"
+                    className="text-[10px] font-mono px-1.5 py-0.5 rounded-small bg-muted/50 border border-border/50"
                     style={{
                       color: n.id === "changes" && hasConflict ? "var(--sem-red)" : "var(--fg-40)",
                     }}

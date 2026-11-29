@@ -113,7 +113,7 @@ export function ComputerUseSettingsRow() {
               </p>
             ) : (
               <>
-                <ol className="divide-y divide-border/60 rounded-[var(--radius-control)] border border-border/60">
+                <ol className="divide-y divide-border/60 rounded-control border border-border/60">
                   {steps.map((step, index) => (
                     <li key={step.id} className="flex items-start gap-3 px-3 py-3">
                       <span

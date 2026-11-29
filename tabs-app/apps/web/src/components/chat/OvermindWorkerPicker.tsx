@@ -23,6 +23,8 @@ import {
 } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { InstanceModelPicker } from "./InstanceModelPicker";
+import "./composer-menu.css";
+import "./overmind.css";
 
 export const SUBAGENT_ROLE_LABELS: Record<SubagentRole, string> = {
   implementation: "Implementation",
@@ -118,12 +120,12 @@ function TeamRow(props: {
   readonly muted?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] items-center gap-3 py-2">
+    <div className="ovm-team-row">
       <div className="min-w-0">
-        <p className={cn("text-sm", props.muted ? "text-muted-foreground" : "font-medium")}>
+        <p className={cn("ovm-team-label", props.muted ? "text-muted-foreground" : "font-medium")}>
           {props.label}
         </p>
-        <p className="truncate text-[11px] text-muted-foreground">{props.hint}</p>
+        <p className="ovm-team-hint">{props.hint}</p>
       </div>
       <div className="flex min-w-0 items-center justify-end gap-1">{props.children}</div>
     </div>
@@ -156,10 +158,7 @@ function SubagentTeamEditor(props: {
 
   return (
     <div className="space-y-4 text-xs">
-      <section
-        aria-label="Lead"
-        className="rounded-[var(--radius-control)] border border-border/60 px-3"
-      >
+      <section aria-label="Lead" className="ovm-card px-3.5">
         <TeamRow label="Lead" hint="Plans, delegates and checks the work">
           <ModelLabel
             value={props.lead}
@@ -167,7 +166,7 @@ function SubagentTeamEditor(props: {
             fallback="This thread's model"
           />
         </TeamRow>
-        <p className="border-t border-border/50 py-2 text-[11px] text-muted-foreground">
+        <p className="ovm-note border-t border-border/50 py-2">
           The lead is this thread's model. Change it from the composer's model picker.
         </p>
       </section>
@@ -175,8 +174,8 @@ function SubagentTeamEditor(props: {
       <section aria-label="Sub-agent models" className="space-y-2">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-medium">Choose sub-agent models</p>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="ovm-team-label font-medium">Choose sub-agent models</p>
+            <p className="ovm-note">
               {settings.enabled
                 ? "Every sub-agent runs on these models, on any provider, whatever the lead asks for."
                 : "Off: the lead picks a model for each sub-agent, usually its own provider."}
@@ -193,13 +192,13 @@ function SubagentTeamEditor(props: {
         </div>
 
         {providers.length === 0 && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="ovm-note">
             Install or enable a provider in Settings to pick sub-agent models.
           </p>
         )}
 
         {settings.enabled && providers.length > 0 && (
-          <div className="divide-y divide-border/50 rounded-[var(--radius-control)] border border-border/60 px-3">
+          <div className="ovm-card divide-y divide-border/50 px-3.5">
             <TeamRow label="Default" hint="Any task without its own model">
               <ModelSlot
                 environmentId={props.environmentId}
@@ -309,9 +308,9 @@ export function SubagentTeamCard(props: {
   const overrides = SUBAGENT_ROLES.filter((role) => settings.roles[role] !== undefined).length;
   return (
     <section aria-label="Agent team" className="text-xs">
-      <div className="divide-y divide-border/50 rounded-[var(--radius-control)] border border-border/60">
-        <div className="flex items-center gap-2 px-3 py-2">
-          <span className="w-20 shrink-0 text-muted-foreground">Lead</span>
+      <div className="ovm-card">
+        <div className="ovm-card-row">
+          <span className="ovm-card-label">Lead</span>
           <span className="min-w-0 flex-1">
             <ModelLabel
               value={props.lead}
@@ -320,8 +319,8 @@ export function SubagentTeamCard(props: {
             />
           </span>
         </div>
-        <div className="flex items-center gap-2 px-3 py-2">
-          <span className="w-20 shrink-0 text-muted-foreground">Sub-agents</span>
+        <div className="ovm-card-row">
+          <span className="ovm-card-label">Sub-agents</span>
           <span className="min-w-0 flex-1">
             <ModelLabel
               value={active ? settings.workers : null}
@@ -329,7 +328,7 @@ export function SubagentTeamCard(props: {
               fallback="Lead decides"
             />
             {active && overrides > 0 && (
-              <span className="block text-[11px] text-muted-foreground">
+              <span className="ovm-note block">
                 {overrides} task type{overrides === 1 ? "" : "s"} on their own model
               </span>
             )}

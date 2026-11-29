@@ -17,7 +17,7 @@ export function TabsBrandMark({
   const colors = TABS_LOGO_VARIANTS.find((item) => item.id === (variant ?? resolved))!;
   if (colors.id === "blue-ink") {
     return (
-      <img src="/brand/blue-ink-master.png" alt={label} className={`rounded-[22%] ${className}`} />
+      <img src="/brand/blue-ink-master.png" alt={label} className={`rounded-control ${className}`} />
     );
   }
   return (

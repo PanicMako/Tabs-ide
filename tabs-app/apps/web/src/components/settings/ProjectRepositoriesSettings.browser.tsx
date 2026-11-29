@@ -64,7 +64,9 @@ it("lists folders from the project's environment and refreshes the list on resca
   await expect
     .element(page.getByText("No nested repositories or tracked folders found."))
     .toBeVisible();
-  await expect.element(list).not.toBeInTheDocument();
+  // The project root always stays listed; only the nested folder goes away.
+  await expect.element(list.getByText("Project root")).toBeVisible();
+  await expect.element(list.getByText(nested.path)).not.toBeInTheDocument();
   await view.unmount();
 });
 

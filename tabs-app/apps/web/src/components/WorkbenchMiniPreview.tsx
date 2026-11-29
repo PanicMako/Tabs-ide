@@ -87,7 +87,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
       {/* Surface Showcase Mode Switcher Deck */}
       <div className="flex items-center justify-center py-1">
         <OrbitGroup
-          className="tabs-segmented flex items-center justify-center max-w-md w-full rounded-full"
+          className="tabs-segmented flex items-center justify-center max-w-md w-full rounded-control"
           role="group"
           aria-label="Preview surface"
         >
@@ -95,7 +95,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             type="button"
             onClick={() => setSurfaceMode("ide")}
             aria-pressed={surfaceMode === "ide"}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control transition-all cursor-pointer whitespace-nowrap ${
               surfaceMode === "ide"
                 ? "bg-card text-foreground shadow-xs border border-border/60"
                 : "text-muted-foreground hover:text-foreground"
@@ -109,7 +109,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             type="button"
             onClick={() => setSurfaceMode("chat")}
             aria-pressed={surfaceMode === "chat"}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control transition-all cursor-pointer whitespace-nowrap ${
               surfaceMode === "chat"
                 ? "bg-card text-foreground shadow-xs border border-border/60"
                 : "text-muted-foreground hover:text-foreground"
@@ -123,7 +123,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             type="button"
             onClick={() => setSurfaceMode("tokens")}
             aria-pressed={surfaceMode === "tokens"}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control transition-all cursor-pointer whitespace-nowrap ${
               surfaceMode === "tokens"
                 ? "bg-card text-foreground shadow-xs border border-border/60"
                 : "text-muted-foreground hover:text-foreground"
@@ -138,7 +138,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
       {/* Surface Frame */}
       <div
         data-shape="preview"
-        className="relative flex flex-col overflow-hidden rounded-2xl border shadow-2xl transition duration-200 text-xs font-sans w-full"
+        className="relative flex flex-col overflow-hidden rounded-surface border shadow-2xl transition duration-200 text-xs font-sans w-full"
         style={{
           backgroundColor: editorBg,
           borderColor: sideBorder,
@@ -156,9 +156,9 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
         >
           <div className="flex items-center gap-2">
             <div className="flex gap-1.5">
-              <span className="size-2.5 rounded-full bg-rose-500/80" />
-              <span className="size-2.5 rounded-full bg-amber-500/80" />
-              <span className="size-2.5 rounded-full bg-emerald-500/80" />
+              <span className="size-2.5 rounded-full bg-destructive/80" />
+              <span className="size-2.5 rounded-full bg-warning/80" />
+              <span className="size-2.5 rounded-full bg-success/80" />
             </div>
             <span className="font-mono tracking-tight ml-1.5" style={{ color: titleFg }}>
               Tabs Studio — Workspace
@@ -189,7 +189,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                 }}
               >
                 <div
-                  className="p-1 rounded-md border-s-2"
+                  className="p-1 rounded-small"
                   style={{ borderColor: config.colors.primary, color: config.colors.primary }}
                 >
                   <Layers className="size-4" />
@@ -226,19 +226,19 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
 
                 <div className="flex-1 space-y-0.5 p-1.5 text-[11px]" style={{ color: sideFg }}>
                   <div
-                    className="flex items-center gap-1 rounded-md px-1.5 py-1 font-semibold"
+                    className="flex items-center gap-1 rounded-control px-1.5 py-1 font-semibold"
                     style={{ color: sideFg }}
                   >
                     <ChevronDown className="size-3" style={{ color: sideFg, opacity: 0.7 }} />
-                    <Folder className="size-3 text-sky-600 dark:text-sky-400" />
+                    <Folder className="size-3 text-info" />
                     <span style={{ color: sideFg }}>src</span>
                   </div>
                   <div
-                    className="flex items-center justify-between rounded-md px-2.5 py-1"
+                    className="flex items-center justify-between rounded-control px-2.5 py-1"
                     style={{ backgroundColor: listActiveBg, color: sideFg }}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <FileCode className="size-3 text-sky-600 dark:text-sky-400" />
+                      <FileCode className="size-3 text-info" />
                       <span className="truncate font-medium" style={{ color: sideFg }}>
                         App.tsx
                       </span>
@@ -249,22 +249,22 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                     />
                   </div>
                   <div
-                    className="flex items-center justify-between rounded-md px-2.5 py-1 hover:bg-white/5"
+                    className="flex items-center justify-between rounded-control px-2.5 py-1 hover:bg-white/5"
                     style={{ color: sideFg }}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <FileText className="size-3 text-amber-600 dark:text-amber-400" />
+                      <FileText className="size-3 text-warning" />
                       <span className="truncate" style={{ color: sideFg }}>
                         index.css
                       </span>
                     </div>
                   </div>
                   <div
-                    className="flex items-center justify-between rounded-md px-2.5 py-1 hover:bg-white/5"
+                    className="flex items-center justify-between rounded-control px-2.5 py-1 hover:bg-white/5"
                     style={{ color: sideFg }}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <FileCode className="size-3 text-emerald-600 dark:text-emerald-400" />
+                      <FileCode className="size-3 text-success" />
                       <span className="truncate" style={{ color: gitUntracked }}>
                         useTheme.ts
                       </span>
@@ -297,7 +297,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                       borderColor: sideBorder,
                     }}
                   >
-                    <span className="size-2 rounded-full bg-sky-400" />
+                    <span className="size-2 rounded-full bg-info" />
                     <span style={{ color: tabActiveFg }}>App.tsx</span>
                     <X
                       className="size-3 ms-1 cursor-pointer"
@@ -379,7 +379,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                     </div>
 
                     <div
-                      className="flex items-center gap-3 rounded-md my-0.5"
+                      className="flex items-center gap-3 rounded-control my-0.5"
                       style={{ backgroundColor: activeLineBg }}
                     >
                       <span
@@ -395,7 +395,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                         <span style={{ color: config.colors.primary }}>return </span>
                         <span
                           style={{ backgroundColor: selectionBg, color: editorFg }}
-                          className="px-0.5 rounded"
+                          className="px-0.5 rounded-small"
                         >
                           &lt;<span style={{ color: config.colors.primary }}>CustomStudio</span>{" "}
                           /&gt;
@@ -418,7 +418,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
 
                     {/* Completion Suggestion Popup */}
                     <div
-                      className="absolute bottom-3 right-12 w-48 rounded-xl border p-2 shadow-2xl z-10 space-y-1 backdrop-blur-md"
+                      className="absolute bottom-3 right-12 w-48 rounded-surface border p-2 shadow-2xl z-10 space-y-1 backdrop-blur-md"
                       style={{
                         backgroundColor: suggestBg,
                         borderColor: suggestBorder,
@@ -432,11 +432,11 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                         Completion Suggest
                       </div>
                       <div
-                        className="flex items-center justify-between rounded-lg px-2 py-1 text-[10px] font-medium"
+                        className="flex items-center justify-between rounded-control px-2 py-1 text-[10px] font-medium"
                         style={{ backgroundColor: suggestActiveBg, color: cardFg }}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[9px] font-bold text-sky-600 dark:text-sky-400">
+                          <span className="text-[9px] font-bold text-info">
                             fn
                           </span>
                           <span style={{ color: cardFg }}>renderTheme</span>
@@ -446,11 +446,11 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                         </span>
                       </div>
                       <div
-                        className="flex items-center justify-between rounded-lg px-2 py-1 text-[10px]"
+                        className="flex items-center justify-between rounded-control px-2 py-1 text-[10px]"
                         style={{ color: cardFg }}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[9px] font-bold text-purple-600 dark:text-purple-400">
+                          <span className="text-[9px] font-bold text-primary">
                             v
                           </span>
                           <span style={{ color: cardFg }}>tokenMap</span>
@@ -499,7 +499,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             >
               <div className="flex items-center gap-3">
                 <span className="flex items-center gap-1 font-semibold" style={{ color: statusFg }}>
-                  <GitBranch className="size-3 text-emerald-600 dark:text-emerald-400" />
+                  <GitBranch className="size-3 text-success" />
                   main*
                 </span>
                 <span style={{ color: statusFg, opacity: 0.75 }}>0 errors, 0 warnings</span>
@@ -519,14 +519,14 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div
-                  className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border"
+                  className="flex items-center gap-1.5 rounded-small px-3 py-1 text-xs font-semibold border"
                   style={{ backgroundColor: cardBg, color: cardFg, borderColor: sideBorder }}
                 >
                   <Bot className="size-3.5" style={{ color: config.colors.primary }} />
                   <span style={{ color: cardFg }}>Claude 3.5 Sonnet</span>
                 </div>
                 <span
-                  className="text-[10px] font-mono px-2.5 py-0.5 rounded-md font-bold"
+                  className="text-[10px] font-mono px-2.5 py-0.5 rounded-control font-bold"
                   style={{ backgroundColor: primaryBg, color: primaryFg }}
                 >
                   FAST MODE
@@ -535,7 +535,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             </div>
 
             <div
-              className="rounded-2xl border p-3.5 space-y-2 shadow-xs"
+              className="rounded-surface border p-3.5 space-y-2 shadow-xs"
               style={{ backgroundColor: cardBg, color: cardFg, borderColor: sideBorder }}
             >
               <div className="flex items-center gap-2">
@@ -547,7 +547,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
               <p className="text-xs leading-relaxed" style={{ color: cardFg, opacity: 0.9 }}>
                 I updated{" "}
                 <code
-                  className="font-mono text-[11px] px-1.5 py-0.5 rounded"
+                  className="font-mono text-[11px] px-1.5 py-0.5 rounded-small"
                   style={{ backgroundColor: sideBg, color: cardFg }}
                 >
                   useTheme.ts
@@ -557,7 +557,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             </div>
 
             <div
-              className="rounded-xl border p-3.5 space-y-2"
+              className="rounded-surface border p-3.5 space-y-2"
               style={{ backgroundColor: sideBg, color: sideFg, borderColor: sideBorder }}
             >
               <div className="flex items-center justify-between text-xs font-semibold">
@@ -572,14 +572,14 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-xs"
+                  className="px-3.5 py-1.5 rounded-control text-xs font-semibold shadow-xs"
                   style={{ backgroundColor: primaryBg, color: primaryFg }}
                 >
                   Approve Command
                 </button>
                 <button
                   type="button"
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium border opacity-80"
+                  className="px-3.5 py-1.5 rounded-control text-xs font-medium border opacity-80"
                   style={{ borderColor: sideBorder, color: sideFg }}
                 >
                   Reject
@@ -588,7 +588,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
             </div>
 
             <div
-              className="mt-auto flex items-center gap-2 rounded-2xl border p-2.5 shadow-sm"
+              className="mt-auto flex items-center gap-2 rounded-surface border p-2.5 shadow-sm"
               style={{ backgroundColor: cardBg, borderColor: sideBorder }}
             >
               <input
@@ -600,7 +600,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
               />
               <button
                 type="button"
-                className="flex size-7.5 items-center justify-center rounded-xl font-bold shadow-xs shrink-0"
+                className="flex size-7.5 items-center justify-center rounded-surface font-bold shadow-xs shrink-0"
                 style={{ backgroundColor: primaryBg, color: primaryFg }}
               >
                 <Send className="size-3.5" />
@@ -620,7 +620,7 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
               >
                 Derived Token System ({wcagResults.length} Pairs Audited)
               </span>
-              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+              <span className="text-[11px] font-semibold text-success flex items-center gap-1">
                 <Check className="size-3 stroke-[3]" />
                 100% WCAG AA Compliant
               </span>
@@ -633,23 +633,23 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                 const isAA = res.ratio >= 4.5 && res.ratio < 7.0;
 
                 let badgeStyle =
-                  "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20";
+                  "bg-warning/10 text-warning border border-warning/20";
                 let badgeLabel = `${res.ratio}:1 Fail`;
 
                 if (isAAA) {
                   badgeStyle =
-                    "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20";
+                    "bg-success/10 text-success border border-success/20";
                   badgeLabel = `${res.ratio}:1 AAA`;
                 } else if (isAA) {
                   badgeStyle =
-                    "bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20";
+                    "bg-info/10 text-info border border-info/20";
                   badgeLabel = `${res.ratio}:1 AA`;
                 }
 
                 return (
                   <div
                     key={res.fgToken}
-                    className="flex items-center justify-between rounded-2xl border p-3 text-xs shadow-xs"
+                    className="flex items-center justify-between rounded-surface border p-3 text-xs shadow-xs"
                     style={{
                       backgroundColor: cardBg,
                       borderColor: sideBorder,
@@ -671,13 +671,13 @@ export const WorkbenchMiniPreview: React.FC<WorkbenchMiniPreviewProps> = ({ conf
                     {/* Color Swatch Pill Preview */}
                     <div className="flex items-center gap-2.5 shrink-0">
                       <div
-                        className="px-2.5 py-1 rounded-xl font-mono text-[10px] font-bold border border-black/10 shadow-inner"
+                        className="px-2.5 py-1 rounded-surface font-mono text-[10px] font-bold border border-black/10 shadow-inner"
                         style={{ backgroundColor: res.bgHex, color: res.fgHex }}
                       >
                         Sample
                       </div>
                       <span
-                        className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-lg ${badgeStyle}`}
+                        className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-control ${badgeStyle}`}
                       >
                         {badgeLabel}
                       </span>

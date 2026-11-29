@@ -314,7 +314,7 @@ export function UsageDailyChart({
           size="sm"
         />
       </div>
-      <div className="w-full rounded-xl border border-border bg-card/40 p-4 backdrop-blur-sm shadow-xs">
+      <div className="w-full rounded-surface border border-border bg-card/40 p-4 backdrop-blur-sm shadow-xs">
         <div ref={plotRef} className="relative aspect-[800/220] w-full">
           <svg
             role="img"
@@ -475,7 +475,7 @@ export function UsageDailyChart({
           {/* Floating Tooltip */}
           {activePoint && hoverIndex !== null ? (
             <div
-              className="pointer-events-none absolute z-30 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-popover/95 p-3 shadow-xl backdrop-blur-md text-xs"
+              className="pointer-events-none absolute z-30 flex flex-col gap-1.5 rounded-control border border-border/80 bg-popover/95 p-3 shadow-xl backdrop-blur-md text-xs"
               ref={tooltipRef}
               style={{
                 left: "var(--usage-tooltip-left, 0px)",

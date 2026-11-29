@@ -398,7 +398,7 @@ export function WorkspaceCleanupSection({ cwd }: { cwd: string | null }) {
             )}
             {error && (
               <div
-                className="mx-4 mb-3 flex items-start gap-2 whitespace-pre-wrap rounded-[var(--radius-control)] border border-border/60 bg-foreground/5 px-3 py-2 text-xs text-foreground"
+                className="mx-4 mb-3 flex items-start gap-2 whitespace-pre-wrap rounded-control border border-border/60 bg-foreground/5 px-3 py-2 text-xs text-foreground"
                 role="alert"
               >
                 <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />

@@ -4,6 +4,7 @@ import type {
   OrchestrationV2GetThreadFindContextResult,
   OrchestrationV2SearchThreadResult,
 } from "@tabs/contracts";
+import "./chat/conversation-cards.css";
 import type { CodexArtifactTemplate } from "@tabs/client-runtime/codex-artifact-templates";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -154,7 +155,7 @@ function EarlierMessages({
       }
       data-shape="surface"
       tabIndex={0}
-      className="max-h-[min(55vh,28rem)] w-md max-w-full overflow-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-md"
+      className="max-h-[min(55vh,28rem)] w-md max-w-full overflow-auto rounded-surface border border-border bg-popover text-popover-foreground shadow-md"
     >
       {value === undefined ? (
         <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
@@ -452,7 +453,7 @@ export function ChatFindBar({
       <div
         role="search"
         aria-label="Conversation search"
-        className="flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-popover-foreground shadow-md"
+        className="flex items-center gap-1 rounded-surface border border-border bg-popover px-2.5 py-1 text-popover-foreground shadow-md"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -487,7 +488,7 @@ export function ChatFindBar({
         <span
           role="status"
           aria-live="polite"
-          className="min-w-16 text-right text-[11px] text-muted-foreground"
+          className="conv-meta min-w-16 text-right text-[11px] text-muted-foreground"
         >
           {status}
         </span>
@@ -496,7 +497,7 @@ export function ChatFindBar({
           aria-label="Previous match"
           disabled={!canStep}
           onClick={() => step(-1)}
-          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground disabled:opacity-40"
+          className="inline-flex size-6 items-center justify-center rounded-small text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <ChevronUpIcon aria-hidden="true" className="size-3.5" />
         </button>
@@ -505,7 +506,7 @@ export function ChatFindBar({
           aria-label="Next match"
           disabled={!canStep}
           onClick={() => step(1)}
-          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground disabled:opacity-40"
+          className="inline-flex size-6 items-center justify-center rounded-small text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <ChevronDownIcon aria-hidden="true" className="size-3.5" />
         </button>
@@ -513,7 +514,7 @@ export function ChatFindBar({
           type="button"
           aria-label="Close find"
           onClick={onClose}
-          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+          className="inline-flex size-6 items-center justify-center rounded-small text-muted-foreground hover:text-foreground"
         >
           <XIcon aria-hidden="true" className="size-3.5" />
         </button>

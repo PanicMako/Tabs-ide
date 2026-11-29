@@ -20,7 +20,7 @@ function ChatRouteLayout() {
           {isConversationPopout && (
             <div className="drag-region flex h-8 shrink-0 items-center justify-end border-b border-border/60 px-3">
               <button
-                className="no-drag rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="no-drag rounded-control px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={() => {
                   const route = window.location.hash
                     ? window.location.hash.slice(1)

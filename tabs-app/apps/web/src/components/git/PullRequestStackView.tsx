@@ -1,4 +1,4 @@
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import type {
   GitPullRequestStack,
   GitPullRequestStackHead,
@@ -8,13 +8,10 @@ import {
   Layers,
   GitMerge,
   RefreshCw,
-  Check,
-  TriangleAlert,
   GitPullRequest,
   CheckCircle2,
   XCircle,
   Clock,
-  ExternalLink,
 } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -53,7 +50,7 @@ function resolveLayerStateBadge(layer: GitPullRequestStackLayer) {
       label: "Merged",
       variant: "secondary" as const,
       icon: CheckCircle2,
-      colorClass: "text-purple-600 dark:text-purple-400",
+      colorClass: "text-muted-foreground",
     };
   }
   if (layer.state === "closed") {
@@ -61,7 +58,7 @@ function resolveLayerStateBadge(layer: GitPullRequestStackLayer) {
       label: "Closed",
       variant: "destructive" as const,
       icon: XCircle,
-      colorClass: "text-red-600 dark:text-red-400",
+      colorClass: "text-destructive-foreground",
     };
   }
   if (layer.isDraft) {
@@ -76,14 +73,13 @@ function resolveLayerStateBadge(layer: GitPullRequestStackLayer) {
     label: "Open",
     variant: "success" as const,
     icon: GitPullRequest,
-    colorClass: "text-emerald-600 dark:text-emerald-400",
+    colorClass: "text-foreground",
   };
 }
 
 export function PullRequestStackView({
   stack,
   currentNumber,
-  cwd,
   canMerge = true,
   canRebase = true,
   mergeMethod = "squash",
@@ -92,7 +88,6 @@ export function PullRequestStackView({
 }: PullRequestStackViewProps) {
   const [confirmation, setConfirmation] = useState<"merge" | "rebase" | null>(null);
   const [isPending, setIsPending] = useState(false);
-  const [, startTransition] = useTransition();
 
   const layers = stack.layers;
   const currentPosition = layers.findIndex((l) => l.number === currentNumber) + 1;
@@ -100,7 +95,6 @@ export function PullRequestStackView({
 
   const unmergedLayers = layers.filter((l) => l.state !== "merged");
   const hasClosedInUnmerged = unmergedLayers.some((l) => l.state === "closed");
-  const hasDraftInUnmerged = unmergedLayers.some((l) => l.isDraft);
 
   // For stack merge: all layers up to currentLayer
   const mergeSlice =
@@ -172,13 +166,13 @@ export function PullRequestStackView({
 
   return (
     <div
-      className="rounded-lg border border-border bg-card p-3.5 space-y-3 shadow-xs"
+      className="rounded-control border border-border bg-card p-3.5 space-y-3 shadow-xs"
       data-testid="pull-request-stack-view"
     >
       {/* Header bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
         <div className="flex items-center gap-2">
-          <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-foreground">
+          <div className="flex size-6 items-center justify-center rounded-small bg-primary/10 text-foreground">
             <Layers className="size-3.5" aria-hidden="true" />
           </div>
           <div>
@@ -264,7 +258,7 @@ export function PullRequestStackView({
                 key={layer.number}
                 role="listitem"
                 aria-current={isCurrent ? "true" : undefined}
-                className={`group flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 transition-colors border ${
+                className={`group flex items-center justify-between gap-3 rounded-control px-2.5 py-1.5 transition-colors border ${
                   isCurrent
                     ? "bg-primary/10 border-primary/40 font-medium"
                     : "bg-muted/30 border-transparent hover:bg-muted/60 hover:border-border/50"
@@ -339,7 +333,7 @@ export function PullRequestStackView({
       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground px-1 pt-0.5">
         <span className="text-muted-foreground/60 font-mono">↳</span>
         <span>Base branch:</span>
-        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">
+        <code className="rounded-small bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">
           {stack.base}
         </code>
       </div>
@@ -366,11 +360,11 @@ export function PullRequestStackView({
                 : `Rebase all unmerged remote branches in this stack bottom-up onto ${stack.base}. This rewrites remote branch history without touching your local worktree.`}
             </p>
 
-            <div className="max-h-48 overflow-y-auto space-y-1 rounded-md border border-border/60 bg-muted/20 p-2">
+            <div className="max-h-48 overflow-y-auto space-y-1 rounded-control border border-border/60 bg-muted/20 p-2">
               {(confirmation === "merge" ? mergeSlice : unmergedLayers).map((layer) => (
                 <div
                   key={layer.number}
-                  className="flex items-center justify-between text-xs py-1 px-1.5 rounded bg-background/50"
+                  className="flex items-center justify-between text-xs py-1 px-1.5 rounded-small bg-background/50"
                 >
                   <div className="flex items-center gap-1.5 truncate">
                     <span className="font-mono text-muted-foreground">#{layer.number}</span>

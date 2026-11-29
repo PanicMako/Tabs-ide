@@ -195,7 +195,7 @@ export function BrowserViewportResizeFrame(props: {
           height: `min(${displayed.height}px, 100%)`,
         }}
       >
-        <div className="absolute inset-0 overflow-hidden rounded-xl border border-border/70 bg-background shadow-lg">
+        <div className="absolute inset-0 overflow-hidden rounded-surface border border-border/70 bg-background shadow-lg">
           {props.children}
         </div>
         <>

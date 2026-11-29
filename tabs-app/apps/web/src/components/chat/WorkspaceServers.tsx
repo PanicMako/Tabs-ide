@@ -25,6 +25,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
+import "./workspace-actions.css";
 
 type CompanionPorts = NonNullable<DesktopPreviewTunnelTarget["companionPorts"]>;
 
@@ -86,10 +87,10 @@ function CompanionPortPicker({
           <DialogDescription>
             {t("Choose other running servers from this terminal that the Browser can reach.")}
           </DialogDescription>
-          <fieldset className="max-h-52 space-y-2 overflow-y-auto">
+          <fieldset className="max-h-52 space-y-1 overflow-y-auto">
             <legend className="sr-only">{t("Companion ports")}</legend>
             {choices.map((choice) => (
-              <label key={choice.port} className="flex items-center gap-2 text-sm">
+              <label key={choice.port} className="ws-row cursor-pointer">
                 <Checkbox
                   aria-label={t("Port {port}", { port: choice.port })}
                   checked={checked(choice)}
@@ -183,32 +184,32 @@ export function WorkspaceServers({ environmentId, threadId, projectId }: Workspa
     supportsRemotePreviewCompanions(environmentId);
 
   return (
-    <section aria-label={t("Servers")} className="space-y-1 px-2 py-1">
-      <h3 className="px-2 text-[11px] font-medium text-muted-foreground">{t("Servers")}</h3>
-      <ul className="space-y-1">
+    <section aria-label={t("Servers")} className="ws-list">
+      <h3 className="ws-heading">{t("Servers")}</h3>
+      <ul className="flex flex-col gap-px">
         {servers.map((server) => {
           const label = server.processName
             ? t("{process} on port {port}", { process: server.processName, port: server.port })
             : t("Port {port}", { port: server.port });
           const companions = canOpenCompanions ? companionPortsFor(servers, server) : [];
           return (
-            <li key={server.url} className="flex items-center gap-1">
+            <li key={server.url} className="ws-row-wrap">
               {canOpenInBrowser &&
               projectId &&
               (!remotePreview || (server.terminal && server.pid)) ? (
                 <button
                   type="button"
-                  className="surface-control flex h-8 w-full min-w-0 items-center gap-2 px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                  className="ws-row"
                   aria-label={t("Open {server} in Browser", { server: label })}
                   onClick={() => openServer(server)}
                 >
-                  <ServerIcon aria-hidden="true" className="size-3 shrink-0" />
-                  <span className="truncate">{label}</span>
+                  <ServerIcon aria-hidden="true" className="ws-row-icon size-3.5" />
+                  <span className="ws-row-name">{label}</span>
                 </button>
               ) : (
-                <span className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-xs">
-                  <ServerIcon aria-hidden="true" className="size-3 shrink-0" />
-                  <span className="truncate">{label}</span>
+                <span className="ws-row">
+                  <ServerIcon aria-hidden="true" className="ws-row-icon size-3.5" />
+                  <span className="ws-row-name">{label}</span>
                 </span>
               )}
               {companions.length > 0 ? (
@@ -227,7 +228,7 @@ export function WorkspaceServers({ environmentId, threadId, projectId }: Workspa
               {stopServer && server.canStop && server.pid !== null ? (
                 <button
                   type="button"
-                  className="surface-control flex size-8 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring"
+                  className="ws-row-action"
                   aria-label={t("Stop server on port {port}", { port: server.port })}
                   title={t("Stop server on port {port}", { port: server.port })}
                   disabled={stopping}

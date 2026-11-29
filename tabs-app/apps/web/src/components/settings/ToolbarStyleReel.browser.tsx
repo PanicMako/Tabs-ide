@@ -189,9 +189,9 @@ it("keeps Rim Light horizontal while its light sweeps and supports pausing the r
     const card = clay.element();
     const sample = card.querySelector(".nav-track")!;
     expect(getComputedStyle(card).height).toBe("148px");
-    expect(getComputedStyle(card).borderRadius).toBe("32px");
-    expect(getComputedStyle(sample).borderRadius).toBe("999px");
-    expect(getComputedStyle(sample.querySelector(".active-pill")!).borderRadius).toBe("999px");
+    expect(getComputedStyle(card).borderRadius).toBe("20px");
+    expect(getComputedStyle(sample).borderRadius).toBe("10px");
+    expect(getComputedStyle(sample.querySelector(".active-pill")!).borderRadius).toBe("6px");
     await expect
       .poll(() => {
         const rail = track.element().getBoundingClientRect();

@@ -55,7 +55,7 @@ export function PullRequestDiffStat({
   if (additions === undefined && deletions === undefined) return null;
   return (
     <span
-      className={cn("inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums", className)}
+      className={cn("inline-flex shrink-0 items-center gap-1.5 tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))]", className)}
     >
       {additions === undefined ? null : (
         <>
@@ -169,7 +169,7 @@ export function PullRequestChangeBreakdownStat({
   const trigger = (
     <span
       tabIndex={0}
-      className="inline-flex rounded-(--radius-control) focus-visible:outline-2 focus-visible:outline-ring"
+      className="inline-flex rounded-control focus-visible:outline-2 focus-visible:outline-ring"
     >
       {stat}
     </span>
@@ -241,7 +241,7 @@ function BreakdownTable({
   return (
     <table
       aria-label="Changed lines by file type"
-      className="border-separate border-spacing-x-3 text-xs"
+      className="border-separate border-spacing-x-3 text-xs [font-family:var(--font-ui-meta,var(--font-sans))]"
     >
       <thead className="sr-only">
         <tr>
@@ -273,10 +273,10 @@ function BreakdownRow({ label, counts }: { label: string; counts: LineCounts }) 
       <th scope="row" className="py-0.5 text-left font-normal">
         {label}
       </th>
-      <td className="py-0.5 text-right text-diff-addition font-mono tabular-nums">
+      <td className="py-0.5 text-right text-diff-addition tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))]">
         +{counts.additions.toLocaleString()}
       </td>
-      <td className="py-0.5 text-right text-diff-deletion font-mono tabular-nums">
+      <td className="py-0.5 text-right text-diff-deletion tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))]">
         −{counts.deletions.toLocaleString()}
       </td>
     </tr>

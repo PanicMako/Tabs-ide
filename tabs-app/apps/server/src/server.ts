@@ -686,8 +686,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(ProviderInstallationGate.layer),
   // Document text extraction (docx, xlsx, ...) runs in an isolated worker process.
   Layer.provideMerge(DocumentText.layer),
-  // Secrets that settings point at (1Password) are read on demand and held for the server's life.
-  Layer.provideMerge(SecretResolver.layer),
 );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
@@ -1226,6 +1224,9 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(RelayTracing.layerServerRelayBroker),
       Layer.provideMerge(layerHttpServer),
       Layer.provide(layerApplicationObservability),
+      // The runtime and HTTP routes both construct credential consumers. Secrets that
+      // settings point at (1Password) are read on demand and held for the server's life.
+      Layer.provide(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(FetchHttpClient.layer),
       // PR reads, Git operations, and WebSocket discovery share one process limiter.
       Layer.provide(VcsProcess.layer),

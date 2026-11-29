@@ -130,7 +130,7 @@ function SettingsSection({
         )}
         {headerAction}
       </div>
-      <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]">
+      <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden rounded-surface border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]">
         {children}
       </div>
     </section>
@@ -164,7 +164,7 @@ function ExpandableHeaderSearch({
   return (
     <div
       className={cn(
-        "relative flex h-8 items-center rounded-md border text-xs transition-all duration-300 ease-in-out overflow-hidden shrink-0",
+        "relative flex h-8 items-center rounded-control border text-xs transition-all duration-300 ease-in-out overflow-hidden shrink-0",
         isOpen
           ? "w-64 border-border bg-background shadow-xs ring-1 ring-ring/30"
           : "w-9 border-border/60 bg-background/60 hover:bg-accent/50 hover:border-border text-muted-foreground hover:text-foreground cursor-pointer justify-center",
@@ -387,7 +387,7 @@ function WhenVariableSelect({
     <Select value={value} onValueChange={(nextValue) => nextValue && onChange(nextValue)}>
       <SelectTrigger
         size="xs"
-        className="h-7 min-h-7 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-7"
+        className="h-7 min-h-7 min-w-0 flex-1 rounded-control font-mono text-xs sm:h-7"
       >
         <SelectValue placeholder="Condition" className="leading-7" />
         {unknownIdentifiers && unknownIdentifiers.length > 0 ? (
@@ -461,7 +461,7 @@ function WhenExpressionNodeEditor({
       : [condition.identifier];
 
     return (
-      <div className="flex items-center gap-2 rounded-md border border-border/70 bg-background/60 px-2 py-2">
+      <div className="flex items-center gap-2 rounded-control border border-border/70 bg-background/60 px-2 py-2">
         <Toggle
           pressed={condition.negated}
           onPressedChange={(pressed) => onChange(setConditionNegated(node, pressed))}
@@ -492,7 +492,7 @@ function WhenExpressionNodeEditor({
     return (
       <div
         className={cn(
-          "space-y-2 rounded-lg border border-border/70 bg-muted/20 p-2",
+          "space-y-2 rounded-control border border-border/70 bg-muted/20 p-2",
           depth > 0 && "border-border/50 bg-background/50",
         )}
       >
@@ -594,13 +594,13 @@ function WhenExpressionNodeEditor({
   return (
     <div
       className={cn(
-        "space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2",
+        "space-y-2 rounded-control border border-border/60 bg-muted/10 p-2",
         depth > 0 && "border-border/70 bg-background/55",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
         <Select value={operator} onValueChange={(value) => setOperator(value as BooleanOperator)}>
-          <SelectTrigger size="xs" className="h-7 min-h-7 w-24 rounded-md text-xs sm:h-7">
+          <SelectTrigger size="xs" className="h-7 min-h-7 w-24 rounded-control text-xs sm:h-7">
             <SelectValue />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false} className="w-fit min-w-24">
@@ -757,7 +757,7 @@ export function WhenExpressionBuilder({
             aria-invalid={Boolean(parseError)}
             aria-label="When expression"
             className={cn(
-              "h-8 rounded-md font-mono text-[12px] leading-8 sm:h-8 sm:leading-8",
+              "h-8 rounded-control font-mono text-[12px] leading-8 sm:h-8 sm:leading-8",
               unknownIdentifiers.length > 0 && "pr-9",
               parseError && "border-destructive/70 focus-visible:border-destructive",
             )}
@@ -785,7 +785,7 @@ export function WhenExpressionBuilder({
             onRemove={() => updateExpressionValue(undefined)}
           />
         ) : (
-          <div className="rounded-md border border-dashed border-border/60 bg-muted/10 p-3 text-center text-xs text-muted-foreground">
+          <div className="rounded-control border border-dashed border-border/60 bg-muted/10 p-3 text-center text-xs text-muted-foreground">
             Applies in all contexts. Click{" "}
             <span className="font-medium text-foreground">+ Condition</span> or{" "}
             <span className="font-medium text-foreground">+ Group</span> above to restrict when this
@@ -793,7 +793,7 @@ export function WhenExpressionBuilder({
           </div>
         )}
         {parseError ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-[1px]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-control border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-[1px]">
             Fix the expression above to continue editing visually.
           </div>
         ) : null}
@@ -888,7 +888,7 @@ function KeybindingTableRow({
   };
 
   return (
-    <div className="grid grid-cols-[minmax(190px,1.1fr)_minmax(220px,0.85fr)_minmax(210px,1fr)_60px] items-center px-4 py-1.5 rounded-lg text-sm even:bg-muted/15 hover:bg-accent/40">
+    <div className="grid grid-cols-[minmax(190px,1.1fr)_minmax(220px,0.85fr)_minmax(210px,1fr)_60px] items-center px-4 py-1.5 rounded-control text-sm even:bg-muted/15 hover:bg-accent/40">
       <div className="min-w-0 pr-4">
         <div className="flex min-w-0 items-center gap-1.5">
           <Tooltip>
@@ -912,7 +912,7 @@ function KeybindingTableRow({
             type="button"
             onClick={() => setDraft({ isRecording: true })}
             aria-label={`Edit shortcut for ${commandLabel(row.command)}`}
-            className="group inline-flex h-7 items-center gap-1.5 rounded-md border border-transparent px-1.5 outline-none transition-colors hover:border-border/70 hover:bg-background focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24"
+            className="group inline-flex h-7 items-center gap-1.5 rounded-control border border-transparent px-1.5 outline-none transition-colors hover:border-border/70 hover:bg-background focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24"
           >
             <Kbd>{displayShortcut || "Unassigned"}</Kbd>
             <span className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground/0 transition-opacity group-hover:text-muted-foreground/70 group-focus-visible:text-muted-foreground/70">
@@ -926,7 +926,7 @@ function KeybindingTableRow({
             value={isRecording ? "" : keyDraft}
             placeholder={isRecording ? "Press shortcut" : "Unassigned"}
             className={cn(
-              "h-7 w-44 rounded-md font-mono text-[12px] sm:h-7",
+              "h-7 w-44 rounded-control font-mono text-[12px] sm:h-7",
               isRecording && "border-primary/70 bg-primary/5",
             )}
             onFocus={() => setDraft({ isRecording: true })}
@@ -950,7 +950,7 @@ function KeybindingTableRow({
         <Popover>
           <PopoverTrigger
             className={cn(
-              "inline-flex h-7 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left font-mono text-[12px] text-foreground shadow-xs/5 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24",
+              "inline-flex h-7 w-full items-center justify-between gap-2 rounded-control border border-input bg-background px-2.5 text-left font-mono text-[12px] text-foreground shadow-xs/5 outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24",
               !whenDraftExpression && "text-muted-foreground",
             )}
             aria-label={`Edit when clause for ${commandLabel(row.command)}`}
@@ -1216,7 +1216,7 @@ export function KeybindingsSettings({
             <div className="space-y-1.5">
               <div className="flex items-center gap-3">
                 <SettingsPageTitle className="mb-2">Keybindings</SettingsPageTitle>
-                <span className="flex h-5 items-center justify-center rounded-full bg-primary/10 px-2 text-[11px] font-medium text-foreground">
+                <span className="flex h-5 items-center justify-center rounded-control bg-primary/10 px-2 text-[11px] font-medium text-foreground">
                   {rows.length} {rows.length === 1 ? "binding" : "bindings"}
                 </span>
               </div>
@@ -1348,7 +1348,7 @@ export function KeybindingsSettings({
           </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]">
+        <div className="relative overflow-hidden rounded-surface border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-surface before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]">
           {!isElectron ? (
             <div className="flex items-center gap-3 bg-warning/5 px-5 py-3 text-sm text-warning-foreground border-b border-border/40 font-medium">
               <InfoIcon className="size-4 shrink-0" />
@@ -1359,7 +1359,7 @@ export function KeybindingsSettings({
             </div>
           ) : (
             <div className="flex flex-col gap-2 border-b border-border/40 bg-muted/10 px-5 py-3 sm:flex-row sm:items-center sm:gap-4">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/50 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-control bg-muted/50 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
                 <InfoIcon className="size-4" />
               </div>
               <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 text-[13px] text-muted-foreground">
@@ -1488,11 +1488,11 @@ export function KeybindingsSettings({
                               key={category}
                               type="button"
                               onClick={() => setActiveTab(category)}
-                              className="group flex flex-col gap-3 rounded-xl border border-border/50 bg-card p-4 text-left transition-all hover:border-border hover:bg-muted/30 hover:shadow-md active:scale-[0.98]"
+                              className="group flex flex-col gap-3 rounded-surface border border-border/50 bg-card p-4 text-left transition-all hover:border-border hover:bg-muted/30 hover:shadow-md active:scale-[0.98]"
                             >
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2.5">
-                                  <div className="flex size-8 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground group-hover:bg-primary/10 group-hover:text-foreground transition-colors">
+                                  <div className="flex size-8 items-center justify-center rounded-control bg-muted/60 text-muted-foreground group-hover:bg-primary/10 group-hover:text-foreground transition-colors">
                                     {categoryIcons[category] ?? <KeyboardIcon className="size-5" />}
                                   </div>
                                   <span className="text-sm font-semibold text-foreground">
@@ -1523,13 +1523,13 @@ export function KeybindingsSettings({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="size-7 rounded-md hover:bg-background/80"
+                        className="size-7 rounded-control hover:bg-background/80"
                         onClick={() => setActiveTab("All")}
                       >
                         <ArrowLeftIcon className="size-4" />
                       </Button>
                       <div className="flex items-center gap-2.5">
-                        <div className="flex size-6 items-center justify-center rounded-md bg-muted/60 text-muted-foreground">
+                        <div className="flex size-6 items-center justify-center rounded-small bg-muted/60 text-muted-foreground">
                           {categoryIcons[category] ?? <KeyboardIcon className="size-3.5" />}
                         </div>
                         <span className="text-xs font-bold uppercase tracking-[0.1em] text-foreground">

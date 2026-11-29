@@ -389,7 +389,7 @@ export const CustomThemeStudioModal: React.FC<CustomThemeStudioModalProps> = ({
                   />
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-surface border border-border bg-card p-2.5">
                 <span className="text-xs font-medium">Generate colors</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
@@ -518,7 +518,7 @@ export const CustomThemeStudioModal: React.FC<CustomThemeStudioModalProps> = ({
       <Dialog open={isPreviewModalOpen} onOpenChange={setIsPreviewModalOpen}>
         <DialogPopup
           showCloseButton={false}
-          className="flex flex-col h-full max-h-[90vh] w-full max-w-5xl rounded-3xl border border-border/80 bg-card p-6 shadow-2xl space-y-4"
+          className="flex flex-col h-full max-h-[90vh] w-full max-w-5xl rounded-shell border border-border/80 bg-card p-6 shadow-2xl space-y-4"
         >
           <div className="flex items-center justify-between border-b border-border/60 pb-4">
             <div>
@@ -530,7 +530,7 @@ export const CustomThemeStudioModal: React.FC<CustomThemeStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setIsPreviewModalOpen(false)}
-              className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+              className="rounded-control p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
             >
               <X className="size-5" />
             </button>

@@ -1,5 +1,5 @@
 import type { ManagedPolicySummary } from "@tabs/contracts";
-import { Building2Icon } from "lucide-react";
+import { LockIcon } from "lucide-react";
 import { useT } from "~/i18n/I18nProvider";
 import { managedPolicySupportUrl } from "~/state/managedPolicy";
 
@@ -15,8 +15,13 @@ export function ManagedPolicyNotice({
   const t = useT();
   const supportUrl = environment ? managedPolicySupportUrl(policy.supportUrl) : undefined;
   return (
-    <p id={id} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-      <Building2Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+    <p
+      id={id}
+      data-slot="managed-policy-notice"
+      className="flex items-start gap-2 rounded-control border border-border/60 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground"
+      style={{ fontFamily: "var(--font-supporting, var(--font-sans))" }}
+    >
+      <LockIcon className="mt-0.5 size-3 shrink-0 opacity-70" aria-hidden="true" />
       <span className="min-w-0 wrap-anywhere">
         {environment
           ? t("This environment is managed by {organization}.", {

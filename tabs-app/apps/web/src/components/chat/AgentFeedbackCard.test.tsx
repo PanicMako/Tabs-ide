@@ -58,7 +58,7 @@ describe("AgentFeedbackCard", () => {
     expect(html).toContain("Don&#x27;t send");
     expect(html).toContain("Include the conversation preview");
     expect(html).toContain('type="checkbox"');
-    expect(html).not.toContain('checked=""');
+    expect(html).not.toContain('data-checked=""');
     expect(html).not.toContain("Private conversation preview");
   });
 

@@ -186,7 +186,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                       <div
                         key={`${entry.instanceId}:${m.slug}`}
                         className={cn(
-                          "group/row flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                          "group/row flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
                           isActive
                             ? "bg-accent text-accent-foreground font-medium"
                             : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
@@ -195,7 +195,7 @@ export const SettingsProviderModelPicker = memo(function SettingsProviderModelPi
                         <button
                           type="button"
                           aria-pressed={isActive}
-                          className="min-w-0 flex-1 truncate rounded-[var(--radius-control)] text-left focus-visible:outline focus-visible:outline-ring"
+                          className="min-w-0 flex-1 truncate rounded-control text-left focus-visible:outline focus-visible:outline-ring"
                           onClick={() => handleSelect(entry.instanceId, m.slug)}
                         >
                           {m.name}

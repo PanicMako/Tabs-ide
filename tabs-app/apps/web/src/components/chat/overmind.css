@@ -1,0 +1,195 @@
+/*
+ * Overmind plan and team. Quiet rows on the shared menu anatomy (composer-menu.css): section font
+ * for headings, row font for names, supporting for body copy, ui-meta for status and counts.
+ */
+.ovm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px 0;
+}
+.ovm-title {
+  font-family: var(--font-section, var(--font-display));
+  font-weight: var(--font-section-weight);
+  font-style: var(--font-section-style);
+  text-transform: var(--font-section-transform);
+  letter-spacing: var(--font-section-tracking);
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+.ovm-summary {
+  margin-top: 2px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ovm-empty {
+  margin-top: 4px;
+  max-width: 44ch;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.ovm-group-count {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.ovm-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  transition: background-color 100ms ease-out;
+}
+.ovm-row:hover,
+.ovm-row:focus-within {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.ovm-glyph {
+  display: flex;
+  height: 1.3em;
+  align-items: center;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.ovm-glyph[data-tone="attention"] {
+  color: var(--destructive);
+}
+.ovm-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.ovm-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+.ovm-status {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted-foreground);
+}
+.ovm-status[data-tone="attention"] {
+  color: var(--destructive);
+}
+.ovm-result {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-small);
+  text-align: left;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.ovm-result:hover {
+  color: var(--foreground);
+}
+.ovm-result:focus-visible,
+.ovm-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ovm-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.ovm-key {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ovm-link {
+  border-radius: var(--radius-small);
+  color: var(--muted-foreground);
+  transition: color 100ms ease-out;
+}
+.ovm-link:hover {
+  color: var(--foreground);
+}
+.ovm-link:disabled {
+  opacity: 0.5;
+}
+/* Team card and editor: one surface, hairline-divided rows. */
+.ovm-card {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: var(--radius-surface);
+}
+.ovm-card > * + * {
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.ovm-card-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+}
+.ovm-card-label {
+  width: 5.5rem;
+  flex-shrink: 0;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.ovm-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+.ovm-team-label {
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.3;
+}
+.ovm-team-hint {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.ovm-note {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.ovm-field-error {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  color: var(--destructive);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ovm-row,
+  .ovm-link {
+    transition: none;
+  }
+}

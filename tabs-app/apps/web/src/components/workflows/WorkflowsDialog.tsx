@@ -12,18 +12,38 @@ import {
   type WorkflowRunsSnapshot,
 } from "@tabs/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import {
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleIcon,
+  CircleSlashIcon,
+  CircleXIcon,
+  PauseCircleIcon,
+} from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { ManagedPolicyNotice } from "~/components/settings/ManagedPolicyNotice";
 import { policyForLockedSetting } from "~/state/managedPolicy";
-import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Radio, RadioGroup } from "~/components/ui/radio-group";
+import { Details, Summary } from "~/components/ui/disclosure";
+import { SimpleSelect } from "~/components/ui/simple-select";
 import { useConfirm } from "~/hooks/useConfirm";
 import { environmentApi, getPrimaryEnvironmentId } from "~/connection/environmentApiRegistry";
 import { openLinkedThread } from "~/connection/peerLinks";
 import { cn, randomUUID } from "~/lib/utils";
 import { useWorkflowsStore } from "./workflowsStore";
+import { formatRelativeLong } from "~/components/issues/issueFormat";
+import "./workflows.css";
 
 const questionSchema = Schema.Struct({
   title: Schema.String,
@@ -42,8 +62,50 @@ const questionSchema = Schema.Struct({
 
 const readQuestion = Schema.decodeUnknownOption(questionSchema);
 const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-const editorClasses =
-  "min-h-24 w-full rounded-[var(--radius-control)] border border-border bg-background p-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-ring";
+const editorClasses = "wf-editor";
+
+function statusLabel(status: string) {
+  const text = status.replaceAll("_", " ").replaceAll("-", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Run and step state as a quiet glyph; the status word stays in the text beside it. */
+function StatusGlyph({ status }: { status: string }) {
+  const key = status.toLowerCase();
+  const Icon =
+    key === "paused" || key === "waiting"
+      ? PauseCircleIcon
+      : key === "completed" || key === "succeeded" || key === "done"
+        ? CircleCheckIcon
+        : key === "failed" || key === "error"
+          ? CircleXIcon
+          : key === "cancelled" || key === "canceled" || key === "skipped"
+            ? CircleSlashIcon
+            : key === "pending" || key === "queued"
+              ? CircleDashedIcon
+              : CircleIcon;
+  return <Icon aria-hidden="true" className="wf-glyph" data-status={key} />;
+}
+
+function WorkflowEmpty(props: {
+  count?: string | undefined;
+  title: string;
+  line: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="wf-empty">
+      {props.count ? (
+        <span className="wf-empty-count" aria-hidden="true">
+          {props.count}
+        </span>
+      ) : null}
+      <p className="wf-empty-title">{props.title}</p>
+      <p className="wf-empty-line">{props.line}</p>
+      {props.children}
+    </div>
+  );
+}
 
 type WorkflowsApi = EnvironmentApi["workflows"];
 type RunAction = (action: () => Promise<unknown>) => void;
@@ -85,7 +147,7 @@ function QuestionAnswer(props: {
   const selected = choices.find((entry) => entry.value === choice);
   return (
     <form
-      className="space-y-2 border-t border-border py-3"
+      className="wf-question"
       onSubmit={(event) => {
         event.preventDefault();
         props.act(() =>
@@ -98,38 +160,41 @@ function QuestionAnswer(props: {
         );
       }}
     >
-      <p className="font-medium">{request.title}</p>
+      <p className="wf-step-name">{request.title}</p>
       <div className="flex flex-wrap gap-2">
         {request.links?.map(({ label, url }) => {
           const href = safeWebUrl(url);
           return href ? (
-            <a key={url} className="underline" href={href} target="_blank" rel="noreferrer">
+            <a key={url} className="wf-link" href={href} target="_blank" rel="noreferrer">
               {label}
             </a>
           ) : null;
         })}
       </div>
-      <fieldset className="space-y-1" disabled={props.busy}>
+      <fieldset disabled={props.busy}>
         <legend className="sr-only">Answer options</legend>
-        {choices.map((entry) => (
-          <label key={entry.value} className="flex items-baseline gap-2">
-            <input
-              type="radio"
-              name={workflowQuestionKey(props.question)}
-              checked={choice === entry.value}
-              onChange={() => setChoice(entry.value)}
-            />
-            <span>
-              {entry.value}
-              {entry.description ? (
-                <span className="block text-muted-foreground">{entry.description}</span>
-              ) : null}
-            </span>
-          </label>
-        ))}
+        <RadioGroup
+          aria-label="Answer options"
+          className="gap-1"
+          name={workflowQuestionKey(props.question)}
+          value={choice}
+          onValueChange={(value) => setChoice(String(value))}
+        >
+          {choices.map((entry) => (
+            <label key={entry.value} className="wf-choice">
+              <Radio value={entry.value} />
+              <span>
+                {entry.value}
+                {entry.description ? (
+                  <span className="wf-run-meta block">{entry.description}</span>
+                ) : null}
+              </span>
+            </label>
+          ))}
+        </RadioGroup>
       </fieldset>
       {selected ? (
-        <label className="block">
+        <label className="wf-field">
           {selected.requireReason ? "Reason" : "Reason (optional)"}
           <Input
             value={reason}
@@ -192,10 +257,14 @@ function Definitions(props: {
     };
   }, [props.api, props.revision]);
   return (
-    <section aria-label="Definition files" className="space-y-3">
-      {loadError ? <p role="alert">{loadError}</p> : null}
+    <section aria-label="Definition files" className="wf-defs space-y-3">
+      {loadError ? (
+        <p role="alert" className="wf-detail-text text-destructive-foreground">
+          {loadError}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-0 break-all text-xs text-muted-foreground">{files?.directory}</p>
+        <p className="wf-mono min-w-0 text-muted-foreground">{files?.directory}</p>
         <Button
           size="sm"
           variant="outline"
@@ -208,9 +277,15 @@ function Definitions(props: {
           New definition
         </Button>
       </div>
-      <ul className="divide-y divide-border">
+      {files && files.files.length === 0 ? (
+        <WorkflowEmpty
+          title="No definitions yet"
+          line="A definition is a TypeScript file that describes a workflow. Create one to get started."
+        />
+      ) : null}
+      <ul>
         {files?.files.map((file) => (
-          <li key={file.name} className="py-2">
+          <li key={file.name} className="wf-def-row">
             <Button
               size="sm"
               variant="ghost"
@@ -222,12 +297,12 @@ function Definitions(props: {
             >
               {file.name}
             </Button>
-            <span className="text-xs text-muted-foreground">{file.workflows.join(", ")}</span>
+            <span className="wf-run-meta">{file.workflows.join(", ")}</span>
           </li>
         ))}
       </ul>
       {files?.problems.map(({ message }) => (
-        <p key={message} role="status">
+        <p key={message} role="status" className="wf-detail-text">
           {message}
         </p>
       ))}
@@ -246,7 +321,7 @@ function Definitions(props: {
             });
           }}
         >
-          <label className="block">
+          <label className="wf-field">
             File name
             <Input
               value={draft.name}
@@ -255,7 +330,7 @@ function Definitions(props: {
               required
             />
           </label>
-          <label className="block">
+          <label className="wf-field">
             TypeScript
             <textarea
               className={cn(editorClasses, "min-h-56")}
@@ -266,7 +341,7 @@ function Definitions(props: {
             />
           </label>
           {problems.map(({ message }) => (
-            <p className="break-words text-sm text-destructive" key={message} role="alert">
+            <p className="wf-detail-text text-destructive-foreground" key={message} role="alert">
               {message}
             </p>
           ))}
@@ -387,26 +462,51 @@ function WorkflowContent({
     return true;
   });
   const currentDetail = detail?.run.runId === selectedId ? detail : undefined;
+  const needsYouCount = (snapshot?.runs ?? []).filter(
+    (run) => run.status === "paused" || questionRuns.has(run.runId),
+  ).length;
+  const openThread = (step: { threadId: string | null; environmentId: string | null }) => {
+    useWorkflowsStore.setState({ open: false });
+    const threadId = step.threadId as ThreadId;
+    const viaEnvironmentId = environmentId ?? getPrimaryEnvironmentId();
+    if (step.environmentId !== null) {
+      openLinkedThread({
+        environmentId: EnvironmentId.make(step.environmentId),
+        ...(viaEnvironmentId ? { viaEnvironmentId: EnvironmentId.make(viaEnvironmentId) } : {}),
+        threadId,
+      });
+      return;
+    }
+    const target = environmentId;
+    void navigate(
+      target
+        ? { to: "/$environmentId/$threadId", params: { environmentId: target, threadId } }
+        : { to: "/$threadId", params: { threadId } },
+    );
+  };
+  const noWorkflows = snapshot !== undefined && snapshot.workflows.length === 0;
   return (
-    <div className="min-h-0 overflow-auto px-5 pb-5 text-sm">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          variant={tab === "runs" ? "secondary" : "ghost"}
-          aria-pressed={tab === "runs"}
-          onClick={() => setTab("runs")}
-        >
-          Runs
-        </Button>
-        <Button
-          size="sm"
-          variant={tab === "definitions" ? "secondary" : "ghost"}
-          aria-pressed={tab === "definitions"}
-          onClick={() => setTab("definitions")}
-        >
-          Definitions
-        </Button>
-        <div className="grow" />
+    <div className="wf-root min-h-0 overflow-auto">
+      <div className="wf-bar">
+        <div className="wf-tabs">
+          <button
+            type="button"
+            className="wf-tab"
+            aria-pressed={tab === "runs"}
+            onClick={() => setTab("runs")}
+          >
+            Runs
+          </button>
+          <button
+            type="button"
+            className="wf-tab"
+            aria-pressed={tab === "definitions"}
+            onClick={() => setTab("definitions")}
+          >
+            Definitions
+          </button>
+        </div>
+        <div className="wf-spacer" />
         {policy ? <ManagedPolicyNotice policy={policy} /> : null}
         <Button
           size="sm"
@@ -451,19 +551,19 @@ function WorkflowContent({
         </Button>
       </div>
       {error ? (
-        <p className="mb-3 break-words text-destructive" role="alert">
+        <p className="wf-notice" role="alert">
           {error}
         </p>
       ) : null}
       {snapshot?.definition?.problem ? (
-        <p className="mb-3 space-y-1 text-destructive" role="alert">
+        <p className="wf-notice" role="alert">
           {snapshot.definition.problem}
         </p>
       ) : null}
       {hooks ? (
-        <section className="mb-3 border-y border-border py-3" aria-label="Workflow webhooks">
+        <section className="wf-hooks" aria-label="Workflow webhooks">
           {hooks.length === 0 ? (
-            <p>No workflow webhooks are registered.</p>
+            <p className="wf-empty-line">No workflow webhooks are registered.</p>
           ) : (
             <ul className="space-y-2">
               {hooks.map((hook) => (
@@ -471,7 +571,7 @@ function WorkflowContent({
                   <p>
                     {hook.workflow} · {hook.name}
                   </p>
-                  <code className="break-all">{hook.path}</code>
+                  <code className="wf-mono">{hook.path}</code>
                 </li>
               ))}
             </ul>
@@ -483,246 +583,265 @@ function WorkflowContent({
       ) : (
         <>
           {startOpen ? (
-            <form className="mb-3 space-y-2 border-y border-border py-3" onSubmit={start}>
-              <label className="block">
-                Workflow
-                <select
-                  className="ml-2 rounded-[var(--radius-control)] border border-border bg-background p-1"
-                  value={name || snapshot?.workflows[0]?.name || ""}
-                  onChange={(event) => setName(event.target.value)}
-                >
-                  {snapshot?.workflows.map((workflow) => (
-                    <option key={workflow.name} value={workflow.name}>
-                      {workflow.name} (v{workflow.version})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                Run key
-                <Input value={key} onChange={(event) => setKey(event.target.value)} required />
-              </label>
-              <label className="block">
-                Input (JSON)
-                <textarea
-                  className={editorClasses}
-                  value={payload}
-                  onChange={(event) => setPayload(event.target.value)}
-                  spellCheck={false}
-                  required
-                />
-              </label>
-              <Button size="sm" type="submit" disabled={busy || !key.trim()}>
-                Start
-              </Button>
-            </form>
-          ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-            <div className="flex gap-1" role="group" aria-label="Filter runs">
-              {(
-                [
-                  { id: "all", label: "All runs" },
-                  { id: "active", label: "Running" },
-                  { id: "needs-you", label: "Needs you" },
-                ] as const
-              ).map(({ id, label }) => (
-                <Button
-                  key={id}
-                  size="sm"
-                  variant={filter === id ? "secondary" : "ghost"}
-                  aria-pressed={filter === id}
-                  onClick={() => setFilter(id)}
-                >
-                  {label}
-                </Button>
-              ))}
+            <div className="wf-drawer">
+              <form className="wf-form" onSubmit={start}>
+                <div className="wf-field">
+                  <span>Workflow</span>
+                  <SimpleSelect
+                    aria-label="Workflow"
+                    className="w-full"
+                    value={name || snapshot?.workflows[0]?.name || ""}
+                    onValueChange={setName}
+                    options={(snapshot?.workflows ?? []).map((workflow) => ({
+                      value: workflow.name,
+                      label: `${workflow.name} (v${workflow.version})`,
+                    }))}
+                  />
+                </div>
+                <label className="wf-field">
+                  Run key
+                  <Input value={key} onChange={(event) => setKey(event.target.value)} required />
+                </label>
+                <label className="wf-field">
+                  Input (JSON)
+                  <textarea
+                    className={editorClasses}
+                    value={payload}
+                    onChange={(event) => setPayload(event.target.value)}
+                    spellCheck={false}
+                    required
+                  />
+                </label>
+                <div>
+                  <Button size="sm" type="submit" disabled={busy || !key.trim()}>
+                    Start
+                  </Button>
+                </div>
+              </form>
             </div>
-            <label className="flex items-center gap-1.5 text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={showSkipped}
-                onChange={(event) => setShowSkipped(event.target.checked)}
-              />
-              Show skipped
-            </label>
-          </div>
-          <div className="grid min-h-64 gap-4 sm:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
-            <section aria-label="Workflow runs">
-              {!snapshot ? (
-                <p className="py-3 text-muted-foreground" role="status">
-                  Loading runs…
-                </p>
-              ) : null}
-              {snapshot && runs.length === 0 ? (
-                <p className="py-3 text-muted-foreground">No runs to show.</p>
-              ) : null}
-              <ul className="divide-y divide-border">
-                {runs.map((run) => (
-                  <li key={run.runId}>
-                    <button
-                      type="button"
-                      aria-pressed={selectedId === run.runId}
-                      onClick={() => select(run.runId)}
-                      className="block w-full px-2 py-2.5 text-left hover:bg-muted/50 aria-pressed:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <span className="block break-words font-medium">{run.title}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {run.status} · {new Date(run.startedAt).toLocaleString()}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            <section
-              aria-label="Run details"
-              className="min-w-0 border-border pt-3 sm:border-l sm:pl-4"
+          ) : null}
+          {noWorkflows ? (
+            <WorkflowEmpty
+              count="0"
+              title="No workflows defined"
+              line="Workflows are durable, step-by-step runs that survive restarts and can pause to ask you a question. Add a definition file to create the first one."
             >
-              {selectedId && !currentDetail ? (
-                <p className="text-muted-foreground" role="status">
-                  Loading run details…
-                </p>
-              ) : null}
-              {!selectedId ? (
-                <p className="text-muted-foreground">Select a run to see its steps.</p>
-              ) : null}
-              {currentDetail ? (
-                <>
-                  <h3 className="break-words font-semibold">{currentDetail.run.title}</h3>
-                  <p className="mb-2 text-muted-foreground">
-                    {currentDetail.run.workflow} · v{currentDetail.run.version} ·{" "}
-                    {currentDetail.run.status}
+              <Button size="sm" variant="outline" onClick={() => setTab("definitions")}>
+                Open definitions
+              </Button>
+            </WorkflowEmpty>
+          ) : (
+            <div className="wf-split">
+              <section aria-label="Workflow runs" className="wf-master">
+                <div className="wf-filters" role="group" aria-label="Filter runs">
+                  {(
+                    [
+                      { id: "all", label: "All runs" },
+                      { id: "active", label: "Running" },
+                      { id: "needs-you", label: "Needs you" },
+                    ] as const
+                  ).map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="wf-filter"
+                      aria-pressed={filter === id}
+                      onClick={() => setFilter(id)}
+                    >
+                      {label}
+                      {id === "needs-you" && needsYouCount > 0 ? ` ${needsYouCount}` : ""}
+                    </button>
+                  ))}
+                  <label className="wf-skipped">
+                    <Checkbox
+                      checked={showSkipped}
+                      onCheckedChange={(checked) => setShowSkipped(checked === true)}
+                    />
+                    Show skipped
+                  </label>
+                </div>
+                {!snapshot ? (
+                  <p className="wf-empty-line px-6 py-3" role="status">
+                    Loading runs…
                   </p>
-                  {currentDetail.run.detail ? (
-                    <p className="mb-2 break-words">{currentDetail.run.detail}</p>
-                  ) : null}
-                  <div className="mb-3 flex flex-wrap gap-2">
-                    {currentDetail.run.status === "paused" ? (
-                      <Button
-                        size="sm"
-                        disabled={busy || currentDetail.run.retired}
-                        onClick={() => act(() => api.resume({ runId: currentDetail.run.runId }))}
+                ) : null}
+                {snapshot && runs.length === 0 ? (
+                  <WorkflowEmpty
+                    title={filter === "all" ? "No runs yet" : "Nothing here"}
+                    line={
+                      filter === "all"
+                        ? "Start a workflow and its runs will appear here."
+                        : filter === "active"
+                          ? "No run is in progress."
+                          : "No run is waiting on you."
+                    }
+                  />
+                ) : null}
+                <ul className="wf-list">
+                  {runs.map((run) => (
+                    <li key={run.runId}>
+                      <button
+                        type="button"
+                        aria-pressed={selectedId === run.runId}
+                        onClick={() => select(run.runId)}
+                        className="wf-run focus-visible:outline-2 focus-visible:outline-ring"
                       >
-                        Resume
-                      </Button>
+                        <StatusGlyph status={run.status} />
+                        <span className="wf-run-text">
+                          <span className="wf-run-title">{run.title}</span>
+                          <span className="wf-run-meta">
+                            {statusLabel(run.status)} ·{" "}
+                            {formatRelativeLong(new Date(run.startedAt).toISOString()) ||
+                              new Date(run.startedAt).toLocaleString()}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              <section aria-label="Run details" className="wf-detail">
+                {selectedId && !currentDetail ? (
+                  <p className="wf-empty-line" role="status">
+                    Loading run details…
+                  </p>
+                ) : null}
+                {!selectedId ? (
+                  <WorkflowEmpty
+                    count={snapshot ? String(runs.length) : undefined}
+                    title="Select a run to see its steps"
+                    line="Each step shows what ran, what it returned and any conversation it opened."
+                  />
+                ) : null}
+                {currentDetail ? (
+                  <>
+                    <h3 className="wf-detail-title">{currentDetail.run.title}</h3>
+                    <p className="wf-detail-meta">
+                      {currentDetail.run.workflow} · v{currentDetail.run.version} ·{" "}
+                      {statusLabel(currentDetail.run.status)}
+                    </p>
+                    {currentDetail.run.detail ? (
+                      <p className="wf-detail-text">{currentDetail.run.detail}</p>
                     ) : null}
-                    {currentDetail.run.endedAt === null ? (
-                      <Button
-                        size="sm"
-                        variant="destructive-outline"
-                        disabled={busy}
-                        onClick={() =>
-                          act(async () => {
-                            if (await confirm(`Cancel ${currentDetail.run.title}?`))
-                              await api.cancel({ runId: currentDetail.run.runId });
-                          })
-                        }
-                      >
-                        Cancel run
-                      </Button>
+                    <div className="wf-actions">
+                      {currentDetail.run.status === "paused" ? (
+                        <Button
+                          size="sm"
+                          disabled={busy || currentDetail.run.retired}
+                          onClick={() => act(() => api.resume({ runId: currentDetail.run.runId }))}
+                        >
+                          Resume
+                        </Button>
+                      ) : null}
+                      {currentDetail.run.endedAt === null ? (
+                        <Button
+                          size="sm"
+                          variant="destructive-outline"
+                          disabled={busy}
+                          onClick={() =>
+                            act(async () => {
+                              if (await confirm(`Cancel ${currentDetail.run.title}?`))
+                                await api.cancel({ runId: currentDetail.run.runId });
+                            })
+                          }
+                        >
+                          Cancel run
+                        </Button>
+                      ) : null}
+                      {currentDetail.run.parentRunId ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => select(currentDetail.run.parentRunId!)}
+                        >
+                          Parent run
+                        </Button>
+                      ) : null}
+                    </div>
+                    {questions
+                      .filter((question) => question.runId === currentDetail.run.runId)
+                      .map((question) => (
+                        <QuestionAnswer
+                          key={workflowQuestionKey(question)}
+                          question={question}
+                          api={api}
+                          act={act}
+                          busy={busy}
+                        />
+                      ))}
+                    {currentDetail.references.map((reference) => {
+                      const href = reference.url ? safeWebUrl(reference.url) : undefined;
+                      return href ? (
+                        <a
+                          key={reference.key}
+                          className="wf-link mr-3"
+                          href={href}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {reference.title || reference.kind}
+                        </a>
+                      ) : null;
+                    })}
+                    <h4 className="wf-section-label">Steps</h4>
+                    {currentDetail.steps.length === 0 ? (
+                      <p className="wf-empty-line">This run has not started any steps yet.</p>
+                    ) : (
+                      <ol className="wf-steps">
+                        {currentDetail.steps.map((step) => (
+                          <li key={step.name} className="wf-step">
+                            <StatusGlyph status={step.status} />
+                            <div className="wf-step-body">
+                              <p className="wf-step-name">{step.name}</p>
+                              <p className="wf-run-meta">
+                                {step.kind} · {statusLabel(step.status)}
+                                {step.attempts > 1 ? ` · attempt ${step.attempts}` : ""}
+                              </p>
+                              {step.detail ? (
+                                <p className="wf-detail-text mt-0">{step.detail}</p>
+                              ) : null}
+                              {step.said ? (
+                                <p className="wf-detail-text mt-0 whitespace-pre-wrap">
+                                  {step.said}
+                                </p>
+                              ) : null}
+                              {step.result !== null ? (
+                                <Details>
+                                  <Summary className="wf-run-meta cursor-pointer">Result</Summary>
+                                  <pre className="wf-pre mt-2">
+                                    {JSON.stringify(step.result, null, 2)}
+                                  </pre>
+                                </Details>
+                              ) : null}
+                              {step.threadId ? (
+                                <div className="pt-1">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => openThread(step)}
+                                  >
+                                    Open thread
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {currentDetail.run.result !== null ? (
+                      <Details className="mt-4">
+                        <Summary className="wf-run-meta cursor-pointer">Run result</Summary>
+                        <pre className="wf-pre mt-2">
+                          {JSON.stringify(currentDetail.run.result, null, 2)}
+                        </pre>
+                      </Details>
                     ) : null}
-                    {currentDetail.run.parentRunId ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => select(currentDetail.run.parentRunId!)}
-                      >
-                        Parent run
-                      </Button>
-                    ) : null}
-                  </div>
-                  {questions
-                    .filter((question) => question.runId === currentDetail.run.runId)
-                    .map((question) => (
-                      <QuestionAnswer
-                        key={workflowQuestionKey(question)}
-                        question={question}
-                        api={api}
-                        act={act}
-                        busy={busy}
-                      />
-                    ))}
-                  {currentDetail.references.map((reference) => {
-                    const href = reference.url ? safeWebUrl(reference.url) : undefined;
-                    return href ? (
-                      <a
-                        key={reference.key}
-                        className="mr-2 underline"
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {reference.title || reference.kind}
-                      </a>
-                    ) : null;
-                  })}
-                  <ol className="mt-3 divide-y divide-border border-t border-border">
-                    {currentDetail.steps.map((step) => (
-                      <li key={step.name} className="space-y-1 py-2">
-                        <p className="font-medium">{step.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {step.kind} · {step.status}
-                          {step.attempts > 1 ? ` · attempt ${step.attempts}` : ""}
-                        </p>
-                        {step.detail ? <p className="break-words">{step.detail}</p> : null}
-                        {step.said ? (
-                          <p className="whitespace-pre-wrap break-words">{step.said}</p>
-                        ) : null}
-                        {step.result !== null ? (
-                          <details>
-                            <summary>Result</summary>
-                            <pre className="overflow-auto whitespace-pre-wrap break-all text-xs">
-                              {JSON.stringify(step.result, null, 2)}
-                            </pre>
-                          </details>
-                        ) : null}
-                        {step.threadId ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              useWorkflowsStore.setState({ open: false });
-                              const threadId = step.threadId as ThreadId;
-                              const viaEnvironmentId = environmentId ?? getPrimaryEnvironmentId();
-                              if (step.environmentId !== null) {
-                                openLinkedThread({
-                                  environmentId: EnvironmentId.make(step.environmentId),
-                                  ...(viaEnvironmentId
-                                    ? { viaEnvironmentId: EnvironmentId.make(viaEnvironmentId) }
-                                    : {}),
-                                  threadId,
-                                });
-                                return;
-                              }
-                              const target = environmentId;
-                              void navigate(
-                                target
-                                  ? {
-                                      to: "/$environmentId/$threadId",
-                                      params: { environmentId: target, threadId },
-                                    }
-                                  : { to: "/$threadId", params: { threadId } },
-                              );
-                            }}
-                          >
-                            Open thread
-                          </Button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
-                  {currentDetail.run.result !== null ? (
-                    <details className="border-t border-border pt-2">
-                      <summary>Run result</summary>
-                      <pre className="overflow-auto whitespace-pre-wrap break-all text-xs">
-                        {JSON.stringify(currentDetail.run.result, null, 2)}
-                      </pre>
-                    </details>
-                  ) : null}
-                </>
-              ) : null}
-            </section>
-          </div>
+                  </>
+                ) : null}
+              </section>
+            </div>
+          )}
         </>
       )}
       {confirmDialog}
@@ -773,26 +892,26 @@ function EnvironmentWorkflows({ environmentId }: { environmentId: string | null 
     );
   }
   return (
-    <div className="space-y-3 px-5 pb-5 text-sm">
+    <div className="wf-root">
       {error ? (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="wf-notice">
           {error}
         </p>
       ) : null}
       {!api && !error ? (
-        <p role="status" className="text-muted-foreground">
+        <p role="status" className="wf-empty-line px-6 py-4">
           Connecting to the environment…
         </p>
       ) : null}
       {api ? (
-        <>
-          <p>Workflows are disabled for this environment.</p>
-          <p className="text-muted-foreground">
-            Workflow definition files run as code with the server’s permissions.
-          </p>
+        <WorkflowEmpty
+          title="Workflows are disabled for this environment."
+          line="Workflow definition files run as code with the server’s permissions."
+        >
           {policy ? <ManagedPolicyNotice policy={policy} /> : null}
           <Button
             size="sm"
+            className="mt-2"
             disabled={working || Boolean(policy)}
             onClick={() => {
               setWorking(true);
@@ -804,7 +923,7 @@ function EnvironmentWorkflows({ environmentId }: { environmentId: string | null 
           >
             Enable workflows
           </Button>
-        </>
+        </WorkflowEmpty>
       ) : null}
     </div>
   );
@@ -818,6 +937,9 @@ export function WorkflowsDialog() {
       <DialogPopup className="max-w-4xl">
         <DialogHeader>
           <DialogTitle>Workflows</DialogTitle>
+          <DialogDescription>
+            Durable, step-by-step runs that can pause to ask you.
+          </DialogDescription>
         </DialogHeader>
         {open ? (
           <EnvironmentWorkflows key={environmentId ?? "primary"} environmentId={environmentId} />

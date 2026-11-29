@@ -175,7 +175,7 @@ export function ExtensionToolSurface(props: {
                 type="button"
                 onClick={handleRetry}
                 aria-label={`Retry opening ${props.label}`}
-                className="inline-flex h-8 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                className="inline-flex h-8 items-center justify-center rounded-control bg-primary px-3 text-xs font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 Retry
               </button>

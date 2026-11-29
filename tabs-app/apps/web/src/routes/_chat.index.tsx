@@ -104,7 +104,7 @@ function ChatIndexRouteView() {
           <div className="mt-7 flex justify-center">
             <Button
               size="lg"
-              className="rounded-full px-5"
+              className="rounded-control px-5"
               onClick={() =>
                 void handleNewThread(activeProject.id, {
                   environmentId: activeProject.environmentId,

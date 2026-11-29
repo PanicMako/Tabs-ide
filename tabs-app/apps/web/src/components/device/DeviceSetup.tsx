@@ -65,7 +65,7 @@ export function DeviceSetup({ api }: { api: DeviceApi }) {
           ) : (
             <button
               type="button"
-              className="sl-primary rounded-full"
+              className="sl-primary rounded-control"
               disabled={busy || starting}
               onClick={() => void startHub()}
             >
@@ -115,7 +115,7 @@ export function DeviceSetup({ api }: { api: DeviceApi }) {
       <div className="dv-actions">
         <button
           type="button"
-          className="sl-primary rounded-full"
+          className="sl-primary rounded-control"
           disabled={!hubDone || busy}
           onClick={() => void finish()}
         >

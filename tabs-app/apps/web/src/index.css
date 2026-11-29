@@ -183,7 +183,7 @@ html[data-interface-study="dark"] .panel-animation-pill {
   right: 22%;
   bottom: -1px;
   height: 1.5px;
-  border-radius: 2px;
+  border-radius: var(--radius-small);
   background: linear-gradient(90deg, transparent, var(--seg-lit-glow), transparent);
   opacity: 0.7;
   filter: blur(0.5px);
@@ -560,6 +560,29 @@ svg[class*="lucide-loader"].animate-spin {
   );
 }
 
+/* The four corner radii, by role (see radii.css). `@theme static` emits the variables on :root
+   for raw CSS and generates the `rounded-small|control|surface|shell` utilities. The legacy names
+   below are aliases for third-party code only; new code uses the four tokens. */
+@theme static {
+  --radius-small: 6px;
+  --radius-control: 10px;
+  --radius-surface: 14px;
+  --radius-shell: 20px;
+  --radius-full: 9999px;
+  --radius-xs: var(--radius-small);
+  --radius-sm: var(--radius-small);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-surface);
+  --radius-2xl: var(--radius-surface);
+  --radius-3xl: var(--radius-shell);
+  --radius-4xl: var(--radius-shell);
+  --radius-tile: var(--radius-control);
+  --radius-joined: var(--radius-control);
+  --radius-preview: var(--radius-surface);
+  --radius-thumbnail: var(--radius-surface);
+}
+
 @theme inline {
   --animate-skeleton: skeleton 2s -1s infinite linear;
   /* Every CSS transition without its own timing (hovers, toggles, toasts, collapsibles) uses the
@@ -621,14 +644,6 @@ svg[class*="lucide-loader"].animate-spin {
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-xs: var(--radius-surface);
-  --radius-sm: var(--radius-surface);
-  --radius-md: var(--radius-surface);
-  --radius-lg: var(--radius-surface);
-  --radius-xl: var(--radius-surface);
-  --radius-2xl: var(--radius-surface);
-  --radius-3xl: var(--radius-surface);
-  --radius-4xl: var(--radius-surface);
   --animate-shooting-star: shooting-star 8.5s infinite linear;
   --animate-single-sweep: single-sweep 1.2s ease-out forwards;
   @keyframes skeleton {
@@ -2176,19 +2191,18 @@ label:has(> select#reasoning-effort) select {
   background-color: var(--app-chrome-background, var(--background));
   border: 1px solid var(--border);
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
 .nav-tab {
-  --radius-surface: 999px;
   position: relative;
   z-index: 10;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-small);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -2239,7 +2253,7 @@ label:has(> select#reasoning-effort) select {
   position: absolute;
   inset-block: 4px;
   left: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-small);
   pointer-events: none;
   transition:
     transform 0.32s cubic-bezier(0.25, 1.1, 0.4, 1.05),
@@ -3486,7 +3500,7 @@ html :is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"]) textarea:
   position: absolute;
   inset: 0 auto 0 0;
   width: 32%;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--foreground) 28%, transparent);
   animation: git-loading-slider-run 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }

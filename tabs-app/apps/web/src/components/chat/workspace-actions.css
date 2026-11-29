@@ -16,7 +16,6 @@
   border: 1px solid var(--border);
   background: var(--card);
   border-radius: var(--radius-surface);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 .workspace-action-identity {
   display: flex;
@@ -64,8 +63,8 @@
   font-size: 13px;
 }
 .workspace-action-tabs > button[aria-selected="true"] {
-  background: var(--foreground);
-  color: var(--background);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
   flex: 1.6;
 }
 .workspace-action-tabs > button:not([aria-selected="true"]) > span {
@@ -180,23 +179,23 @@
 .workspace-action-tabs > button[aria-selected="true"] {
   flex: 1 1 auto;
   padding-inline: 12px;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
 }
 .workspace-git > .workspace-branch-card {
   padding: 12px;
-  border-radius: var(--radius-thumbnail);
+  border-radius: var(--radius-surface);
 }
 .workspace-branch-card > div:first-child {
   min-width: 0;
 }
 .workspace-branch-card .workspace-pinned-branch {
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   padding: 10px 14px;
 }
 .workspace-pull-request {
   padding: 14px 18px;
-  border-radius: var(--radius-thumbnail) !important;
+  border-radius: var(--radius-surface) !important;
 }
 .workspace-pull-request > span {
   overflow-wrap: anywhere;
@@ -271,4 +270,179 @@
 :has(> .agents-tab[data-collapsed="false"]) .chat-workspace-root {
   --composer-column-width: calc(clamp(48rem, 64cqi, 60rem) * 0.85);
   --chat-column-width: var(--composer-column-width);
+}
+
+/* Quiet lists in the workspace panes (servers, side chats, context): a heading in the section
+   role, unrounded rows at rest, a control-radius background on hover only. */
+.ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 4px 8px;
+}
+.ws-heading {
+  padding: 4px 8px;
+  font-family: var(--font-section, var(--font-display));
+  font-weight: var(--font-section-weight);
+  font-style: var(--font-section-style);
+  text-transform: var(--font-section-transform);
+  letter-spacing: var(--font-section-tracking);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.ws-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  text-align: left;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+button.ws-row,
+a.ws-row {
+  transition: background-color 100ms ease-out;
+}
+button.ws-row:hover,
+a.ws-row:hover,
+.ws-row-wrap:hover > button.ws-row {
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+button.ws-row:focus-visible,
+a.ws-row:focus-visible,
+.ws-row-action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-control);
+}
+.ws-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.ws-row-icon {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.ws-row-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-row-meta {
+  flex-shrink: 0;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ws-row-action {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  transition:
+    background-color 100ms ease-out,
+    color 100ms ease-out;
+}
+.ws-row-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+}
+.ws-row-action:disabled {
+  opacity: 0.4;
+}
+.ws-usage-bar {
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+.ws-usage-fill {
+  height: 100%;
+  background: var(--foreground);
+  opacity: 0.7;
+  transition: width 200ms ease-out;
+}
+.ws-text-action {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  padding: 2px 4px;
+  border-radius: var(--radius-small);
+}
+.ws-text-action:hover:not(:disabled) {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.ws-text-action:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.ws-text-action:disabled {
+  opacity: 0.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.ws-row,
+  .ws-row-action,
+  .ws-usage-fill {
+    transition: none;
+  }
+}
+
+/* Agent and automation rows: status glyph, name over one quiet meta line, status word, overflow. */
+.ws-agent-row {
+  padding: 6px 8px;
+  transition: background-color 100ms ease-out;
+}
+.ws-agent-row:hover {
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.ws-agent-glyph {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.ws-agent-main {
+  min-width: 0;
+}
+.ws-agent-title {
+  display: block;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.ws-agent-meta {
+  display: block;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.ws-field-label {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-agent-row {
+    transition: none;
+  }
 }

@@ -5,7 +5,6 @@
 
 .project-source-picker[data-slot="command-dialog-popup"] {
   --source-gutter: 28px;
-  --source-row-radius: min(var(--radius-control), calc(var(--radius-surface) * 0.55));
   max-width: 624px;
   max-height: min(620px, 82dvh);
   overflow: auto;
@@ -107,7 +106,7 @@
   min-height: 48px;
   gap: 10px;
   padding: 7px 8px;
-  border-radius: var(--source-row-radius) !important;
+  border-radius: var(--radius-control) !important;
 }
 
 .project-source-options [data-slot="command-item"][data-result-active] {

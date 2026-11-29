@@ -22,6 +22,7 @@ import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
 import { Switch } from "../../ui/switch";
 import { Textarea } from "../../ui/textarea";
+import "../quiet-list.css";
 
 function formatSelectors(selectors: readonly UsageModelSelector[] = []) {
   return selectors
@@ -105,66 +106,87 @@ function UsageHistoryFields({ onSaved }: { readonly onSaved: () => void }) {
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor={unlimitedId}>Keep history indefinitely</Label>
-            <Switch
-              id={unlimitedId}
-              checked={unlimited}
-              disabled={saving}
-              onCheckedChange={setUnlimited}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={daysId}>Days to keep</Label>
-            <Input
-              id={daysId}
-              type="number"
-              min={1}
-              step={1}
-              required
-              disabled={saving || unlimited}
-              value={days}
-              onChange={(event) => setDays(event.target.value)}
-            />
-          </div>
-          <p id={helpId} className="text-sm text-muted-foreground">
-            Enter one model ID per line. Use a provider in brackets to scope a rule, for example
-            [codex] gpt-5. Exclude rules take precedence.
-          </p>
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor={includeOnlyId}>Only include listed models</Label>
-            <Switch
-              id={includeOnlyId}
-              checked={includeOnly}
-              disabled={saving}
-              onCheckedChange={setIncludeOnly}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={includeId}>Include models</Label>
-            <Textarea
-              id={includeId}
-              aria-describedby={helpId}
-              rows={3}
-              disabled={saving || !includeOnly}
-              value={includeText}
-              onChange={(event) => setIncludeText(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={excludeId}>Exclude models</Label>
-            <Textarea
-              id={excludeId}
-              aria-describedby={helpId}
-              rows={3}
-              disabled={saving}
-              value={excludeText}
-              onChange={(event) => setExcludeText(event.target.value)}
-            />
-          </div>
+        <div className="flex flex-col">
+          <section className="flex flex-col gap-3 pb-5" aria-label="Retention">
+            <h3 className="quiet-list-heading">Retention</h3>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <Label htmlFor={unlimitedId}>Keep history indefinitely</Label>
+                <span className="quiet-list-meta">Never remove saved usage by age.</span>
+              </div>
+              <Switch
+                id={unlimitedId}
+                checked={unlimited}
+                disabled={saving}
+                onCheckedChange={setUnlimited}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={daysId}>Days to keep</Label>
+              <Input
+                id={daysId}
+                type="number"
+                min={1}
+                step={1}
+                required
+                disabled={saving || unlimited}
+                value={days}
+                onChange={(event) => setDays(event.target.value)}
+              />
+            </div>
+          </section>
+          <section
+            className="flex flex-col gap-3 border-t border-border/55 pt-5"
+            aria-label="Model filter"
+          >
+            <h3 className="quiet-list-heading">Model filter</h3>
+            <p id={helpId} className="quiet-list-meta">
+              Enter one model ID per line. Use a provider in brackets to scope a rule, for example
+              [codex] gpt-5. Exclude rules take precedence.
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <Label htmlFor={includeOnlyId}>Only include listed models</Label>
+                <span className="quiet-list-meta">
+                  Off means every model counts unless you exclude it.
+                </span>
+              </div>
+              <Switch
+                id={includeOnlyId}
+                checked={includeOnly}
+                disabled={saving}
+                onCheckedChange={setIncludeOnly}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={includeId}>Include models</Label>
+              <Textarea
+                id={includeId}
+                aria-describedby={helpId}
+                rows={3}
+                placeholder={
+                  includeOnly ? "One model per line" : "Turn on the filter above to list models"
+                }
+                disabled={saving || !includeOnly}
+                value={includeText}
+                onChange={(event) => setIncludeText(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={excludeId}>Exclude models</Label>
+              <Textarea
+                id={excludeId}
+                aria-describedby={helpId}
+                rows={3}
+                placeholder="None excluded"
+                disabled={saving}
+                value={excludeText}
+                onChange={(event) => setExcludeText(event.target.value)}
+              />
+            </div>
+          </section>
           {saveFailed && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="quiet-list-note" data-tone="error">
               Could not save usage history settings.
             </p>
           )}

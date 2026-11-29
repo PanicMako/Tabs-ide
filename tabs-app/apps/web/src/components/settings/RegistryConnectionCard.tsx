@@ -203,14 +203,14 @@ export function RegistryConnectionCard({
           </DialogHeader>
           <div className="min-h-0 space-y-5 overflow-y-auto px-6 pb-5">
             {connection?.managed ? (
-              <p className="rounded-xl border border-border bg-muted/30 p-4 text-sm">
+              <p className="rounded-surface border border-border bg-muted/30 p-4 text-sm">
                 This connection is managed by desktop environment settings. You can view its address
                 and manage a private read token here; update those settings to change its trust
                 identity.
               </p>
             ) : (
               <>
-                <div className="rounded-xl border border-border bg-muted/30 p-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="rounded-surface border border-border bg-muted/30 p-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="min-w-0">
                     <strong>Two public files. One connection.</strong>
                     <p className="mt-1 text-muted-foreground">
@@ -273,7 +273,7 @@ export function RegistryConnectionCard({
                     </span>
                   </div>
                 </div>
-                <Details className="rounded-xl border border-border p-4 text-sm">
+                <Details className="rounded-surface border border-border p-4 text-sm">
                   <Summary className="cursor-pointer font-medium">Connection details</Summary>
                   <div className="mt-4 space-y-4">
                     <div className="space-y-2">
@@ -326,7 +326,7 @@ export function RegistryConnectionCard({
                 </div>
               </>
             )}
-            <Details className="rounded-xl border border-border p-4 text-sm">
+            <Details className="rounded-surface border border-border p-4 text-sm">
               <Summary className="cursor-pointer font-medium">
                 Private registry access{" "}
                 <span className="font-normal text-muted-foreground">· optional</span>
@@ -394,7 +394,7 @@ export function RegistryConnectionCard({
             {error && (
               <p
                 role="alert"
-                className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+                className="rounded-surface border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
               >
                 {error}
               </p>

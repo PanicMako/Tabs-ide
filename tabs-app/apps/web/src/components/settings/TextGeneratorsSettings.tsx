@@ -408,8 +408,8 @@ function TextGeneratorWizard({
                             aria-checked={selected}
                             className={
                               selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-xs font-medium text-foreground ring-1 ring-primary ring-inset outline-none"
-                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground"
+                                ? "flex flex-col items-center gap-2 rounded-control border border-foreground/40 bg-muted px-2 py-3 text-xs font-medium text-foreground outline-none"
+                                : "flex flex-col items-center gap-2 rounded-control border bg-background px-2 py-3 text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground"
                             }
                             onClick={() => {
                               setPreset(candidate);
@@ -699,7 +699,7 @@ function TextGeneratorModelList({
           onChange={(event) => setQuery(event.target.value)}
         />
       ) : null}
-      <div className="max-h-80 overflow-y-auto rounded-lg border divide-y divide-border/60">
+      <div className="max-h-80 overflow-y-auto rounded-control border divide-y divide-border/60">
         {shown.length === 0 ? (
           <p className="px-3 py-2 text-sm text-muted-foreground">No models match.</p>
         ) : (
@@ -716,7 +716,7 @@ function TextGeneratorModelList({
                       </span>
                     ) : null}
                   </span>
-                  {isSelected ? <CheckIcon className="size-4 shrink-0 text-primary" /> : null}
+                  {isSelected ? <CheckIcon className="size-4 shrink-0 text-foreground" /> : null}
                 </>
               );
               return (

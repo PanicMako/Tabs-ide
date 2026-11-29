@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { useT } from "../../i18n/I18nProvider";
 import { Button } from "../ui/button";
+import "../dialog-parts.css";
 import {
   Dialog,
   DialogDescription,
@@ -89,15 +90,27 @@ function NativeChildWorkContent(props: {
     <>
       <DialogPanel>
         {state.status === "failed" ? (
-          <p className="text-sm text-destructive-foreground">{state.message}</p>
+          <div role="alert" className="dlg-state" data-tone="error">
+            <p className="dlg-state-title">{t("Could not read the subagent's work")}</p>
+            <p className="dlg-state-line">{state.message}</p>
+          </div>
         ) : state.status === "loading" ? (
-          <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+          <div role="status" className="dlg-state">
+            <p className="dlg-state-title">{t("Loading…")}</p>
+          </div>
         ) : state.children.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("The provider has no record of which subagents this call started.")}
-          </p>
+          <div className="dlg-state">
+            <p className="dlg-state-title">{t("No subagent work recorded")}</p>
+            <p className="dlg-state-line">
+              {t("The provider has no record of which subagents this call started.")}
+            </p>
+          </div>
         ) : (
-          state.children.map((child) => <NativeChild key={child.conversationId} child={child} />)
+          <div className="flex flex-col gap-6">
+            {state.children.map((child) => (
+              <NativeChild key={child.conversationId} child={child} />
+            ))}
+          </div>
         )}
       </DialogPanel>
       <DialogFooter variant="bare">
@@ -114,7 +127,10 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
   const { child } = props;
   const role = child.role || t("Subagent");
   return (
-    <section aria-label={role} className="flex min-w-0 flex-col gap-2">
+    <section
+      aria-label={role}
+      className="flex min-w-0 flex-col gap-2 border-t border-border/50 pt-4 first:border-t-0 first:pt-0"
+    >
       <h3 className="text-sm font-medium text-foreground">{role}</h3>
       <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
         {child.prompt}
@@ -125,7 +141,7 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
       {child.steps === null ? (
         <p className="text-xs text-muted-foreground">{t("No transcript yet.")}</p>
       ) : (
-        <ol className="m-0 flex list-none flex-col gap-2 border-s border-border ps-3">
+        <ol className="m-0 flex list-none flex-col gap-3 border-s border-border/60 ps-3">
           {child.steps.map((step) => (
             <NativeChildStep key={step.index} step={step} />
           ))}
@@ -149,7 +165,7 @@ function NativeChildStep(props: { readonly step: OrchestrationV2NativeChildStep 
         </code>
       )}
       {step.text === null ? null : (
-        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
+        <pre className="dlg-mono max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-small bg-muted/30 px-2 py-1.5 text-foreground">
           {step.text}
         </pre>
       )}

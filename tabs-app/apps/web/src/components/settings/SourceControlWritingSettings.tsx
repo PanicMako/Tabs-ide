@@ -97,7 +97,7 @@ export function SourceControlWritingSettings() {
           description={t("Followed for every commit message and pull request.")}
           control={
             <Textarea
-              className="w-80"
+              className="w-full sm:w-80"
               rows={3}
               aria-label={t("Writing instructions")}
               value={instructions}
@@ -210,7 +210,7 @@ export function SourceControlWritingSettings() {
             description={t("Extra guidance followed when Tabs writes a pull request review guide.")}
             control={
               <Textarea
-                className="w-80"
+                className="w-full sm:w-80"
                 rows={3}
                 aria-label={t("Review guide instructions")}
                 value={settings.reviewGuideInstructions}

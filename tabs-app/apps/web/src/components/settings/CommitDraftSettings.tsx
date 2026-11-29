@@ -70,7 +70,7 @@ export function CommitDraftSettings() {
               "Start Ollama, then download the model once with {command}. These preferences apply across your workspaces. Generation never stages or commits files.",
             ),
             "command",
-            <code className="font-mono text-[11px] bg-muted/60 px-1 py-0.5 rounded border border-border/40">
+            <code className="font-mono text-[11px] bg-muted/60 px-1 py-0.5 rounded-small border border-border/40">
               ollama pull qwen3:1.7b
             </code>,
           )}

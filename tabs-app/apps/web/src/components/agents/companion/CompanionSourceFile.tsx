@@ -103,8 +103,19 @@ export function CompanionSourceFile({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {canComment && (
-        <div className="companion-toolbar">
+      <div className="flex min-h-9 shrink-0 items-center gap-3 border-b border-border/60 px-3 py-1.5">
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+          dir="rtl"
+          title={path}
+        >
+          <bdi>{path}</bdi>
+        </span>
+        <span className="shrink-0 text-[11px] text-muted-foreground/70">
+          {lineCount === 1 ? "1 line" : `${lineCount} lines`}
+          {truncated ? " · truncated" : ""}
+        </span>
+        {canComment && (
           <Button
             ref={commentButtonRef}
             type="button"
@@ -116,8 +127,8 @@ export function CompanionSourceFile({
             <MessageSquarePlus aria-hidden="true" />
             Comment on lines
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       {choosingLines && (
         <ReviewLineRangeForm
           invalidRangeMessage="Choose lines visible in this preview."

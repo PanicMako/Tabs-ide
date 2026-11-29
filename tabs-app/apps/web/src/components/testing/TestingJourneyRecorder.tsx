@@ -489,14 +489,14 @@ export function TestingJourneyRecorder() {
       </div>
 
       {message && (
-        <div role="status" className="rounded-md bg-muted/40 px-3 py-2 text-xs text-foreground">
+        <div role="status" className="rounded-control bg-muted/40 px-3 py-2 text-xs text-foreground">
           {message}
         </div>
       )}
 
       {/* Visual Step Editor */}
       {steps.length > 0 && !recording && (
-        <div className="space-y-2 rounded-lg border border-border/70 bg-card/50 p-3">
+        <div className="space-y-2 rounded-control border border-border/70 bg-card/50 p-3">
           <div className="flex items-center justify-between border-b border-border/50 pb-2">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Recorded Steps &amp; Assertions
@@ -529,7 +529,7 @@ export function TestingJourneyRecorder() {
             {steps.map((step, index) => (
               <div
                 key={step.id}
-                className="flex flex-col gap-2 rounded-md border border-border/60 bg-background/80 p-2.5 text-xs shadow-xs"
+                className="flex flex-col gap-2 rounded-control border border-border/60 bg-background/80 p-2.5 text-xs shadow-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -548,7 +548,7 @@ export function TestingJourneyRecorder() {
                     >
                       <SelectTrigger
                         aria-label={`Action for step ${index + 1}`}
-                        className="h-7 rounded border border-border bg-background px-2 text-xs font-medium focus:outline-hidden focus:ring-1 focus:ring-ring w-32"
+                        className="h-7 rounded-small border border-border bg-background px-2 text-xs font-medium focus:outline-hidden focus:ring-1 focus:ring-ring w-32"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -570,7 +570,7 @@ export function TestingJourneyRecorder() {
                     {step.isFragile && (
                       <button
                         type="button"
-                        className={`rounded-full border px-2 py-0.5 text-[10px] ${step.reviewed ? "border-border" : "border-destructive bg-destructive text-destructive-foreground"}`}
+                        className={`rounded-small border px-2 py-0.5 text-[10px] ${step.reviewed ? "border-border" : "border-destructive bg-destructive text-destructive-foreground"}`}
                         onClick={() => updateStep(step.id, { reviewed: !step.reviewed })}
                         aria-pressed={Boolean(step.reviewed)}
                         aria-label={`Mark fragile selector for step ${index + 1} as ${step.reviewed ? "unreviewed" : "reviewed"}`}
@@ -657,7 +657,7 @@ export function TestingJourneyRecorder() {
                             >
                               <SelectTrigger
                                 aria-label={`Saved locator for step ${index + 1}`}
-                                className="h-5 text-[10px] text-muted-foreground border rounded bg-transparent px-1.5 min-w-[140px]"
+                                className="h-5 text-[10px] text-muted-foreground border rounded-small bg-transparent px-1.5 min-w-[140px]"
                               >
                                 <SelectValue placeholder="Link saved locator..." />
                               </SelectTrigger>
@@ -743,7 +743,7 @@ export function TestingJourneyRecorder() {
           </div>
 
           {/* Validation Gates Summary */}
-          <div className="mt-3 space-y-1.5 rounded-md bg-muted/30 p-2.5 text-xs">
+          <div className="mt-3 space-y-1.5 rounded-control bg-muted/30 p-2.5 text-xs">
             <div className="font-semibold text-muted-foreground text-[11px] uppercase tracking-wider">
               Test Runnable Validation Gates
             </div>

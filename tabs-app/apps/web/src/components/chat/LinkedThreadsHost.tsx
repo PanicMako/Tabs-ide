@@ -38,6 +38,8 @@ import {
   type LinkedThreadReadState,
 } from "./linkedThreadReader";
 import { Button } from "../ui/button";
+import { Details, Summary } from "../ui/disclosure";
+import "../dialog-parts.css";
 import {
   Dialog,
   DialogContent,
@@ -192,18 +194,18 @@ function LinkedCommand({
   const loaded = detail.data?.item;
   const output = loaded?.type === "command_execution" ? loaded.output : item.output;
   return (
-    <details className="text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer truncate font-mono">{item.input}</summary>
+    <Details className="text-sm" onOpenChange={setOpen}>
+      <Summary className="cursor-pointer truncate font-mono text-xs">{item.input}</Summary>
       {detail.isFetching && <p role="status">Loading output…</p>}
       {detail.error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-destructive-foreground">
           {failureText(detail.error)}
         </p>
       )}
       {output && (
         <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs">{output}</pre>
       )}
-    </details>
+    </Details>
   );
 }
 
@@ -229,7 +231,7 @@ function LinkedTurnRow({
         <article
           className={cn(
             "space-y-1",
-            row.type === "user_message" && "rounded-[var(--radius-surface)] bg-muted/50 px-3 py-2",
+            row.type === "user_message" && "rounded-surface bg-muted/50 px-3 py-2",
           )}
         >
           <h3 className="text-xs font-medium text-muted-foreground">
@@ -426,7 +428,7 @@ function LinkedThreadView({
 
   return (
     <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
+      <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-5 py-2.5">
         <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
         {current && !canEdit && <span className="text-xs text-muted-foreground">Read only</span>}
         {canEdit && running && (
@@ -442,25 +444,33 @@ function LinkedThreadView({
       </header>
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
         {state.phase === "loading" && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" className="dlg-state-line">
             Loading linked thread…
           </p>
         )}
         {state.phase !== "loading" && state.phase !== "live" && (
-          <div className="space-y-2 text-sm">
+          <div className="dlg-conn" data-phase={state.phase}>
             {state.phase === "denied" ? (
-              <p role="alert">{state.error.message}</p>
+              <p role="alert" className="dlg-conn-head">
+                <span className="dlg-conn-dot" aria-hidden="true" />
+                {state.error.message}
+              </p>
             ) : (
-              <p role="status" className="text-muted-foreground">
+              <p role="status" className="dlg-conn-head">
+                <span className="dlg-conn-dot" aria-hidden="true" />
                 {current
                   ? "Showing the last verified transcript while reconnecting."
                   : "Reconnecting to the linked thread…"}
               </p>
             )}
-            {state.phase === "recovering" && <p>{failureText(state.error)}</p>}
-            <Button size="sm" variant="outline" onClick={() => controller.current?.retry()}>
-              Retry linked thread
-            </Button>
+            {state.phase === "recovering" && (
+              <p className="dlg-state-line">{failureText(state.error)}</p>
+            )}
+            <div className="dlg-conn-actions">
+              <Button size="sm" variant="outline" onClick={() => controller.current?.retry()}>
+                Retry linked thread
+              </Button>
+            </div>
           </div>
         )}
         {access.canReadMore && cursor && (
@@ -862,18 +872,16 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
             </SelectPopup>
           </Select>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            {currentPeerLabel ?? "Linked environment"}
-          </p>
+          <p className="dlg-state-line">{currentPeerLabel ?? "Linked environment"}</p>
         )}
       </DialogHeader>
       <DialogPanel className="flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:flex-row">
         <aside
           aria-label="Linked thread list"
-          className="flex min-h-0 shrink-0 flex-col border-b border-border sm:w-56 sm:border-b-0 sm:border-r"
+          className="flex min-h-0 shrink-0 flex-col border-b border-border/50 sm:w-64 sm:border-b-0 sm:border-r"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <h3 className="text-sm font-medium">Threads</h3>
+            <h3 className="dlg-label">Threads</h3>
             {!manifest.error && manifest.data?.canOperate && manifest.data.projects.length > 0 && (
               <Button
                 size="xs"
@@ -889,9 +897,9 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
               </Button>
             )}
           </div>
-          <div className="max-h-40 space-y-1 overflow-y-auto px-2 pb-2 sm:max-h-none">
+          <div className="flex max-h-40 flex-col overflow-y-auto px-2 pb-2 sm:max-h-none">
             {manifest.isPending && (
-              <p className="px-2 text-xs text-muted-foreground" role="status">
+              <p className="dlg-state-line px-2" role="status">
                 Loading threads…
               </p>
             )}
@@ -904,24 +912,29 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
               </div>
             )}
             {visibleRows?.length === 0 && (
-              <p className="px-2 text-xs text-muted-foreground">No threads available.</p>
+              <div className="dlg-state border-t-0 px-2">
+                <p className="dlg-state-title">No threads available</p>
+                <p className="dlg-state-line">Threads shared by this environment appear here.</p>
+              </div>
             )}
             {visibleRows?.map((thread) => {
               const selected = !creating && thread.threadId === target.threadId;
               return (
-                <Button
+                <button
                   key={thread.threadId}
-                  className="grid h-auto w-full justify-start py-2 text-left"
-                  variant={selected ? "secondary" : "ghost"}
+                  type="button"
+                  className="dlg-pick"
                   disabled={operation.isPending}
                   aria-pressed={selected}
                   onClick={() => select(thread.threadId)}
                 >
-                  <span className="max-w-40 truncate">{thread.title}</span>
-                  <span className="max-w-40 truncate text-xs text-muted-foreground">
-                    {thread.projectTitle} · {thread.status.replaceAll("_", " ")}
+                  <span className="dlg-pick-text">
+                    <span className="dlg-pick-name">{thread.title}</span>
+                    <span className="dlg-pick-sub">
+                      {thread.projectTitle} · {thread.status.replaceAll("_", " ")}
+                    </span>
                   </span>
-                </Button>
+                </button>
               );
             })}
           </div>
@@ -934,15 +947,13 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
             />
           )}
           {manifestDenied || missingThread ? (
-            <p role="alert" className="p-4 text-sm">
+            <p role="alert" className="dlg-state-line p-5 text-destructive-foreground">
               {manifestDenied
                 ? failureText(manifest.error)
                 : "This link does not have access to that thread."}
             </p>
           ) : hiddenThread && !creating ? (
-            <p className="p-4 text-sm text-muted-foreground">
-              This thread is hidden by tag preferences.
-            </p>
+            <p className="dlg-state-line p-5">This thread is hidden by tag preferences.</p>
           ) : creating && manifest.data ? (
             <StartLinkedThread
               projects={manifest.data.projects}
@@ -960,7 +971,7 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
               onAct={onAct}
             />
           ) : (
-            <p className="p-4 text-sm text-muted-foreground">Select a thread.</p>
+            <p className="dlg-state-line p-5">Select a thread.</p>
           )}
         </div>
       </DialogPanel>

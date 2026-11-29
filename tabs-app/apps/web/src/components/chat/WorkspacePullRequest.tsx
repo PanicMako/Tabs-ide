@@ -104,7 +104,7 @@ export function WorkspacePullRequest({
         aria-label={`Open pull request #${summary.number}`}
         onClick={(event) => handleOpenPr(summary.url, event)}
         onAuxClick={(event) => handleOpenPr(summary.url, event)}
-        className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
+        className="workspace-pull-request flex w-full items-start gap-2 rounded-control px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
       >
         <GitPullRequestIcon
           aria-hidden="true"
@@ -161,7 +161,7 @@ export function WorkspacePullRequest({
               aria-label={`Open pull request #${pr.number}`}
               onClick={(event) => handleOpenPr(pr.url || summary.url, event)}
               onAuxClick={(event) => handleOpenPr(pr.url || summary.url, event)}
-              className="workspace-pull-request flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
+              className="workspace-pull-request flex w-full items-start gap-2 rounded-control px-2 py-2 text-left hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-75"
             >
               <GitPullRequestIcon
                 aria-hidden="true"

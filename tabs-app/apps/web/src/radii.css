@@ -1,73 +1,68 @@
-/* Compact controls become pills as CSS clamps the 36px radius to their height.
-   Capping the default also keeps large clickable cards from becoming ellipses. */
-:root {
-  --radius-surface: 36px;
-  --radius-control: var(--radius-surface);
-  --radius-preview: 28px;
-  --radius-thumbnail: 24px;
-  --radius-tile: 10px;
-  --radius-joined: 16px;
-}
+/* One corner-radius system: four tokens, assigned by role. The tokens themselves
+   (--radius-small / -control / -surface / -shell) live in index.css `@theme`.
 
-/* Roles cover custom controls as well as native elements. These rules also cover
-   hover/selected backgrounds when a component supplies its own radius utility.
-   Do not clip overflow here: focus rings, popovers and text must remain visible. */
-html
-  :where(
-    button,
-    select,
-    input:not([type="range"]):not([type="color"]):not([type="file"]),
-    [role="button"],
-    [role="checkbox"],
-    [role="radio"],
-    [role="switch"],
-    [role="combobox"],
-    [role="tab"],
-    [role="menuitem"],
-    [role="menuitemcheckbox"],
-    [role="menuitemradio"],
-    [role="option"],
-    [role="treeitem"],
-    [data-slot="badge"],
-    [data-slot="button"],
-    [data-slot="tabs-list"],
-    [data-slot="toggle-group"],
-    [data-slot="sidebar-menu-button"],
-    [data-slot="input-control"],
-    kbd,
-    mark
-  ) {
-  border-radius: var(--radius-surface) !important;
-}
+     small    6px   badges, kbd, marks, chips, swatches
+     control  10px  buttons, inputs, selects, menu items, tabs, segmented controls
+     surface  14px  cards, popovers, menus, tooltips, previews
+     shell    20px  dialogs, alert dialogs, sheets, the command palette
 
-/* Explicit circles, counters and inline highlights retain their compact shape. */
-html :is(.rounded-full, [data-slot="badge"], kbd, mark) {
-  border-radius: var(--radius-control) !important;
-}
+   Only `rounded-full` (true circles) and `0` fall outside the four tokens. */
 
-/* Multi-line fields use the joined radius: the full surface radius turns a tall box into a blob. */
-html :where(textarea) {
-  border-radius: var(--radius-joined) !important;
-}
+/* Role defaults live in the base layer: an element with no explicit utility gets its role's radius,
+   and a component utility that names the same token (or `rounded-full` on a real circle, or
+   `rounded-none` for a seam) wins naturally. Do not clip overflow here: focus rings, popovers and
+   text must remain visible. */
+@layer base {
+  html
+    :where(
+      button,
+      select,
+      input:not([type="range"]):not([type="color"]):not([type="file"]),
+      textarea,
+      [role="button"],
+      [role="checkbox"],
+      [role="radio"],
+      [role="switch"],
+      [role="combobox"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="menuitemcheckbox"],
+      [role="menuitemradio"],
+      [role="option"],
+      [role="treeitem"],
+      [data-slot="button"],
+      [data-slot="tabs-list"],
+      [data-slot="toggle-group"],
+      [data-slot="sidebar-menu-button"],
+      [data-slot="input-control"],
+      [data-slot="input-group"]
+    ) {
+    border-radius: var(--radius-control);
+  }
 
-/* Content-bearing controls need room for wrapped text. */
-html
-  :where(
-    [data-slot="input-group"],
-    [data-slot="card"],
-    [data-slot="dialog-popup"],
-    [data-slot="alert-dialog-popup"],
-    [data-slot="popover-popup"],
-    [data-slot="menu-popup"],
-    [data-slot="tooltip-popup"]
-  ) {
-  border-radius: var(--radius-surface) !important;
-}
+  html :where([data-slot="badge"], kbd, mark) {
+    border-radius: var(--radius-small);
+  }
 
-/* Decorative layers must follow their control instead of painting square ends. */
-html :is(button, [role="button"], [data-slot="input-group"], [data-slot="input-control"])::before,
-html :is(button, [role="button"], [data-slot="input-group"], [data-slot="input-control"])::after {
-  border-radius: inherit;
+  html
+    :where(
+      [data-slot="card"],
+      [data-slot="popover-popup"],
+      [data-slot="menu-popup"],
+      [data-slot="tooltip-popup"]
+    ) {
+    border-radius: var(--radius-surface);
+  }
+
+  html :where([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="sheet-popup"]) {
+    border-radius: var(--radius-shell);
+  }
+
+  /* Decorative layers must follow their control instead of painting square ends. */
+  html :is(button, [role="button"], [data-slot="input-group"], [data-slot="input-control"])::before,
+  html :is(button, [role="button"], [data-slot="input-group"], [data-slot="input-control"])::after {
+    border-radius: inherit;
+  }
 }
 
 mark {
@@ -76,39 +71,32 @@ mark {
 
 /* Study tool tabs are rounded on both top and bottom. */
 html .study-tool-tab {
-  border-radius: var(--radius-joined) !important;
+  border-radius: var(--radius-control) !important;
 }
 
 /* Project tabs preserve classic folder tab geometry with flush bottom connection for tab fillets. */
 html:not([data-interface-study]) [data-slot="workspace-project-tab"] {
-  border-top-left-radius: 12px !important;
-  border-top-right-radius: 12px !important;
+  border-top-left-radius: var(--radius-control) !important;
+  border-top-right-radius: var(--radius-control) !important;
   border-bottom-left-radius: 0px !important;
   border-bottom-right-radius: 0px !important;
 }
 
-/* Tailwind's legacy bare utility does not read the named radius scale. */
-:where(.rounded) {
-  border-radius: var(--radius-surface);
-}
-
-/* Preview frames preserve a rectangular silhouette and leave text legible. */
-html [data-shape="preview"] {
-  --radius-surface: var(--radius-preview);
+/* Explicit shape hints, kept for markup that names a role instead of a utility. */
+html :is([data-shape="surface"], [data-shape="preview"], [data-shape="thumbnail"]) {
   border-radius: var(--radius-surface) !important;
 }
 
-html [data-shape="thumbnail"] {
-  --radius-surface: var(--radius-thumbnail);
-  border-radius: var(--radius-surface) !important;
+html :is([data-shape="control"], [data-shape="tile"], [data-shape="joined"]) {
+  border-radius: var(--radius-control) !important;
 }
 
-html [data-shape="tile"] {
-  border-radius: var(--radius-tile) !important;
+html [data-shape="small"] {
+  border-radius: var(--radius-small) !important;
 }
 
 /* Joined controls share straight seams. Their outer corners still follow the
-   control shape; each half must not turn into an independent circle. */
+   control radius; each half keeps its own flat seam side. */
 html .rounded-l-none {
   border-top-left-radius: 0 !important;
   border-bottom-left-radius: 0 !important;
@@ -140,9 +128,7 @@ html .rounded-b-none {
 }
 
 html [data-slot="joined-control"] {
-  --radius-surface: var(--radius-joined);
-  --radius-control: var(--radius-joined);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-control);
 }
 
 html [data-slot="joined-control"] > button:not(:last-child),
@@ -195,7 +181,7 @@ html .diagnostics-metrics > button {
 /* An unpadded input that sits inside a field (beside the field's icon without a border of its
    own, in an input group, or with no surface of its own) takes no radius: the field draws the shape. Rounding the bare input
    makes the browser clip its caret and first letter against the curve. The shared Input keeps
-   its pill: its own padding holds the caret clear of the curve. */
+   its radius: its own padding holds the caret clear of the curve. */
 html
   :is(
     :has(> svg) > input:not([class*="border"]),

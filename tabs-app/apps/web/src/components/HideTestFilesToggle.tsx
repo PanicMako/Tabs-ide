@@ -18,11 +18,11 @@ export function HideTestFilesToggle({
       aria-label="Hide test files"
       title={hidden ? `Show test files (${hiddenFileCount} hidden)` : "Hide test files"}
       variant="outline"
-      size="xs"
+      size="sm"
       pressed={hidden}
       onPressedChange={setHidden}
     >
-      <FlaskConicalIcon className="size-3" />
+      <FlaskConicalIcon className="size-3.5" />
     </Toggle>
   );
 }

@@ -28,9 +28,13 @@ import {
   GitForkIcon,
   CornerLeftUpIcon,
   PlusIcon,
+  MoreHorizontalIcon,
   SquareIcon,
   ShieldAlertIcon,
 } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { WorkspaceStatusGlyph } from "./WorkspaceStatusGlyph";
+import "./workspace-actions.css";
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { newCommandId, newMessageId } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -421,18 +425,29 @@ function ScopedWorkspaceAgents({
   };
   const renderStop = (agent: Agent) =>
     stopAction(agent) === null ? null : (
-      <button
-        type="button"
-        disabled={busy !== null}
-        className="mt-1 flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-        aria-label={`Stop ${agent.workflow ? "workflow" : "subagent"}${agent.title ? ` ${agent.title}` : ""}`}
-        onClick={() => requestStop(agent)}
-      >
-        <SquareIcon aria-hidden="true" className="size-3" />
-        <span role="status">
-          {busy === `stop:${agent.id}` ? "Stopping…" : agent.workflow ? "Stop workflow" : "Stop"}
-        </span>
-      </button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              className="ws-row-action"
+              aria-label={`More actions${agent.title ? ` for ${agent.title}` : ""}`}
+            />
+          }
+        >
+          <MoreHorizontalIcon aria-hidden="true" className="size-4" />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem
+            disabled={busy !== null}
+            aria-label={`Stop ${agent.workflow ? "workflow" : "subagent"}${agent.title ? ` ${agent.title}` : ""}`}
+            onClick={() => requestStop(agent)}
+          >
+            <SquareIcon aria-hidden="true" className="size-3" />
+            {busy === `stop:${agent.id}` ? "Stopping…" : agent.workflow ? "Stop workflow" : "Stop"}
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     );
 
   const availableProviders = serverConfig?.providers ?? [];
@@ -446,13 +461,12 @@ function ScopedWorkspaceAgents({
   const isParentMissing =
     familyLoaded && Boolean(context.thread.lineage.parentThreadId) && parentNode?.missing === true;
 
-  const row =
-    "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-xs hover:bg-muted disabled:opacity-50";
+  const row = "ws-row disabled:opacity-50";
 
   return (
     <>
       <section aria-label="Team overview" className="mt-1 border-t border-border/50 px-2 pt-3">
-        <p className="pb-1.5 text-[11px] font-medium text-muted-foreground">Team</p>
+        <p className="ws-heading px-0 pb-1.5">Team</p>
         <SubagentTeamCard
           environmentId={environmentId}
           providers={availableProviders}
@@ -472,8 +486,8 @@ function ScopedWorkspaceAgents({
           onClick={() => setExpanded(!expanded)}
         >
           <BotIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          <span className="flex-1 font-medium">Sub-agents</span>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="ws-heading flex-1 p-0">Sub-agents</span>
+          <span className="ws-row-meta">
             {activeCount ? `${activeCount} active` : totalDisplayCount}
           </span>
           <ChevronDownIcon
@@ -483,8 +497,8 @@ function ScopedWorkspaceAgents({
         </button>
 
         {lineage && expanded && (
-          <div id={`workspace-agents-${context.thread.id}`} className="space-y-1 pt-1">
-            <p className="px-2 pb-1 text-[11px] leading-relaxed text-muted-foreground">
+          <div id={`workspace-agents-${context.thread.id}`} className="flex flex-col gap-px px-1 pt-1">
+            <p className="ws-agent-meta px-2 pb-1">
               Quick helpers this chat starts for a focused job. They work beside the chat and report
               back here, without adding threads to the sidebar.
             </p>
@@ -511,7 +525,7 @@ function ScopedWorkspaceAgents({
             )}
 
             {familyRows.length === 0 && context.subagents.length === 0 && (
-              <p className="px-2 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="ws-agent-meta px-2 py-2">
                 Delegated tasks and provider sub-agents appear here as they run.
               </p>
             )}
@@ -542,27 +556,17 @@ function ScopedWorkspaceAgents({
                   const isMissing = !agent && node?.missing === true;
 
                   return (
-                    <div
-                      key={lineageRow.threadId}
-                      className="border-b border-border/40 px-2 py-2 last:border-b-0"
-                    >
+                    <div key={lineageRow.threadId} className="ws-agent-row">
                       <div className="flex items-start gap-2">
-                        {isParent ? (
-                          <CornerLeftUpIcon
-                            aria-hidden="true"
-                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        ) : isFork ? (
-                          <GitForkIcon
-                            aria-hidden="true"
-                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        ) : (
-                          <BotIcon
-                            aria-hidden="true"
-                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        )}
+                        <span className="ws-agent-glyph">
+                          {isParent ? (
+                            <CornerLeftUpIcon aria-hidden="true" className="size-3.5" />
+                          ) : isFork ? (
+                            <GitForkIcon aria-hidden="true" className="size-3.5" />
+                          ) : (
+                            <WorkspaceStatusGlyph status={rowStatus} />
+                          )}
+                        </span>
 
                         <div className="min-w-0 flex-1">
                           <button
@@ -595,16 +599,16 @@ function ScopedWorkspaceAgents({
                               event.preventDefault();
                               openChild(lineageRow.threadId, threadTitle, true);
                             }}
-                            className="w-full text-left text-xs disabled:cursor-default"
+                            className="ws-agent-main w-full text-left disabled:cursor-default"
                             title={threadTitle}
                             aria-label={isParent ? "Open parent conversation" : undefined}
                           >
-                            <span className="line-clamp-2 font-medium">
+                            <span className="ws-agent-title line-clamp-2">
                               {isMissing
                                 ? `(Unavailable conversation: ${lineageRow.threadId.slice(0, 8)})`
                                 : threadTitle}
                             </span>
-                            <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                            <span className="ws-agent-meta">
                               {isParent
                                 ? "Parent"
                                 : isFork
@@ -624,24 +628,22 @@ function ScopedWorkspaceAgents({
                           </button>
                         </div>
 
-                        <span
-                          className="text-[10px] capitalize text-muted-foreground"
-                          role="status"
-                        >
+                        <span className="ws-row-meta capitalize" role="status">
                           {rowStatus}
                         </span>
+                        {agent && !isParent && renderStop(agent)}
                       </div>
 
                       {/* Provider native agent guidance */}
                       {isNative && (
-                        <p className="mt-1 text-[10px] italic text-muted-foreground">
+                        <p className="ws-agent-meta mt-1 pl-[22px]">
                           Provider sub-agent (approvals and questions route to parent)
                         </p>
                       )}
 
                       {/* Subagent progress or result */}
                       {agent && (agent.progress || agent.result) && (
-                        <Details className="mt-2 text-[11px] text-muted-foreground">
+                        <Details className="ws-agent-meta mt-1 pl-[22px]">
                           <Summary className="cursor-pointer">
                             {agent.result ? "Result" : "Progress"}
                           </Summary>
@@ -651,7 +653,6 @@ function ScopedWorkspaceAgents({
                         </Details>
                       )}
 
-                      {agent && !isParent && renderStop(agent)}
                     </div>
                   );
                 })}
@@ -659,7 +660,7 @@ function ScopedWorkspaceAgents({
                 {hiddenCount > 0 && (
                   <button
                     type="button"
-                    className="mt-1 flex min-h-7 w-full items-center justify-center py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="ws-row justify-center text-[12px] text-muted-foreground hover:text-foreground"
                     disabled={busy !== null}
                     onClick={showMore}
                   >
@@ -669,24 +670,28 @@ function ScopedWorkspaceAgents({
               </div>
             ) : null}
             {unlinkedAgents.map((agent) => (
-              <div
-                key={agent.id}
-                className="border-b border-border/40 px-2 py-2 text-xs last:border-b-0"
-              >
-                <p className="font-medium">
-                  {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
-                </p>
-                <p className="mt-1 text-[10px] text-muted-foreground">
-                  {agent.origin === "provider_native"
-                    ? "Provider agent"
-                    : "Delegated task · child conversation not available yet"}
-                </p>
-                <span role="status" className="text-[10px] capitalize text-muted-foreground">
-                  {agent.status}
-                </span>
-                {renderStop(agent)}
+              <div key={agent.id} className="ws-agent-row">
+                <div className="flex items-start gap-2">
+                  <span className="ws-agent-glyph">
+                    <WorkspaceStatusGlyph status={agent.status} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="ws-agent-title">
+                      {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
+                    </p>
+                    <p className="ws-agent-meta">
+                      {agent.origin === "provider_native"
+                        ? "Provider agent"
+                        : "Delegated task · child conversation not available yet"}
+                    </p>
+                  </div>
+                  <span role="status" className="ws-row-meta capitalize">
+                    {agent.status}
+                  </span>
+                  {renderStop(agent)}
+                </div>
                 {(agent.progress || agent.result) && (
-                  <Details className="mt-2 text-[11px] text-muted-foreground">
+                  <Details className="ws-agent-meta mt-1 pl-[22px]">
                     <Summary>{agent.result ? "Result" : "Progress"}</Summary>
                     <p className="whitespace-pre-wrap break-words">
                       {agent.result ?? agent.progress}
@@ -744,13 +749,13 @@ function ScopedWorkspaceAgents({
             </button>
 
             {nativeChild && (
-              <p className="px-2 text-[10px] text-muted-foreground">
+              <p className="ws-agent-meta px-2">
                 Delegate tasks from the parent conversation.
               </p>
             )}
 
             {!parentRun && !nativeChild && (
-              <p className="px-2 text-[10px] text-muted-foreground">
+              <p className="ws-agent-meta px-2">
                 Start a run to delegate. You can also ask your agent to use sub-agents in your
                 prompt.
               </p>
@@ -839,7 +844,7 @@ function ScopedWorkspaceAgents({
                   </label>
                   <textarea
                     id={taskInputId}
-                    className="mt-1 min-h-24 w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-primary focus:outline-none"
+                    className="mt-1 min-h-24 w-full rounded-surface border border-border bg-background p-3 text-sm focus:border-primary focus:outline-none"
                     value={task}
                     onChange={(e) => setTask(e.target.value)}
                     placeholder="Describe one self-contained task…"

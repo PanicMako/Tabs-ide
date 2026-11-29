@@ -242,17 +242,17 @@ export function HostPullRequestsPanel({
               : `No ${state === "all" ? "" : `${state} `}pull requests in this repository.`)}
         </p>
       ) : (
-        <ul className="space-y-1.5" aria-label="Pull requests">
+        <ul aria-label="Pull requests">
           {entries.map((entry) => (
             <li
               key={`${entry.host}/${entry.repository}#${entry.number}`}
-              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-card p-3"
+              className="flex flex-wrap items-start justify-between gap-3 border-b border-border/50 px-1 py-3 last:border-b-0"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="truncate text-sm font-medium text-foreground">
-                  <span className="text-muted-foreground">#{entry.number}</span> {entry.title}
+                <p className="truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
+                  <span className="text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">#{entry.number}</span> {entry.title}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p className="truncate text-xs text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                   {entry.headBranch} → {entry.baseBranch}
                   {entry.headBranch === branchName ? " · this branch" : ""}
                   {entry.author ? ` · @${entry.author.login}` : ""}
@@ -572,7 +572,7 @@ export function HostPullRequestDetail({
             {detail.checks.map((check) => (
               <li
                 key={check.name}
-                className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-2 py-1.5"
+                className="flex items-center justify-between gap-3 rounded-control border border-border/70 px-2 py-1.5"
               >
                 <span className="truncate font-medium">
                   {check.url ? (
@@ -776,7 +776,7 @@ export function HostPullRequestDetail({
             comment.kind === "issue-comment" &&
             detail.capabilities.edit?.comment === true;
           return (
-            <div key={comment.id} className="rounded-lg border border-border/70 bg-background p-2">
+            <div key={comment.id} className="rounded-control border border-border/70 bg-background p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold">@{comment.author?.login ?? "unknown"}</span>
                 {own && editing?.id !== comment.id ? (
@@ -797,7 +797,7 @@ export function HostPullRequestDetail({
                     value={editing.body}
                     onChange={(event) => setEditing({ id: comment.id, body: event.target.value })}
                     rows={4}
-                    className="w-full rounded-md border border-border bg-background px-2 py-1.5"
+                    className="w-full rounded-control border border-border bg-background px-2 py-1.5"
                   />
                   <div className="flex gap-1.5">
                     <Button
@@ -832,7 +832,7 @@ export function HostPullRequestDetail({
       </div>
 
       {permissions.verdicts.length > 0 && detail.state === "open" ? (
-        <div className="space-y-1.5 rounded-lg border border-border/70 p-2">
+        <div className="space-y-1.5 rounded-control border border-border/70 p-2">
           <h4 className="font-semibold uppercase tracking-wider text-muted-foreground">
             Submit a review
           </h4>
@@ -852,7 +852,7 @@ export function HostPullRequestDetail({
             onChange={(event) => setReviewBody(event.target.value)}
             rows={3}
             placeholder="Summary (optional for an approval)"
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5"
+            className="w-full rounded-control border border-border bg-background px-2 py-1.5"
           />
           <div className="flex items-center gap-2">
             {reviewSpeech.controls}
@@ -913,7 +913,7 @@ export function HostPullRequestDetail({
             readOnly={commentSpeech.readOnly}
             disabled={busy}
             placeholder="Write a comment…"
-            className="min-h-16 w-full rounded-lg border border-border bg-background p-2 text-xs"
+            className="min-h-16 w-full rounded-control border border-border bg-background p-2 text-xs"
             support={{
               mentions: detail.capabilities.mentions === true,
               referenceSigils: detail.capabilities.referenceSigils ?? [],
@@ -1054,7 +1054,7 @@ function HostPullRequestFiles({
         </p>
       ) : null}
       {shownFiles.map((file) => (
-        <Details key={file.path} className="rounded-md border border-border/70">
+        <Details key={file.path} className="rounded-control border border-border/70">
           <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
             <span className="truncate font-mono">{file.path}</span>
             <span className="shrink-0 text-muted-foreground">
@@ -1067,9 +1067,9 @@ function HostPullRequestFiles({
                 key={index}
                 className={
                   line.startsWith("+") && !line.startsWith("+++")
-                    ? "text-emerald-600 dark:text-emerald-400"
+                    ? "text-diff-addition"
                     : line.startsWith("-") && !line.startsWith("---")
-                      ? "text-red-600 dark:text-red-400"
+                      ? "text-diff-deletion"
                       : line.startsWith("@@")
                         ? "text-muted-foreground"
                         : undefined
@@ -1166,7 +1166,7 @@ function InlineCommentForm({
           placeholder="Line"
           value={line}
           onChange={(event) => setLine(event.target.value)}
-          className="h-7 w-16 rounded-md border border-border bg-background px-2"
+          className="h-7 w-16 rounded-control border border-border bg-background px-2"
         />
         <SimpleSelect
           aria-label="Side of the diff"
@@ -1186,7 +1186,7 @@ function InlineCommentForm({
           readOnly={lineSpeech.readOnly}
           maxLength={65_536}
           onChange={(event) => setText(event.target.value)}
-          className="h-7 min-w-40 flex-1 rounded-md border border-border bg-background px-2"
+          className="h-7 min-w-40 flex-1 rounded-control border border-border bg-background px-2"
         />
         {lineSpeech.controls}
         {line !== "" && !onDiff ? (
@@ -1253,7 +1253,7 @@ function HostReviewThread({
     maxLength: 65_536,
   });
   return (
-    <div className="rounded-lg border border-border/70 bg-background p-2">
+    <div className="rounded-control border border-border/70 bg-background p-2">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono">
           {thread.path}
@@ -1286,7 +1286,7 @@ function HostReviewThread({
             disabled={busy}
             onChange={(event) => setReply(event.target.value)}
             placeholder="Reply…"
-            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2"
+            className="h-7 min-w-0 flex-1 rounded-control border border-border bg-background px-2"
           />
           {replySpeech.controls}
           <Button

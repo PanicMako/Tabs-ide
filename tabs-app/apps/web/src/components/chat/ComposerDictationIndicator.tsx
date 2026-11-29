@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "~/i18n/I18nProvider";
 import { appAtomRegistry } from "../../state/atomRegistry";
 import { clientSettingsAtom, useKeybindings } from "../../state/settings";
@@ -15,8 +15,28 @@ import {
 import { useVoiceDestinationRevision } from "../../speech/remoteVoiceDestination";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { Button } from "../ui/button";
+import { getSurfacePreset, MOTION_TIME_SCALE, playSurfaceExit } from "../../lib/motion";
+import { useSurfaceMotionSettings } from "../../panelAnimations";
+import { useGsapEnter } from "../../hooks/useGsapSurface";
 
 const neverFocused = () => false;
+function useElapsed(active: boolean) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(
+      () => setSeconds(Math.floor((Date.now() - startedAt) / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 const noStart = () => Promise.resolve();
 
 export function ComposerDictationIndicator() {
@@ -44,6 +64,7 @@ export function ComposerDictationIndicator() {
   const state = useComposerDictationSession((snapshot) => snapshot.state);
   const visible =
     ownerKey !== null && !presented && state.phase !== "idle" && state.phase !== "error";
+  const elapsed = useElapsed(visible && state.phase === "recording");
   const stop = () => (ownerKey ? stopComposerDictation(ownerKey) : Promise.resolve());
   const cancel = () => {
     if (ownerKey) cancelComposerDictation(ownerKey);
@@ -63,10 +84,33 @@ export function ComposerDictationIndicator() {
     ownsFocus: neverFocused,
   });
 
-  if (!visible) return null;
+  const { active, seconds, profile } = useSurfaceMotionSettings();
+  const nodeRef = useRef<HTMLDivElement | null>(null);
+  const enterRef = useGsapEnter<HTMLDivElement>("popover", nodeRef);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      return;
+    }
+    const node = nodeRef.current;
+    if (!node) {
+      setMounted(false);
+      return;
+    }
+    // Keep the indicator on screen through its exit tween, then let it go.
+    const spec = getSurfacePreset("popover");
+    const exit = active ? playSurfaceExit(node, spec, { seconds, profile }) : null;
+    const ms = exit ? (seconds(spec.exitDuration ?? 0.15) * 1000) / MOTION_TIME_SCALE : 0;
+    const timer = window.setTimeout(() => setMounted(false), ms);
+    return () => window.clearTimeout(timer);
+  }, [visible, active, seconds, profile]);
+
+  if (!visible && !mounted) return null;
   return (
     <div
-      className="fixed inset-x-0 top-3 z-50 mx-auto flex w-fit max-w-[90vw] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-sm"
+      ref={enterRef}
+      className="fixed inset-x-0 top-3 z-50 mx-auto flex w-fit max-w-[90vw] items-center gap-1 rounded-surface border border-border/60 bg-popover/95 p-1 font-[family-name:var(--font-ui-meta)] text-xs text-popover-foreground backdrop-blur-md"
       aria-label={t("Dictation in another conversation")}
       role="group"
     >
@@ -75,8 +119,15 @@ export function ComposerDictationIndicator() {
           <span className="truncate">{label}</span>
         </Button>
       )}
-      <span role="status" className="px-1">
-        {composerDictationStatus(state.phase, t)}
+      <span className="flex items-center gap-1.5 px-2">
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full bg-foreground/70"
+        />
+        <span role="status">{composerDictationStatus(state.phase, t)}</span>
+        {state.phase === "recording" ? (
+          <span className="tabular-nums text-muted-foreground">{elapsed}</span>
+        ) : null}
       </span>
       {state.phase === "recording" && (
         <Button type="button" variant="ghost" size="sm" onClick={() => void stop()}>
@@ -88,7 +139,7 @@ export function ComposerDictationIndicator() {
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => skipComposerDictationCleanup(ownerKey)}
+          onClick={() => ownerKey && skipComposerDictationCleanup(ownerKey)}
         >
           {t("Use original transcript")}
         </Button>

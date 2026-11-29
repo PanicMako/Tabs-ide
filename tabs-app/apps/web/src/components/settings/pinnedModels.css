@@ -70,7 +70,7 @@
 .pinned-model-row[data-dragging] {
   z-index: 2;
   border-color: var(--border);
-  border-radius: var(--radius-tile);
+  border-radius: var(--radius-small);
   box-shadow: 0 8px 20px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 .pinned-model-handle {

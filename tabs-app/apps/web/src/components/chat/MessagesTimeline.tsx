@@ -1,4 +1,5 @@
 import type { AgentFeedbackCard as AgentFeedbackCardData } from "@tabs/contracts";
+import "./conversation-cards.css";
 import { AgentFeedbackCard } from "./AgentFeedbackCard";
 import { UserMessageImages } from "./UserMessageImages";
 import { AssistantMessageBorder } from "./AssistantMessageBorder";
@@ -466,7 +467,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         title="Revert to this message"
                         aria-label="Revert to this message"
                         className={cn(
-                          "relative flex size-6 items-center justify-center rounded-md transition-colors",
+                          "relative flex size-6 items-center justify-center rounded-small transition-colors",
                           "text-muted-foreground/40 hover:bg-muted/60 hover:text-foreground/70",
                           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                           "pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11",
@@ -478,7 +479,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </button>
                     )}
                   </div>
-                  <p className="text-right text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
+                  <p className="conv-meta text-right text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
                     {formatTimestamp(row.message.createdAt, timestampFormat)}
                   </p>
                 </>
@@ -498,7 +499,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       {userFiles.map((file) => (
                         <div
                           key={file.id}
-                          className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
+                          className="flex min-w-0 max-w-full items-center gap-2 rounded-control border border-border/80 bg-background/70 px-2.5 py-2 text-xs"
                         >
                           <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                           <span className="truncate" title={file.name}>
@@ -545,7 +546,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               {row.showCompletionDivider && (
                 <div className="my-3 flex items-center gap-3">
                   <span className="h-px flex-1 bg-border" />
-                  <span className="rounded-full border border-border bg-background px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-muted-foreground/80">
+                  <span className="conv-meta text-[11px] text-muted-foreground">
                     {completionSummary ? `Response • ${completionSummary}` : "Response"}
                   </span>
                   <span className="h-px flex-1 bg-border" />
@@ -590,7 +591,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   className="-ml-1.5 mt-1 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none"
                 >
                   <MessageCopyButton text={messageText} variant="ghost" size="icon-xs" />
-                  <p className="text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
+                  <p className="conv-meta text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
                     {formatMessageMeta(
                       row.message.createdAt,
                       row.message.streaming
@@ -652,9 +653,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     const allDirectoriesExpanded = allDirectoriesExpandedByTurnId[turnSummary.turnId] ?? true;
     return (
       <div className="pb-4">
-        <div className="rounded-lg border border-border/80 bg-card/45 p-2.5">
+        <div className="rounded-surface border border-border/70 bg-card/45 p-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground/65">
+            <p className="conv-meta text-[11.5px] text-muted-foreground">
               <span>Changed files ({changedFileCountLabel})</span>
               {hasNonZeroStat(summaryStat) && (
                 <>
@@ -774,7 +775,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <RenderErrorBoundary
           key={`timeline-row-boundary:${row.id}`}
           fallback={
-            <div className="my-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <div className="my-2 rounded-surface border border-border/70 bg-card/45 px-4 py-2.5 text-xs text-destructive">
               Failed to render message.
             </div>
           }
@@ -916,7 +917,7 @@ function UserMessageReviewCommentCard(props: {
   );
 
   return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 text-left">
+    <div className="space-y-2 rounded-surface border border-border/70 bg-background/70 p-3.5 text-left">
       <div className="space-y-1">
         <div className="text-foreground text-xs font-medium">
           {formatWorkspaceRelativePath(comment.filePath, workspaceRoot)}
@@ -952,7 +953,7 @@ function UserMessageReviewCommentCard(props: {
         </DiffWorkerPoolProvider>
       )}
       {renderablePatch?.kind === "raw" && (
-        <pre data-chat-find-ignore className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
+        <pre data-chat-find-ignore className="overflow-x-auto rounded-control bg-muted/40 px-3 py-2 text-xs">
           {renderablePatch.text}
         </pre>
       )}
@@ -1191,7 +1192,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
   const previewIsChangedFiles = hasChangedFiles && !workEntry.command && !workEntry.detail;
 
   return (
-    <div className="rounded-lg px-1 py-1">
+    <div className="rounded-control px-1 py-1">
       <div className="flex items-center gap-2 transition-[opacity,translate] duration-200">
         <span
           className={cn("flex size-5 shrink-0 items-center justify-center", iconConfig.className)}
@@ -1219,7 +1220,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           {workEntry.changedFiles?.slice(0, 4).map((filePath) => (
             <span
               key={`${workEntry.id}:${filePath}`}
-              className="rounded-md border border-border/55 bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground/75"
+              className="rounded-small border border-border/55 bg-background/75 px-2 py-0.5 font-mono text-[10px] text-muted-foreground/75"
               title={filePath}
             >
               {filePath}
