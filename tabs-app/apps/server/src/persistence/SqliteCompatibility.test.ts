@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as FS from "node:fs";
 import * as OS from "node:os";
@@ -8,9 +9,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@tabs/shared/nodeSqliteClient";
 import * as Layer from "effect/Layer";
 import * as Migrator from "effect/unstable/sql/Migrator";
-import { runMigrations } from "./Migrations.ts";
+import { migrationEntries, migrationManifest, runMigrations } from "./Migrations.ts";
 import OrchestrationV2 from "./Migrations/054_OrchestrationV2.ts";
-import { layerFromPath, assertDatabaseCompatibility, SqlitePersistenceMemory } from "./Sqlite.ts";
+import {
+  assertDatabaseCompatibility,
+  findIncompatibleMigration,
+  layerFromPath,
+  SqlitePersistenceMemory,
+} from "./Sqlite.ts";
 
 it.layer(SqlitePersistenceMemory)("database compatibility", (it) => {
   it.effect("accepts the current migration ledger", () => assertDatabaseCompatibility());
@@ -86,3 +92,112 @@ it.effect("refuses a preview ledger with unexpected later migrations", () =>
     assert.deepEqual(yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`, before);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+for (const scenario of [
+  "relay pending",
+  "relay already applied",
+  "partially applied with a known Tabs V1 migration name",
+  "unknown later migration",
+  "renumbering fails and is retried",
+]) {
+  it.effect(`opens the combined development ledger safely when ${scenario}`, () => {
+    const directory = FS.mkdtempSync(Path.join(OS.tmpdir(), "tabs-combined-startup-"));
+    const filename = Path.join(directory, "statev2.sqlite");
+    const relayWasApplied = scenario === "relay already applied";
+    const expectRefusal = scenario === "unknown later migration";
+    const partialLegacyHistory =
+      scenario === "partially applied with a known Tabs V1 migration name";
+    const interruptMigration = scenario === "renumbering fails and is retried";
+    const timestamp = "2026-11-29 00:00:00";
+    const seed = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 61 });
+      const legacySteps = Object.fromEntries(
+        migrationEntries
+          .filter(([id]) => id > 62 && id <= (partialLegacyHistory ? 63 : 74))
+          .map(([id, name, step]) => [`${id - 1}_${name}`, step]),
+      );
+      if (relayWasApplied) {
+        legacySteps["74_RelayNotebook"] = migrationEntries.find(([id]) => id === 62)![2];
+      }
+      yield* Migrator.make({})({ loader: Migrator.fromRecord(legacySteps) });
+      if (partialLegacyHistory) {
+        yield* sql`UPDATE effect_sql_migrations SET name = 'ThreadSummaryTimeline' WHERE migration_id = 41`;
+      }
+      yield* sql`UPDATE effect_sql_migrations SET created_at = ${timestamp} WHERE migration_id = 62`;
+      yield* sql`INSERT INTO workflow_store (key, value_json, updated_at)
+        VALUES ('saved-workflow', '{"progress":42}', ${timestamp})`;
+      if (relayWasApplied) {
+        yield* sql`INSERT INTO relay_items (item_id, kind, title, body, status, tags_json, author, created_at, updated_at)
+          VALUES ('saved-relay', 'note', 'Original note', '', 'open', '[]', 'user', ${timestamp}, ${timestamp})`;
+      }
+      if (expectRefusal) {
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (74, 'UnknownMigration')`;
+      }
+      if (interruptMigration) {
+        yield* sql`CREATE TRIGGER interrupt_legacy_migration
+          BEFORE UPDATE OF migration_id ON effect_sql_migrations
+          WHEN OLD.migration_id = 70
+          BEGIN SELECT RAISE(ABORT, 'Interrupted renumbering'); END`;
+      }
+      return yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+
+    return Effect.gen(function* () {
+      const original = yield* seed;
+      yield* Effect.gen(function* () {
+        const compatibility = yield* findIncompatibleMigration();
+        assert.equal(compatibility?.name, expectRefusal ? "DurableWorkflows" : undefined);
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepEqual(
+          yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
+          original,
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })));
+      const startup = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepEqual(
+          yield* sql`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`,
+          migrationManifest.map(([migration_id, name]) => ({
+            migration_id,
+            name: partialLegacyHistory && migration_id === 41 ? "ThreadSummaryTimeline" : name,
+          })),
+        );
+        assert.deepEqual(yield* sql`SELECT value_json FROM workflow_store`, [
+          { value_json: '{"progress":42}' },
+        ]);
+        assert.deepEqual(
+          yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 63`,
+          [{ created_at: timestamp }],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT title FROM relay_items`,
+          relayWasApplied ? [{ title: "Original note" }] : [],
+        );
+      }).pipe(Effect.provide(layerFromPath(filename).pipe(Layer.provide(NodeServices.layer))));
+      if (expectRefusal || interruptMigration) {
+        assert.isTrue(Result.isFailure(yield* Effect.result(startup)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepEqual(
+            yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
+            original,
+          );
+          assert.deepEqual(yield* sql`SELECT value_json FROM workflow_store`, [
+            { value_json: '{"progress":42}' },
+          ]);
+          assert.deepEqual(
+            yield* sql`SELECT name FROM sqlite_master WHERE name = 'relay_items'`,
+            [],
+          );
+          if (interruptMigration) yield* sql`DROP TRIGGER interrupt_legacy_migration`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+        if (expectRefusal) return;
+      }
+      yield* startup;
+      yield* startup; // Reopening the upgraded profile must be safe.
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => FS.rmSync(directory, { recursive: true, force: true }))),
+    );
+  });
+}

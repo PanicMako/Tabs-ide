@@ -7,7 +7,12 @@ import { MigrationError } from "effect/unstable/sql/Migrator";
 import * as NodeSqliteClient from "@tabs/shared/nodeSqliteClient";
 import { BACKEND_STARTUP_ERROR_PREFIX } from "@tabs/shared/backendStartup";
 
-import { migrationEntries, runMigrations } from "./Migrations.ts";
+import {
+  isCombinedDevelopmentMigrationHistory,
+  legacyMigrationNames,
+  migrationEntries,
+  runMigrations,
+} from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 
@@ -23,8 +28,11 @@ export const findIncompatibleMigration = Effect.fn("findIncompatibleMigration")(
   `;
   if (tables.length > 0) {
     const migrations = yield* sql<{ migration_id: number; name: string }>`
-      SELECT migration_id, name FROM effect_sql_migrations
+      SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
     `;
+    // The migration runner can reconcile this exact historical order. Keep
+    // this read-only check usable by the standalone server's preflight.
+    if (isCombinedDevelopmentMigrationHistory(migrations)) return undefined;
     // The published preview used ID 53 for V2. Only that exact terminal
     // ledger is supported by reconcileV2PreviewMigration during runMigrations.
     const preview = migrations.filter((row) => row.migration_id >= 53);
@@ -32,18 +40,10 @@ export const findIncompatibleMigration = Effect.fn("findIncompatibleMigration")(
       preview.length === 1 &&
       preview[0]?.migration_id === 53 &&
       preview[0]?.name === "OrchestrationV2";
-    // Migration 58 repairs these known Tabs V1 lineages without rewriting their
-    // recorded names. An arbitrary renamed migration is still incompatible.
-    const legacyNames = new Map([
-      [41, "ThreadSummaryTimeline"],
-      [44, "ClearAutomaticProjectModelDefaults"],
-      [45, "ProjectionProjectsAutoPull"],
-      [46, "RepairAutomaticSettlementTimestamps"],
-    ]);
     return migrations.find(
       (row) =>
         !(supportedPreview && row.migration_id === 53) &&
-        legacyNames.get(row.migration_id) !== row.name &&
+        legacyMigrationNames.get(row.migration_id) !== row.name &&
         !migrationEntries.some(([id, name]) => id === row.migration_id && name === row.name),
     );
   }

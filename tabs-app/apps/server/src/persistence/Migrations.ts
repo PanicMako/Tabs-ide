@@ -179,6 +179,79 @@ export const migrationEntries = [
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
+// Migration 58 repairs these Tabs V1 histories and preserves their recorded names.
+export const legacyMigrationNames: ReadonlyMap<number, string> = new Map([
+  [41, "ThreadSummaryTimeline"],
+  [44, "ClearAutomaticProjectModelDefaults"],
+  [45, "ProjectionProjectsAutoPull"],
+  [46, "RepairAutomaticSettlementTimestamps"],
+]);
+
+// A development build put RelayNotebook after AutomaticAgentFeedbackClaims.
+// The migrations were identical to this build, but IDs 62 through 74 rotated.
+const combinedDevelopmentManifest = [
+  ...migrationManifest.filter(([id]) => id < 62),
+  ...migrationManifest
+    .filter(([id]) => id > 62 && id <= 74)
+    .map(([id, name]) => [id - 1, name] as const),
+  [74, "RelayNotebook"] as const,
+];
+
+export function isCombinedDevelopmentMigrationHistory(
+  history: ReadonlyArray<{ readonly migration_id: number; readonly name: string }>,
+): boolean {
+  // Require a complete prefix of the known ledger, including the first moved ID.
+  return (
+    history.length >= 62 &&
+    history.every(({ migration_id, name }, index) => {
+      const expected = combinedDevelopmentManifest[index];
+      return (
+        expected?.[0] === migration_id &&
+        (expected[1] === name || legacyMigrationNames.get(migration_id) === name)
+      );
+    })
+  );
+}
+
+const reconcileCombinedDevelopmentMigrations = Effect.fn("reconcileCombinedDevelopmentMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const tables =
+          yield* sql`SELECT name FROM sqlite_master WHERE name = 'effect_sql_migrations'`;
+        if (tables.length === 0) return [];
+        const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+      `;
+        if (!isCombinedDevelopmentMigrationHistory(history)) return [];
+
+        const relayWasApplied = history.at(-1)?.name === "RelayNotebook";
+        if (relayWasApplied) {
+          yield* sql`UPDATE effect_sql_migrations SET migration_id = -74 WHERE migration_id = 74`;
+        } else {
+          yield* Migration0062;
+        }
+        // Move the existing records in descending order to respect the unique ID
+        // constraint and preserve their original timestamps.
+        const movedRecords = history
+          .filter(({ migration_id }) => migration_id >= 62 && migration_id < 74)
+          .toReversed();
+        for (const { migration_id } of movedRecords) {
+          yield* sql`UPDATE effect_sql_migrations SET migration_id = ${migration_id + 1}
+          WHERE migration_id = ${migration_id}`;
+        }
+        if (relayWasApplied) {
+          yield* sql`UPDATE effect_sql_migrations SET migration_id = 62 WHERE migration_id = -74`;
+        } else {
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (62, 'RelayNotebook')`;
+        }
+        return relayWasApplied ? [] : ([[62, "RelayNotebook"]] as const);
+      }),
+    );
+  },
+);
+
 export const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
     Object.fromEntries(
@@ -219,6 +292,10 @@ export const runMigrations = ({ toMigrationInclusive }: RunMigrationsOptions = {
       toMigrationInclusive === undefined || toMigrationInclusive >= 54
         ? yield* reconcileV2PreviewMigration()
         : [];
+    const combinedReconciled =
+      toMigrationInclusive === undefined || toMigrationInclusive >= 62
+        ? yield* reconcileCombinedDevelopmentMigrations()
+        : [];
     const sql = yield* SqlClient.SqlClient;
     const tables = yield* sql`SELECT name FROM sqlite_master WHERE name = 'effect_sql_migrations'`;
     if (tables.length > 0) {
@@ -239,7 +316,7 @@ export const runMigrations = ({ toMigrationInclusive }: RunMigrationsOptions = {
       }
     }
     const pending = yield* run({ loader: makeMigrationLoader(toMigrationInclusive) });
-    const executedMigrations = [...reconciled, ...pending];
+    const executedMigrations = [...reconciled, ...combinedReconciled, ...pending];
     yield* Effect.log("Migrations ran successfully").pipe(
       Effect.annotateLogs({ migrations: executedMigrations.map(([id, name]) => `${id}_${name}`) }),
     );
