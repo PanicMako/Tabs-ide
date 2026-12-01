@@ -8904,20 +8904,7 @@ export default function ChatView({
       >
         {/* Chat column */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="chat-status-area" data-workspace-open={workspaceActionsOpen || undefined}>
-            {threadApi?.providerMcpSignIn && (
-              <McpSignInNotices
-                activities={threadActivities}
-                threadId={activeThread.id}
-                api={threadApi.providerMcpSignIn}
-                activeProviderThreadId={
-                  loadedActiveProjection
-                    ? (workspaceAgentContext?.thread.activeProviderThreadId ?? null)
-                    : null
-                }
-              />
-            )}
-
+          <div className="chat-status-area">
             {usageFallback && (
               <div role="status" className="px-4 py-2 text-sm text-muted-foreground">
                 Default model usage limit reached. Using {usageFallback.model} for this
@@ -8938,6 +8925,19 @@ export default function ChatView({
               error={activeThread.error}
               onDismiss={() => setThreadError(activeThread.id, null)}
             />
+            {threadApi?.providerMcpSignIn && (
+              <McpSignInNotices
+                key={projectionKey}
+                activities={threadActivities}
+                threadId={activeThread.id}
+                api={threadApi.providerMcpSignIn}
+                activeProviderThreadId={
+                  loadedActiveProjection
+                    ? (workspaceAgentContext?.thread.activeProviderThreadId ?? null)
+                    : null
+                }
+              />
+            )}
           </div>
           {threadSurface === "cli" && activeProject && !compact ? (
             <AgentCliSurface

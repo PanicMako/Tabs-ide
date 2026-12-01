@@ -621,6 +621,9 @@ function createSnapshotWithLongProposedPlan(): OrchestrationReadModel {
 
 function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   const tag = body._tag;
+  if (tag === WS_METHODS.providerMcpSignInStart) {
+    return { authorizationUrl: "https://cloudflare.example.test/authorize", signedInAt: null };
+  }
   if (tag === ORCHESTRATION_V2_WS_METHODS.forceStopThread) {
     return { outcome: "shared", sharedWithThreadIds: ["another-thread"] };
   }
@@ -3458,9 +3461,97 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  it("aligns grouped sign-in with the error banner and keeps workspace actions clear", async () => {
+    const mounted = await mountChatView({
+      viewport: { name: "workspace-sign-in", width: 1360, height: 900 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "workspace-sign-in-test" as MessageId,
+        targetText: "hi",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.pendingRequests = {
+          threadId: THREAD_ID,
+          records: {
+            runtimeRequests: [],
+            turnItems: ["cloudflare", "github"].map(
+              (server, index) =>
+                ({
+                  type: "system_notice",
+                  id: `${server}-sign-in`,
+                  threadId: THREAD_ID,
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId: "workspace-sign-in-provider-thread",
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: index + 1,
+                  status: "completed",
+                  title: `Sign in to ${server}`,
+                  message: `The ${server} MCP server needs authorization.`,
+                  startedAt: NOW_ISO,
+                  completedAt: NOW_ISO,
+                  updatedAt: NOW_ISO,
+                  mcpSignIn: { server },
+                }) as const,
+            ),
+          },
+        };
+      },
+    });
+    try {
+      const toggle = page.getByRole("button", { name: "Toggle workspace actions" });
+      await expect.element(toggle).toBeVisible();
+      if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
+      const rail = page.getByRole("complementary", { name: "Workspace action rail" });
+      const notice = page.getByRole("region", { name: "MCP server sign-in" });
+      await expect.element(rail).toBeVisible();
+      setThreadErrorInAtoms(
+        THREAD_ID,
+        "Your workspace is out of credits. Add credits to continue.",
+        BROWSER_ENVIRONMENT_ID,
+      );
+      const error = page.getByRole("alert").filter({ hasText: "Your workspace is out of credits" });
+      const group = notice.getByRole("group").filter({ hasText: "2 connectors need sign-in" });
+      await expect.element(error).toBeVisible();
+      await expect.element(group).toBeVisible();
+      const expectAlignedBanners = (singleLine = true) => {
+        const noticeBounds = group.element().getBoundingClientRect();
+        const errorBounds = error.element().getBoundingClientRect();
+        expect(noticeBounds.left).toBeCloseTo(errorBounds.left, 0);
+        expect(noticeBounds.width).toBeCloseTo(errorBounds.width, 0);
+        if (singleLine) expect(noticeBounds.height).toBeCloseTo(errorBounds.height, 0);
+        return noticeBounds;
+      };
+      expect(expectAlignedBanners().right).toBeLessThan(
+        rail.element().getBoundingClientRect().left,
+      );
+      await setViewport({ name: "narrow-workspace-sign-in", width: 1080, height: 900 });
+      expect(expectAlignedBanners(false).right).toBeLessThan(
+        rail.element().getBoundingClientRect().left,
+      );
+
+      await group.getByRole("button", { name: "Details", exact: true }).click();
+      const signIn = notice.getByRole("button", { name: "Sign in to cloudflare" });
+      await signIn.click();
+      await expect
+        .element(page.getByRole("dialog", { name: "Sign in to cloudflare" }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Open authorization page" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await page.getByRole("button", { name: "Close workspace card", exact: true }).click();
+      await expect.element(rail).not.toBeInTheDocument();
+      expectAlignedBanners();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("anchors workspace actions above the composer without moving when an error appears", async () => {
     const mounted = await mountChatView({
-      viewport: { name: "wide-error", width: 1600, height: 1100 },
+      viewport: { name: "wide-error", width: 1840, height: 1100 },
       snapshot: createSnapshotForTargetUser({
         targetMessageId: "workspace-anchor-test" as MessageId,
         targetText: "hi",

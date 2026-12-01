@@ -236,6 +236,8 @@
 
 .chat-status-area {
   flex-shrink: 0;
+  width: min(var(--chat-column-width), calc(100% - 32px));
+  margin-inline: auto;
 }
 
 /* Use the actual Agents sidebar state rather than guessing from window width. */
@@ -259,18 +261,15 @@
     visibility: hidden;
   }
 }
-.chat-status-area {
-  position: relative;
-  z-index: 35;
-  padding-inline: 16px;
-}
-
-/* Banner padding may overlap the workspace rail, but must not block its controls. */
-.chat-status-area {
-  pointer-events: none;
-}
-.chat-status-area [data-slot="alert"] {
-  pointer-events: auto;
+@container chat-workspace (width > 600px) {
+  .chat-workspace-body[data-workspace-open="true"] .chat-status-area {
+    --chat-status-rail-clearance: calc(var(--workspace-actions-width, 300px) + 32px);
+    max-width: calc(100% - var(--chat-status-rail-clearance) - 16px);
+    margin-inline-end: max(
+      var(--chat-status-rail-clearance),
+      calc((100% - var(--chat-column-width)) / 2)
+    );
+  }
 }
 
 /* With the Agents sidebar open the chat area is narrow and the workspace rail floats over its right
