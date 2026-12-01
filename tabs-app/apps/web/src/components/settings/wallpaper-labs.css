@@ -407,6 +407,11 @@
   border-right: none;
   border-bottom-right-radius: var(--radius-tile);
 }
+/* The glass outline is the message edge in wallpaper mode. */
+[data-agent-wallpaper="active"] [data-assistant-rail-decoration],
+[data-agent-wallpaper="active"] .user-message-rail-beam {
+  display: none;
+}
 [data-agent-wallpaper="active"]:not([data-theme="light"]) .user-message-content {
   color: #ffffff;
 }

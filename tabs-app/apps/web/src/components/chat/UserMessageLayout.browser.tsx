@@ -1,4 +1,5 @@
 import "../../index.css";
+import "../settings/wallpaper-labs.css";
 import { useState } from "react";
 import { EnvironmentId, THREAD_TITLE_LOOKUP_LIMIT, ThreadId } from "@tabs/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { AssistantMessageBorder } from "./AssistantMessageBorder";
 import { UserMessageLayout, UserPromptText } from "./UserMessageLayout";
 
 import { composerThreadReference } from "../../lib/composerThreadReference";
@@ -253,6 +255,40 @@ it("keeps the rail lit at the viewport edge and fades it only after the prompt l
     scroll.scrollTop = 750;
     await expect.poll(() => getComputedStyle(beam).opacity).toBe("0");
     expect(content.dataset.railActive).toBe("false");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("uses the glass edges for both messages while wallpaper is on", async () => {
+  const chat = (wallpaper?: "light" | "dark") => (
+    <div data-agent-wallpaper={wallpaper ? "active" : undefined} data-theme={wallpaper}>
+      <UserMessageLayout actions={null}>Your message</UserMessageLayout>
+      <AssistantMessageBorder scrollContainer={null}>Agent response</AssistantMessageBorder>
+    </div>
+  );
+  const view = await render(chat());
+  const checkEdges = (wallpaper: boolean) => {
+    const userMessage = view.container.querySelector<HTMLElement>(".user-message-content")!;
+    const rails = view.container.querySelectorAll<HTMLElement>(
+      ".user-message-rail-beam, [data-assistant-rail-decoration]",
+    );
+    expect(rails).toHaveLength(4);
+    expect(getComputedStyle(userMessage).borderRightWidth).toBe(wallpaper ? "0px" : "2px");
+    for (const rail of rails) {
+      expect(getComputedStyle(rail).display).toBe(wallpaper ? "none" : "block");
+    }
+  };
+  try {
+    checkEdges(false);
+    for (const theme of ["light", "dark"] as const) {
+      await view.rerender(chat(theme));
+      checkEdges(true);
+      await expect.element(page.getByText("Your message")).toBeVisible();
+      await expect.element(page.getByText("Agent response")).toBeVisible();
+    }
+    await view.rerender(chat());
+    checkEdges(false);
   } finally {
     await view.unmount();
   }

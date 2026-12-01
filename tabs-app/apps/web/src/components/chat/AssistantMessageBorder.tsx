@@ -112,10 +112,18 @@ export const AssistantMessageBorder = memo(function AssistantMessageBorder({
       data-testid="assistant-rail"
     >
       {/* Static base line — single 1px left track */}
-      <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-px bg-border/40 transition-colors duration-200 group-hover:bg-border/60" />
+      <div
+        data-assistant-rail-decoration
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 bottom-0 w-px bg-border/40 transition-colors duration-200 group-hover:bg-border/60"
+      />
 
       {/* 1. GSAP Single-pass hover sweep beam — perfectly aligned at left-0 */}
-      <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-px overflow-hidden">
+      <div
+        data-assistant-rail-decoration
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 bottom-0 w-px overflow-hidden"
+      >
         <div
           ref={sweepRef}
           data-assistant-rail-sweep
@@ -126,7 +134,9 @@ export const AssistantMessageBorder = memo(function AssistantMessageBorder({
       {/* 2. GSAP Scroll Light Bar — perfectly aligned at left-0 */}
       <div
         ref={lightBarRef}
+        data-assistant-rail-decoration
         data-assistant-rail-beam
+        aria-hidden="true"
         className="pointer-events-none absolute left-0 top-0 w-px opacity-0 bg-gradient-to-b from-foreground/95 via-foreground/60 to-foreground/20"
       />
 
