@@ -36,7 +36,7 @@ customization.
 Updates are performed on a dedicated branch (`chore/sync-vscode-<version>`) in the main checkout, never in a separate git worktree (worktrees copy the whole repository and exhaust the disk):
 
 1. **Pin exact upstream revision:** Verify the tag, full commit SHA, and release notes from `https://github.com/microsoft/vscode`. The 1.149.0 sync uses `fd90a6deb021003d28f232fd2199a70348aa3d28`, with 1.148.0 at `661626d0e72f97806550790a98fb87116c9db825` as its base.
-2. **Export reviewed fork delta:** Re-derive all Tabs additions, modifications, file modes, and binary assets against the exact upstream release that shipped in the previous embedded runtime. Exclude generated outputs, build caches, and dependencies. An older local `vscode-main/` snapshot is insufficient for this comparison.
+2. **Export reviewed fork delta:** Re-derive all Tabs additions, modifications, file modes, and binary assets against the exact upstream release that shipped in the previous embedded runtime. Exclude generated outputs, build caches, and dependencies. Refresh `vscode-main/` from that tag if the local snapshot is older.
 3. **Refresh comparison snapshot:** Extract the pristine upstream source into `vscode-main/` for clean diffing.
 4. **Refresh patched runtime:** Unpack the pristine upstream source into `tabs-code-oss/`, purge files removed upstream (`git diff --no-renames --diff-filter=D`), and semantically replay the reviewed Tabs fork patches.
 5. **Toolchain boundary:** Use Node/pnpm (Node v24) strictly inside `tabs-code-oss/` (upstream 1.146.0 migrated from npm to `pnpm@12.16.0`; 1.148.0 made the root, `extensions/` and `extensions/copilot` one workspace with pnpm's isolated linker, so Tabs CI reinstalls only the root project hoisted before packaging the runtime) and Bun/Vite+ strictly inside `tabs-app/`. Never run `npm` or `yarn` inside `tabs-app/`.
@@ -114,11 +114,10 @@ from its registered workbench window, and the control broker rejects anonymous
 connections. The smoke test removes its temporary profile and workspace.
 
 The Integrated Browser uses its owning workbench's native view as its
-container. It must move with the workbench, disappear when the user switches
-away from Code, and return with its page intact. Verify layout after a full-page
-capture as well, since 1.149 defers layout changes during the capture. Verify those transitions in
-the actual application window; a successful page request or renderer snapshot
-alone does not prove that the native view is in the right place.
+container. Verify in the actual application window that it moves with the
+workbench, disappears when the user switches away from Code, and returns with
+its page intact. Also verify layout after a full-page capture, since 1.149
+defers layout changes during capture.
 
 On macOS, also repeat the workbench check against the rebuilt application in the mounted DMG (or extracted ZIP):
 
