@@ -85,6 +85,25 @@ describe("native Code-OSS open targets", () => {
     }
   });
 
+  it("preserves an ordered multi-root workspace and remote reveal authority", () => {
+    const workspace = {
+      file: { scheme: "file", path: "/tmp/multi-root.code-workspace" },
+      folders: [
+        { scheme: "file", path: "/tmp/second" },
+        { scheme: "file", path: "/tmp/first" },
+      ],
+    };
+    expect(
+      parseNativeAgentsWindowOptions({ workspace, revealRemoteAuthority: "ssh-remote+host" }),
+    ).toMatchObject({ workspace, revealRemoteAuthority: "ssh-remote+host" });
+    expect(() => parseNativeAgentsWindowOptions({ workspace: { folders: [] } })).toThrow(
+      "Invalid Agents workspace",
+    );
+    expect(() => parseNativeAgentsWindowOptions({ workspace: { folders: [undefined] } })).toThrow(
+      "Invalid Agents workspace folder URI",
+    );
+  });
+
   it("rejects invalid drafts rather than silently dropping them", () => {
     for (const draft of [
       { text: "old invalid fixture" },

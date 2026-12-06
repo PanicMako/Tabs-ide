@@ -2,6 +2,19 @@
 
 All notable changes to Tabs IDE will be documented in this file.
 
+## [v2.13.0] - 2026-12-06
+
+### Code now runs on VS Code 1.149
+
+Tabs 2.13.0 updates the built-in editor and its bundled GitHub Copilot extension.
+
+### What changed
+
+- **Code** now uses VS Code 1.149.0, with the upstream editor and extension updates.
+- **GitHub Copilot** in Code moves to version 0.77.0.
+
+[VS Code 1.149.0 release](https://github.com/microsoft/vscode/releases/tag/1.149.0)
+
 ## [v2.12.1] - 2026-12-06
 
 ### Protect your GitHub Copilot sign-in during Tabs updates

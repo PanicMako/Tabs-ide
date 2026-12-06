@@ -2,6 +2,12 @@
 
 Date: 2026-09-09
 
+## VS Code 1.149.0 sync
+
+- The embedded runtime moves from upstream `661626d0e72f97806550790a98fb87116c9db825` to `fd90a6deb021003d28f232fd2199a70348aa3d28`. The three-way replay carries all 69 fork paths. The two merges that needed manual resolution preserve both the Tabs browser container and the upstream full-page capture gate, and retain both sets of stylelint theme variables.
+- The native host now handles `setWindowAgentsMode` under Tabs' own view restoration and forwards the Agents workspace and remote reveal fields. The upstream storage, encryption and secret service source is identical between the two tags.
+- Packaged verification should exercise PDF preview and Copilot 0.77 alongside the existing runtime smoke checks. Validate the Copilot login against a profile upgraded from an installed release, using the DMG, in-app updater, and Microsoft Store paths.
+
 ## Executive summary
 
 The instability was not one bug. Tabs replaces VS Code's Electron main process with a custom host, and several contracts that stock VS Code assumes are always present were missing or only partially emulated. The observed failures map to five concrete causes:
