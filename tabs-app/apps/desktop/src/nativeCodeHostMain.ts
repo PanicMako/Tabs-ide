@@ -27,6 +27,7 @@ import * as OS from "node:os";
 
 import { resolveCodeHostIdentity } from "./codeHostIdentity";
 import {
+  createNativeCodeHostStorageCommandHandler,
   createNativeCodeHostStorageService,
   loadNativeCodeHostStorage,
   saveNativeCodeHostStorage,
@@ -42,6 +43,7 @@ import {
   parseNativeAgentsWindowOptions,
   type NativeAgentsWindowPayload,
 } from "./nativeCodeHostOpen";
+import { NativeCodeHostSecretQuarantine } from "./nativeCodeHostSecretQuarantine";
 import { parseElectronProxyResult, readProxyEnvironment } from "./nativeCodeHostProxy";
 import { uploadFileViaGitHubMobileApi } from "./nativeCodeHostUpload";
 import {
@@ -750,7 +752,9 @@ export async function createNativeCodeHostMainBackend(
   );
   const externalTerminalService = new modules.ExternalTerminalService();
   const nativeMcpDiscoveryHelperService = new modules.NativeMcpDiscoveryHelperService();
-  const encryptionService = new modules.EncryptionMainService(logService);
+  const encryptionService = new modules.EncryptionMainService(logService) as {
+    decrypt(value: string): Promise<string>;
+  };
   const sharedProfile = createSharedProcessProfile(modules, stateDir);
   const storagePath = Path.join(
     stateDir,
@@ -761,22 +765,33 @@ export async function createNativeCodeHostMainBackend(
     "storage.json",
   );
   const storage = loadNativeCodeHostStorage(storagePath);
-  const storageChannel = passiveChannel(modules.EventNone, (command, arg) => {
-    if (command === "getItems") {
-      return Array.from(storage.entries());
+  // Upstream deletes a login whose ciphertext no longer decrypts (for example
+  // after a macOS update changed the app signature and the Keychain key became
+  // unreadable). Keep such ciphertext aside and restore it once it decrypts again.
+  const secretQuarantine = new NativeCodeHostSecretQuarantine(
+    Path.join(Path.dirname(storagePath), "secret-quarantine.json"),
+  );
+  const decryptSecret = encryptionService.decrypt.bind(encryptionService);
+  encryptionService.decrypt = async (value: string) => {
+    try {
+      return await decryptSecret(value);
+    } catch (error) {
+      secretQuarantine.noteDecryptFailure(value);
+      throw error;
     }
-    if (command === "updateItems" && arg && typeof arg === "object") {
-      const update = arg as {
-        insert?: Array<[string, string]>;
-        delete?: string[];
-      };
-      for (const [key, value] of update.insert ?? []) storage.set(key, value);
-      for (const key of update.delete ?? []) storage.delete(key);
-      saveNativeCodeHostStorage(storagePath, storage);
-    }
-    if (command === "isUsed") return false;
-    return undefined;
-  });
+  };
+  if (
+    (await secretQuarantine.restore(storage, decryptSecret).catch(() => [] as string[])).length > 0
+  ) {
+    saveNativeCodeHostStorage(storagePath, storage);
+  }
+  const persistStorage = () => saveNativeCodeHostStorage(storagePath, storage);
+  const storageChannel = passiveChannel(
+    modules.EventNone,
+    createNativeCodeHostStorageCommandHandler(storage, persistStorage, (key, value) =>
+      secretQuarantine.onStorageDelete(key, value),
+    ),
+  );
   const loggerChannel = passiveChannel(modules.EventNone, (command, arg) => {
     if (command === "consoleLog" && Array.isArray(arg)) {
       const values = Array.isArray(arg[1]) ? arg[1] : [];
@@ -785,9 +800,7 @@ export async function createNativeCodeHostMainBackend(
     return undefined;
   });
 
-  const applicationStorageService = createNativeCodeHostStorageService(storage, () =>
-    saveNativeCodeHostStorage(storagePath, storage),
-  );
+  const applicationStorageService = createNativeCodeHostStorageService(storage, persistStorage);
   const agentCoordinator = disposables.add(
     new modules.AgentsWindowInvitationState(Date.now, applicationStorageService),
   );
