@@ -48,6 +48,13 @@ import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/unstable/ai";
 import { formatClaudeResumeCompactionQuestion } from "@tabs/shared/claudeCompaction";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
+import {
+  MCP_APP_MIME_TYPE,
+  MCP_APP_OUTPUT_KEY,
+  mcpAppFromToolOutput,
+  type McpAppReference,
+} from "@tabs/shared/mcpApp";
+import { CLAUDE_MCP_APP_CAPABILITIES } from "./claudeMcpApps.ts";
 import { SpawnExecutableResolution } from "@tabs/shared/shell";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
@@ -2121,6 +2128,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly readTaskOutput?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["readTaskOutput"];
     readonly publishCommandOutput?: ProviderAdapterV2OpenSessionInput["publishCommandOutput"];
     readonly mcpAuth?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpAuth"];
+    readonly mcpApps?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpApps"];
     readonly environment?: NodeJS.ProcessEnv;
   }) =>
     Effect.gen(function* () {
@@ -2192,6 +2200,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     permissionModeChanges.push(mode);
                   }),
                 ...(options?.mcpAuth ? { mcpAuth: options.mcpAuth } : {}),
+                ...(options?.mcpApps ? { mcpApps: options.mcpApps } : {}),
                 interrupt: options?.interrupt ?? Effect.void,
                 ...(options?.stopTask
                   ? { stopTask: (taskId: string) => options.stopTask!(taskId, sdkMessages) }
@@ -2248,6 +2257,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         runtime,
         providerThread,
         threadId,
+        attachmentsDir,
         sdkMessages,
         offerAndWait,
         offeredMessages,
@@ -2321,6 +2331,341 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual(reconnected, ["calendar"]);
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
+  );
+
+  const mcpAppResourceUri = "ui://probe/weather.html";
+  const appServer = {
+    name: "probe.server",
+    status: "connected",
+    source: "project",
+    tools: [
+      { name: "show_weather", _meta: { ui: { resourceUri: mcpAppResourceUri } } },
+      {
+        name: "refresh_weather",
+        annotations: { readOnly: true },
+        _meta: { ui: { visibility: ["app"] } },
+      },
+      { name: "model_only", _meta: { ui: { visibility: ["model"] } } },
+    ],
+  } as const;
+  type AppQuery = NonNullable<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpApps"]>;
+  const mcpAppFixtureLayer = Layer.merge(IdAllocator.layer, NodeServices.layer);
+  const runMcpAppTurn = Effect.fnUntraced(function* (options?: {
+    readonly capabilities?: readonly string[];
+    readonly statuses?: AppQuery["status"];
+    readonly rules?: AppQuery["permissionRules"];
+    readonly callResult?: unknown;
+    readonly toolResult?: unknown;
+  }) {
+    const requests: ReadonlyArray<unknown>[] = [];
+    const defaults = [{ ...appServer, tools: [...appServer.tools] }] satisfies Effect.Success<
+      AppQuery["status"]
+    >;
+    const harness = yield* makeWakeHarnessWithOptions({
+      mcpApps: {
+        status:
+          options?.statuses ??
+          Effect.sync(() => {
+            requests.push(["status"]);
+            return defaults;
+          }),
+        readResource: (server, uri) =>
+          Effect.sync(() => {
+            requests.push(["read", server, uri]);
+            return {
+              contents: [
+                { uri, mimeType: MCP_APP_MIME_TYPE, text: "<html><body>Weather</body></html>" },
+              ],
+            };
+          }),
+        permissionRules: options?.rules ?? Effect.succeed([]),
+        callTool: (tool, args) =>
+          Effect.sync(() => {
+            requests.push(["call", tool, args]);
+            return options?.callResult ?? { content: [{ type: "text", text: "Updated" }] };
+          }),
+      },
+    });
+    yield* harness.runtime.startTurn(
+      makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("mcp-app"),
+        text: "Show the weather",
+        attachments: [],
+      }),
+    );
+    yield* harness.offerAndWait(
+      claudeSdkFrame({
+        type: "system",
+        subtype: "init",
+        uuid: "mcp-app-init",
+        session_id: WAKE_NATIVE_SESSION,
+        capabilities: options?.capabilities ?? CLAUDE_MCP_APP_CAPABILITIES,
+      }),
+    );
+    yield* harness.offerAndWait(
+      claudeSdkFrame({
+        type: "assistant",
+        uuid: "mcp-app-tool",
+        session_id: WAKE_NATIVE_SESSION,
+        parent_tool_use_id: null,
+        message: {
+          id: "mcp-app-message",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4-6",
+          content: [
+            {
+              type: "tool_use",
+              id: "weather-app-call",
+              name: "mcp__probe_server__show_weather",
+              input: { city: "Oslo" },
+            },
+          ],
+        },
+      }),
+    );
+    yield* harness.offerAndWait(
+      claudeSdkFrame({
+        type: "user",
+        uuid: "mcp-app-result",
+        session_id: WAKE_NATIVE_SESSION,
+        parent_tool_use_id: null,
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "weather-app-call", content: '{"tempC":21}' },
+          ],
+        },
+        tool_use_result: options?.toolResult ?? {
+          content: '{"tempC":21}',
+          structuredContent: { tempC: 21 },
+        },
+      }),
+    );
+    yield* harness.offerAndWait(makeResultFrame({ uuid: "mcp-app-terminal", result: "Shown" }));
+    yield* Queue.take(harness.terminalReceipts);
+    const item = harness.events
+      .flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "dynamic_tool" &&
+        event.turnItem.status === "completed"
+          ? [event.turnItem]
+          : [],
+      )
+      .at(-1);
+    if (!item) return yield* Effect.die("Missing completed Claude tool item.");
+    const app = mcpAppFromToolOutput(item.output);
+    if (!harness.runtime.mcpApps) return yield* Effect.die("Missing Claude MCP Apps runtime.");
+    return { ...harness, mcpApps: harness.runtime.mcpApps, app, item, requests };
+  });
+
+  const fallbackMcpApp: McpAppReference = {
+    attachmentId: "test-html",
+    server: appServer.name,
+    tool: "show_weather",
+    resourceUri: mcpAppResourceUri,
+  };
+
+  it.effect(
+    "sends the exact Claude app-only control request and rejects skipped settings files",
+    () =>
+      Effect.gen(function* () {
+        const requests: unknown[] = [];
+        const sdk = {
+          readMcpResource: async () => ({ contents: [] }),
+          request: async (request: { subtype: string }) => {
+            requests.push(request);
+            return request.subtype === "list_permission_rules"
+              ? { response: { state: { rules: [], errors: [{ scope: "project" }] } } }
+              : { response: { content: [{ type: "text", text: "Returned only to app" }] } };
+          },
+        } as unknown as ClaudeQuery;
+        const methods = ClaudeAdapterV2.claudeMcpAppQueryFields(sdk).mcpApps;
+        if (!methods) return yield* Effect.die("Missing app control methods");
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(methods.permissionRules)));
+        const result = yield* methods.callTool("mcp__probe_server__refresh_weather", {
+          city: "Oslo",
+        });
+        assert.deepEqual(result, { content: [{ type: "text", text: "Returned only to app" }] });
+        assert.deepEqual(requests, [
+          { subtype: "list_permission_rules" },
+          {
+            subtype: "mcp_call",
+            tool: "mcp__probe_server__refresh_weather",
+            arguments: { city: "Oslo" },
+            result_not_for_model: true,
+          },
+        ]);
+        assert.deepEqual(ClaudeAdapterV2.claudeMcpAppQueryFields({} as ClaudeQuery), {});
+      }),
+  );
+
+  it.effect(
+    "captures a Claude MCP App and scopes its callbacks to the producing live session",
+    () =>
+      Effect.gen(function* () {
+        const turn = yield* runMcpAppTurn();
+        assert.deepInclude(turn.app, {
+          server: "probe.server",
+          tool: "show_weather",
+          resourceUri: mcpAppResourceUri,
+        });
+        assert.deepInclude(turn.item.output as object, {
+          result: {
+            content: [{ type: "text", text: '{"tempC":21}' }],
+            structuredContent: { tempC: 21 },
+          },
+        });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const html = yield* fileSystem.readFileString(
+          `${turn.attachmentsDir}/${turn.app!.attachmentId}.html`,
+        );
+        assert.include(html, "Weather");
+        assert.include(html, "Content-Security-Policy");
+        const location = {
+          app: turn.app!,
+          nativeCallId: "weather-app-call",
+          providerThread: turn.providerThread,
+        };
+        const tools = yield* turn.mcpApps.listTools(location);
+        // Callbacks cannot inherit the server's read-only shortcut around the Tabs confirmation.
+        assert.isUndefined(tools.find((tool) => tool.name === "refresh_weather")?.annotations);
+        assert.deepEqual(
+          yield* turn.mcpApps.callTool({ ...location, name: "refresh_weather", arguments: {} }),
+          { content: [{ type: "text", text: "Updated" }] },
+        );
+        assert.deepInclude(turn.requests, ["call", "mcp__probe_server__refresh_weather", {}]);
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.mcpApps.callTool({ ...location, name: "model_only", arguments: {} }),
+            ),
+          ),
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.mcpApps.readResource({ ...location, uri: "file:///etc/passwd" }),
+            ),
+          ),
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.mcpApps.listTools({
+                ...location,
+                providerThread: {
+                  ...turn.providerThread,
+                  providerSessionId: ProviderSessionId.make("other-session"),
+                },
+              }),
+            ),
+          ),
+        );
+        const read = yield* turn.mcpApps.readResource({ ...location, uri: mcpAppResourceUri });
+        assert.lengthOf(read.contents, 1);
+      }).pipe(Effect.scoped, Effect.provide(mcpAppFixtureLayer)),
+  );
+
+  it.effect.each(CLAUDE_MCP_APP_CAPABILITIES)(
+    "disables capture and callbacks without %s and strips a forged reference",
+    (missingCapability) =>
+      Effect.gen(function* () {
+        const turn = yield* runMcpAppTurn({
+          capabilities: CLAUDE_MCP_APP_CAPABILITIES.filter(
+            (capability) => capability !== missingCapability,
+          ),
+          toolResult: { [MCP_APP_OUTPUT_KEY]: fallbackMcpApp },
+        });
+        assert.isUndefined(turn.app);
+        const result = yield* Effect.exit(
+          turn.mcpApps.callTool({
+            app: fallbackMcpApp,
+            nativeCallId: undefined,
+            providerThread: turn.providerThread,
+            name: "refresh_weather",
+            arguments: {},
+          }),
+        );
+        assert.isTrue(Exit.isFailure(result));
+        assert.deepEqual(turn.requests, []);
+      }).pipe(Effect.scoped, Effect.provide(mcpAppFixtureLayer)),
+  );
+
+  it.effect("refuses ambiguous Claude server and tool aliases", () =>
+    Effect.gen(function* () {
+      const withServerCollision = yield* runMcpAppTurn({
+        statuses: Effect.succeed([
+          { ...appServer, tools: [...appServer.tools] },
+          { name: "probe_server__nested", status: "connected" },
+        ]),
+      });
+      assert.isUndefined(withServerCollision.app);
+      const withToolCollision = yield* runMcpAppTurn({
+        statuses: Effect.succeed([
+          { ...appServer, tools: [...appServer.tools, { name: "refresh.weather" }] },
+        ]),
+      });
+      assert.isDefined(withToolCollision.app);
+      const result = yield* Effect.exit(
+        withToolCollision.mcpApps.callTool({
+          app: withToolCollision.app!,
+          nativeCallId: undefined,
+          providerThread: withToolCollision.providerThread,
+          name: "refresh_weather",
+          arguments: {},
+        }),
+      );
+      assert.isTrue(Exit.isFailure(result));
+      assert.isFalse(withToolCollision.requests.some(([kind]) => kind === "call"));
+    }).pipe(Effect.scoped, Effect.provide(mcpAppFixtureLayer)),
+  );
+
+  it.effect("fails closed on denied or unreadable rules and bounds live tool results", () =>
+    Effect.gen(function* () {
+      const ruleInputs: readonly AppQuery["permissionRules"][] = [
+        Effect.succeed([{ behavior: "deny", rule: "mcp__alias__refresh_weather" }]),
+        Effect.fail(
+          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+            method: "listPermissionRules",
+            cause: "unavailable",
+          }),
+        ),
+      ];
+      for (const rules of ruleInputs) {
+        const turn = yield* runMcpAppTurn({ rules });
+        const location = {
+          app: turn.app!,
+          nativeCallId: undefined,
+          providerThread: turn.providerThread,
+        };
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.mcpApps.listTools(location))));
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.mcpApps.callTool({ ...location, name: "refresh_weather", arguments: {} }),
+            ),
+          ),
+        );
+        assert.isFalse(turn.requests.some(([kind]) => kind === "call"));
+      }
+      const turn = yield* runMcpAppTurn({
+        callResult: { content: [{ type: "text", text: "a".repeat(300_000) }] },
+      });
+      const result = yield* Effect.exit(
+        turn.mcpApps.callTool({
+          app: turn.app!,
+          nativeCallId: undefined,
+          providerThread: turn.providerThread,
+          name: "refresh_weather",
+          arguments: {},
+        }),
+      );
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.scoped, Effect.provide(mcpAppFixtureLayer)),
   );
 
   it.effect.each([

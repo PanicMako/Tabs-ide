@@ -73,7 +73,7 @@ export const makeMcpAppRequests = Effect.gen(function* () {
     );
     const stopped = requestFailure(
       input.threadId,
-      "The app's Codex session has ended. Send a message in the thread and try again.",
+      "The app's provider session has ended. Send a message in the thread and try again.",
     );
     if (
       records.thread.archivedAt !== null ||
