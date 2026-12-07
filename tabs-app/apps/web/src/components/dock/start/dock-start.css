@@ -1,0 +1,148 @@
+/* Shared pieces of every Dock start screen. Neutral surfaces, hairline borders, theme fonts only. */
+.dst {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: min(680px, 100%);
+  min-width: 0;
+  margin: auto;
+}
+.dst-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dst-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.dst-eyebrow svg {
+  width: 14px;
+  height: 14px;
+}
+.dst h2 {
+  font-family: var(--font-display, var(--font-sans));
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.dst-sub {
+  max-width: 56ch;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+.dst-label {
+  display: flex;
+  margin-top: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  font-family: var(--font-section, var(--font-sans));
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.dst-card {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+  overflow: hidden;
+}
+.dst-kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--muted);
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+html .dst-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-control) !important;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 12px;
+  color: var(--foreground);
+}
+html .dst-link:hover {
+  background: var(--muted);
+}
+html .dst-link svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+html .dst-link small {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.dst-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -10px;
+}
+.dst-skeleton {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+  overflow: hidden;
+}
+.dst-skeleton-row {
+  height: 46px;
+  animation: dst-shimmer 1.4s ease-in-out infinite;
+}
+.dst-skeleton-row + .dst-skeleton-row {
+  border-top: 1px solid var(--border);
+}
+@keyframes dst-shimmer {
+  50% {
+    background: var(--muted);
+  }
+}
+.dst :focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+  outline-offset: 2px;
+}
+html[data-reduced-motion="reduce"] .dst *,
+html[data-reduced-motion="reduce"] .dst *::before {
+  animation: none !important;
+  transition: none !important;
+}
+@container dock (max-width: 700px) {
+  .dst {
+    gap: 16px;
+  }
+  .dst h2 {
+    font-size: 19px;
+  }
+}

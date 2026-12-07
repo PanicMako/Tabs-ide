@@ -1,0 +1,189 @@
+.dst-prompt {
+  width: min(720px, 100%);
+}
+.dst-promptbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 0 10px 0 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+}
+.dst-promptbox:focus-within {
+  border-color: color-mix(in srgb, var(--foreground) 45%, var(--border));
+}
+.dst-promptpath {
+  max-width: 24%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.dst-promptcaret {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.dock-workspace .dst-promptbox input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 17px;
+}
+.dock-workspace .dst-promptbox input:focus-visible {
+  outline: none;
+}
+.dst-promptbox input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.55;
+}
+html .dst-promptrun {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control) !important;
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+html .dst-promptrun:disabled {
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.dst-promptrun svg {
+  width: 16px;
+  height: 16px;
+}
+.dst-count {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.dst-completions {
+  max-height: min(300px, 38cqh);
+  overflow-y: auto;
+}
+.dst-completion-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.dst-completion-row + .dst-completion-row {
+  border-top: 1px solid var(--border);
+}
+.dst-completion {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px 0 20px;
+  cursor: pointer;
+}
+.dst-completion[aria-selected="true"] {
+  background: var(--muted);
+}
+.dst-completion code {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.dst-completion span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.dst-completion .dst-kbd {
+  flex-shrink: 0;
+}
+.dst-completion-row:has([aria-selected="true"]) {
+  background: var(--muted);
+}
+html .dst-completion-save {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  border-radius: 0 !important;
+}
+html .dst-completion-save:hover {
+  color: var(--foreground);
+}
+.dst-completion-save svg {
+  width: 14px;
+  height: 14px;
+}
+.dst-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-block-start: 10px;
+  list-style: none;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.dst-keys > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.dst-keys kbd {
+  flex-shrink: 0;
+  margin: 0;
+}
+.dst-empty-note code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--foreground);
+}
+@container dock (max-width: 700px) {
+  .dst-promptpath {
+    display: none;
+  }
+  .dst-completion span {
+    display: none;
+  }
+  .dock-workspace .dst-promptbox input {
+    font-size: 15px;
+  }
+}
+
+.dst-prompt .dst-eyebrow b {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.dst-prompt .dst-eyebrow i {
+  font-style: normal;
+  opacity: 0.5;
+}
+.dst-prompt .dst-eyebrow span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

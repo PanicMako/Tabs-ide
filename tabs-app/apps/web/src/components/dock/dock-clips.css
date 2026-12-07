@@ -1,0 +1,756 @@
+/* Clips: tabs first, optional splits, read the output, pick lines, send them to the chat.
+   Neutral surfaces, hairline borders, theme fonts and the released radius system only. */
+
+.dock-workspace.dock-x .dock-clips-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+.dock-workspace.dock-x .dock-clips-body[data-tray="open"] {
+  grid-template-columns: auto minmax(0, 1fr) 288px;
+}
+@container dock (max-width: 1100px) {
+  .dock-workspace.dock-x .dock-clips-body[data-tray="open"] {
+    grid-template-columns: auto minmax(0, 1fr) 244px;
+  }
+}
+.dock-workspace.dock-x .dock-clips-body[data-dragging] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.dock-workspace.dock-x .dock-clips-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+}
+.dock-workspace.dock-x .dock-clips-panel h2 {
+  font-family: var(--font-section, var(--font-sans));
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ---- tab strip additions ---- */
+.dock-workspace.dock-x .dock-clips-bar-tabs {
+  flex-shrink: 0;
+}
+.dock-workspace.dock-x .dock-document-tab[data-visible] {
+  color: var(--foreground);
+}
+.dock-workspace.dock-x .dock-document-tab > [role="tab"] {
+  position: relative;
+}
+.dock-workspace.dock-x .dock-document-tab:not([data-bridge])[data-selected="true"]::before,
+.dock-workspace.dock-x .dock-document-tab:not([data-bridge])[data-selected="true"]::after {
+  display: none;
+}
+.dock-workspace.dock-x .dock-clips-tab-glyph {
+  width: 12px;
+  height: 9px;
+  margin-left: 2px;
+  opacity: 0.9;
+}
+.dock-workspace.dock-x .dock-clips-tray-toggle[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--muted);
+}
+/* ---- the pane grid ---- */
+.dock-workspace.dock-x .dock-clips-canvas {
+  position: relative;
+  min-width: 0;
+}
+.dock-workspace.dock-x .dock-clips-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.dock-workspace.dock-x .dock-clips-grid[data-split] {
+  margin: 3px;
+}
+.dock-workspace.dock-x .dock-clips-grid[data-resizing] {
+  user-select: none;
+}
+.dock-workspace.dock-x .dock-clips-pane {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  container: clipspane / inline-size;
+}
+.dock-workspace.dock-x .dock-clips-grid[data-split] .dock-clips-pane {
+  padding: 3px;
+}
+.dock-workspace.dock-x .dock-clips-pane[data-covered] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.dock-workspace.dock-x .dock-clips-pane[data-maximised] {
+  z-index: 3;
+}
+.dock-workspace.dock-x .dock-clips-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+.dock-workspace.dock-x .dock-clips-pane[data-split] .dock-clips-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.dock-workspace.dock-x .dock-clips-pane[data-focused] .dock-clips-card {
+  border-color: color-mix(in srgb, var(--foreground) 32%, var(--border));
+}
+
+.dock-workspace.dock-x .dock-clips-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.dock-workspace.dock-x .dock-clips-pane[data-split] .dock-clips-pane-head {
+  cursor: grab;
+}
+.dock-workspace.dock-x .dock-clips-pane-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.dock-workspace.dock-x .dock-clips-pane-id h2 {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 55%;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-workspace.dock-x .dock-clips-pane-id p {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-workspace.dock-x .dock-clips-pane-id p [data-err] {
+  color: var(--destructive);
+}
+.dock-workspace.dock-x .dock-clips-pane-id code {
+  font-family: var(--font-mono);
+}
+.dock-workspace.dock-x .dock-clips-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.dock-workspace.dock-x .dock-clips-pane-tools {
+  display: none;
+  align-items: center;
+}
+.dock-workspace.dock-x .dock-clips-pane:hover .dock-clips-pane-tools,
+.dock-workspace.dock-x .dock-clips-pane-head:focus-within .dock-clips-pane-tools {
+  display: inline-flex;
+}
+.dock-workspace.dock-x .dock-clips-item-clips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.dock-workspace.dock-x .dock-clips-item-url {
+  max-width: 150px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+.dock-workspace.dock-x .dock-clips-item-url:hover {
+  color: var(--foreground);
+  text-decoration-color: currentColor;
+}
+.dock-workspace.dock-x .dock-clips-unread {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--foreground);
+}
+@container clipspane (max-width: 560px) {
+  .dock-workspace.dock-x .dock-clips-pane-id p,
+  .dock-workspace.dock-x .dock-clips-item-url {
+    display: none;
+  }
+}
+@container clipspane (max-width: 340px) {
+  .dock-workspace.dock-x .dock-clips-pane-tools [data-split-tool] {
+    display: none;
+  }
+}
+@container clipspane (max-width: 380px) {
+  .dock-workspace.dock-x .dock-clips-hint,
+  .dock-workspace.dock-x .dock-clips-bar kbd,
+  .dock-workspace.dock-x .dock-clips-item-clips,
+  .dock-workspace.dock-x .dock-clips-next-label,
+  .dock-workspace.dock-x .dock-clips-bar-label[data-secondary] {
+    display: none;
+  }
+  .dock-workspace.dock-x .dock-clips-pane-head {
+    padding-left: 10px;
+  }
+}
+.dock-workspace.dock-x .dock-clips-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.dock-workspace.dock-x .dock-clips-pane-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted-foreground);
+  overflow: auto;
+}
+.dock-workspace.dock-x .dock-clips-pane-empty h3 {
+  font-family: var(--font-section, var(--font-sans));
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.dock-workspace.dock-x .dock-clips-pane-empty p {
+  max-width: 36ch;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+}
+.dock-workspace.dock-x .dock-clips-pane-empty ul {
+  display: grid;
+  gap: 2px;
+  width: min(100%, 260px);
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.dock-workspace.dock-x .dock-clips-pane-empty li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 12px;
+  color: var(--foreground);
+  text-align: left;
+  border-radius: 10px;
+}
+.dock-workspace.dock-x .dock-clips-pane-empty li button:hover {
+  background: var(--muted);
+}
+.dock-workspace.dock-x .dock-clips-pane-empty li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* dividers: a wide invisible grip, a thin line when you reach for it */
+.dock-workspace.dock-x .dock-clips-divider {
+  position: absolute;
+  z-index: 4;
+  touch-action: none;
+  outline: none;
+}
+.dock-workspace.dock-x .dock-clips-divider[data-dir="row"] {
+  width: 10px;
+  margin-left: -5px;
+  cursor: col-resize;
+}
+.dock-workspace.dock-x .dock-clips-divider[data-dir="column"] {
+  height: 10px;
+  margin-top: -5px;
+  cursor: row-resize;
+}
+.dock-workspace.dock-x .dock-clips-divider::after {
+  content: "";
+  position: absolute;
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+  opacity: 0;
+}
+.dock-workspace.dock-x .dock-clips-divider[data-dir="row"]::after {
+  top: 12px;
+  bottom: 12px;
+  left: 4px;
+  width: 2px;
+}
+.dock-workspace.dock-x .dock-clips-divider[data-dir="column"]::after {
+  left: 12px;
+  right: 12px;
+  top: 4px;
+  height: 2px;
+}
+.dock-workspace.dock-x .dock-clips-divider:hover::after,
+.dock-workspace.dock-x .dock-clips-divider:focus-visible::after,
+.dock-workspace.dock-x .dock-clips-grid[data-resizing] .dock-clips-divider::after {
+  opacity: 1;
+}
+
+/* drop zones while dragging a tab or pane header */
+.dock-workspace.dock-x .dock-clips-drop {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-radius: 10px;
+  backdrop-filter: blur(2px);
+}
+.dock-workspace.dock-x .dock-clips-drop span {
+  padding: 3px 10px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.dock-clips-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  max-width: 220px;
+  padding: 4px 12px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+  color: var(--foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+/* layout glyphs: the tree drawn small */
+.dock-clips-glyph {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 18px;
+  height: 13px;
+}
+.dock-clips-glyph-pane {
+  position: absolute;
+  padding: 1px;
+  box-sizing: border-box;
+}
+.dock-clips-glyph-pane i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1px solid currentColor;
+  opacity: 0.6;
+}
+.dock-clips-glyph-pane[data-on] i {
+  background: currentColor;
+  opacity: 0.9;
+}
+.dock-clips-arrange {
+  min-width: 232px;
+}
+.dock-clips-arrange-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.dock-clips-arrange-label {
+  min-width: 0;
+}
+.dock-clips-arrange-item small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.dock-clips-arrange-tip {
+  padding: 6px 10px 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.dock-workspace.dock-x .dock-clips-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.dock-workspace.dock-x .dock-clips-filter {
+  display: block;
+  flex: 1 1 90px;
+  min-width: 0;
+  max-width: 200px;
+}
+.dock-workspace.dock-x .dock-clips-filter input {
+  width: 100%;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  background: var(--muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  outline: none;
+}
+.dock-workspace.dock-x .dock-clips-filter input:focus-visible {
+  border-color: color-mix(in srgb, var(--foreground) 35%, var(--border));
+}
+.dock-workspace.dock-x .dock-clips-chip {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+.dock-workspace.dock-x .dock-clips-chip[aria-pressed="true"] {
+  color: var(--background);
+  background: var(--foreground);
+  border-color: var(--foreground);
+}
+.dock-workspace.dock-x .dock-clips-spacer {
+  flex: 1;
+}
+.dock-workspace.dock-x .dock-clips-count {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.dock-workspace.dock-x .dock-clips-count[data-err] {
+  color: var(--destructive);
+}
+.dock-workspace.dock-x .dock-clips-hint {
+  padding: 8px 16px;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---- reader ---- */
+.dock-workspace.dock-x .dock-clips-reader {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.dock-workspace.dock-x .dock-clips-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+.dock-workspace.dock-x .dock-clips-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+.dock-workspace.dock-x .dock-clips-row[data-selected] {
+  background: var(--muted);
+}
+.dock-workspace.dock-x .dock-clips-num {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 10px 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  border-radius: 0;
+  outline: none;
+}
+.dock-workspace.dock-x .dock-clips-num:hover,
+.dock-workspace.dock-x .dock-clips-row[data-selected] .dock-clips-num {
+  color: var(--foreground);
+}
+.dock-workspace.dock-x .dock-clips-num:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.dock-workspace.dock-x .dock-clips-mark {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+}
+.dock-workspace.dock-x .dock-clips-row[data-sev="error"] .dock-clips-mark {
+  background: var(--destructive);
+}
+.dock-workspace.dock-x .dock-clips-row[data-sev="warning"] .dock-clips-mark {
+  background: color-mix(in srgb, var(--foreground) 55%, #d4a017);
+}
+.dock-workspace.dock-x .dock-clips-text {
+  min-width: 0;
+  padding: 0 16px 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dock-workspace.dock-x .dock-clips-row[data-sev="error"] .dock-clips-text {
+  color: var(--destructive);
+}
+.dock-workspace.dock-x .dock-clips-row[data-sev="warning"] .dock-clips-text {
+  color: color-mix(in srgb, var(--foreground) 62%, #d4a017);
+}
+.dock-workspace.dock-x .dock-clips-clip-block {
+  position: absolute;
+  top: 1px;
+  right: 10px;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.dock-workspace.dock-x .dock-clips-row:hover .dock-clips-clip-block,
+.dock-workspace.dock-x .dock-clips-row:focus-within .dock-clips-clip-block {
+  display: inline-flex;
+}
+.dock-workspace.dock-x .dock-clips-clip-block:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.dock-workspace.dock-x .dock-clips-none {
+  padding: 20px 16px;
+  font-family: var(--font-supporting, var(--font-sans));
+  color: var(--muted-foreground);
+}
+
+/* selection bar, pinned under the reader */
+.dock-workspace.dock-x .dock-clips-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 6px 8px 6px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.dock-workspace.dock-x .dock-clips-bar-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 4px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dock-workspace.dock-x .dock-clips-bar kbd {
+  margin-left: 2px;
+}
+.dock-workspace.dock-x .dock-clips-bar > .dock-clips-spacer {
+  display: none;
+}
+.dock-workspace.dock-x .dock-clips-bar [data-slot="button"] {
+  flex-shrink: 0;
+}
+
+.dock-workspace.dock-x .dock-clips-empty-read {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.dock-workspace.dock-x .dock-clips-empty-read h3 {
+  font-family: var(--font-section, var(--font-sans));
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.dock-workspace.dock-x .dock-clips-empty-read p {
+  max-width: 34ch;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+}
+
+/* ---- tray ---- */
+.dock-workspace.dock-x .dock-clips-tray-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.dock-workspace.dock-x .dock-clips-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 6px 14px;
+}
+.dock-workspace.dock-x .dock-clips-tray-head h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.dock-workspace.dock-x .dock-clips-tray-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 10px 8px;
+}
+.dock-workspace.dock-x .dock-clips-tray-list ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dock-workspace.dock-x .dock-clips-clip {
+  min-width: 0;
+}
+.dock-workspace.dock-x .dock-clips-clip-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  overflow: hidden;
+}
+.dock-workspace.dock-x .dock-clips-clip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 4px 0 10px;
+}
+.dock-workspace.dock-x .dock-clips-clip-head b {
+  min-width: 0;
+  font-family: var(--font-row, var(--font-sans));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-workspace.dock-x .dock-clips-clip-actions {
+  display: flex;
+  flex-shrink: 0;
+}
+.dock-workspace.dock-x .dock-clips-clip-preview {
+  margin: 0;
+  padding: 2px 10px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-workspace.dock-x .dock-clips-tray-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 4px;
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.dock-workspace.dock-x .dock-clips-compose {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+.dock-workspace.dock-x .dock-clips-compose textarea {
+  width: 100%;
+  resize: none;
+  padding: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--foreground);
+  background: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  outline: none;
+}
+.dock-workspace.dock-x .dock-clips-compose textarea:focus-visible {
+  border-color: color-mix(in srgb, var(--foreground) 35%, var(--border));
+}
+.dock-workspace.dock-x .dock-clips-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dock-workspace.dock-x .dock-clips-clear {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+.dock-workspace.dock-x .dock-clips-compose-hint,
+.dock-workspace.dock-x .dock-clips-notice {
+  font-family: var(--font-supporting, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.dock-workspace.dock-x .dock-clips-notice {
+  color: var(--foreground);
+}

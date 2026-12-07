@@ -1,0 +1,196 @@
+/* The presets sidebar: column when open, icon rail when collapsed.
+   Neutral surfaces; colour is for running (--primary) and errors (--destructive) only. */
+
+.dock-services {
+  width: 224px;
+  flex-shrink: 0;
+}
+.dock-services[data-collapsed="true"] {
+  width: 52px;
+}
+.dock-preset-heading {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dock-create-actions {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin: 0 8px 8px;
+  padding-bottom: 8px;
+}
+.dock-create-actions > button {
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 28px;
+  height: auto;
+  gap: 8px;
+  padding: 4px 8px;
+  text-align: start;
+}
+.dock-create-actions > button > svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.dock-create-actions > button > span {
+  white-space: normal;
+}
+
+/* ---- rail ---- */
+.dock-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+  padding: 8px 0;
+}
+.dock-rail-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.dock-rail-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.dock-rail-list::-webkit-scrollbar {
+  display: none;
+}
+.dock-rail-cell {
+  position: relative;
+  flex-shrink: 0;
+}
+.dock-rail-item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font: 12px var(--font-ui-meta, var(--font-sans));
+}
+.dock-rail-item:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 8%, var(--muted));
+}
+.dock-rail-item[aria-pressed="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--foreground) 28%, var(--border));
+}
+.dock-rail-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.dock-rail-letter {
+  font-family: var(--font-section, var(--font-sans));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.dock-rail-dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px var(--muted);
+}
+.dock-rail-item[aria-pressed="true"] .dock-rail-dot {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--foreground) 12%, var(--card));
+}
+.dock-rail-count {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--destructive);
+  color: var(--destructive-foreground, #fff);
+  font: 600 9px/15px var(--font-ui-meta, var(--font-sans));
+  text-align: center;
+}
+.dock-rail-more {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  opacity: 0;
+  pointer-events: none;
+}
+.dock-rail-cell:hover .dock-rail-more,
+.dock-rail-cell:focus-within .dock-rail-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dock-rail-more:hover {
+  color: var(--foreground);
+}
+.dock-rail-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dock-rail-tip b {
+  font-family: var(--font-row, var(--font-sans));
+  font-weight: 500;
+}
+.dock-rail-tip small {
+  color: var(--muted-foreground);
+  font-family: var(--font-supporting, var(--font-sans));
+}
+.dock-rail-tip small[data-state="error"] {
+  color: var(--destructive);
+}
+.dock-workspace[data-rail="true"] .dock-body {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+@container dock (max-width: 700px) {
+  .dock-services:not([data-collapsed="true"]) {
+    width: auto;
+  }
+  .dock-workspace[data-rail="true"] .dock-body {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+/* ---- empty Dock: no header capsule; the controls sit quietly top right ---- */
+.dock-x-header[data-empty] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  justify-content: flex-end;
+}
+.dock-x-header[data-empty] .dock-x-title {
+  display: none;
+}

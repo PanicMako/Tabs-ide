@@ -1,42 +1,62 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ScriptSuggestion } from "./scriptSuggestions";
-import type { ProjectWorkspaceSettings } from "@tabs/contracts/settings";
 import {
-  CopyIcon,
-  ExternalLinkIcon,
-  PanelRightIcon,
-  PanelLeftIcon,
-  PlayIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  ScanLineIcon,
-  PencilIcon,
-  Trash2Icon,
-  CheckIcon,
-  SquareIcon,
-  TerminalIcon,
-  XIcon,
-  SendIcon,
-  ListIcon,
-} from "lucide-react";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
-import { Menu, MenuTrigger, MenuPopup } from "../ui/menu";
-import { DockUfoIcon } from "../DockUfoIcon";
-import { resolvePresetIconElement } from "../ServerPresetFormFields";
-import { toastManager } from "../ui/toast";
-import { useDockOutput } from "./useDockOutput";
-import { assignDockSlot, DEFAULT_DOCK_VIEW, DOCK_LAYOUTS, useDockState } from "./dockState";
-import { useDockResources, type DockTelemetryApi } from "./useDockResources";
-import { DockResources, DockSparkline } from "./DockResourceInspector";
-import { formatDockMemory } from "./dockResources";
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import gsap from "gsap";
+import type { ReactNode } from "react";
+import type { ProjectWorkspaceSettings } from "@tabs/contracts/settings";
+import type { ScriptSuggestion } from "./scriptSuggestions";
+import type { DockTelemetryApi } from "./useDockResources";
+import { useDockModel } from "./useDockModel";
+import { formatDockLinesForAgent } from "./dockProblems";
+import { DockCommandLauncher, DockFrame } from "./DockShared";
+import {
+  DockPresetSidebar,
+  DockPresetSuggestions,
+  sidebarItemsFromModel,
+} from "./DockPresetSidebar";
+import { useDockTerminalSelection } from "./dockTerminalSelection";
+import { useDockPaneLayouts } from "./dockLayoutStore";
+import {
+  applyPreset,
+  closePane,
+  computeLayout,
+  createPane,
+  dropTerminal,
+  evenSplit,
+  findPane,
+  paneHolding,
+  panesOf,
+  pruneTerminals,
+  resizeDivider,
+  setPaneTerminal,
+  showTerminal,
+  splitPane,
+  visibleTerminals,
+  type DividerRect,
+  type DropZone,
+  type LayoutNode,
+  type SplitEdge,
+} from "./dockLayout";
 import { useConfirm } from "../../hooks/useConfirm";
-import { DockLaunchpad } from "./DockLaunchpad";
-import "./dock-workspace.css";
+import { ClipsArrangeMenu } from "./ClipsArrange";
+import { ClipsPane, type ItemView } from "./ClipsPane";
+import { ClipsTabs } from "./ClipsTabs";
+import { ClipsTray } from "./ClipsTray";
+import { MAX_CLIPS, readStore, rowsFromLines, writeStore, type Clip, type Row } from "./clipsData";
+import { useClipsMotion } from "./clipsMotion";
+import "./dock-clips.css";
 
 export type DockPreset = NonNullable<ProjectWorkspaceSettings["serverPresets"]>[number];
-interface Props {
+export interface DockWorkspaceProps {
   scope: string;
   projectName: string;
   cwd: string;
@@ -46,7 +66,7 @@ interface Props {
   activeTerminalId: string | null;
   threadId: string | null;
   api: DockTelemetryApi | null;
-  renderTerminal: (id: string) => ReactNode;
+  renderTerminal: (id: string, focusRequestId?: number) => ReactNode;
   onRun: (id: string) => void;
   onRestart: (id: string) => void;
   onStop: (id: string) => void;
@@ -68,1165 +88,779 @@ interface Props {
   /** The project's own scripts, for the empty Dock. */
   loadSuggestions?: (() => Promise<ScriptSuggestion[]>) | undefined;
 }
-const DRAG = "application/x-tabs-dock-preset";
-function LayoutGlyph({ layout }: { layout: string }) {
-  return (
-    <span aria-hidden="true" className={`dock-layout-glyph ${layout}`}>
-      {Array.from(
-        {
-          length: layout === "quad" ? 4 : layout === "main-stack" ? 3 : layout === "focus" ? 1 : 2,
-        },
-        (_, i) => (
-          <i key={i} />
-        ),
-      )}
-    </span>
-  );
+
+/** Dock: tabs and free-form split panes with a presets sidebar, a line reader and a clip tray. */
+export function DockWorkspace(props: DockWorkspaceProps) {
+  return <ClipsDesign key={props.scope} {...props} />;
 }
-export function DockWorkspace(props: Props) {
-  const view = useDockState((state) => state.views[props.scope] ?? DEFAULT_DOCK_VIEW);
-  const update = (patch: Partial<typeof view>) =>
-    useDockState.getState().update(props.scope, patch);
-  const { confirm, confirmDialog } = useConfirm();
-  const [closedTabs, setClosedTabs] = useState<string[]>([]);
-  useEffect(() => {
-    setClosedTabs([]);
-  }, [props.scope]);
-  const available = [
-    ...props.presets.map((p) => p.id),
-    ...props.terminalIds.filter((id) => !props.presets.some((p) => p.id === id)),
+
+const FALLBACK_PANE_ID = "main";
+
+/** What to draw: the stored tree with vanished terminals pruned and the first pane filled. */
+function resolveLayout(
+  stored: { tree: LayoutNode; focus: string | null } | undefined,
+  ids: readonly string[],
+  selectedId: string | null,
+) {
+  let tree = stored?.tree ?? createPane(null, () => FALLBACK_PANE_ID);
+  tree = pruneTerminals(tree, ids, () => `${FALLBACK_PANE_ID}-${ids.length}`);
+  if (ids.length) {
+    if (visibleTerminals(tree).length === 0) {
+      const first = panesOf(tree)[0]!;
+      tree = setPaneTerminal(
+        tree,
+        first.id,
+        selectedId && ids.includes(selectedId) ? selectedId : ids[0]!,
+      );
+    }
+  }
+  const focus =
+    (findPane(tree, stored?.focus) ? stored?.focus : null) ??
+    paneHolding(tree, selectedId)?.id ??
+    panesOf(tree)[0]!.id;
+  return { tree, focus: focus! };
+}
+
+/** Which part of a pane a pointer is over: the four edges split it, the middle swaps. */
+function dropZoneAt(rect: DOMRect, x: number, y: number): DropZone {
+  const fx = (x - rect.left) / rect.width;
+  const fy = (y - rect.top) / rect.height;
+  const near: [DropZone, number][] = [
+    ["left", fx],
+    ["right", 1 - fx],
+    ["top", fy],
+    ["bottom", 1 - fy],
   ];
-  const tabIds = available.filter((id) => !closedTabs.includes(id));
-  const selectedId =
-    view.selected &&
-    !closedTabs.includes(view.selected) &&
-    (props.presets.some((p) => p.id === view.selected) || props.terminalIds.includes(view.selected))
-      ? view.selected
-      : ((props.activeTerminalId &&
-        !closedTabs.includes(props.activeTerminalId) &&
-        props.terminalIds.includes(props.activeTerminalId)
-          ? props.activeTerminalId
-          : null) ??
-        tabIds[0] ??
-        null);
-  const isEmpty = props.presets.length === 0 && props.terminalIds.length === 0;
-  const terminalKey = JSON.stringify(props.terminalIds);
-  const renderedTerminals = useMemo(
-    () => new Map(props.terminalIds.map((id) => [id, props.renderTerminal(id)])),
-    [props.renderTerminal, terminalKey],
-  );
-  const selected = props.presets.find((p) => p.id === selectedId);
-  const output = useDockOutput(props.api, props.threadId, props.terminalIds);
-  const resourceRoots = Object.fromEntries(
-    props.terminalIds.map((id) => [id, output[id]?.pid ?? null]),
-  );
-  const resources = useDockResources(props.api, props.threadId, resourceRoots);
-  // Live totals across every Dock process, for the header.
-  const totals = (() => {
-    const samples = Object.values(resources.samples);
-    if (samples.length === 0) return null;
-    return {
-      cpu: samples.reduce((sum, sample) => sum + (sample.cpuPercent ?? 0), 0),
-      memory: samples.reduce((sum, sample) => sum + sample.memoryBytes, 0),
-    };
-  })();
-  const selectedSample = selectedId ? resources.samples[selectedId] : undefined;
-  const panelId = useId();
-  const servicesOpen = view.services ?? true;
-  const [query, setQuery] = useState("");
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [dragged, setDragged] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [arrangeOpen, setArrangeOpen] = useState(false);
-  const [draft, setDraft] = useState<DockPreset | null>(null);
-  const logRef = useRef<HTMLDivElement>(null);
-  const workspaceRef = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const config = DOCK_LAYOUTS.find((item) => item.id === view.layout)!;
-  const name = (id: string) =>
-    props.presets.find((p) => p.id === id)?.label ??
-    (output[id]?.label || `Terminal ${props.terminalIds.indexOf(id) + 1}`);
-  const status = (id: string) =>
-    output[id]?.error || (output[id]?.exitCode != null && output[id]!.exitCode !== 0)
-      ? "error"
-      : props.runningIds.includes(id)
-        ? "running"
-        : props.terminalIds.includes(id)
-          ? output[id]?.pid
-            ? "shell"
-            : "stopped"
-          : "ready";
-  const choose = (id: string) => {
-    setClosedTabs((ids) => ids.filter((closed) => closed !== id));
-    setQuery("");
-    setErrorsOnly(false);
-    update({
-      stream: false,
-      selected: id,
-      ...(view.layout !== "focus" && !props.terminalIds.includes(id)
-        ? { layout: "focus" as const }
-        : {}),
-      slots:
-        view.layout === "focus"
-          ? assignDockSlot(view.slots, id, 0)
-          : view.slots.includes(id)
-            ? view.slots
-            : assignDockSlot(view.slots, id, Math.max(0, view.slots.indexOf(selectedId))),
-    });
-    if (props.terminalIds.includes(id)) props.onActivate(id);
-  };
-  const closeTerminal = async (id: string) => {
-    if (!(await confirm(`Close "${name(id)}"? Any commands running in this terminal will stop.`)))
-      return;
-    setClosedTabs((ids) => [...ids, id]);
-    update({
-      selected: selectedId === id ? (tabIds.find((other) => other !== id) ?? null) : selectedId,
-      slots: view.slots.map((slot) => (slot === id ? null : slot)),
-    });
-    props.onStop(id);
-    requestAnimationFrame(() => {
-      const target =
-        workspaceRef.current?.querySelector<HTMLButtonElement>(
-          '[role="tab"][aria-selected="true"]',
-        ) ??
-        workspaceRef.current?.querySelector<HTMLButtonElement>('[aria-label="New Dock terminal"]');
-      target?.focus();
-    });
-  };
-  const runPreset = (id: string) => {
-    setClosedTabs((ids) => ids.filter((closed) => closed !== id));
-    props.onRun(id);
-  };
-  // A preset created with "run" starts once it is part of the saved settings;
-  // running earlier would look it up before it exists.
-  const [pendingRunId, setPendingRunId] = useState<string | null>(null);
+  const [zone, distance] = near.reduce((best, entry) => (entry[1] < best[1] ? entry : best));
+  return distance < 0.26 ? zone : "center";
+}
+
+const ZONE_LABEL: Record<DropZone, string> = {
+  left: "Split to the left",
+  right: "Split to the right",
+  top: "Split above",
+  bottom: "Split below",
+  center: "Show here",
+};
+
+interface DragPreview {
+  id: string;
+  paneId: string;
+  zone: DropZone;
+  box: { left: number; top: number; width: number; height: number };
+}
+
+function ClipsDesign(props: DockWorkspaceProps) {
+  const { confirm, confirmDialog } = useConfirm();
+  const model = useDockModel(props, confirm);
+  const motion = useClipsMotion();
+  const scope = props.scope;
+
+  /* ----------------------------------------------------------- clips */
+  const [clips, setClips] = useState<Clip[]>(() => readStore().scopes[scope]?.clips ?? []);
+  const [note, setNote] = useState(() => readStore().scopes[scope]?.note ?? "");
+  // Kept in step synchronously, so two clips added in one tick still see each other.
+  const clipsRef = useRef(clips);
   useEffect(() => {
-    if (!pendingRunId || !props.presets.some((preset) => preset.id === pendingRunId)) return;
-    setPendingRunId(null);
-    runPreset(pendingRunId);
-    // runPreset is recreated every render; the preset list is the trigger.
+    clipsRef.current = clips;
+    writeStore((store) => {
+      store.scopes[scope] = { clips, note };
+    });
+  }, [clips, note, scope]);
+  const [hintSeen, setHintSeen] = useState(() => readStore().seen);
+  const markHintSeen = useCallback(() => {
+    setHintSeen((seen) => {
+      if (!seen) writeStore((store) => void (store.seen = true));
+      return true;
+    });
+  }, []);
+  const [trayOpen, setTrayOpen] = useState(
+    () => (readStore().scopes[scope]?.clips.length ?? 0) > 0,
+  );
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // A narrow Dock keeps the tray folded away until you add something to it.
+    if ((bodyRef.current?.offsetWidth ?? 9999) < 1000 && clips.length === 0) setTrayOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingRunId, props.presets]);
+  }, []);
+  /* the presets sidebar: open or an icon rail, remembered per project; a narrow Dock starts as a rail */
+  const sidebarId = useId();
+  const [narrow, setNarrow] = useState(false);
+  const [wideOpen, setWideOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => setNarrow(el.offsetWidth < 1100);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const sidebarCollapsed = !(model.view.services ?? true) || (narrow && !wideOpen);
+  const setSidebarCollapsed = (collapsed: boolean) => {
+    if (narrow) setWideOpen(!collapsed);
+    model.updateView({ services: !collapsed });
+  };
+  const [trayNotice, setTrayNotice] = useState<string | null>(null);
+
+  const addClip = useCallback(
+    (clipItemId: string, picked: readonly Row[]) => {
+      if (!picked.length) return;
+      const start = picked[0]!.n;
+      const end = picked[picked.length - 1]!.n;
+      const found = model.get(clipItemId);
+      const current = clipsRef.current;
+      setTrayOpen(true);
+      if (
+        current.some(
+          (clip) => clip.itemId === clipItemId && clip.start === start && clip.end === end,
+        )
+      ) {
+        setTrayNotice("That clip is already in the tray.");
+        return;
+      }
+      if (current.length >= MAX_CLIPS) {
+        setTrayNotice(`The tray holds ${MAX_CLIPS} clips. Remove one to add another.`);
+        return;
+      }
+      setTrayNotice(null);
+      const next = [
+        ...current,
+        {
+          id: crypto.randomUUID(),
+          itemId: clipItemId,
+          label: found?.label ?? "Terminal",
+          command: found?.command ?? "",
+          start,
+          end,
+          lines: picked.map((row) => row.text),
+        },
+      ];
+      clipsRef.current = next;
+      setClips(next);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model.get],
+  );
+
+  // A selection made in a live terminal becomes a clip.
+  useDockTerminalSelection((selection) => {
+    addClip(selection.terminalId, rowsFromLines(selection.text.split("\n"), selection.lineStart));
+  });
+
+  const clipText = (clip: Clip) => {
+    if (model.get(clip.itemId)) return model.formatLines(clip.itemId, clip.lines);
+    return formatDockLinesForAgent(
+      { label: clip.label, command: clip.command || undefined },
+      clip.lines,
+    );
+  };
+  const allText = () => [note.trim(), ...clips.map(clipText)].filter(Boolean).join("\n\n");
+  const sendAll = async () => {
+    if (!clips.length) return;
+    await model.sendText(allText(), {
+      what: clips.length === 1 ? "Clip" : `${clips.length} clips`,
+    });
+    setTrayNotice("Added to the chat draft. Clips stay here until you clear the tray.");
+  };
+  const copyAll = () => {
+    if (!clips.length) return;
+    void model.sendText(allText(), {
+      copy: true,
+      what: clips.length === 1 ? "Clip" : `${clips.length} clips`,
+    });
+  };
+  const clearTray = () => {
+    setClips([]);
+    setNote("");
+    setTrayNotice(null);
+  };
+
+  const clipEls = useRef(new Map<string, HTMLElement>());
+  const prevTops = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const next = new Map<string, number>();
+    clipEls.current.forEach((el, id) => {
+      const top = el.getBoundingClientRect().top;
+      next.set(id, top);
+      const before = prevTops.current.get(id);
+      if (before !== undefined && Math.abs(before - top) > 1 && motion.active) {
+        gsap.fromTo(
+          el,
+          { y: before - top },
+          {
+            y: 0,
+            duration: motion.seconds(0.18),
+            ease: motion.profile.ease,
+            clearProps: "transform",
+            overwrite: true,
+          },
+        );
+      }
+    });
+    prevTops.current = next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clips]);
+  const registerClip = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) clipEls.current.set(id, el);
+    else clipEls.current.delete(id);
+  }, []);
+  const removeClip = (id: string) =>
+    motion.exit(clipEls.current.get(id) ?? null, () =>
+      setClips((list) => list.filter((clip) => clip.id !== id)),
+    );
+  const moveClip = (id: string, delta: number) =>
+    setClips((list) => {
+      const index = list.findIndex((clip) => clip.id === id);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= list.length) return list;
+      const next = [...list];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return next;
+    });
+
+  /* --------------------------------------------------------- layout */
+  const ids = model.tabItems.map((item) => item.id);
+  const idsKey = ids.join("|");
+  const stored = useDockPaneLayouts((state) => state.layouts[scope]);
+  const resolved = useMemo(
+    () => resolveLayout(stored, ids, model.selectedId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stored, idsKey, model.selectedId],
+  );
+  const [draft, setDraft] = useState<LayoutNode | null>(null);
+  const tree = draft ?? resolved.tree;
+  const focusId = resolved.focus;
+  const geometry = useMemo(() => computeLayout(tree), [tree]);
+  const split = geometry.panes.length > 1;
+  const visibleIds = useMemo(() => visibleTerminals(tree), [tree]);
+  const [terminalFocus, setTerminalFocus] = useState<{ id: string; request: number } | null>(null);
+
+  const commit = useCallback(
+    (next: LayoutNode, focus: string) => {
+      useDockPaneLayouts.getState().set(scope, { tree: next, focus });
+      const terminalId = findPane(next, focus)?.terminalId;
+      setTerminalFocus((previous) => (previous?.id === terminalId ? previous : null));
+    },
+    [scope],
+  );
+  /** Focus a pane, and make its terminal the selected one. */
+  const focusPane = useCallback(
+    (paneId: string) => {
+      const pane = findPane(resolved.tree, paneId);
+      if (!pane || paneId === focusId) return;
+      commit(resolved.tree, paneId);
+      if (pane.terminalId) model.select(pane.terminalId);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolved.tree, focusId, commit, model.select],
+  );
+  const focusSequence = useRef(0);
+  const requestTerminalFocus = useCallback((id: string) => {
+    setTerminalFocus({ id, request: ++focusSequence.current });
+  }, []);
+  const choose = (id: string, focusTerminal = true) => {
+    const shown = showTerminal(resolved.tree, focusId, id);
+    commit(shown.tree, shown.paneId);
+    setMaxId(null);
+    model.select(id);
+    if (focusTerminal && model.get(id)?.hasTerminal) requestTerminalFocus(id);
+  };
+  // The host (or Run) selects something that is not on screen: show it in the focused pane.
+  const lastSelected = useRef(model.selectedId);
+  useEffect(() => {
+    const selected = model.selectedId;
+    if (selected === lastSelected.current) return;
+    lastSelected.current = selected;
+    if (!selected || !ids.includes(selected)) return;
+    if (findPane(resolved.tree, focusId)?.terminalId === selected) return;
+    const shown = showTerminal(resolved.tree, focusId, selected);
+    commit(shown.tree, shown.paneId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model.selectedId]);
+  // Output you can see is output you have seen.
+  const seenKey = visibleIds.map((id) => `${id}:${model.get(id)?.activityAt ?? 0}`).join("|");
+  useEffect(() => {
+    visibleIds.forEach((id) => model.markSeen(id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seenKey]);
+
+  const [maxId, setMaxId] = useState<string | null>(null);
+  useEffect(() => {
+    if (maxId && !findPane(tree, maxId)) setMaxId(null);
+  }, [tree, maxId]);
+  const toggleMaximise = useCallback((paneId: string) => {
+    setMaxId((current) => (current === paneId ? null : paneId));
+  }, []);
+
+  const [views, setViews] = useState<Record<string, ItemView>>({});
+  const setView = useCallback(
+    (id: string, next: ItemView) =>
+      setViews((previous) => (previous[id] === next ? previous : { ...previous, [id]: next })),
+    [],
+  );
+  const previousTerminalIds = useRef(props.terminalIds);
   useEffect(() => {
     const id = props.activeTerminalId;
-    if (!id || closedTabs.includes(id) || !props.terminalIds.includes(id)) return;
-    const state = useDockState.getState();
-    const current = state.views[props.scope] ?? DEFAULT_DOCK_VIEW;
-    state.update(props.scope, {
-      selected: id,
-      slots:
-        current.layout === "focus"
-          ? assignDockSlot(current.slots, id, 0)
-          : current.slots.includes(id)
-            ? current.slots
-            : assignDockSlot(
-                current.slots,
-                id,
-                Math.max(0, current.slots.indexOf(current.selected)),
-              ),
-    });
-  }, [props.activeTerminalId, props.scope, terminalKey]);
-  useEffect(() => {
-    setDraft(selected ? { ...selected, commands: [...selected.commands] } : null);
-  }, [selected]);
-  useEffect(() => {
-    if (view.layout === "focus") return;
-    const live = props.terminalIds.filter((id) => !closedTabs.includes(id));
-    const slots = view.slots.slice(0, config.slots);
-    if (live.length >= config.slots && slots.every((id) => id && live.includes(id))) return;
-    const layout =
-      live.length >= config.slots
-        ? config
-        : live.length >= 2
-          ? DOCK_LAYOUTS.find((item) => item.id === "columns")!
-          : DOCK_LAYOUTS[0]!;
-    const next = slots.filter((id): id is string => id !== null && live.includes(id));
-    for (const id of live) if (!next.includes(id)) next.push(id);
-    update({
-      layout: layout.id,
-      slots: [...next.slice(0, layout.slots), null, null, null, null].slice(0, 4),
-    });
-  }, [terminalKey, closedTabs, view.layout]);
+    const previous = previousTerminalIds.current;
+    previousTerminalIds.current = props.terminalIds;
+    if (!id || previous.includes(id) || !props.terminalIds.includes(id)) return;
+    setView(id, "live");
+    requestTerminalFocus(id);
+  }, [props.activeTerminalId, props.terminalIds, requestTerminalFocus, setView]);
 
-  const capturedIds = [
-    ...new Set([
-      ...props.terminalIds,
-      ...props.presets.filter((preset) => output[preset.id]).map((preset) => preset.id),
-    ]),
-  ];
-  const logText = view.stream
-    ? capturedIds
-        .map((id) => ({ id, time: output[id]?.updated ?? 0 }))
-        .sort((a, b) => a.time - b.time)
-        .map(({ id }) => `--- ${name(id)} ---\n${output[id]?.text ?? ""}`)
-        .join("\n")
-    : selectedId
-      ? (output[selectedId]?.text ?? "")
-      : "";
-  const lines = logText
-    .split("\n")
-    .filter(
-      (line) =>
-        (!query || line.toLowerCase().includes(query.toLowerCase())) &&
-        (!errorsOnly || /error|failed|exception|ENOTFOUND/i.test(line)),
-    )
-    .slice(-1000);
-  useEffect(() => {
-    if (follow.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [logText, query, errorsOnly]);
-  const context = () =>
-    [
-      `Dock · ${selected?.label ?? props.projectName}`,
-      `Working directory: ${selected?.cwd || props.cwd}`,
-      selected ? `Commands:\n${selected.commands.join("\n")}` : "",
-      `Status: ${selectedId ? status(selectedId) : "ready"}`,
-      "Recent output (last 120 lines):",
-      logText.split("\n").slice(-120).join("\n") || "(no output captured)",
-    ]
-      .filter(Boolean)
-      .join("\n");
-  const perform = async (action: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await action();
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Dock action failed",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const place = (id: string, index: number) => {
-    if (!available.includes(id) || (view.layout !== "focus" && !props.terminalIds.includes(id)))
-      return;
-    update({ slots: assignDockSlot(view.slots, id, index), selected: id, stream: false });
-    if (props.terminalIds.includes(id)) props.onActivate(id);
-  };
-  return (
-    <div
-      ref={workspaceRef}
-      className="dock-workspace"
-      data-layout={view.layout}
-      data-services={servicesOpen || undefined}
-      data-inspector={view.inspector || undefined}
-    >
-      <header className="dock-topbar">
-        <div className="dock-title">
-          <DockUfoIcon className="size-6" />
-          <div>
-            <h1>Dock</h1>
-            <span className="dock-title-project">{props.projectName}</span>
-            <span className="dock-live" data-live={props.runningIds.length > 0 || undefined}>
-              <i aria-hidden="true" />
-              {props.runningIds.length} running
-            </span>
-            {totals && (
-              <span className="dock-totals" title="All Dock processes">
-                {totals.cpu.toFixed(1)}% CPU <i>·</i> {formatDockMemory(totals.memory)}
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="dock-topbar-actions">
-          {!isEmpty && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Toggle Dock presets"
-                title={servicesOpen ? "Collapse presets" : "Expand presets"}
-                aria-expanded={servicesOpen}
-                aria-controls={`${panelId}-services`}
-                onClick={() => update({ services: !servicesOpen })}
-              >
-                <PanelLeftIcon className="size-4" />
-                <span>Presets</span>
-              </Button>
-              <Menu open={arrangeOpen} onOpenChange={setArrangeOpen}>
-                <MenuTrigger
-                  render={<Button variant="outline" size="sm" />}
-                  aria-label="Arrange Dock panes"
-                >
-                  <LayoutGlyph layout={view.layout} /> Arrange
-                </MenuTrigger>
-                <MenuPopup align="end" className="dock-arrange-menu">
-                  <div className="dock-arrange-heading">Arrange panes</div>
-                  <div className="dock-arrange-options">
-                    {DOCK_LAYOUTS.map((layout) => (
-                      <button
-                        key={layout.id}
-                        type="button"
-                        aria-pressed={view.layout === layout.id && !view.stream}
-                        disabled={layout.slots > Math.max(1, props.terminalIds.length)}
-                        title={
-                          layout.slots > Math.max(1, props.terminalIds.length)
-                            ? `Open ${layout.slots} terminals to use ${layout.label.toLowerCase()}`
-                            : layout.label
-                        }
-                        onClick={() => {
-                          const candidates = [
-                            ...(selectedId && props.terminalIds.includes(selectedId)
-                              ? [selectedId]
-                              : []),
-                            ...props.terminalIds,
-                          ].filter((id): id is string => Boolean(id));
-                          const slots = [...view.slots];
-                          for (let i = 0; i < layout.slots; i++)
-                            if (!slots[i] || !props.terminalIds.includes(slots[i]!))
-                              slots[i] =
-                                candidates.find((id) => !slots.slice(0, i).includes(id)) ?? null;
-                          setQuery("");
-                          setErrorsOnly(false);
-                          update({
-                            layout: layout.id,
-                            slots,
-                            stream: false,
-                            inspector: false,
-                          });
-                          setArrangeOpen(false);
-                        }}
-                      >
-                        <LayoutGlyph layout={layout.id} />
-                        <span>{layout.label}</span>
-                        {view.layout === layout.id && (
-                          <CheckIcon className="size-3.5 dock-layout-check" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                  <p>
-                    Focus keeps terminal tabs. Split layouts show open terminals together. Open more
-                    terminals to unlock larger layouts.
-                  </p>
-                </MenuPopup>
-              </Menu>
-            </>
-          )}
-          {isEmpty && (
-            <Button variant="ghost" size="sm" onClick={props.onNewTerminal}>
-              <PlusIcon className="size-3.5" />
-              <span>Terminal</span>
-            </Button>
-          )}
-          {!isEmpty && (
-            <Button
-              variant={view.inspector ? "secondary" : "ghost"}
-              size="sm"
-              aria-label="Toggle Dock inspector"
-              aria-expanded={view.inspector}
-              aria-controls={`${panelId}-inspector`}
-              onClick={() => update({ inspector: !view.inspector })}
-            >
-              <PanelRightIcon className="size-4" />
-              <span>Inspector</span>
-            </Button>
-          )}
-        </div>
-      </header>
-      <div className="dock-body" data-empty={isEmpty || undefined}>
-        {isEmpty ? (
-          <DockLaunchpad
-            projectName={props.projectName}
-            cwd={props.cwd}
-            onNewTerminal={props.onNewTerminal}
-            onAdd={props.onAdd}
-            onRunCommand={props.onRunCommand}
-            onSaveCommand={({ label, command, run }) => {
-              const id = `preset-${crypto.randomUUID()}`;
-              props.onCreatePreset({
-                id,
-                label,
-                commands: [command],
-                cwd: "",
-                env: {},
-                autoStart: false,
-              });
-              if (run) setPendingRunId(id);
-            }}
-            loadSuggestions={props.loadSuggestions}
-          />
-        ) : (
-          <>
-            {
-              <aside
-                id={`${panelId}-services`}
-                className="dock-services"
-                data-collapsed={!servicesOpen || undefined}
-                aria-label="Dock presets"
-              >
-                <div className="dock-section-heading">
-                  <span>Presets</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="dock-add-preset"
-                    aria-label="Add Dock preset"
-                    title="Add a preset"
-                    onClick={props.onAdd}
-                  >
-                    <PlusIcon className="size-3.5" />
-                    <span>New</span>
-                  </Button>
-                </div>
-                <div className="dock-service-list">
-                  {props.presets.length === 0 && (
-                    <DockPresetSuggestions
-                      loadSuggestions={props.loadSuggestions}
-                      onSave={(suggestion, run) => {
-                        const id = `preset-${crypto.randomUUID()}`;
-                        props.onCreatePreset({
-                          id,
-                          label: suggestion.name,
-                          commands: [suggestion.command],
-                          cwd: "",
-                          env: {},
-                          autoStart: false,
-                        });
-                        if (run) setPendingRunId(id);
-                      }}
-                    />
-                  )}
-                  {[true, false].map((running) => {
-                    const group = props.presets.filter(
-                      (preset) => props.runningIds.includes(preset.id) === running,
-                    );
-                    if (!group.length) return null;
-                    return (
-                      <section
-                        className="dock-service-group"
-                        key={String(running)}
-                        aria-label={running ? "Running presets" : "Ready presets"}
-                      >
-                        <div className="dock-group-heading">
-                          <span>{running ? "Running" : "Ready"}</span>
-                          <span>{group.length}</span>
-                        </div>
-                        {group.map((preset) => (
-                          <div
-                            className="dock-service"
-                            data-selected={selectedId === preset.id || undefined}
-                            key={preset.id}
-                            draggable={props.terminalIds.includes(preset.id)}
-                            onDragStart={(event) => {
-                              setDragged(preset.id);
-                              event.dataTransfer.setData(DRAG, preset.id);
-                              event.dataTransfer.effectAllowed = "move";
-                            }}
-                            onDragEnd={() => setDragged(null)}
-                          >
-                            <button
-                              type="button"
-                              className="dock-service-select"
-                              aria-pressed={selectedId === preset.id}
-                              title={
-                                servicesOpen
-                                  ? preset.label
-                                  : `${props.runningIds.includes(preset.id) ? "Stop" : "Run"} ${preset.label}`
-                              }
-                              aria-label={
-                                servicesOpen
-                                  ? `Select ${preset.label} preset`
-                                  : `${props.runningIds.includes(preset.id) ? "Stop" : "Run"} ${preset.label}`
-                              }
-                              onClick={() => {
-                                if (servicesOpen) choose(preset.id);
-                                else if (props.runningIds.includes(preset.id))
-                                  void closeTerminal(preset.id);
-                                else runPreset(preset.id);
-                              }}
-                            >
-                              <span className="dock-service-icon">
-                                {resolvePresetIconElement(preset, "size-4")}
-                              </span>
-                              <span className="dock-service-label">
-                                <b>{preset.label}</b>
-                                <small>
-                                  <i className={`dock-status ${status(preset.id)}`} />
-                                  {resources.samples[preset.id] ? (
-                                    <>
-                                      <DockSparkline history={resources.history[preset.id] ?? []} />
-                                      {resources.samples[preset.id]!.cpuPercent != null
-                                        ? `${resources.samples[preset.id]!.cpuPercent!.toFixed(1)}%`
-                                        : "—"}
-                                      <span>
-                                        ·{" "}
-                                        {formatDockMemory(
-                                          resources.samples[preset.id]!.memoryBytes,
-                                        )}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    status(preset.id)
-                                  )}
-                                </small>
-                              </span>
-                            </button>
-                            <div className="dock-preset-actions">
-                              <button
-                                type="button"
-                                aria-label={`Edit ${preset.label} preset`}
-                                title={`Edit ${preset.label}`}
-                                onClick={() => props.onManage(preset.id)}
-                              >
-                                <PencilIcon className="size-3" />
-                              </button>
-                              {props.onDelete && (
-                                <button
-                                  type="button"
-                                  aria-label={`Delete ${preset.label} preset`}
-                                  title={`Delete ${preset.label}`}
-                                  onClick={() => props.onDelete?.(preset.id)}
-                                >
-                                  <Trash2Icon className="size-3" />
-                                </button>
-                              )}
-                            </div>
-                            <button
-                              className="dock-service-run"
-                              type="button"
-                              aria-label={`${props.runningIds.includes(preset.id) ? "Stop" : "Run"} ${preset.label}`}
-                              disabled={!preset.commands.some((c) => c.trim())}
-                              onClick={() =>
-                                props.runningIds.includes(preset.id)
-                                  ? void closeTerminal(preset.id)
-                                  : runPreset(preset.id)
-                              }
-                            >
-                              {props.runningIds.includes(preset.id) ? <SquareIcon /> : <PlayIcon />}
-                            </button>
-                          </div>
-                        ))}
-                      </section>
-                    );
-                  })}
-                  {props.terminalIds
-                    .filter((id) => !props.presets.some((p) => p.id === id))
-                    .map((id) => (
-                      <button
-                        className="dock-manual-terminal"
-                        key={id}
-                        type="button"
-                        aria-pressed={selectedId === id}
-                        onClick={() => choose(id)}
-                      >
-                        <TerminalIcon className="size-4" />
-                        {name(id)}
-                      </button>
-                    ))}
-                </div>
-                <footer>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => props.onManage(selected?.id)}
-                    aria-label="Edit presets"
-                    title="Edit presets"
-                  >
-                    <PencilIcon className="size-3.5" />
-                    <span>Edit presets</span>
-                  </Button>
-                </footer>
-              </aside>
-            }
-            <main className="dock-canvas">
-              <div className="dock-document-bar">
-                {view.layout === "focus" ? (
-                  <div
-                    className="dock-document-tabs"
-                    role="tablist"
-                    aria-label="Dock terminals"
-                    onKeyDown={(event) => {
-                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                      const tabs = Array.from(
-                        event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-                      );
-                      const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
-                      const next =
-                        event.key === "Home"
-                          ? 0
-                          : event.key === "End"
-                            ? tabs.length - 1
-                            : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
-                              tabs.length;
-                      event.preventDefault();
-                      tabs[next]?.click();
-                      tabs[next]?.focus();
-                    }}
-                  >
-                    {tabIds.map((id, index) => (
-                      <div
-                        className="dock-document-tab"
-                        data-selected={(selectedId === id && !view.stream) || undefined}
-                        key={id}
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          key={id}
-                          id={`${panelId}-tab-${index}`}
-                          aria-selected={selectedId === id && !view.stream}
-                          aria-controls={
-                            view.layout === "focus"
-                              ? `${panelId}-panel-${index}`
-                              : `${panelId}-terminals`
-                          }
-                          tabIndex={selectedId === id ? 0 : -1}
-                          onClick={() => choose(id)}
-                        >
-                          <i className={`dock-status ${status(id)}`} />
-                          <span>{name(id)}</span>
-                        </button>
-                        {props.terminalIds.includes(id) && (
-                          <button
-                            type="button"
-                            className="dock-tab-close"
-                            aria-label={`Close ${name(id)} terminal`}
-                            title={`Close ${name(id)}`}
-                            onClick={() => void closeTerminal(id)}
-                          >
-                            <XIcon className="size-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="dock-split-heading">
-                    <LayoutGlyph layout={view.layout} />
-                    <span>{config.label}</span>
-                    <small>{config.slots} terminals</small>
-                  </div>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="New Dock terminal"
-                  title="Open a new terminal"
-                  onClick={props.onNewTerminal}
-                >
-                  <PlusIcon className="size-4" />
-                  <span>Terminal</span>
-                </Button>
-                <button
-                  className="dock-output-toggle"
-                  type="button"
-                  aria-label="Output"
-                  aria-pressed={view.stream}
-                  onClick={() => {
-                    setQuery("");
-                    setErrorsOnly(false);
-                    update({ stream: !view.stream });
-                  }}
-                >
-                  <ListIcon className="size-3.5" />
-                  <span>Output</span>
-                </button>
-              </div>
-              {view.stream && (
-                <div className="dock-canvas-toolbar">
-                  <label className="dock-log-search">
-                    <span className="sr-only">Filter Dock logs</span>
-                    <input
-                      placeholder="Filter captured output…"
-                      value={query}
-                      onChange={(event) => {
-                        setQuery(event.target.value);
-                      }}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="dock-filter"
-                    aria-pressed={errorsOnly}
-                    onClick={() => {
-                      setErrorsOnly(!errorsOnly);
-                      update({ stream: true });
-                    }}
-                  >
-                    Errors only
-                  </button>
-                  <span className="dock-toolbar-spacer" />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(async () => {
-                        await navigator.clipboard.writeText(context());
-                        toastManager.add({
-                          type: "success",
-                          title: "Dock context copied",
-                          description: "Includes the command, working directory and recent output.",
-                        });
-                      })
-                    }
-                  >
-                    <CopyIcon className="size-3.5" />
-                    <span>Copy context</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void perform(() => props.onAddToAgent(context()))}
-                  >
-                    <SendIcon className="size-3.5" />
-                    <span>Add to draft</span>
-                  </Button>
-                </div>
-              )}
-              {view.stream && (
-                <div
-                  className="dock-log-view"
-                  ref={logRef}
-                  role="log"
-                  aria-label="Dock captured output"
-                  onScroll={(event) => {
-                    const el = event.currentTarget;
-                    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-                  }}
-                >
-                  <div className="dock-log-notice">
-                    {view.stream
-                      ? "Combined captured output · grouped by terminal, ordered by latest activity"
-                      : "Captured output"}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuery("");
-                        setErrorsOnly(false);
-                        update({ stream: false });
-                      }}
-                    >
-                      Return to terminals
-                    </button>
-                  </div>
-                  {lines.some((line) => line.trim()) ? (
-                    lines.map((line, i) => (
-                      <div
-                        key={i}
-                        className={
-                          /error|failed|exception|ENOTFOUND/i.test(line) ? "dock-log-error" : ""
-                        }
-                      >
-                        {line || "\u00a0"}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="dock-muted-note">
-                      No matching output. Run a preset to capture its real logs.
-                    </p>
-                  )}
-                </div>
-              )}
-              <div
-                id={`${panelId}-terminals`}
-                className={`dock-pane-grid dock-pane-${view.layout}`}
-                hidden={view.stream}
-                data-dragging={dragged !== null || undefined}
-              >
-                {Array.from(
-                  { length: view.layout === "focus" ? Math.max(1, tabIds.length) : config.slots },
-                  (_, index) => {
-                    const candidate = view.layout === "focus" ? tabIds[index] : view.slots[index];
-                    const id = candidate && available.includes(candidate) ? candidate : null;
-                    const preset = props.presets.find((p) => p.id === id);
-                    const hasTerminal = id !== null && props.terminalIds.includes(id);
-                    return (
-                      <section
-                        className="dock-pane"
-                        id={view.layout === "focus" ? `${panelId}-panel-${index}` : undefined}
-                        key={view.layout === "focus" ? id : index}
-                        hidden={view.layout === "focus" && id !== selectedId}
-                        role={view.layout === "focus" && id ? "tabpanel" : undefined}
-                        aria-labelledby={
-                          view.layout === "focus" && id ? `${panelId}-tab-${index}` : undefined
-                        }
-                        aria-label={view.layout === "focus" ? undefined : `Dock pane ${index + 1}`}
-                        onDragOver={(event) => {
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = "move";
-                        }}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          place(event.dataTransfer.getData(DRAG), index);
-                          setDragged(null);
-                        }}
-                      >
-                        {view.layout !== "focus" && (
-                          <header
-                            className="dock-pane-header"
-                            draggable={Boolean(id)}
-                            onDragStart={(event) => {
-                              if (!id) return;
-                              setDragged(id);
-                              event.dataTransfer.setData(DRAG, id);
-                              event.dataTransfer.effectAllowed = "move";
-                            }}
-                            onDragEnd={() => setDragged(null)}
-                          >
-                            <span className="dock-pane-name">{id ? name(id) : "Terminal"}</span>
-                            {id && (
-                              <>
-                                <i className={`dock-status ${status(id)}`} />
-                                {preset && (
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    aria-label={`Restart ${name(id)}`}
-                                    onClick={() => props.onRestart(id)}
-                                  >
-                                    <RefreshCwIcon className="size-3" />
-                                  </Button>
-                                )}
-                                {preset?.previewUrl && (
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    aria-label={`Preview ${name(id)}`}
-                                    onClick={() => props.onPreview(preset)}
-                                  >
-                                    <ExternalLinkIcon className="size-3" />
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  aria-label={`Close ${name(id)} pane`}
-                                  onClick={() => void closeTerminal(id)}
-                                >
-                                  <XIcon className="size-3" />
-                                </Button>
-                              </>
-                            )}
-                          </header>
-                        )}
-                        <div
-                          className="dock-pane-content"
-                          onFocusCapture={() =>
-                            id && view.selected !== id && update({ selected: id })
-                          }
-                        >
-                          {hasTerminal ? (
-                            renderedTerminals.get(id!)
-                          ) : (
-                            <div className="dock-pane-empty">
-                              <TerminalIcon className="size-6" />
-                              <h3>{preset?.label ?? "Your workflow starts here"}</h3>
-                              <p className={preset ? "dock-command" : undefined}>
-                                {preset
-                                  ? preset.commands.join(" && ")
-                                  : props.presets.length
-                                    ? "Choose a preset above or drag one into this pane. Press Run when you’re ready."
-                                    : "Save the commands you use often—like starting your app—as a preset. Run it here and keep its output in view."}
-                              </p>
-                              {preset ? (
-                                <Button size="sm" onClick={() => runPreset(preset.id)}>
-                                  <PlayIcon className="size-3.5" />
-                                  Run {preset.label}
-                                </Button>
-                              ) : (
-                                <Button variant="outline" size="sm" onClick={props.onAdd}>
-                                  <PlusIcon className="size-3.5" />
-                                  Create a preset
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </section>
-                    );
-                  },
-                )}
-              </div>
-              <footer className="dock-session-bar">
-                <span className="dock-session-path" title={selected?.cwd || props.cwd}>
-                  <TerminalIcon className="size-3" />
-                  {selected?.cwd || props.cwd}
-                </span>
-                {selectedId && (
-                  <>
-                    <button
-                      type="button"
-                      className="dock-session-resources"
-                      onClick={() => update({ inspector: !view.inspector })}
-                      title="Inspect process resources"
-                    >
-                      {selectedSample
-                        ? `${selectedSample.cpuPercent != null ? `${selectedSample.cpuPercent.toFixed(1)}%` : "—"} CPU · ${formatDockMemory(selectedSample.memoryBytes)}`
-                        : status(selectedId)}
-                    </button>
-                    {view.layout === "focus" && selected?.previewUrl && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Preview ${name(selectedId)}`}
-                        onClick={() => props.onPreview(selected)}
-                      >
-                        <ExternalLinkIcon className="size-3" />
-                      </Button>
-                    )}
-                    {view.layout === "focus" && selected && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Restart ${name(selectedId)}`}
-                        onClick={() => props.onRestart(selectedId)}
-                      >
-                        <RefreshCwIcon className="size-3" />
-                      </Button>
-                    )}
-                    {props.terminalIds.includes(selectedId) && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={
-                          selected
-                            ? `Stop selected ${name(selectedId)}`
-                            : `Close ${name(selectedId)}`
-                        }
-                        onClick={() => void closeTerminal(selectedId)}
-                      >
-                        {selected ? (
-                          <SquareIcon className="size-3" />
-                        ) : (
-                          <XIcon className="size-3" />
-                        )}
-                      </Button>
-                    )}
-                  </>
-                )}
-              </footer>
-            </main>
-            {view.inspector && (
-              <aside
-                id={`${panelId}-inspector`}
-                className="dock-inspector"
-                aria-label="Dock inspector"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    update({ inspector: false });
-                    document
-                      .querySelector<HTMLButtonElement>('[aria-label="Toggle Dock inspector"]')
-                      ?.focus();
-                  }
-                }}
-              >
-                <div className="dock-section-heading">
-                  <span>Inspector</span>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Close Dock inspector"
-                    onClick={() => update({ inspector: false })}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
-                </div>
-                <DockResources
-                  sample={selectedSample}
-                  history={selectedId ? (resources.history[selectedId] ?? []) : []}
-                  state={resources.state}
-                  running={Boolean(selectedId && output[selectedId]?.pid)}
-                />
-                {selected && draft ? (
-                  <form
-                    key={selected.id}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (!draft.label.trim() || !draft.commands.some((c) => c.trim())) return;
-                      props.onSave({
-                        ...draft,
-                        label: draft.label.trim(),
-                        commands: draft.commands.map((c) => c.trim()).filter(Boolean),
-                      });
-                      toastManager.add({
-                        type: "success",
-                        title: "Preset saved",
-                        description: "Changes apply the next time this preset starts.",
-                      });
-                    }}
-                  >
-                    <div className="dock-inspector-status">
-                      <i className={`dock-status ${status(selected.id)}`} />
-                      {status(selected.id)}
-                      {output[selected.id]?.pid && <span>PID {output[selected.id]?.pid}</span>}
-                      {output[selected.id]?.exitCode != null && (
-                        <span>Exit {output[selected.id]?.exitCode}</span>
-                      )}
-                    </div>
-                    <label>
-                      Name
-                      <Input
-                        value={draft.label}
-                        onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Working directory
-                      <Input
-                        value={draft.cwd}
-                        onChange={(event) => setDraft({ ...draft, cwd: event.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Commands, in order
-                      <textarea
-                        value={draft.commands.join("\n")}
-                        rows={3}
-                        onChange={(event) =>
-                          setDraft({ ...draft, commands: event.target.value.split("\n") })
-                        }
-                      />
-                    </label>
-                    <label className="dock-switch-label">
-                      Start when project opens
-                      <Switch
-                        checked={draft.autoStart}
-                        onCheckedChange={(value) => setDraft({ ...draft, autoStart: value })}
-                      />
-                    </label>
-                    <label>
-                      Preview URL
-                      <Input
-                        value={draft.previewUrl ?? ""}
-                        placeholder="http://localhost:5173"
-                        onChange={(event) => setDraft({ ...draft, previewUrl: event.target.value })}
-                      />
-                    </label>
-                    <label className="dock-switch-label">
-                      Open preview after startup
-                      <Switch
-                        checked={draft.autoOpenPreview ?? false}
-                        onCheckedChange={(value) => setDraft({ ...draft, autoOpenPreview: value })}
-                      />
-                    </label>
-                    <div className="dock-inspector-footer">
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={!draft.label.trim() || !draft.commands.some((c) => c.trim())}
-                      >
-                        Save changes
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        type="button"
-                        onClick={() => props.onManage(selected.id)}
-                      >
-                        More options
-                      </Button>
-                    </div>
-                    {selected.previewUrl && (
-                      <div className="dock-visual-inspector">
-                        <ScanLineIcon className="size-4" />
-                        <b>Inspect your interface</b>
-                        <p>
-                          Open the preview, then use Pick element to attach the element, styles and
-                          available source context to an agent draft.
-                        </p>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!props.canInspectPreview}
-                          title={
-                            !props.canInspectPreview
-                              ? "Element picking is available in the desktop app"
-                              : undefined
-                          }
-                          onClick={() => props.onInspectPreview(selected)}
-                        >
-                          Open preview inspector
-                        </Button>
-                      </div>
-                    )}
-                  </form>
-                ) : (
-                  <div className="dock-muted-note">
-                    {selectedId ? (
-                      <>
-                        Interactive terminal{" "}
-                        <span className="dock-command">
-                          {output[selectedId]?.pid ? `· PID ${output[selectedId]?.pid}` : ""}
-                        </span>
-                        <br />
-                        {props.cwd}
-                      </>
-                    ) : (
-                      "Select a terminal or preset to inspect it."
-                    )}
-                  </div>
-                )}
-                {props.terminalIds.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="dock-close-all"
-                    onClick={props.onCloseAll}
-                  >
-                    Close all terminals
-                  </Button>
-                )}
-              </aside>
-            )}
-          </>
-        )}
-      </div>
-      {confirmDialog}
-    </div>
+  const splitFocused = useCallback(
+    (paneId: string, edge: SplitEdge) => {
+      const next = splitPane(resolved.tree, paneId, edge, null);
+      const known = new Set(panesOf(resolved.tree).map((pane) => pane.id));
+      const fresh = panesOf(next).find((pane) => !known.has(pane.id));
+      commit(next, fresh?.id ?? paneId);
+    },
+    [resolved.tree, commit],
   );
-}
+  const openSide = (id: string, edge: SplitEdge) => {
+    const focused = findPane(resolved.tree, focusId);
+    if (focused?.terminalId === id) {
+      splitFocused(focusId, edge);
+      return;
+    }
+    const next = dropTerminal(resolved.tree, focusId, edge, id);
+    commit(next.tree, next.paneId);
+    model.select(id);
+  };
+  const paneEls = useRef(new Map<string, HTMLElement>());
+  const registerPane = useCallback((paneId: string, el: HTMLElement | null) => {
+    if (el) paneEls.current.set(paneId, el);
+    else paneEls.current.delete(paneId);
+  }, []);
+  const closeFocused = useCallback(
+    (paneId: string) => {
+      const before = panesOf(resolved.tree);
+      const index = before.findIndex((pane) => pane.id === paneId);
+      const next = closePane(resolved.tree, paneId);
+      const after = panesOf(next);
+      const neighbour =
+        after.find((pane) => pane.id === focusId) ??
+        after[Math.min(Math.max(0, index - 1), after.length - 1)]!;
+      motion.exit(
+        paneEls.current.get(paneId) ?? null,
+        () => {
+          commit(next, neighbour.id);
+          if (neighbour.terminalId) model.select(neighbour.terminalId);
+        },
+        { y: 4 },
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolved.tree, focusId, commit, motion.exit, model.select],
+  );
+  const pick = useCallback(
+    (paneId: string, id: string) => {
+      commit(setPaneTerminal(resolved.tree, paneId, id), paneId);
+      model.select(id);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolved.tree, commit, model.select],
+  );
+  const arrange = (presetId: string) => {
+    const hidden = ids.filter((id) => !visibleIds.includes(id));
+    const next = applyPreset(presetId, [...visibleIds, ...hidden]);
+    const selected = model.selectedId;
+    const focus = paneHolding(next, selected)?.id ?? panesOf(next)[0]!.id;
+    commit(next, focus);
+    setMaxId(null);
+    const shown = findPane(next, focus)?.terminalId;
+    if (shown) model.select(shown);
+  };
+  const evenOut = () => commit(evenSplit(resolved.tree), focusId);
 
-/** Empty presets column: the project's own scripts, one click from being presets. */
-function DockPresetSuggestions({
-  loadSuggestions,
-  onSave,
-}: {
-  loadSuggestions?: (() => Promise<ScriptSuggestion[]>) | undefined;
-  onSave: (suggestion: ScriptSuggestion, run: boolean) => void;
-}) {
-  const [suggestions, setSuggestions] = useState<ScriptSuggestion[]>([]);
-  useEffect(() => {
-    if (!loadSuggestions) return;
-    let active = true;
-    loadSuggestions()
-      .then((next) => active && setSuggestions(next))
-      .catch(() => undefined);
-    return () => {
-      active = false;
+  /* ----------------------------------------------------- dragging */
+  const gridRef = useRef<HTMLDivElement>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
+  const justDragged = useRef(false);
+  const [dragging, setDragging] = useState<{ id: string; label: string } | null>(null);
+  const [preview, setPreview] = useState<DragPreview | null>(null);
+  const treeRef = useRef(resolved.tree);
+  treeRef.current = resolved.tree;
+
+  const beginDrag = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, id: string) => {
+      if (event.button !== 0 || maxId) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let started = false;
+      let current: DragPreview | null = null;
+      const cleanup = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+        window.removeEventListener("keydown", key, true);
+      };
+      const locate = (x: number, y: number): DragPreview | null => {
+        const grid = gridRef.current;
+        if (!grid) return null;
+        const box = grid.getBoundingClientRect();
+        for (const el of grid.querySelectorAll<HTMLElement>("[data-pane-id]")) {
+          const rect = el.getBoundingClientRect();
+          if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
+          const paneId = el.dataset.paneId!;
+          const pane = findPane(treeRef.current, paneId);
+          if (!pane || pane.terminalId === id) return null;
+          const zone = pane.terminalId ? dropZoneAt(rect, x, y) : "center";
+          const left = rect.left - box.left;
+          const top = rect.top - box.top;
+          const half = { w: rect.width / 2, h: rect.height / 2 };
+          const area =
+            zone === "left"
+              ? { left, top, width: half.w, height: rect.height }
+              : zone === "right"
+                ? { left: left + half.w, top, width: half.w, height: rect.height }
+                : zone === "top"
+                  ? { left, top, width: rect.width, height: half.h }
+                  : zone === "bottom"
+                    ? { left, top: top + half.h, width: rect.width, height: half.h }
+                    : { left, top, width: rect.width, height: rect.height };
+          return { id, paneId, zone, box: area };
+        }
+        return null;
+      };
+      const move = (moveEvent: PointerEvent) => {
+        if (!started) {
+          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) return;
+          started = true;
+          const label = model.get(id)?.label ?? "Terminal";
+          setDragging({ id, label });
+        }
+        const ghost = ghostRef.current;
+        if (ghost)
+          ghost.style.transform = `translate(${moveEvent.clientX + 12}px, ${moveEvent.clientY + 14}px)`;
+        const next = locate(moveEvent.clientX, moveEvent.clientY);
+        if (
+          next?.paneId !== current?.paneId ||
+          next?.zone !== current?.zone ||
+          (!next && current)
+        ) {
+          current = next;
+          setPreview(next);
+        }
+      };
+      const finish = () => {
+        cleanup();
+        setDragging(null);
+        setPreview(null);
+      };
+      const up = () => {
+        const drop = current;
+        const wasDragging = started;
+        finish();
+        if (!wasDragging) return;
+        justDragged.current = true;
+        setTimeout(() => {
+          justDragged.current = false;
+        }, 0);
+        if (!drop) return;
+        const next = dropTerminal(treeRef.current, drop.paneId, drop.zone, id);
+        commit(next.tree, next.paneId);
+        model.select(id);
+      };
+      const cancel = () => finish();
+      const key = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        keyEvent.stopPropagation();
+        finish();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel);
+      window.addEventListener("keydown", key, true);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [maxId, commit, model.get, model.select],
+  );
+  const onHeaderDrag = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, id: string) => beginDrag(event, id),
+    [beginDrag],
+  );
+
+  /* ---------------------------------------------------- dividers */
+  const [resizing, setResizing] = useState(false);
+  const startDivider = (event: ReactPointerEvent<HTMLElement>, divider: DividerRect) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const grid = gridRef.current;
+    if (!grid) return;
+    const box = grid.getBoundingClientRect();
+    const size =
+      divider.dir === "row" ? box.width * divider.splitRect.w : box.height * divider.splitRect.h;
+    const origin = divider.dir === "row" ? event.clientX : event.clientY;
+    const base = resolved.tree;
+    let latest: LayoutNode = base;
+    const target = event.currentTarget;
+    try {
+      target.setPointerCapture(event.pointerId);
+    } catch {
+      /* synthetic pointers cannot be captured; window events still arrive through the element */
+    }
+    setResizing(true);
+    const move = (moveEvent: PointerEvent) => {
+      const point = divider.dir === "row" ? moveEvent.clientX : moveEvent.clientY;
+      latest = resizeDivider(base, divider.splitId, divider.index, (point - origin) / size);
+      setDraft(latest);
     };
-  }, [loadSuggestions]);
+    const end = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", end);
+      target.removeEventListener("pointercancel", end);
+      setResizing(false);
+      setDraft(null);
+      if (latest !== base) commit(latest, focusId);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", end);
+    target.addEventListener("pointercancel", end);
+  };
+  const onDividerKey = (event: ReactKeyboardEvent<HTMLElement>, divider: DividerRect) => {
+    const forward = divider.dir === "row" ? "ArrowRight" : "ArrowDown";
+    const back = divider.dir === "row" ? "ArrowLeft" : "ArrowUp";
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit(evenSplit(resolved.tree, divider.splitId), focusId);
+      return;
+    }
+    if (event.key !== forward && event.key !== back) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 0.1 : 0.02;
+    commit(
+      resizeDivider(
+        resolved.tree,
+        divider.splitId,
+        divider.index,
+        event.key === forward ? step : -step,
+      ),
+      focusId,
+    );
+  };
+
+  /* --------------------------------------------------- run field */
+  const [runOpen, setRunOpen] = useState(false);
+
+  const onRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || !maxId) return;
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], .dock-terminal-slot, [data-fixture-terminal], [role="dialog"], [role="alertdialog"], [role="menu"]',
+      )
+    )
+      return;
+    event.preventDefault();
+    setMaxId(null);
+  };
+
+  const clipCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const clip of clips) counts.set(clip.itemId, (counts.get(clip.itemId) ?? 0) + 1);
+    return counts;
+  }, [clips]);
+  const sourceCount = new Set(clips.map((clip) => clip.label)).size;
+  const freeItems = model.items.filter((item) => !visibleIds.includes(item.id));
+  const sidebarItems = sidebarItemsFromModel(model);
+  const focusedTerminalId = findPane(resolved.tree, focusId)?.terminalId ?? null;
+
   return (
-    <div className="dock-preset-suggestions">
-      <p className="dock-muted-note">
-        Presets keep the commands you run every day: start, restart and watch them here.
-      </p>
-      {suggestions.length > 0 && (
-        <>
-          <div className="dock-preset-suggestions-label">From this project</div>
-          <ul>
-            {suggestions.map((suggestion) => (
-              <li key={suggestion.name}>
-                <button
-                  type="button"
-                  className="dock-preset-suggestion"
-                  title={`${suggestion.command} · ${suggestion.detail}`}
-                  aria-label={`Save ${suggestion.name} as a preset`}
-                  onClick={() => onSave(suggestion, false)}
+    <>
+      <DockFrame model={model}>
+        <div
+          className="dock-clips-body"
+          ref={bodyRef}
+          data-tray={trayOpen ? "open" : "closed"}
+          data-dragging={dragging ? "true" : undefined}
+          onKeyDown={onRootKeyDown}
+        >
+          <DockPresetSidebar
+            id={sidebarId}
+            items={sidebarItems}
+            selectedId={focusedTerminalId}
+            collapsed={sidebarCollapsed}
+            onCollapsedChange={setSidebarCollapsed}
+            onSelect={choose}
+            onRun={model.run}
+            onStop={(id) => void model.stop(id)}
+            onRestart={model.restart}
+            onOpenUrl={(id) => {
+              const preset = model.get(id)?.preset;
+              const url = model.urlsFor(id)[0];
+              if (preset && url) props.onPreview({ ...preset, previewUrl: url });
+            }}
+            onEdit={model.managePresets}
+            onDelete={model.deletePreset}
+            onAdd={model.addPreset}
+            onNewTerminal={model.newTerminal}
+            onRunCommand={() => setRunOpen(true)}
+            suggestions={
+              <DockPresetSuggestions
+                loadSuggestions={props.loadSuggestions}
+                onSave={(suggestion, run) =>
+                  model.saveCommands([{ label: suggestion.name, command: suggestion.command, run }])
+                }
+              />
+            }
+            onItemPointerDown={beginDrag}
+            justDragged={justDragged}
+          />
+          <main className="dock-canvas dock-clips-canvas">
+            <ClipsTabs
+              model={model}
+              tree={tree}
+              focusedPaneId={focusId}
+              onChoose={choose}
+              onOpenSide={openSide}
+              onDragStart={beginDrag}
+              justDragged={justDragged}
+              arrange={
+                <ClipsArrangeMenu
+                  tree={tree}
+                  terminalCount={ids.length}
+                  onApply={arrange}
+                  onEven={evenOut}
+                />
+              }
+              tray={{
+                open: trayOpen,
+                count: clips.length,
+                onToggle: () => setTrayOpen((open) => !open),
+              }}
+            />
+            <DockCommandLauncher model={model} open={runOpen} onOpenChange={setRunOpen} />
+            <div
+              className="dock-clips-grid"
+              ref={gridRef}
+              data-split={split || undefined}
+              data-resizing={resizing || undefined}
+            >
+              {geometry.panes.map(({ pane, rect }) => {
+                const item = pane.terminalId ? (model.get(pane.terminalId) ?? null) : null;
+                const maximised = maxId === pane.id;
+                return (
+                  <ClipsPane
+                    key={pane.terminalId ?? `empty-${pane.id}`}
+                    model={model}
+                    paneId={pane.id}
+                    item={item}
+                    rect={maximised ? { x: 0, y: 0, w: 1, h: 1 } : rect}
+                    focused={pane.id === focusId}
+                    split={split}
+                    maximised={maximised}
+                    covered={Boolean(maxId) && !maximised}
+                    view={pane.terminalId ? views[pane.terminalId] : undefined}
+                    focusRequestId={
+                      pane.id === focusId && (!maxId || maximised) && terminalFocus?.id === item?.id
+                        ? terminalFocus?.request
+                        : undefined
+                    }
+                    clipCount={pane.terminalId ? (clipCounts.get(pane.terminalId) ?? 0) : 0}
+                    hintSeen={hintSeen}
+                    freeItems={freeItems}
+                    motion={motion}
+                    onView={setView}
+                    onTerminalFocus={requestTerminalFocus}
+                    onFocus={focusPane}
+                    onClip={addClip}
+                    onHintSeen={markHintSeen}
+                    onSplit={splitFocused}
+                    onClose={closeFocused}
+                    onMaximise={toggleMaximise}
+                    onPick={pick}
+                    onHeaderDrag={onHeaderDrag}
+                    registerEl={registerPane}
+                  />
+                );
+              })}
+              {!maxId &&
+                geometry.dividers.map((divider) => {
+                  const start = divider.dir === "row" ? divider.splitRect.x : divider.splitRect.y;
+                  const span = divider.dir === "row" ? divider.splitRect.w : divider.splitRect.h;
+                  const share = Math.round(((divider.at - start) / span) * 100);
+                  return (
+                    <div
+                      key={`${divider.splitId}-${divider.index}`}
+                      className="dock-clips-divider"
+                      role="separator"
+                      tabIndex={0}
+                      aria-label="Resize panes"
+                      aria-orientation={divider.dir === "row" ? "vertical" : "horizontal"}
+                      aria-valuemin={10}
+                      aria-valuemax={90}
+                      aria-valuenow={share}
+                      data-dir={divider.dir}
+                      style={
+                        divider.dir === "row"
+                          ? {
+                              left: `${divider.at * 100}%`,
+                              top: `${divider.from * 100}%`,
+                              height: `${divider.length * 100}%`,
+                            }
+                          : {
+                              top: `${divider.at * 100}%`,
+                              left: `${divider.from * 100}%`,
+                              width: `${divider.length * 100}%`,
+                            }
+                      }
+                      onPointerDown={(event) => startDivider(event, divider)}
+                      onDoubleClick={() =>
+                        commit(evenSplit(resolved.tree, divider.splitId), focusId)
+                      }
+                      onKeyDown={(event) => onDividerKey(event, divider)}
+                    />
+                  );
+                })}
+              {preview && (
+                <div
+                  className="dock-clips-drop"
+                  aria-hidden="true"
+                  data-zone={preview.zone}
+                  style={preview.box}
                 >
-                  <span>{suggestion.name}</span>
-                  <PlusIcon aria-hidden="true" className="size-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
+                  <span>{ZONE_LABEL[preview.zone]}</span>
+                </div>
+              )}
+            </div>
+          </main>
+
+          {trayOpen && (
+            <aside className="dock-clips-panel dock-clips-tray" aria-label="Clip tray">
+              <ClipsTray
+                clips={clips}
+                note={note}
+                notice={trayNotice}
+                busy={model.busy}
+                sourceCount={sourceCount}
+                onNote={setNote}
+                onMove={moveClip}
+                onRemove={removeClip}
+                onSend={() => void sendAll()}
+                onCopy={copyAll}
+                onClear={clearTray}
+                onCollapse={() => setTrayOpen(false)}
+                registerClip={registerClip}
+              />
+            </aside>
+          )}
+        </div>
+      </DockFrame>
+      {dragging &&
+        createPortal(
+          <div
+            className="dock-clips-ghost"
+            ref={ghostRef}
+            aria-hidden="true"
+            style={{ transform: "translate(-300px, -300px)" }}
+          >
+            {dragging.label}
+          </div>,
+          document.body,
+        )}
+      {confirmDialog}
+    </>
   );
 }

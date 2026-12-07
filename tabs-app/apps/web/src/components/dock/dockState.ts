@@ -2,37 +2,20 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createMemoryStorage } from "../../lib/storage";
 
-export type DockLayout = "focus" | "columns" | "rows" | "main-stack" | "quad";
-export const DOCK_LAYOUTS: { id: DockLayout; label: string; slots: number }[] = [
-  { id: "focus", label: "Focus", slots: 1 },
-  { id: "columns", label: "Side by side", slots: 2 },
-  { id: "rows", label: "Top and bottom", slots: 2 },
-  { id: "main-stack", label: "Main and stack", slots: 3 },
-  { id: "quad", label: "Four panes", slots: 4 },
-];
 export interface DockView {
-  layout: DockLayout;
-  slots: (string | null)[];
+  /** The terminal or preset in front. */
   selected: string | null;
-  inspector: boolean;
+  /** The presets sidebar is open (false: an icon rail). */
   services?: boolean;
-  stream: boolean;
+  /** The fallback numbers for this project's open, unnamed terminals. */
+  terminalNumbers?: Readonly<Record<string, number>> | undefined;
+  /** Saved presets whose workspace tabs have been closed. */
+  dismissedPresetTabs?: readonly string[] | undefined;
 }
 export const DEFAULT_DOCK_VIEW: DockView = {
-  layout: "focus",
-  slots: [null, null, null, null],
   selected: null,
-  inspector: false,
   services: true,
-  stream: false,
 };
-export function assignDockSlot(slots: (string | null)[], id: string, index: number) {
-  const next = [...slots];
-  const previous = next.indexOf(id);
-  if (previous >= 0) next[previous] = next[index] ?? null;
-  next[index] = id;
-  return next;
-}
 export const useDockState = create<{
   views: Record<string, DockView>;
   update: (scope: string, patch: Partial<DockView>) => void;
@@ -50,14 +33,14 @@ export const useDockState = create<{
     }),
     {
       name: "tabs:dock-layout:v1",
-      version: 1,
+      version: 2,
       migrate: (persisted) => {
         const previous = (persisted ?? {}) as { views?: Record<string, DockView> };
         return {
           views: Object.fromEntries(
             Object.entries(previous.views ?? {}).map(([scope, view]) => [
               scope,
-              { ...view, services: true },
+              { selected: view.selected ?? null, services: view.services ?? true },
             ]),
           ),
         };

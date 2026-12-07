@@ -228,6 +228,15 @@ export function shouldHandleTerminalSelectionMouseUp(
   return selectionGestureActive && button === 0;
 }
 
+/**
+ * Lets a host rename the selection menu item and skip the review dialog (Dock adds the
+ * selection straight to its clip tray). Omitted, the terminal behaves as it always has.
+ */
+export interface TerminalSelectionActionOptions {
+  label: string;
+  skipReview?: boolean;
+}
+
 interface TerminalViewportProps {
   threadId: ThreadId;
   terminalId: string;
@@ -241,6 +250,7 @@ interface TerminalViewportProps {
   launchCommand?: string | undefined;
   onSessionExited: () => void;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  selectionAction?: TerminalSelectionActionOptions | undefined;
   focusRequestId: number;
   autoFocus: boolean;
   resizeEpoch: number;
@@ -280,11 +290,14 @@ function ConnectedTerminalViewport({
   launchCommand,
   onSessionExited,
   onAddTerminalContext,
+  selectionAction,
   focusRequestId,
   autoFocus,
   resizeEpoch,
   drawerHeight,
 }: TerminalViewportProps & { api: NativeApi }) {
+  const selectionActionOptionsRef = useRef(selectionAction);
+  selectionActionOptionsRef.current = selectionAction;
   const launchCommandRef = useRef(launchCommand);
   launchCommandRef.current = launchCommand;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -431,7 +444,12 @@ function ConnectedTerminalViewport({
       selectionActionOpenRef.current = true;
       try {
         const clicked = await api.contextMenu.show(
-          [{ id: "review-for-chat", label: "Review selection for chat" }],
+          [
+            {
+              id: "review-for-chat",
+              label: selectionActionOptionsRef.current?.label ?? "Review selection for chat",
+            },
+          ],
           nextAction.position,
         );
         if (
@@ -442,6 +460,11 @@ function ConnectedTerminalViewport({
           return;
         }
         const { selection } = nextAction;
+        if (selectionActionOptionsRef.current?.skipReview) {
+          onAddTerminalContextRef.current(selection);
+          terminal.clearSelection();
+          return;
+        }
         const { instanceId } = selection.source;
         const revision = snapshotRevision;
         const isSourceDisplayed = () =>
@@ -652,11 +675,6 @@ function ConnectedTerminalViewport({
             data: `${launchCommandRef.current}\r`,
           });
         }
-        if (autoFocus) {
-          window.requestAnimationFrame(() => {
-            activeTerminal.focus();
-          });
-        }
       } catch (err) {
         if (disposed) return;
         writeSystemMessage(
@@ -768,9 +786,6 @@ function ConnectedTerminalViewport({
       fitAddonRef.current = null;
       terminal.dispose();
     };
-    // autoFocus is intentionally omitted;
-    // it is only read at mount time and must not trigger terminal teardown/recreation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, cwd, environmentId, runtimeEnv, providerInstanceId, terminalId, threadId]);
 
   useEffect(() => {
@@ -783,7 +798,17 @@ function ConnectedTerminalViewport({
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [autoFocus, focusRequestId]);
+  }, [
+    api,
+    autoFocus,
+    cwd,
+    environmentId,
+    focusRequestId,
+    providerInstanceId,
+    runtimeEnv,
+    terminalId,
+    threadId,
+  ]);
 
   useEffect(() => {
     const mount = containerRef.current;
@@ -890,6 +915,8 @@ interface ThreadTerminalDrawerProps {
   onKillTerminal?: ((terminalId: string) => void) | undefined;
   onHeightChange: (height: number) => void;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  /** Rename the selection menu item and skip the review dialog (used by Dock). */
+  selectionAction?: TerminalSelectionActionOptions | undefined;
 }
 
 interface TerminalActionButtonProps {
@@ -968,6 +995,7 @@ export default function ThreadTerminalDrawer({
   onKillTerminal,
   onHeightChange,
   onAddTerminalContext,
+  selectionAction,
 }: ThreadTerminalDrawerProps) {
   // Streamed output and layout changes must not reconnect a terminal merely
   // because its caller reconstructed an equivalent environment object.
@@ -1431,6 +1459,7 @@ export default function ThreadTerminalDrawer({
                         launchCommand={stableLaunchProfiles?.[terminalId]?.command ?? undefined}
                         onSessionExited={() => onCloseTerminal(terminalId)}
                         onAddTerminalContext={onAddTerminalContext}
+                        selectionAction={selectionAction}
                         focusRequestId={focusRequestId}
                         autoFocus={autoFocus && terminalId === resolvedActiveTerminalId}
                         resizeEpoch={resizeEpoch}
@@ -1465,6 +1494,7 @@ export default function ThreadTerminalDrawer({
                   }
                   onSessionExited={() => onCloseTerminal(resolvedActiveTerminalId)}
                   onAddTerminalContext={onAddTerminalContext}
+                  selectionAction={selectionAction}
                   focusRequestId={focusRequestId}
                   autoFocus={autoFocus}
                   resizeEpoch={resizeEpoch}
