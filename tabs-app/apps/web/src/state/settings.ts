@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isBuiltInBrowserProfileId,
   type ResolvedKeybindingsConfig,
   type ServerConfig,
   type ServerConfigUpdatedPayload,
@@ -86,7 +87,7 @@ export function beginBrowserProfileDeletion(profileId: string): (() => void) | u
 export function isBrowserProfileAvailable(profileId: string): boolean {
   return (
     !deletingBrowserProfileIds.has(profileId) &&
-    (profileId === "default" ||
+    (isBuiltInBrowserProfileId(profileId) ||
       appAtomRegistry.get(clientSettingsAtom).browserProfiles.some(({ id }) => id === profileId))
   );
 }

@@ -1,22 +1,31 @@
 import "../../index.css";
 import type { NativeApi } from "@tabs/contracts";
+import type { BrowserProfileDefinition } from "@tabs/contracts/settings";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { appAtomRegistry } from "../../state/atomRegistry";
+import { clientSettingsAtom, isBrowserProfileAvailable } from "../../state/settings";
 import { BrowserProfilesSettings } from "./BrowserProfilesSettings";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
+  clearProfile: vi.fn<NativeApi["preview"]["clearProfile"]>(),
+  profiles: [] as ReadonlyArray<BrowserProfileDefinition>,
   toast: vi.fn(),
   connection: vi.fn<NativeApi["preview"]["partnerCenterConnection"]>(),
 }));
 vi.mock("../../nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../nativeApi")>()),
   readNativeApi: () => ({ preview: { partnerCenterConnection: mocks.connection } }),
+  ensureNativeApi: () => ({
+    preview: { clearProfile: mocks.clearProfile },
+    server: { getConfig: async () => null },
+  }),
 }));
 vi.mock("../../hooks/useSettings", () => ({
   useSettings: () => ({
-    browserProfiles: [],
+    browserProfiles: mocks.profiles,
     browserDefaultLinkTarget: "tabs",
     browserDefaultZoomFactor: 1,
     browserDefaultProfileId: "default",
@@ -26,19 +35,23 @@ vi.mock("../../hooks/useSettings", () => ({
   }),
   useUpdateSettings: () => ({ updateSettings: mocks.save }),
 }));
-vi.mock("@effect/atom-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@effect/atom-react")>()),
-  useAtomValue: (atom: string) =>
-    atom === "projects" ? [] : { projectSettingsByProjectId: {}, projectTabs: [] },
-}));
-vi.mock("../../state/threads", () => ({ projectsAtom: "projects" }));
-vi.mock("../../state/workspaceShell", () => ({
-  workspaceShellAtom: "shell",
-  workspaceShellActions: {},
-}));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("@tabs/client-runtime/state");
+  return { projectsAtom: Atom.make([]) };
+});
+vi.mock("../../state/workspaceShell", async () => {
+  const { Atom } = await import("@tabs/client-runtime/state");
+  return {
+    workspaceShellAtom: Atom.make({ projectSettingsByProjectId: {}, projectTabs: [] }),
+    workspaceShellActions: {},
+  };
+});
 vi.mock("../ui/toast", () => ({ toastManager: { add: mocks.toast } }));
 
 beforeEach(() => {
+  mocks.profiles = [];
+  mocks.save.mockReset().mockResolvedValue(true);
+  mocks.clearProfile.mockReset().mockResolvedValue(undefined);
   mocks.connection.mockReset().mockResolvedValue({ configured: false });
 });
 
@@ -60,6 +73,12 @@ it("keeps profile creation compact, saves generated identifiers and preserves op
   mocks.save.mockClear();
   const view = await render(<BrowserProfilesSettings />);
   try {
+    await expect
+      .element(page.getByText("Create a profile to keep browser sign-ins separate."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Work", exact: true }))
+      .not.toBeInTheDocument();
     await page.getByRole("button", { name: "Create Profile", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New browser profile" });
     await expect.element(dialog).toBeVisible();
@@ -98,6 +117,59 @@ it("keeps profile creation compact, saves generated identifiers and preserves op
     expect(mocks.save).toHaveBeenCalledTimes(1);
   } finally {
     await view.unmount();
+  }
+});
+
+it("keeps the profile unavailable until deletion finishes and restores it on clear failure", async () => {
+  enableDesktopBridge();
+  window.desktopBridge!.clearBrowserProfileData = async () => {};
+  const initial = appAtomRegistry.get(clientSettingsAtom);
+  const profile = { id: "work", label: "Work", createdAt: 1 };
+  mocks.profiles = [profile];
+  appAtomRegistry.set(clientSettingsAtom, { ...initial, browserProfiles: mocks.profiles });
+  let finishClearing!: (error?: Error) => void;
+  const clearing = new Promise<void>((resolve, reject) => {
+    finishClearing = (error) => (error ? reject(error) : resolve());
+  });
+  mocks.clearProfile.mockReturnValueOnce(clearing);
+  mocks.save.mockImplementationOnce(async (patch) => {
+    expect(isBrowserProfileAvailable(profile.id)).toBe(false);
+    appAtomRegistry.update(clientSettingsAtom, (settings) => ({ ...settings, ...patch }));
+    return true;
+  });
+  const view = await render(<BrowserProfilesSettings />);
+  try {
+    const remove = () => page.getByRole("button", { name: "Delete profile Work" }).click();
+    const confirm = () =>
+      page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+    await remove();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    expect(mocks.clearProfile).not.toHaveBeenCalled();
+    expect(isBrowserProfileAvailable(profile.id)).toBe(true);
+
+    await remove();
+    await confirm();
+    await expect
+      .element(page.getByRole("button", { name: "Deleting profile Work" }))
+      .toBeDisabled();
+    expect(isBrowserProfileAvailable(profile.id)).toBe(false);
+    expect(mocks.save).not.toHaveBeenCalled();
+    finishClearing(new Error("Could not clear data"));
+    await expect.element(page.getByRole("button", { name: "Delete profile Work" })).toBeEnabled();
+    expect(isBrowserProfileAvailable(profile.id)).toBe(true);
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    mocks.clearProfile.mockResolvedValueOnce(undefined);
+    await remove();
+    await confirm();
+    await vi.waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ browserProfiles: [] }),
+    );
+    expect(isBrowserProfileAvailable(profile.id)).toBe(false);
+  } finally {
+    finishClearing();
+    await view.unmount();
+    appAtomRegistry.set(clientSettingsAtom, initial);
   }
 });
 

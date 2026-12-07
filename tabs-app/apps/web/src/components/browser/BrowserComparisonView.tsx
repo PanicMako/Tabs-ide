@@ -1,5 +1,10 @@
 import { useSettings } from "../../hooks/useSettings";
-import type { DesktopPreviewScreenshotArtifact } from "@tabs/contracts";
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  DEFAULT_BROWSER_PROFILE_ID,
+  type DesktopPreviewScreenshotArtifact,
+} from "@tabs/contracts";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CameraIcon,
@@ -82,13 +87,12 @@ export function BrowserComparisonView({
   const settings = useSettings();
   const profiles = [
     { id: "current", label: "Source tab profile" },
-    ...(settings.browserProfiles?.length
-      ? settings.browserProfiles
-      : [
-          { id: "personal", label: "Personal" },
-          { id: "work", label: "Work" },
-        ]),
+    ...BUILT_IN_BROWSER_PROFILES.map(({ id, name }) => ({ id, label: name })),
+    ...settings.browserProfiles,
   ];
+  const defaultComparisonProfile = settings.browserProfiles.some(({ id }) => id === "work")
+    ? "work"
+    : DEFAULT_BROWSER_PROFILE_ID;
   const [error, setError] = useState<string | null>(null);
   const [captures, setCaptures] = useState<DesktopPreviewScreenshotArtifact[]>([]);
   const [syncNavigation, setSyncNavigation] = useState(false);
@@ -106,7 +110,14 @@ export function BrowserComparisonView({
   // Pane B (Right/Bottom)
   const [urlB, setUrlB] = useState(primaryUrl);
   const [viewportB, setViewportB] = useState<ViewportPreset>(COMPARISON_VIEWPORTS[5]!); // Laptop
-  const [profileB, setProfileB] = useState("work");
+  const [profileB, setProfileB] = useState(defaultComparisonProfile);
+  const selectProfile = (id: string) =>
+    profiles.find((profile) => profile.id === id) ?? {
+      id: DEFAULT_BROWSER_PROFILE_ID,
+      label: "Default",
+    };
+  const visibleProfileA = selectProfile(profileA);
+  const visibleProfileB = selectProfile(profileB);
 
   const [capturing, setCapturing] = useState(false);
   useEffect(() => {
@@ -132,6 +143,11 @@ export function BrowserComparisonView({
     if (!isOpen || !bridge) return;
     let alive = true;
     let last = "";
+    const availableProfile = (id: string) =>
+      isBrowserProfileAvailable(id === "current" ? primaryProfileId : id) ||
+      (id === "current" && primaryProfileId === "current")
+        ? id
+        : DEFAULT_BROWSER_PROFILE_ID;
     const update = () => {
       if (!alive || !paneA.current || !paneB.current) return;
       const a = paneA.current.getBoundingClientRect(),
@@ -152,13 +168,13 @@ export function BrowserComparisonView({
         panes: [
           {
             url: urlA,
-            profileId: profileA,
+            profileId: availableProfile(profileA),
             viewport: { width: viewportA.width, height: viewportA.height },
             bounds: bounds(a),
           },
           {
             url: urlB,
-            profileId: mode === "profiles" ? profileB : profileA,
+            profileId: availableProfile(mode === "profiles" ? profileB : profileA),
             viewport: { width: viewportB.width, height: viewportB.height },
             bounds: bounds(b),
           },
@@ -199,6 +215,7 @@ export function BrowserComparisonView({
     sessionId,
     urlA,
     urlB,
+    primaryProfileId,
     profileA,
     profileB,
     viewportA,
@@ -270,11 +287,14 @@ export function BrowserComparisonView({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-6xl h-[90vh] flex flex-col p-0 overflow-hidden">
+      <DialogPopup
+        className="max-w-6xl h-[90vh] flex flex-col p-0 overflow-hidden"
+        showCloseButton={false}
+      >
         {/* Header toolbar */}
-        <div className="flex items-center justify-between border-b px-4 py-3 bg-muted/30 shrink-0">
-          <div className="flex items-center gap-2">
-            <Columns2Icon className="size-4 text-foreground" />
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Columns2Icon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
             <DialogTitle className="text-sm font-semibold">
               Side-by-Side Browser Comparison
             </DialogTitle>
@@ -283,9 +303,9 @@ export function BrowserComparisonView({
             </Badge>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             {/* Mode selection buttons */}
-            <div className="flex rounded-md border bg-background/50 p-0.5 text-xs">
+            <div className="flex max-w-full flex-wrap rounded-md border bg-background/50 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setMode("responsive")}
@@ -394,6 +414,7 @@ export function BrowserComparisonView({
             </Button>
 
             <DialogClose
+              aria-label="Close comparison"
               render={
                 <Button type="button" size="icon-xs" variant="ghost">
                   <XIcon className="size-4" />
@@ -404,12 +425,15 @@ export function BrowserComparisonView({
         </div>
 
         {error && (
-          <p role="alert" className="px-4 text-sm text-destructive">
+          <p
+            role="alert"
+            className="max-h-20 overflow-y-auto wrap-anywhere px-4 text-sm text-destructive"
+          >
             {error}
           </p>
         )}
         {captures.length > 0 && (
-          <div className="flex gap-2 px-4">
+          <div className="flex flex-wrap gap-2 px-4">
             {captures.map((artifact, index) => (
               <Button
                 key={artifact.id}
@@ -424,12 +448,14 @@ export function BrowserComparisonView({
         {/* Viewport comparison area */}
         <div
           className={`flex-1 min-h-0 grid gap-2 p-3 bg-muted/20 ${
-            orientation === "horizontal" ? "grid-cols-2" : "grid-rows-2"
+            orientation === "horizontal"
+              ? "grid-rows-2 sm:grid-cols-2 sm:grid-rows-1"
+              : "grid-rows-2"
           }`}
         >
           {/* Pane A */}
           <div className="flex flex-col rounded-lg border bg-background overflow-hidden shadow-xs">
-            <div className="flex items-center justify-between border-b px-3 py-1.5 bg-muted/40 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 border-b bg-muted/40 px-3 py-1.5 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-semibold">
                   Pane A
@@ -456,7 +482,7 @@ export function BrowserComparisonView({
                 )}
                 {mode === "profiles" && (
                   <Select
-                    value={profileA}
+                    value={visibleProfileA.id}
                     onValueChange={(val) => {
                       if (val) setProfileA(val);
                     }}
@@ -465,7 +491,7 @@ export function BrowserComparisonView({
                       aria-label="Profile for Pane A"
                       className="h-6 rounded border bg-background text-xs px-2"
                     >
-                      <SelectValue />
+                      <SelectValue>{visibleProfileA.label}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
                       {profiles.map((profile) => (
@@ -531,7 +557,7 @@ export function BrowserComparisonView({
 
           {/* Pane B */}
           <div className="flex flex-col rounded-lg border bg-background overflow-hidden shadow-xs">
-            <div className="flex items-center justify-between border-b px-3 py-1.5 bg-muted/40 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 border-b bg-muted/40 px-3 py-1.5 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-semibold">
                   Pane B
@@ -558,7 +584,7 @@ export function BrowserComparisonView({
                 )}
                 {mode === "profiles" && (
                   <Select
-                    value={profileB}
+                    value={visibleProfileB.id}
                     onValueChange={(val) => {
                       if (val) setProfileB(val);
                     }}
@@ -567,7 +593,7 @@ export function BrowserComparisonView({
                       aria-label="Profile for Pane B"
                       className="h-6 rounded border bg-background text-xs px-2"
                     >
-                      <SelectValue />
+                      <SelectValue>{visibleProfileB.label}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
                       {profiles.map((profile) => (
@@ -633,17 +659,17 @@ export function BrowserComparisonView({
         </div>
 
         {/* Footer controls & info */}
-        <div className="flex items-center justify-between border-t px-4 py-2 bg-muted/30 text-xs shrink-0">
-          <div className="flex items-center gap-2 text-muted-foreground text-[11px]">
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/30 px-4 py-2 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
             <span>
               Mode: <strong>{mode}</strong>
             </span>
             <span>·</span>
-            <span>
+            <span className="min-w-0 wrap-anywhere">
               {mode === "responsive"
                 ? `Comparing ${viewportA.name} vs ${viewportB.name}`
                 : mode === "profiles"
-                  ? `Comparing profile "${profileA}" vs "${profileB}"`
+                  ? `Comparing profile "${visibleProfileA.label}" vs "${visibleProfileB.label}"`
                   : `Comparing routes side-by-side`}
             </span>
           </div>

@@ -1,18 +1,20 @@
 import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
-import { isBuiltInBrowserProfileId } from "@tabs/contracts";
 import type {
   EnvironmentId,
   ThreadId,
   DeviceComparisonFrame,
   DeviceComparisonReport,
   DesktopBrowserSessionState,
+  DesktopPreviewRecordingArtifact,
+  DesktopPreviewScreenshotArtifact,
   PreviewAnnotationPayload,
 } from "@tabs/contracts";
+import { BrowserCaptureDialog } from "~/components/browser/BrowserCaptureDialog";
 import { BrowserFindBar } from "./BrowserFindBar";
 import { useBrowserShortcuts } from "~/hooks/useBrowserShortcuts";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
-import { useThreadTerminalState } from "~/state/terminal";
 import { isBrowserProfileAvailable } from "~/state/settings";
+import { useThreadTerminalState } from "~/state/terminal";
 import {
   BROWSER_ZOOM_MIN,
   BROWSER_ZOOM_MAX,
@@ -245,6 +247,9 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           (thread.environmentId ?? null) === target?.environmentId,
       )?.title,
   );
+  const [finishedCapture, setFinishedCapture] = useState<
+    DesktopPreviewRecordingArtifact | DesktopPreviewScreenshotArtifact | null
+  >(null);
   const editing = useRef(false);
   const controller = useRef<CompanionBrowserSession | null>(null);
   const nativeUrlRef = useRef<string | null>(null);
@@ -434,20 +439,19 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           : undefined;
       if (disposed) return;
       const savedProfileId = restoredProfileId.current;
-      if (
-        savedProfileId &&
-        !isBuiltInBrowserProfileId(savedProfileId) &&
-        !isBrowserProfileAvailable(savedProfileId)
-      )
+      if (savedProfileId && !isBrowserProfileAvailable(savedProfileId))
         throw new Error("The original browser profile is no longer available.");
+      const preferredProfileId = newTabProfileId({
+        isNewTab: startedAsNewTab.current,
+        defaultProfileId: browserDefaults.current.profileId,
+        profileIds: browserDefaults.current.profileIds,
+      });
       await session.start(asset?.url ?? (initialUrl.current || "https://www.google.com"), {
         profileId:
           savedProfileId ??
-          newTabProfileId({
-            isNewTab: startedAsNewTab.current,
-            defaultProfileId: browserDefaults.current.profileId,
-            profileIds: browserDefaults.current.profileIds,
-          }),
+          (preferredProfileId && isBrowserProfileAvailable(preferredProfileId)
+            ? preferredProfileId
+            : undefined),
       });
       if (disposed) return;
       // A native tab can survive remounts with an expired address in its history.
@@ -1028,12 +1032,11 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                 command(async () => {
                   if (!bridge) return;
                   const artifact = await bridge.captureBrowserScreenshot(args);
-                  await bridge.revealBrowserArtifact(artifact.path);
-                  toastManager.add({ type: "success", title: "Screenshot saved" });
+                  setFinishedCapture(artifact);
                 })
               }
             >
-              <Camera size={15} /> Save screenshot
+              <Camera size={15} /> Take screenshot
             </MenuItem>
             <MenuItem disabled={Boolean(currentHtml)} onClick={() => command(external)}>
               <ExternalLink size={15} /> Open in external browser
@@ -1077,17 +1080,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
                       sessionId,
                     );
                     setRecording(false);
-                    toastManager.add({
-                      type: "success",
-                      title: "Recording saved",
-                      description: artifact.path,
-                      actionProps: {
-                        children: "Show file",
-                        onClick: () => {
-                          void bridge.revealBrowserArtifact(artifact.path);
-                        },
-                      },
-                    });
+                    setFinishedCapture(artifact);
                   } else {
                     await startNativeBrowserRecording(bridge, target.projectId, sessionId);
                     setRecording(true);
@@ -1096,7 +1089,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
               }
             >
               <Radio size={15} />
-              {recording ? "Stop and save recording" : "Record page"}
+              {recording ? "Stop recording" : "Record page"}
             </MenuItem>
             <MenuItem
               onClick={() =>
@@ -1402,6 +1395,14 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
             onApprove={addBrowserSelection}
           />
         )}
+      {bridge && finishedCapture ? (
+        <BrowserCaptureDialog
+          key={finishedCapture.id}
+          artifact={finishedCapture}
+          bridge={bridge}
+          onClose={() => setFinishedCapture(null)}
+        />
+      ) : null}
       {comparing && (
         <BrowserComparisonView
           isOpen={comparing}

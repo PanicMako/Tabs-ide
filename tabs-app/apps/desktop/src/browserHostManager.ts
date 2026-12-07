@@ -60,7 +60,10 @@ import {
 } from "@tabs/shared/keybindings";
 import * as FS from "node:fs/promises";
 import * as Path from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { BrowserCaptureExports } from "./browserCaptureExports";
+import { BrowserCaptureFiles } from "./browserCaptureFiles";
 import { JourneyRecorder } from "./journeyRecorder";
 import { BrowserSessionImporter } from "./browserImport/BrowserSessionImporter";
 import {
@@ -141,6 +144,7 @@ import type {
   BrowserProfilePermissionInfo,
   DesktopPreviewScreenshotArtifact,
   DesktopPreviewRecordingArtifact,
+  DesktopBrowserCaptureExportInput,
 } from "@tabs/contracts";
 
 const DEFAULT_BROWSER_HOST_STATE: DesktopBrowserHostState = {
@@ -3648,8 +3652,7 @@ export class BrowserHostManager {
     const id = `browser-screenshot-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
     const artifactDirectory = this.artifactDirectory();
     const artifactPath = Path.join(artifactDirectory, `${id}.png`);
-    await FS.mkdir(artifactDirectory, { recursive: true });
-    await FS.writeFile(artifactPath, data, { flag: "wx" });
+    await this.captureFiles.write(artifactPath, data);
     return {
       id,
       tabId: session.sessionId,
@@ -3660,14 +3663,14 @@ export class BrowserHostManager {
     };
   }
 
-  getMediaSourceId(input: DesktopBrowserHostControlInput): string {
+  getMediaSourceId(input: DesktopBrowserHostControlInput, requester: WebContents): string {
     const session = this.sessions.get(this.sessionKey(input.projectId, input.sessionId));
     if (!session || session.view.webContents.isDestroyed()) {
       throw new Error("The requested browser session is unavailable.");
     }
-    const requestContents = this.getWindow()?.webContents;
-    if (!requestContents) throw new Error("The browser recording renderer is unavailable.");
-    return session.view.webContents.getMediaSourceId(requestContents);
+    const sourceId = session.view.webContents.getMediaSourceId(requester);
+    if (!sourceId) throw new Error("The browser recording source is unavailable.");
+    return sourceId;
   }
 
   async saveRecording(
@@ -3683,8 +3686,7 @@ export class BrowserHostManager {
     const id = `browser-recording-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
     const artifactDirectory = this.artifactDirectory();
     const artifactPath = Path.join(artifactDirectory, `${id}.${extension}`);
-    await FS.mkdir(artifactDirectory, { recursive: true });
-    await FS.writeFile(artifactPath, input.data, { flag: "wx" });
+    await this.captureFiles.write(artifactPath, input.data);
     return {
       id,
       tabId: session.sessionId,
@@ -3915,6 +3917,43 @@ export class BrowserHostManager {
         "image/png": new Blob([new Uint8Array(data)], { type: "image/png" }),
       }),
     ]);
+  }
+
+  private readonly captureExports: BrowserCaptureExports = new BrowserCaptureExports(
+    () => this.artifactDirectory(),
+    (path) => clipboard.write([new ClipboardItem({ "text/uri-list": pathToFileURL(path).href })]),
+    (path) => this.copyArtifactToClipboard(path),
+    (path, kind) => this.captureFiles.recordExport(path, kind),
+  );
+  private readonly captureFiles: BrowserCaptureFiles = new BrowserCaptureFiles(
+    () => this.artifactDirectory(),
+    (path) => this.captureExports.isExporting(path),
+  );
+
+  listCaptures() {
+    return this.captureFiles.list();
+  }
+
+  deleteCaptures(names: readonly string[]) {
+    return this.captureFiles.delete(names);
+  }
+
+  async openCapture(name: string): Promise<void> {
+    const path = await this.resolveCapturePath(name);
+    const error = await shell.openPath(path);
+    if (error) throw new Error(error);
+  }
+
+  resolveCapturePath(key: string): Promise<string> {
+    return this.captureFiles.pathToOpen(key);
+  }
+
+  exportCapture(input: DesktopBrowserCaptureExportInput) {
+    return this.captureExports.export(input);
+  }
+
+  purgeExpiredRecordingCopies(): Promise<void> {
+    return this.captureExports.purgeExpiredClipboardCopies();
   }
 
   private artifactDirectory(): string {

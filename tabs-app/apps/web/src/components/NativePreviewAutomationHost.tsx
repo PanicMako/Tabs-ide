@@ -141,7 +141,7 @@ export function browserRecordingVideoConstraints(
 ): MediaTrackConstraints {
   return {
     mandatory: {
-      chromeMediaSource: "desktop",
+      chromeMediaSource: "tab",
       chromeMediaSourceId: sourceId,
       maxFrameRate: frameRate === 60 ? 60 : 30,
     },

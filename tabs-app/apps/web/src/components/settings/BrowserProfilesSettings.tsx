@@ -1,4 +1,5 @@
-import { beginBrowserProfileDeletion, useServerConfig } from "~/state/settings";
+import { appAtomRegistry } from "~/state/atomRegistry";
+import { beginBrowserProfileDeletion, clientSettingsAtom, useServerConfig } from "~/state/settings";
 import { policyForLockedSetting } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@tabs/shared/preview";
 import {
@@ -125,6 +126,26 @@ export function BrowserProfilesSettings() {
   );
   const linkTarget = effectiveBrowserLinkTarget(settings);
   const { updateSettings } = useUpdateSettings();
+  const [choosingCaptureFolder, setChoosingCaptureFolder] = useState(false);
+  const chooseCaptureFolder = async (
+    setting: "browserRecordingFolder" | "browserScreenshotFolder",
+  ) => {
+    const bridge = window.desktopBridge;
+    if (!bridge) return;
+    setChoosingCaptureFolder(true);
+    try {
+      const folder = await bridge.pickFolder({ initialPath: settings[setting] });
+      if (folder) await updateSettings({ [setting]: folder });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: "Could not choose a capture folder",
+        description: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setChoosingCaptureFolder(false);
+    }
+  };
   const { confirm, confirmDialog } = useConfirm();
   const projects = useAtomValue(projectsAtom);
   const shellState = useAtomValue(workspaceShellAtom);
@@ -554,8 +575,17 @@ export function BrowserProfilesSettings() {
           removeBrowserProfileAssignments(settings, profile.id),
         );
       }
-      const nextProfiles = profiles.filter((p) => p.id !== profile.id);
-      updateSettings({ browserProfiles: nextProfiles });
+      const nextProfiles = appAtomRegistry
+        .get(clientSettingsAtom)
+        .browserProfiles.filter((p) => p.id !== profile.id);
+      if (!(await updateSettings({ browserProfiles: nextProfiles }))) {
+        toastManager.add({
+          type: "error",
+          title: "Could not save browser profiles",
+          description: "The session data was cleared. Retry saving to remove the profile.",
+        });
+        return;
+      }
       toastManager.add({
         type: "success",
         title: "Profile deleted",
@@ -853,6 +883,42 @@ export function BrowserProfilesSettings() {
             </Select>
           }
         />
+        {window.desktopBridge?.exportBrowserCapture
+          ? (
+              [
+                ["browserScreenshotFolder", "Screenshot save folder"],
+                ["browserRecordingFolder", "Recording save folder"],
+              ] as const
+            ).map(([setting, title]) => (
+              <SettingsRow
+                key={setting}
+                title={title}
+                description={settings[setting] ?? "Defaults to Tabs’ Browser captures folder."}
+                control={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {settings[setting] ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={choosingCaptureFolder}
+                        onClick={() => void updateSettings({ [setting]: null })}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={choosingCaptureFolder}
+                      onClick={() => void chooseCaptureFolder(setting)}
+                    >
+                      {settings[setting] ? "Change folder…" : "Choose folder…"}
+                    </Button>
+                  </div>
+                }
+              />
+            ))
+          : null}
         <SettingsRow
           title="Page appearance"
           description="Whether pages in a new browser tab are shown light, dark, or follow your system."
@@ -948,9 +1014,11 @@ export function BrowserProfilesSettings() {
       <SettingsSection
         title="Profiles"
         description={
-          !hasNamedProfileAssignments
-            ? "Tabs use separate project sessions until you assign a profile."
-            : undefined
+          profiles.length === 0
+            ? "Create a profile to keep browser sign-ins separate."
+            : !hasNamedProfileAssignments
+              ? "Tabs use separate project sessions until you assign a profile."
+              : undefined
         }
       >
         <div className="divide-y divide-border">

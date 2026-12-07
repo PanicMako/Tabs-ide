@@ -748,6 +748,8 @@ export function revealSurfaceReference(
     throw new Error("The attached target is closed or its identity has changed.");
   const reveal = () => {
     if (!canReveal()) return;
+    if (identity?.kind === "browser" && !isBrowserProfileAvailable(identity.profileId))
+      throw new Error("The original browser profile is no longer available.");
     store.activate(scope, tab.id);
     useRightPanelStore.getState().openPanel(tab.kind);
   };

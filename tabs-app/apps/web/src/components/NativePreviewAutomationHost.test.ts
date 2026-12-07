@@ -200,9 +200,8 @@ describe("native browser recording", () => {
       }
     }
     vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
-    vi.stubGlobal("navigator", {
-      mediaDevices: { getUserMedia: vi.fn().mockResolvedValue(stream) },
-    });
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
     const bridge = {
       getBrowserMediaSourceId: vi.fn().mockResolvedValue("web-contents:42"),
       saveBrowserRecording: vi.fn().mockImplementation(async (input) => ({
@@ -223,6 +222,10 @@ describe("native browser recording", () => {
       projectId: "project-1",
       sessionId: "tab-1",
     });
+    expect(getUserMedia).toHaveBeenCalledWith({
+      audio: false,
+      video: browserRecordingVideoConstraints("web-contents:42", undefined),
+    });
     expect(bridge.saveBrowserRecording).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: "project-1",
@@ -242,7 +245,7 @@ describe("browserRecordingVideoConstraints", () => {
 
   it("captures the given tab at the chosen frame rate", () => {
     expect(mandatory(browserRecordingVideoConstraints("source-1", 60))).toEqual({
-      chromeMediaSource: "desktop",
+      chromeMediaSource: "tab",
       chromeMediaSourceId: "source-1",
       maxFrameRate: 60,
     });

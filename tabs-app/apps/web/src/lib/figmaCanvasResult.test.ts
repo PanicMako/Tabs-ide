@@ -122,6 +122,34 @@ test("restores the exact Work companion tab and reveals an equivalent Figma URL"
   expect(useRightPanelStore.getState().activeTab).toBe("browser");
 });
 
+test("leaves the current tab active if its saved result belongs to a profile being deleted", async () => {
+  const surfaces = useCompanionSurfaceStore.getState();
+  const work = surfaces.open(scope, "browser", { profileId: "work" });
+  const personal = surfaces.open(scope, "browser", { profileId: "personal" });
+  const tabId = `agents-surface-${work}`;
+  const { bridge, getBrowserSessionState, runBrowserAutomation } = mockBridge(tabId);
+  const reveal = () =>
+    revealSavedFigmaCanvasResult(
+      bridge,
+      environmentId,
+      threadId,
+      projectId,
+      receiptFor(tabId),
+      () => true,
+    );
+  const endDeletion = beginBrowserProfileDeletion("work")!;
+  try {
+    await expect(reveal()).rejects.toThrow("original browser tab or profile");
+    expect(getBrowserSessionState).not.toHaveBeenCalled();
+    expect(runBrowserAutomation).not.toHaveBeenCalled();
+    expect(useCompanionSurfaceStore.getState().workspaces[scope]?.activeId).toBe(personal);
+  } finally {
+    endDeletion();
+  }
+  await reveal();
+  expect(useCompanionSurfaceStore.getState().workspaces[scope]?.activeId).toBe(work);
+});
+
 test("rejects a different environment, thread, project or live browser profile", async () => {
   const surfaces = useCompanionSurfaceStore.getState();
   const work = surfaces.open(scope, "browser", { profileId: "work" });

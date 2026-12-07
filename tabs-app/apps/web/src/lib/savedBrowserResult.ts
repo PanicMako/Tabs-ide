@@ -4,9 +4,9 @@ import {
   resolveBrowserPartition,
   type ThreadId,
 } from "@tabs/contracts";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
-import { isBrowserProfileAvailable } from "~/state/settings";
 import { resolveProjectTools, useWorkspaceShellStore } from "~/workspaceShellStore";
 import { projectBrowserSessionId } from "./projectToolAttachmentTargets";
 
