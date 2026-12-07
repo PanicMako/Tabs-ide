@@ -73,6 +73,24 @@ export const clientSettingsAtom = Atom.make<ClientSettings>(DEFAULT_CLIENT_SETTI
   Atom.keepAlive,
 );
 
+const deletingBrowserProfileIds = new Set<string>();
+
+export function beginBrowserProfileDeletion(profileId: string): (() => void) | undefined {
+  if (deletingBrowserProfileIds.has(profileId)) return;
+  deletingBrowserProfileIds.add(profileId);
+  return () => {
+    deletingBrowserProfileIds.delete(profileId);
+  };
+}
+
+export function isBrowserProfileAvailable(profileId: string): boolean {
+  return (
+    !deletingBrowserProfileIds.has(profileId) &&
+    (profileId === "default" ||
+      appAtomRegistry.get(clientSettingsAtom).browserProfiles.some(({ id }) => id === profileId))
+  );
+}
+
 const workspaceDetailsVisibilityAtom = Atom.make((get) =>
   resolveWorkspaceDetailsVisibility(get(clientSettingsAtom)),
 );
