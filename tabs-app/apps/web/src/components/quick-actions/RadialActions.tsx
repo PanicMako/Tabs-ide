@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   AppWindow,
   Activity,
@@ -452,7 +452,6 @@ export function RadialLauncher({
     if (runId === "search" && (!target.trim() || (target.includes("{query}") && !query.trim()))) {
       setSearchTemplate(target.includes("{query}") ? target : null);
       setSearching(true);
-      requestAnimationFrame(() => input.current?.focus());
       return;
     }
     // Relay with nothing to say yet opens the input, ready for a message.
@@ -460,7 +459,6 @@ export function RadialLauncher({
       resetSearch();
       setQuery("@relay ");
       setSearching(true);
-      requestAnimationFrame(() => input.current?.focus());
       return;
     }
     if (!action || !runId || busy || disabled(runId)) return;
@@ -519,15 +517,16 @@ export function RadialLauncher({
     if (focus)
       root.current?.querySelector<HTMLButtonElement>(`[data-radial-index="${value}"]`)?.focus();
   };
-  useEffect(() => {
-    if (!preview) root.current?.focus();
+  useLayoutEffect(() => {
+    if (!preview) root.current?.focus({ preventScroll: true });
   }, [preview]);
-  useEffect(() => {
-    if (!root.current) return;
-    const update = () => setScale(Math.min(1, root.current!.getBoundingClientRect().width / 560));
+  useLayoutEffect(() => {
+    const surface = root.current;
+    if (!surface) return;
+    const update = () => setScale(Math.min(1, surface.offsetWidth / 560));
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(root.current);
+    observer.observe(surface);
     return () => observer.disconnect();
   }, []);
   const label = query.trim()
@@ -562,7 +561,6 @@ export function RadialLauncher({
           event.preventDefault();
           setSearching(true);
           setQuery(event.key);
-          requestAnimationFrame(() => input.current?.focus());
           return;
         }
         if (event.key === "Escape") {

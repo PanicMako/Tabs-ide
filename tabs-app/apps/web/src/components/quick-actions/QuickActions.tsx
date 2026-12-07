@@ -37,6 +37,7 @@ import { toastManager } from "../ui/toast";
 
 /** Coming back after at least this long offers the away summary. */
 const AWAY_THRESHOLD_MS = 15 * 60 * 1000;
+const EXIT_DURATION_MS = 90;
 const FOCUSED_ACTIONS = new Set<QuickActionId>([
   "attach-surface",
   "browser-my-turn",
@@ -110,22 +111,22 @@ export function QuickActionsHost({
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(
       () => {
-        const focused = document.activeElement;
-        const restoreFocus = focused === document.body || popup.current?.contains(focused);
         setAnchor(null);
         setClosing(false);
         setGlance(null);
-        if (restoreFocus) previousFocus.current?.focus();
       },
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 140,
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : EXIT_DURATION_MS,
     );
   }, []);
   const open = useCallback((point?: { x: number; y: number }) => {
     if (!enabled.current) return;
     clearTimeout(closeTimer.current);
     setClosing(false);
-    previousFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setGlance(null);
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && !popup.current?.contains(focused)) {
+      previousFocus.current = focused;
+    }
     setAnchor(point ?? pointer.current ?? { x: window.innerWidth / 2, y: window.innerHeight / 3 });
   }, []);
   useEffect(() => {
@@ -199,8 +200,8 @@ export function QuickActionsHost({
     };
   }, [settings.enabled, open]);
   useEffect(() => {
-    if (!settings.enabled && anchor) dismiss();
-  }, [settings.enabled, anchor, dismiss]);
+    if (!settings.enabled && anchor && !closing) dismiss();
+  }, [settings.enabled, anchor, closing, dismiss]);
   useEffect(() => {
     if (!settings.enabled) return;
     const move = (event: PointerEvent) => {
@@ -215,7 +216,7 @@ export function QuickActionsHost({
       ) {
         event.preventDefault();
         event.stopPropagation();
-        if (anchor) dismiss();
+        if (anchor && !closing) dismiss();
         else open();
       }
     };
@@ -238,12 +239,12 @@ export function QuickActionsHost({
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("contextmenu", gesture);
     };
-  }, [anchor, keybindings, settings.enabled, settings.pointerGesture, dismiss, open]);
+  }, [anchor, closing, keybindings, settings.enabled, settings.pointerGesture, dismiss, open]);
   useEffect(
     () =>
       window.desktopBridge?.onMenuAction((action) => {
         if (action !== "quick-actions" || !enabled.current) return;
-        if (anchor) {
+        if (anchor && !closing) {
           dismiss();
           return;
         }
@@ -254,8 +255,25 @@ export function QuickActionsHost({
             .catch(() => open());
         else open();
       }),
-    [anchor, dismiss, open],
+    [anchor, closing, dismiss, open],
   );
+  useLayoutEffect(() => {
+    const dialog = popup.current;
+    const focused = document.activeElement;
+    if (closing) {
+      // The exiting launcher stays mounted for its fade while focus returns to the workspace.
+      if (focused === document.body || dialog?.contains(focused)) {
+        previousFocus.current?.focus({ preventScroll: true });
+      }
+    } else if (dialog && !dialog.contains(focused)) {
+      // Reopening during the fade reuses the launcher DOM, including its focus target.
+      const target =
+        dialog.querySelector<HTMLInputElement>(".qa-radial-surface input") ??
+        dialog.querySelector<HTMLElement>(".qa-radial-surface") ??
+        dialog;
+      target.focus({ preventScroll: true });
+    }
+  }, [anchor, closing]);
   useLayoutEffect(() => {
     if (!anchor || !popup.current) return;
     const place = () => {
@@ -282,7 +300,8 @@ export function QuickActionsHost({
           <div
             className="qa-overlay"
             data-closing={closing}
-            data-slot="quick-actions-overlay"
+            data-slot={closing ? undefined : "quick-actions-overlay"}
+            inert={closing}
             onPointerDown={(e) => {
               if (!(e.target as Element).closest("button,input")) dismiss();
             }}
@@ -313,6 +332,7 @@ export function QuickActionsHost({
               role="dialog"
               aria-modal="true"
               aria-label="Quick actions"
+              tabIndex={-1}
               style={{ left: position.x, top: position.y }}
             >
               {glance ? (

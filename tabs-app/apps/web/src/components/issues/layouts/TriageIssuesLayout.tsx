@@ -894,7 +894,7 @@ export function TriageIssuesLayout({
                   </span>
                 )}
                 <span className="triage-token">
-                  {token.text}
+                  <span>{token.text}</span>
                   <button
                     type="button"
                     aria-label={`Remove filter ${token.text}`}

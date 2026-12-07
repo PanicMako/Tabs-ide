@@ -1,10 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { EnvironmentId, ProjectId } from "@tabs/contracts";
+import { flushSync } from "react-dom";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import "../../index.css";
 import { applyTestColorScheme, resetTestColorScheme } from "~/test/colorScheme";
-import { LauncherSurface } from "./QuickActions";
+import { isMacPlatform } from "~/lib/utils";
+import { LauncherSurface, QuickActionsHost } from "./QuickActions";
 import { LAUNCHER_DESIGNS, QUICK_ACTIONS, orderedActions } from "./actions";
 
 const RELAY_PROJECTS = [
@@ -16,6 +18,55 @@ const RELAY_PROJECTS = [
     cwd: "/work/infrastructure",
   },
 ];
+
+it("restores focus and releases the native surface while the launcher fades out", async () => {
+  await render(
+    <QuickActionsHost execute={async () => {}} disabled={() => undefined}>
+      <button type="button">Workspace control</button>
+    </QuickActionsHost>,
+  );
+  const opener = page.getByRole("button", { name: "Workspace control" }).element() as HTMLElement;
+  const isMac = isMacPlatform(navigator.platform);
+  const toggle = () => {
+    flushSync(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "k",
+          code: "KeyK",
+          ctrlKey: !isMac,
+          metaKey: isMac,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  };
+
+  opener.focus();
+  toggle();
+  const overlay = document.querySelector<HTMLElement>('[data-slot="quick-actions-overlay"]')!;
+  expect(overlay.contains(document.activeElement)).toBe(true);
+  const surface = overlay.querySelector(".qa-radial-surface")!;
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  try {
+    await page.viewport(440, 640);
+    await expect.poll(() => surface.getBoundingClientRect().right).toBeLessThanOrEqual(432);
+  } finally {
+    await page.viewport(viewport.width, viewport.height);
+  }
+
+  toggle();
+  expect(document.activeElement).toBe(opener);
+  expect(overlay.isConnected).toBe(true);
+  expect(overlay.inert).toBe(true);
+  expect(overlay.hasAttribute("data-slot")).toBe(false);
+
+  toggle();
+  expect(overlay.inert).toBe(false);
+  expect(overlay.dataset.slot).toBe("quick-actions-overlay");
+  expect(overlay.contains(document.activeElement)).toBe(true);
+});
 
 it("lists Relay and workspace projects after @ and opens the selected project", async () => {
   const open = vi.fn(async () => {});

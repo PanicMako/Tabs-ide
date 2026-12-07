@@ -47,7 +47,7 @@
   box-shadow: var(--qa-glass-shadow);
   -webkit-backdrop-filter: var(--qa-glass-blur);
   backdrop-filter: var(--qa-glass-blur);
-  animation: qa-plate-in 220ms var(--qa-spring) both;
+  animation: qa-plate-in 110ms var(--qa-spring) both;
 }
 .qa-radial-disc::before {
   content: "";
@@ -61,8 +61,8 @@
 }
 @keyframes qa-plate-in {
   from {
-    transform: translate(-50%, -50%) scale(0.86);
-    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+    opacity: 0.65;
   }
 }
 
@@ -85,7 +85,7 @@
   fill: color-mix(in srgb, var(--foreground) 3%, transparent);
   stroke: var(--qa-line);
   stroke-width: 1;
-  transition: fill 160ms ease;
+  transition: fill 90ms ease;
 }
 .qa-sector[data-current="true"] {
   fill: color-mix(in srgb, var(--qa-accent) 16%, transparent);
@@ -93,7 +93,7 @@
 }
 .qa-indicator {
   transform: rotate(var(--qa-angle));
-  transition: transform 340ms var(--qa-spring);
+  transition: transform 110ms var(--qa-spring);
 }
 .qa-indicator-wedge {
   fill: color-mix(in srgb, var(--qa-accent) 9%, transparent);
@@ -103,8 +103,8 @@
 }
 .qa-sub-arc {
   fill: color-mix(in srgb, var(--foreground) 12%, transparent);
-  transition: fill 140ms ease;
-  animation: qa-fade-in 180ms ease-out both;
+  transition: fill 90ms ease;
+  animation: qa-fade-in 90ms ease-out both;
 }
 .qa-sub-arc[data-current="true"] {
   fill: var(--qa-accent);
@@ -127,38 +127,17 @@
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
   transition:
-    background 160ms ease,
-    color 160ms ease,
-    border-color 160ms ease,
-    transform 220ms var(--qa-spring),
-    box-shadow 160ms ease;
-  animation: qa-node-in 260ms var(--qa-spring) both;
-}
-.qa-radial-node:nth-of-type(2) {
-  animation-delay: 15ms;
-}
-.qa-radial-node:nth-of-type(3) {
-  animation-delay: 30ms;
-}
-.qa-radial-node:nth-of-type(4) {
-  animation-delay: 45ms;
-}
-.qa-radial-node:nth-of-type(5) {
-  animation-delay: 60ms;
-}
-.qa-radial-node:nth-of-type(6) {
-  animation-delay: 75ms;
-}
-.qa-radial-node:nth-of-type(7) {
-  animation-delay: 90ms;
-}
-.qa-radial-node:nth-of-type(8) {
-  animation-delay: 105ms;
+    background 90ms ease,
+    color 90ms ease,
+    border-color 90ms ease,
+    transform 110ms var(--qa-spring),
+    box-shadow 90ms ease;
+  animation: qa-node-in 110ms var(--qa-spring) both;
 }
 @keyframes qa-node-in {
   from {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.6);
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(0.95);
   }
 }
 .qa-radial-node:is(:hover, [data-current="true"]):not(:disabled) {
@@ -223,12 +202,12 @@
   box-shadow: var(--qa-glass-shadow);
   -webkit-backdrop-filter: var(--qa-glass-blur);
   backdrop-filter: var(--qa-glass-blur);
-  animation: qa-sub-in 180ms var(--qa-spring) both;
+  animation: qa-sub-in 100ms var(--qa-spring) both;
 }
 @keyframes qa-sub-in {
   from {
-    opacity: 0;
-    transform: scale(0.94);
+    opacity: 0.65;
+    transform: scale(0.98);
   }
 }
 /* Curved: the panel bends around the plate. Its glass is clipped to the curved outline so the
@@ -237,12 +216,12 @@
   position: absolute;
   z-index: 30;
   pointer-events: none;
-  animation: qa-curved-in 160ms var(--qa-spring) both;
+  animation: qa-curved-in 100ms var(--qa-spring) both;
 }
 @keyframes qa-curved-in {
   from {
-    opacity: 0;
-    transform: scale(0.94);
+    opacity: 0.65;
+    transform: scale(0.98);
   }
 }
 .qa-curved-glass {
@@ -351,7 +330,7 @@
 }
 @keyframes qa-fade-in {
   from {
-    opacity: 0;
+    opacity: 0.65;
   }
 }
 .qa-radial-node:disabled,
@@ -401,12 +380,12 @@
   -webkit-backdrop-filter: var(--qa-glass-blur);
   backdrop-filter: var(--qa-glass-blur);
   overflow: hidden;
-  animation: qa-panel-in 160ms var(--qa-spring) both;
+  animation: qa-panel-in 100ms var(--qa-spring) both;
 }
 @keyframes qa-panel-in {
   from {
-    opacity: 0;
-    transform: translate(-50%, -47%) scale(0.96);
+    opacity: 0.65;
+    transform: translate(-50%, -49%) scale(0.98);
   }
   to {
     opacity: 1;

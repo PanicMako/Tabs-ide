@@ -5,7 +5,7 @@
   background: color-mix(in srgb, var(--background) 34%, transparent);
   /* "backwards", not "both": a retained opacity effect would make this a
      backdrop root and the glass inside could no longer see the page. */
-  animation: qa-appear 140ms ease-out backwards;
+  animation: qa-appear 100ms ease-out backwards;
 }
 /* Blur lives on a sibling of the popup for the same reason. */
 .qa-overlay::before {
@@ -19,9 +19,8 @@
 }
 .qa-popup {
   position: fixed;
-  /* Sub-action stacks hang beside the plate; reserve room so placement keeps
-     them on screen near the window edges. */
-  padding: 0 78px;
+  /* Reserve room for sub-actions when it fits around the 560px launcher. */
+  padding-inline: clamp(0px, calc((100vw - 576px) / 2), 78px);
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   border: 0;
@@ -45,15 +44,15 @@
 }
 
 .qa-overlay[data-closing="true"] {
-  animation: qa-disappear 140ms ease-in both;
+  animation: qa-disappear 90ms ease-out both;
   pointer-events: none;
 }
 .qa-popup {
-  animation: qa-rise 160ms ease-out backwards;
+  animation: qa-rise 110ms ease-out backwards;
 }
 @keyframes qa-appear {
   from {
-    opacity: 0;
+    opacity: 0.45;
   }
   to {
     opacity: 1;
@@ -69,12 +68,12 @@
 }
 @keyframes qa-rise {
   from {
-    opacity: 0;
-    transform: scale(0.96);
+    opacity: 0.65;
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0);
   }
 }
 @media (prefers-reduced-motion: reduce) {

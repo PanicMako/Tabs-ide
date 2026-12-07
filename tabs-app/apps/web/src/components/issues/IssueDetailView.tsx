@@ -278,7 +278,7 @@ export function IssueDetailView({
         </p>
       )}
       {issue && (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {editorial ? (
             <header data-slot="issue-head">
               <p data-slot="issue-meta">
@@ -345,7 +345,9 @@ export function IssueDetailView({
           ) : (
             <div className="grid gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground">{issue.displayKey}</span>
+                <span className="wrap-anywhere font-mono text-xs text-muted-foreground">
+                  {issue.displayKey}
+                </span>
                 {issueUrl && (
                   <Button
                     type="button"
@@ -358,13 +360,13 @@ export function IssueDetailView({
                   </Button>
                 )}
               </div>
-              <h3 className="break-words text-lg font-semibold">{issue.title}</h3>
+              <h3 className="wrap-anywhere text-lg font-semibold">{issue.title}</h3>
               <div className="flex flex-wrap items-center gap-2">
                 {statusControl}
                 {editButton}
               </div>
               {(issue.assignees.length > 0 || issue.labels.length > 0) && (
-                <dl className="grid gap-1 break-words text-sm text-muted-foreground">
+                <dl className="grid gap-1 wrap-anywhere text-sm text-muted-foreground">
                   {issue.assignees.length > 0 && (
                     <div>
                       <dt className="inline font-medium text-foreground">Assignees </dt>
@@ -425,7 +427,7 @@ export function IssueDetailView({
                       className="flex items-start justify-between gap-3 py-2 text-sm hover:underline focus-visible:outline focus-visible:outline-ring"
                     >
                       <span className="grid min-w-0 gap-1">
-                        <span className="break-words font-medium">{link.title}</span>
+                        <span className="wrap-anywhere font-medium">{link.title}</span>
                         <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                           <span>
                             {link.repository}#{link.number}
@@ -612,7 +614,9 @@ export function IssueDetailView({
                           className="grid gap-1 border-b border-border pb-3 text-sm"
                         >
                           <div className="flex flex-wrap items-baseline gap-2">
-                            <strong>{item.author || "Unknown author"}</strong>
+                            <strong className="wrap-anywhere">
+                              {item.author || "Unknown author"}
+                            </strong>
                             {timestamp}
                           </div>
                           <IssueMarkdown text={item.body} />
@@ -641,7 +645,7 @@ export function IssueDetailView({
                       })
                     : null;
                   return (
-                    <li key={`event:${event.id}`} className="grid gap-1 break-words text-sm">
+                    <li key={`event:${event.id}`} className="grid gap-1 wrap-anywhere text-sm">
                       <p className="text-muted-foreground">
                         <strong className="text-foreground">
                           {event.actor || "Unknown actor"}

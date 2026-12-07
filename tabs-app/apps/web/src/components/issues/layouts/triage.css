@@ -106,15 +106,21 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   font-family: var(--font-ui-meta, var(--font-sans));
   font-size: 12px;
   color: var(--foreground);
+}
+.triage-token > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .triage-token button {
   display: inline-grid;
   place-items: center;
   width: 16px;
   height: 16px;
+  flex-shrink: 0;
   border-radius: var(--radius-control);
   color: var(--muted-foreground);
   cursor: pointer;
@@ -143,6 +149,7 @@
 .triage-slug {
   font-family: var(--font-mono);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 .triage-identity [data-slot="select-trigger"],
 .triage-menus > [data-slot="select-trigger"],

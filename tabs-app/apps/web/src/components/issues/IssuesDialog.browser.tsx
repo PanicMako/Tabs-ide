@@ -1300,14 +1300,13 @@ describe("Folio layout", () => {
   };
   async function renderFolio(entries: readonly IssueDetail[] = [issue, second]) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    api.issues.trackers.mockResolvedValue([scope]);
+    api.issues.trackers.mockResolvedValue([{ ...scope, scope: entries[0]?.scope ?? scope.scope }]);
     api.issues.list.mockClear();
     api.issues.list.mockResolvedValue({ entries, errors: [], nextCursor: null });
-    api.issues.detail.mockImplementation(async (ref: IssueRef) =>
-      ref.key === "43"
-        ? { ...second, nextCommentCursor: null }
-        : { ...issue, nextCommentCursor: null },
-    );
+    api.issues.detail.mockImplementation(async (ref: IssueRef) => ({
+      ...(entries.find((entry) => entry.key === ref.key) ?? issue),
+      nextCommentCursor: null,
+    }));
     api.issues.templates.mockResolvedValue({ templates: [], blankIssuesEnabled: true });
     const view = await render(
       <AppAtomRegistryProvider>
@@ -1348,6 +1347,43 @@ describe("Folio layout", () => {
       await expect.element(page.getByRole("button", { name: "Start conversation" })).toBeVisible();
     } finally {
       await folio.dispose();
+    }
+  });
+
+  it("keeps issue actions reachable beside long tracker metadata in a narrow dialog", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const statusName = "AwaitingCrossEnvironmentVerification".repeat(8);
+    const title = "RestoreKeyboardFocusAfterSwitchingProjects".repeat(5);
+    const entry: IssueDetail = {
+      ...issue,
+      scope: `tabs/${"WorkspacePreparation".repeat(8)}`,
+      title,
+      state: { ...issue.state, name: statusName },
+      states: [{ ...issue.state, name: statusName }, issue.states[1]!],
+      assignees: ["ContributorWithALongAccountName".repeat(7)],
+    };
+    await page.viewport(400, 720);
+    const folio = await renderFolio([entry]);
+    try {
+      const newIssue = page.getByRole("button", { name: "New issue", exact: true });
+      await expect.element(page.getByText(entry.scope, { exact: true })).toBeVisible();
+      await expect.element(newIssue).toBeEnabled();
+      const folioHeader = newIssue.element().closest("header")!;
+      expect(folioHeader.scrollWidth).toBeLessThanOrEqual(folioHeader.clientWidth);
+      await page.getByRole("button", { name: new RegExp(title) }).click();
+      const detail = page.getByRole("region", { name: "Issue details" });
+      const heading = detail.getByRole("heading", { name: title });
+      const status = detail.getByLabelText("Issue status", { exact: true });
+      await expect.element(heading).toBeVisible();
+      expect(detail.element().scrollWidth).toBeLessThanOrEqual(detail.element().clientWidth);
+      expect(status.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+        detail.element().getBoundingClientRect().right,
+      );
+      await detail.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect.element(detail.getByRole("button", { name: "Save changes" })).toBeVisible();
+    } finally {
+      await folio.dispose();
+      await page.viewport(viewport.width, viewport.height);
     }
   });
 
@@ -1542,6 +1578,25 @@ describe("Triage layout", () => {
       await expect.element(triage.bar).toHaveValue('label:"needs review" focus ring');
     } finally {
       await triage.dispose();
+    }
+  });
+
+  it("keeps a long filter removable on a narrow Triage layout", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const label = "ReleaseBlockedByWorkspaceConfiguration".repeat(5);
+    await page.viewport(360, 720);
+    const triage = await renderTriage();
+    try {
+      await triage.bar.fill(`label:${label}`);
+      const tokens = page.getByRole("group", { name: "Active filters" });
+      const remove = tokens.getByRole("button", { name: `Remove filter label:${label}` });
+      await expect.element(remove).toBeVisible();
+      expect(tokens.element().scrollWidth).toBeLessThanOrEqual(tokens.element().clientWidth);
+      await remove.click();
+      await expect.element(triage.bar).toHaveValue("");
+    } finally {
+      await triage.dispose();
+      await page.viewport(viewport.width, viewport.height);
     }
   });
 

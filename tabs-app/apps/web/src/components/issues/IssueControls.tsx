@@ -5,7 +5,7 @@ export function Failure({ error, onRetry }: { error: unknown; onRetry?: () => vo
   if (!error) return null;
   return (
     <div className="flex items-start gap-2">
-      <p role="alert" className="min-w-0 flex-1 break-words text-sm text-destructive">
+      <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-sm text-destructive">
         {error instanceof Error ? error.message : "The issue request failed."}
       </p>
       {onRetry && (
@@ -37,7 +37,7 @@ export function TrackerSelect<T extends string>({
       value={value}
       onValueChange={(next) => next !== null && onChange(next)}
     >
-      <SelectTrigger size="sm" aria-label={label} className="min-w-0 w-auto">
+      <SelectTrigger size="sm" aria-label={label} className="w-auto min-w-0 max-w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectPopup>
