@@ -213,9 +213,24 @@ export function isCollapsedCursorAdjacentToInlineToken(
 
 export const isCollapsedCursorAdjacentToMention = isCollapsedCursorAdjacentToInlineToken;
 
-export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+export interface DetectComposerTriggerOptions {
+  /**
+   * True for an `@query` that means something other than a file, for example the start of a
+   * machine name. Such a mention opens no file menu.
+   */
+  readonly ignoreMention?: ((query: string) => boolean) | undefined;
+}
+
+export function detectComposerTrigger(
+  text: string,
+  cursorInput: number,
+  options?: DetectComposerTriggerOptions,
+): ComposerTrigger | null {
   const trigger = detectSharedComposerTrigger(text, cursorInput, isWhitespace);
   if (!trigger) return null;
+  if (trigger.kind === "path" && trigger.query && options?.ignoreMention?.(trigger.query)) {
+    return null;
+  }
   const cursor = clampCursor(text, cursorInput);
   if (
     isMarkdownCodeCaret(text, cursor) ||

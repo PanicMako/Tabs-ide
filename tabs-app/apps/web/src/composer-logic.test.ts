@@ -87,6 +87,14 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("opens no file menu for an @word that a caller claims, but keeps a bare @", () => {
+    const claims = (query: string) => "studio".startsWith(query.toLowerCase());
+    expect(detectComposerTrigger("fix it @stu", 11, { ignoreMention: claims })).toBeNull();
+    expect(detectComposerTrigger("fix it @src", 11, { ignoreMention: claims })?.kind).toBe("path");
+    expect(detectComposerTrigger("fix it @", 8, { ignoreMention: claims })?.kind).toBe("path");
+    expect(detectComposerTrigger("fix it @stu", 11)?.kind).toBe("path");
+  });
+
   it("detects @path trigger at cursor", () => {
     const text = "Please check @src/com";
     const trigger = detectComposerTrigger(text, text.length);

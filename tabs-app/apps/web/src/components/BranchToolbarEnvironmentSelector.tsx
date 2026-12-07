@@ -1,6 +1,6 @@
 import { repositoryGroupingKeyOf, type ExecutionEnvironmentDescriptor } from "@tabs/contracts";
 import { MonitorIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Project } from "../types";
 import {
   connectedEnvironmentIds,
@@ -10,6 +10,9 @@ import {
 } from "../connection/environmentApiRegistry";
 import { toastManager } from "./ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+
+// Loaded lazily: the picker reads this file's `connectedComposerMachines`.
+const MachinePicker = lazy(() => import("./remoteMachines/agents/MachinePicker"));
 
 export function resolveComposerMachines(
   project: Project,
@@ -60,7 +63,7 @@ export function nextComposerMachine<T extends { environmentId: string; project: 
 
 export const COMPOSER_CYCLE_HOST_EVENT = "tabs:composer-cycle-host";
 
-export function BranchToolbarEnvironmentSelector({
+export function BranchToolbarEnvironmentSelectorCurrent({
   project,
   projects,
   locked,
@@ -152,5 +155,15 @@ export function BranchToolbarEnvironmentSelector({
         ))}
       </SelectPopup>
     </Select>
+  );
+}
+
+export function BranchToolbarEnvironmentSelector(
+  props: React.ComponentProps<typeof BranchToolbarEnvironmentSelectorCurrent>,
+) {
+  return (
+    <Suspense fallback={null}>
+      <MachinePicker {...props} />
+    </Suspense>
   );
 }

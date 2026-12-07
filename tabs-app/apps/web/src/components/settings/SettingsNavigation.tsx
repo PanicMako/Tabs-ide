@@ -35,7 +35,7 @@ export const SETTINGS_NAV_GROUPS = [
       { id: "workspace", label: "Workspace" },
       { id: "source-control", label: "Source Control" },
       { id: "maintenance", label: "Worktrees & Storage" },
-      { id: "connections", label: "Connections" },
+      { id: "connections", label: "Remote Machines" },
       { id: "profiles", label: "Browser Profiles" },
       { id: "devices", label: "Devices" },
       { id: "keybindings", label: "Keybindings" },

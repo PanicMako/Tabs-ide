@@ -1,0 +1,540 @@
+import type { PeerLinkAccess, PeerLinkSummary, ServerDirectEndpoint } from "@tabs/contracts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef, useState } from "react";
+
+import { DIRECT_SETTINGS_PAIRING_SCOPES } from "~/connection/manualConnections";
+import { createPeerLinkInvite, listPeerLinks, unlinkPeerEnvironment } from "~/connection/peerLinks";
+import { useConfirm } from "~/hooks/useConfirm";
+import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
+import { primaryVoiceConnection } from "~/speech/primaryVoiceConnection";
+import { useServerConfig } from "~/state/settings";
+import { toastManager } from "~/components/ui/toast";
+import {
+  buildPairingLinkUrl,
+  describeAccessClient,
+  ENDPOINT_KIND_LABEL,
+} from "../remoteAccess.logic";
+
+export interface PairingLink {
+  readonly id: string;
+  readonly label?: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface ClientSession {
+  readonly sessionId: string;
+  readonly client: {
+    readonly label?: string;
+    readonly deviceType?: string;
+    readonly os?: string;
+    readonly browser?: string;
+  };
+  readonly lastConnectedAt: string | null;
+  readonly issuedAt: string;
+  readonly connected: boolean;
+  readonly current: boolean;
+}
+
+/** What a new device may do. "settings" is the desktop code that also lets it edit settings. */
+export type HostAccessLevel = "standard" | "settings";
+
+export type FreshPairing = {
+  readonly level: HostAccessLevel;
+  readonly address: string;
+  /** The one-time pairing code (the credential). */
+  readonly credential: string;
+  /** Only for standard access: the link and QR the other device opens. */
+  readonly url: string | null;
+  readonly expiresAt: string;
+  /** When this page made it, so a draining ring knows the full span. */
+  readonly madeAt: number;
+};
+
+export interface TailscaleStatus {
+  readonly available: boolean;
+  readonly running: boolean;
+  readonly magicDnsName: string | null;
+  readonly ipv4: string | null;
+}
+
+export type ReachTone = "ok" | "warn" | "idle" | "checking";
+
+export interface ReachSummary {
+  readonly tone: ReachTone;
+  /** True when at least one address other devices can use exists right now. */
+  readonly open: boolean;
+  readonly title: string;
+  readonly detail: string;
+  readonly action: { readonly label: string; readonly run: () => void } | null;
+}
+
+export interface LinkedInvite {
+  readonly credential: string;
+  readonly expiresAt: string;
+  readonly access: PeerLinkAccess;
+}
+
+/** One shared key per endpoint, so every version (and every remount) reuses the same fetch. */
+export const HOST_QUERY_KEYS = {
+  pairingLinks: ["remote-machines", "host", "pairing-links"],
+  clients: ["remote-machines", "host", "clients"],
+  peerLinks: ["remote-machines", "host", "peer-links"],
+  tailscale: ["remote-machines", "host", "tailscale"],
+} as const;
+/** Data is fresh for 15 s; polling is 20 s, paused while the window is hidden. */
+export const HOST_STALE_MS = 15_000;
+export const HOST_POLL_MS = 20_000;
+const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
+
+export const ACCESS_LEVEL_COPY: Record<
+  HostAccessLevel,
+  { readonly label: string; readonly short: string; readonly description: string }
+> = {
+  standard: {
+    label: "Run and answer threads",
+    short: "Run threads",
+    description:
+      "Can start threads, answer agent questions and review changes. Cannot open Settings.",
+  },
+  settings: {
+    label: "Full access, including settings",
+    short: "Full access",
+    description:
+      "Everything on the left, plus Settings: it can edit settings, Linear accounts and project bindings. Needs this desktop app.",
+  },
+};
+
+class PairingSettingsRequestError extends Error {}
+
+/** Calls this window's own server, on the same connection voice input uses. */
+async function accessRequest<T>(
+  path: string,
+  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean },
+) {
+  const connection = await primaryVoiceConnection();
+  const response = await fetch(new URL(path, connection.httpBaseUrl), {
+    method: init?.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(connection.httpAuthorization?._tag === "Bearer"
+        ? { Authorization: `Bearer ${connection.httpAuthorization.token}` }
+        : {}),
+    },
+    ...(init ? { body: JSON.stringify(init.body ?? {}) } : {}),
+    credentials: "include",
+    ...(init?.settingsPairing ? { redirect: "error", cache: "no-store" } : {}),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    if (init?.settingsPairing && (response.status === 401 || response.status === 403)) {
+      throw new PairingSettingsRequestError(
+        "Open Connections on the owning desktop with permission to manage access and edit settings.",
+      );
+    }
+    if (init?.settingsPairing && [400, 404, 405, 422].includes(response.status)) {
+      throw new PairingSettingsRequestError(
+        "Update the owning server to make a code with settings access.",
+      );
+    }
+    throw new Error(`The server answered ${response.status}.`);
+  }
+  return (await response.json()) as T;
+}
+
+function fail(title: string, error: unknown) {
+  toastManager.add({
+    type: "error",
+    title,
+    description: error instanceof Error ? error.message : "Try again.",
+  });
+}
+
+export function deviceDisplayName(client: ClientSession["client"]) {
+  return describeAccessClient(client);
+}
+
+export function endpointLabel(endpoint: ServerDirectEndpoint) {
+  return ENDPOINT_KIND_LABEL[endpoint.kind] ?? endpoint.kind;
+}
+
+export function endpointHost(httpBaseUrl: string) {
+  try {
+    return new URL(httpBaseUrl).host;
+  } catch {
+    return httpBaseUrl;
+  }
+}
+
+/**
+ * Everything the "this Mac's access" versions need, from the real server and desktop bridge:
+ * Tailscale status, reachable addresses, one-time pairing links/codes, paired devices and
+ * linked environments. Reads go through shared react-query keys (one per endpoint, 15 s fresh,
+ * 20 s poll while visible); every mutation refetches straight away instead of polling harder.
+ */
+export function useHostAccess() {
+  const isDesktop = typeof window !== "undefined" && !!window.desktopBridge;
+  const config = useServerConfig();
+  const endpoints: ReadonlyArray<ServerDirectEndpoint> = config?.directEndpoints ?? EMPTY_ENDPOINTS;
+  const { confirm, confirmDialog } = useConfirm();
+  const queryClient = useQueryClient();
+  const polling = {
+    staleTime: HOST_STALE_MS,
+    refetchInterval: HOST_POLL_MS,
+    refetchIntervalInBackground: false,
+  } as const;
+
+  // Tailscale
+  const tailscaleQuery = useQuery({
+    queryKey: HOST_QUERY_KEYS.tailscale,
+    queryFn: () => window.desktopBridge!.getTailscaleStatus(),
+    enabled: isDesktop,
+    retry: false,
+    ...polling,
+  });
+  const tailscale: TailscaleStatus | null = tailscaleQuery.data ?? null;
+  const tailscaleLoading = isDesktop && tailscaleQuery.isPending;
+
+  const openTailscaleDownload = useCallback(() => {
+    window.desktopBridge?.openExternal(TAILSCALE_DOWNLOAD_URL);
+  }, []);
+  const { refetch: refetchTailscale } = tailscaleQuery;
+  const recheckTailscale = useCallback(() => void refetchTailscale(), [refetchTailscale]);
+
+  // Address
+  const [endpointUrl, setEndpointUrl] = useState<string | null>(null);
+  const chosen =
+    endpoints.find((entry) => entry.httpBaseUrl === endpointUrl)?.httpBaseUrl ??
+    endpoints[0]?.httpBaseUrl ??
+    null;
+
+  const reach = useMemo<ReachSummary>(() => {
+    const hasTailnet = endpoints.some((entry) => entry.kind === "tailnet");
+    const get = tailscale && !tailscale.available;
+    const off = tailscale?.available && !tailscale.running;
+    const action = get
+      ? { label: "Get Tailscale", run: openTailscaleDownload }
+      : off
+        ? { label: "Check again", run: recheckTailscale }
+        : null;
+    if (isDesktop && tailscaleLoading && endpoints.length === 0) {
+      return {
+        tone: "checking",
+        open: false,
+        title: "Checking Tailscale",
+        detail: "One moment.",
+        action: null,
+      };
+    }
+    if (endpoints.length === 0) {
+      return {
+        tone: "idle",
+        open: false,
+        title: "Only this Mac can reach itself",
+        detail: get
+          ? "Install Tailscale to make a private network between your own devices, then start Tabs on it."
+          : off
+            ? "Tailscale is turned off. Turn it on, then Tabs can share this Mac over it."
+            : "This server only listens on this machine. Start it on your network or Tailscale to share it.",
+        action,
+      };
+    }
+    if (hasTailnet) {
+      return {
+        tone: "ok",
+        open: true,
+        title: "Reachable over Tailscale",
+        detail: "Other devices use this address from anywhere you are signed in to Tailscale.",
+        action: null,
+      };
+    }
+    return {
+      tone: "warn",
+      open: true,
+      title: "Reachable on this network only",
+      detail: get
+        ? "Tailscale is not installed, so only devices on this network can connect. Tailscale adds a private, encrypted address that works anywhere."
+        : off
+          ? "Tailscale is turned off, so only devices on this network can connect."
+          : "Only devices on the same network can connect right now.",
+      action,
+    };
+  }, [endpoints, isDesktop, openTailscaleDownload, recheckTailscale, tailscale, tailscaleLoading]);
+
+  // Pairing links and paired devices
+  const [fresh, setFresh] = useState<FreshPairing | null>(null);
+  const [creating, setCreating] = useState<HostAccessLevel | null>(null);
+  const creatingRef = useRef(false);
+  const [revoking, setRevoking] = useState<ReadonlySet<string>>(EMPTY_SET);
+  const markRevoking = useCallback((id: string, on: boolean) => {
+    setRevoking((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const linksQuery = useQuery({
+    queryKey: HOST_QUERY_KEYS.pairingLinks,
+    queryFn: () => accessRequest<PairingLink[]>("/api/auth/pairing-links"),
+    retry: false,
+    ...polling,
+  });
+  const clientsQuery = useQuery({
+    queryKey: HOST_QUERY_KEYS.clients,
+    queryFn: () => accessRequest<ClientSession[]>("/api/auth/clients"),
+    retry: false,
+    ...polling,
+  });
+  const links = linksQuery.data ?? EMPTY_LINKS;
+  const clients = clientsQuery.data ?? EMPTY_CLIENTS;
+  const loaded = !linksQuery.isPending && !clientsQuery.isPending;
+  const loadErrorRaw = clientsQuery.error ?? linksQuery.error;
+  const loadError =
+    loadErrorRaw instanceof Error
+      ? loadErrorRaw.message
+      : loadErrorRaw
+        ? "Could not load access."
+        : null;
+
+  const refresh = useCallback(
+    () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: HOST_QUERY_KEYS.pairingLinks }),
+        queryClient.invalidateQueries({ queryKey: HOST_QUERY_KEYS.clients }),
+      ]),
+    [queryClient],
+  );
+
+  const chooseAddress = useCallback(
+    (value: string) => {
+      if (value === chosen) return;
+      setEndpointUrl(value);
+      setFresh(null);
+    },
+    [chosen],
+  );
+
+  const createPairing = useCallback(
+    async (level: HostAccessLevel, label?: string) => {
+      if (!chosen || creatingRef.current) return;
+      creatingRef.current = true;
+      setCreating(level);
+      try {
+        const trimmed = label?.trim();
+        const result = await accessRequest<{ credential: string; expiresAt: string }>(
+          "/api/auth/pairing-token",
+          {
+            method: "POST",
+            body:
+              level === "settings"
+                ? { scopes: DIRECT_SETTINGS_PAIRING_SCOPES, label: "Desktop settings access" }
+                : trimmed
+                  ? { label: trimmed }
+                  : {},
+            settingsPairing: level === "settings",
+          },
+        );
+        setFresh({
+          level,
+          address: chosen,
+          credential: result.credential,
+          url: level === "standard" ? buildPairingLinkUrl(chosen, result.credential) : null,
+          expiresAt: result.expiresAt,
+          madeAt: Date.now(),
+        });
+        void refresh();
+      } catch (error) {
+        if (level === "settings" && !(error instanceof PairingSettingsRequestError)) {
+          fail("Could not make a desktop code", new Error("Try again on the owning desktop."));
+        } else {
+          fail(
+            level === "settings"
+              ? "Could not make a desktop code"
+              : "Could not make a pairing link",
+            error,
+          );
+        }
+      } finally {
+        creatingRef.current = false;
+        setCreating(null);
+      }
+    },
+    [chosen, refresh],
+  );
+
+  const revokeLink = useCallback(
+    async (id: string) => {
+      if (revoking.has(id)) return;
+      markRevoking(id, true);
+      try {
+        await accessRequest("/api/auth/pairing-links/revoke", { method: "POST", body: { id } });
+        await refresh();
+        toastManager.add({ type: "success", title: "Pairing link revoked" });
+      } catch (error) {
+        fail("Could not revoke the link", error);
+      } finally {
+        markRevoking(id, false);
+      }
+    },
+    [markRevoking, refresh, revoking],
+  );
+
+  const revokeClient = useCallback(
+    async (client: ClientSession) => {
+      const { name } = describeAccessClient(client.client);
+      if (!(await confirm(`Sign ${name} out?\n\nIt will need a new pairing link to come back.`)))
+        return;
+      if (revoking.has(client.sessionId)) return;
+      markRevoking(client.sessionId, true);
+      try {
+        await accessRequest("/api/auth/clients/revoke", {
+          method: "POST",
+          body: { sessionId: client.sessionId },
+        });
+        await refresh();
+        toastManager.add({ type: "success", title: `${name} signed out` });
+      } catch (error) {
+        fail("Could not sign that device out", error);
+      } finally {
+        markRevoking(client.sessionId, false);
+      }
+    },
+    [confirm, markRevoking, refresh, revoking],
+  );
+
+  const others = useMemo(() => clients.filter((client) => !client.current), [clients]);
+  const revokeOthers = useCallback(async () => {
+    if (
+      !(await confirm(
+        others.length === 1
+          ? "Sign out 1 other device?"
+          : `Sign out ${others.length} other devices?`,
+      ))
+    )
+      return;
+    try {
+      await accessRequest("/api/auth/clients/revoke-others", { method: "POST" });
+      void refresh();
+      toastManager.add({ type: "success", title: "Other devices signed out" });
+    } catch (error) {
+      fail("Could not sign the other devices out", error);
+    }
+  }, [confirm, others.length, refresh]);
+
+  // Linked environments
+  const settings = useSettings();
+  const { updateSettings } = useUpdateSettings();
+  const linkedSupported = config?.environment.capabilities.peerLinks === true;
+  const linkedQuery = useQuery({
+    queryKey: HOST_QUERY_KEYS.peerLinks,
+    queryFn: () => listPeerLinks(),
+    enabled: linkedSupported,
+    retry: false,
+    ...polling,
+  });
+  const linked = linkedQuery.data ?? null;
+  const linkedError = linkedQuery.error
+    ? linkedQuery.error instanceof Error
+      ? linkedQuery.error.message
+      : "Try again."
+    : null;
+  const [linkedBusy, setLinkedBusy] = useState<string | null>(null);
+  const [invite, setInvite] = useState<LinkedInvite | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const refreshLinked = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: HOST_QUERY_KEYS.peerLinks }),
+    [queryClient],
+  );
+
+  const createInvite = useCallback(
+    async (access: PeerLinkAccess, allowClientPairing: boolean) => {
+      if (inviting) return;
+      setInviting(true);
+      try {
+        const result = await createPeerLinkInvite({
+          access,
+          ...(access === "operate" && allowClientPairing ? { allowClientPairing } : {}),
+        });
+        setInvite({
+          credential: result.credential,
+          expiresAt: new Date(result.expiresAt.epochMilliseconds).toISOString(),
+          access,
+        });
+      } catch (error) {
+        fail("Could not make a pairing code", error);
+      } finally {
+        setInviting(false);
+      }
+    },
+    [inviting],
+  );
+
+  const unlink = useCallback(
+    async (link: PeerLinkSummary) => {
+      if (!(await confirm(`Unlink ${link.label}?`))) return;
+      setLinkedBusy(link.environmentId);
+      try {
+        const { removed, endedThere } = await unlinkPeerEnvironment(link.environmentId);
+        if (removed && !endedThere) {
+          toastManager.add({
+            type: "warning",
+            title: "Link removed from this machine",
+            description:
+              "The peer could not confirm revocation. Revoke its session from Remote Machines there.",
+          });
+        }
+        await refreshLinked();
+      } catch (error) {
+        fail("Could not unlink environment", error);
+      } finally {
+        setLinkedBusy(null);
+      }
+    },
+    [confirm, refreshLinked],
+  );
+
+  return {
+    isDesktop,
+    confirmDialog,
+    endpoints,
+    chosen,
+    chooseAddress,
+    reach,
+    tailscale,
+    tailscaleChecking: tailscaleQuery.isFetching,
+    recheckTailscale,
+    revoking,
+    fresh,
+    creating,
+    createPairing,
+    links,
+    revokeLink,
+    clients,
+    others,
+    loaded,
+    loadError,
+    revokeClient,
+    revokeOthers,
+    refresh,
+    linkedSupported,
+    linked,
+    linkedError,
+    linkedBusy,
+    linkedEnabled: settings.linkedEnvironmentsEnabled,
+    setLinkedEnabled: (enabled: boolean) => updateSettings({ linkedEnvironmentsEnabled: enabled }),
+    refreshLinked,
+    invite,
+    inviting,
+    createInvite,
+    clearInvite: () => setInvite(null),
+    unlink,
+  };
+}
+
+const EMPTY_ENDPOINTS: ReadonlyArray<ServerDirectEndpoint> = [];
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_LINKS: ReadonlyArray<PairingLink> = [];
+const EMPTY_CLIENTS: ReadonlyArray<ClientSession> = [];
+
+export type HostAccess = ReturnType<typeof useHostAccess>;

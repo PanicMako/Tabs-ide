@@ -8,7 +8,7 @@ import { openComposerHostPicker } from "~/lib/composerControls";
 import { pickBalancedComposerMachine } from "~/lib/loadBalancing";
 import type { Project } from "~/types";
 import {
-  BranchToolbarEnvironmentSelector,
+  BranchToolbarEnvironmentSelectorCurrent as BranchToolbarEnvironmentSelector,
   connectedComposerMachines,
 } from "./BranchToolbarEnvironmentSelector";
 
