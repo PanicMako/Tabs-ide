@@ -68,6 +68,7 @@ import {
 import {
   type ApprovalRequestId,
   type ClaudeCodeEffort,
+  type CommandId,
   type KeybindingCommand,
   type MessageId,
   type ModelSelection,
@@ -146,7 +147,7 @@ import {
 } from "~/lib/composerControls";
 import {
   COMPOSER_CYCLE_HOST_EVENT,
-  resolveComposerMachines,
+  connectedComposerMachines,
 } from "./BranchToolbarEnvironmentSelector";
 import { requestQueueShortcut } from "~/lib/queueShortcuts";
 import { previousWorktreeChoice } from "~/lib/previousWorktree";
@@ -349,17 +350,17 @@ import {
 import { SidebarTrigger } from "./ui/sidebar";
 import { newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import {
-  connectedEnvironmentIds,
   environmentApi,
-  environmentConfig,
+  environmentKind,
   isPrimaryEnvironment,
+  useEnvironmentKind,
 } from "~/connection/environmentApiRegistry";
 import {
   justSwitchedMachine,
   markMachineSwitch,
-  pickBalancedEnvironment,
-  weightFor,
+  pickBalancedComposerMachine,
 } from "~/lib/loadBalancing";
+import { sendT3WorkerMessage, T3_ACTIVE_RUN_MESSAGE } from "~/lib/t3WorkerThread";
 import {
   getProviderModelCapabilities,
   getProviderModels,
@@ -667,7 +668,8 @@ export default function ChatView({
   onClosePane,
 }: ChatViewProps) {
   const serverConfig = useServerConfig();
-  const overmindProviders = serverConfig?.providers;
+  const isT3Worker = useEnvironmentKind(environmentId) === "t3";
+  const overmindProviders = isT3Worker ? undefined : serverConfig?.providers;
   const [threadApi, setThreadApi] = useState<Awaited<ReturnType<typeof environmentApi>> | null>(
     null,
   );
@@ -678,7 +680,8 @@ export default function ChatView({
       .then((api) => {
         if (active) {
           setThreadApi(api);
-          void migrateLocalQueueToServer(environmentId, api);
+          if (environmentKind(environmentId) === "tabs")
+            void migrateLocalQueueToServer(environmentId, api);
         }
       })
       .catch((error: unknown) => {
@@ -692,7 +695,7 @@ export default function ChatView({
     return () => {
       active = false;
     };
-  }, [environmentId]);
+  }, [environmentId, isT3Worker]);
   const { confirm, confirmDialog } = useConfirm();
   const worktreeLayoutApproval = useWorktreeLayoutApproval();
   const threads = useAtomValue(threadsAtom);
@@ -734,7 +737,7 @@ export default function ChatView({
   const queryClient = useQueryClient();
   const composerDraft = useComposerDraft(threadId, environmentId);
   const prompt = composerDraft.prompt;
-  const overmindComposerActive = isOvermindComposerPrompt(prompt);
+  const overmindComposerActive = !isT3Worker && isOvermindComposerPrompt(prompt);
   const composerImages = composerDraft.images;
   const composerFiles = composerDraft.files;
   const composerTerminalContexts = composerDraft.terminalContexts;
@@ -951,6 +954,12 @@ export default function ChatView({
   const attachmentPreviewHandoffByMessageIdRef = useRef<Record<string, string[]>>({});
   const attachmentPreviewHandoffTimeoutByMessageIdRef = useRef<Record<string, number>>({});
   const sendInFlightRef = useRef(false);
+  const t3SubmissionRef = useRef<{
+    fingerprint: string;
+    commandId: CommandId;
+    messageId: MessageId;
+    existingThread: { worktreePath: string | null } | null;
+  } | null>(null);
   const dragDepthRef = useRef(0);
   const terminalOpenByThreadRef = useRef<Record<string, boolean>>({});
   const setMessagesScrollContainerRef = useCallback((element: HTMLDivElement | null) => {
@@ -1281,6 +1290,7 @@ export default function ChatView({
   const onQueueMessage = useCallback(
     async (scheduledFor?: string | null, steer?: boolean) => {
       if (
+        isT3Worker ||
         !threadId ||
         persistingDraftRef.current ||
         sendInFlightRef.current ||
@@ -1468,6 +1478,7 @@ export default function ChatView({
       enqueueMessage,
       environmentId,
       freshSessionKey,
+      isT3Worker,
       rewindKey,
       setPrompt,
       threadId,
@@ -1582,7 +1593,7 @@ export default function ChatView({
     composerDraft.interactionMode ?? activeThread?.interactionMode ?? DEFAULT_INTERACTION_MODE;
   const isServerThread = serverThread !== undefined;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
-  const canCheckoutPullRequestIntoThread = isLocalDraftThread;
+  const canCheckoutPullRequestIntoThread = isLocalDraftThread && !isT3Worker;
   const diffOpen = propDiffOpen !== undefined ? propDiffOpen : rawSearch.diff === "1";
   const activeThreadId = activeThread?.id ?? null;
   const projectionRef = useRef<OrchestrationV2ThreadProjection | null>(null);
@@ -1957,7 +1968,8 @@ export default function ChatView({
   const storedThreadSurface = useThreadSurfaceStore((state) =>
     resolveThreadSurface(state, surfaceKey, hasThreadStarted),
   );
-  const threadSurface: ThreadSurface = agentCliEnabled ? storedThreadSurface : "chat";
+  const threadSurface: ThreadSurface =
+    agentCliEnabled && !isT3Worker ? storedThreadSurface : "chat";
   const setThreadSurface = useCallback(
     (surface: ThreadSurface) => useThreadSurfaceStore.getState().setSurface(surfaceKey, surface),
     [surfaceKey],
@@ -2988,9 +3000,21 @@ export default function ChatView({
     (debouncerState) => ({ isPending: debouncerState.isPending }),
   );
   const effectivePathQuery = pathTriggerQuery.length > 0 ? debouncedPathQuery : "";
-  const branchesQuery = useQuery(gitBranchesQueryOptions(gitCwd, activeProject?.environmentId));
+  const branchesQuery = useQuery(
+    gitBranchesQueryOptions(isT3Worker ? null : gitCwd, activeProject?.environmentId),
+  );
+  const t3ProjectCwd = isT3Worker ? activeProject?.cwd : undefined;
+  const t3ProjectStatus = useQuery({
+    queryKey: ["t3-project-status", environmentId, t3ProjectCwd],
+    enabled: Boolean(threadApi && t3ProjectCwd),
+    queryFn: () => {
+      if (!threadApi || !t3ProjectCwd) throw new Error("The T3 project is unavailable.");
+      return threadApi.vcs.refreshStatus({ cwd: t3ProjectCwd });
+    },
+    staleTime: 15_000,
+  });
   const workspaceFoldersOptions = projectWorkspaceFoldersQueryOptions({
-    projectId: isLocalDraftThread ? (activeProject?.id ?? null) : null,
+    projectId: isLocalDraftThread && !isT3Worker ? (activeProject?.id ?? null) : null,
     environmentId: activeProject?.environmentId,
   });
   const workspaceFoldersQuery = useQuery(workspaceFoldersOptions);
@@ -3356,14 +3380,18 @@ export default function ChatView({
           label: "/model",
           description: "Switch response model for this thread",
         },
-        {
-          id: "slash:overmind",
-          type: "slash-command",
-          command: "overmind",
-          label: "/overmind",
-          description: "Plan a big goal and run it as parallel sub-threads",
-        },
-        ...(compact
+        ...(isT3Worker
+          ? []
+          : ([
+              {
+                id: "slash:overmind",
+                type: "slash-command",
+                command: "overmind",
+                label: "/overmind",
+                description: "Plan a big goal and run it as parallel sub-threads",
+              },
+            ] as const)),
+        ...(compact || isT3Worker
           ? []
           : [
               {
@@ -3472,6 +3500,7 @@ export default function ChatView({
     compact,
     compactDisabled,
     freshSessionAvailable,
+    isT3Worker,
     mentionableModelOptions,
     offersUsageLimits,
     referenceEnvironmentId,
@@ -3510,7 +3539,8 @@ export default function ChatView({
     });
   }, [activeProjectCwd, activeThreadWorktreePath]);
   // Default true while loading to avoid toolbar flicker.
-  const isGitRepo = branchesQuery.data?.isRepo ?? true;
+  const isGitRepo =
+    (isT3Worker ? t3ProjectStatus.data?.isRepo : branchesQuery.data?.isRepo) ?? true;
   const projectIsRepository = workspaceFoldersQuery.data?.projectIsRepository ?? isGitRepo;
   const worktreeRepositories = resolveWorktreeRepositories(
     workspaceFoldersQuery.data?.folders,
@@ -4617,7 +4647,10 @@ export default function ChatView({
   }, [activeThreadId, focusComposer, terminalState.terminalOpen]);
 
   const hasQueuedMessage =
-    threadQueuedMessages.length > 0 || (activeThread?.queuedRuns?.length ?? 0) > 0;
+    !isT3Worker && (threadQueuedMessages.length > 0 || (activeThread?.queuedRuns?.length ?? 0) > 0);
+  const t3RunActive =
+    isT3Worker &&
+    (phase === "running" || phase === "connecting" || activeThread?.activeRunId != null);
   const composerShortcutContext = useCallback(
     (target: EventTarget | null) => ({
       terminalFocus: isTerminalFocused(),
@@ -5556,6 +5589,82 @@ export default function ChatView({
       return;
     }
     const promptForSend = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
+    if (isT3Worker) {
+      if (t3RunActive || queued || !activeProject) return false;
+      if (
+        composerImages.length ||
+        composerFiles.length ||
+        composerTerminalContexts.length ||
+        composerPreviewAnnotations.length ||
+        composerReviewComments.length
+      ) {
+        setThreadError(threadId, "Remove attachments and workspace context before sending to T3.");
+        return false;
+      }
+      if (isOvermindComposerPrompt(promptForSend)) {
+        setThreadError(threadId, "Overmind is available on Tabs machines.");
+        return false;
+      }
+      const text = promptForSend.trim();
+      if (!text) return false;
+      const validationMessage = getComposerPromptLengthValidationMessage(text);
+      if (validationMessage) {
+        setSubmissionValidationMessage(validationMessage);
+        return false;
+      }
+      const scopeForSend = composerScopeRef.current;
+      const fingerprint = JSON.stringify([
+        scopeForSend,
+        text,
+        selectedModelSelection,
+        runtimeMode,
+        interactionMode,
+      ]);
+      // A lost acknowledgment can leave the initial launch accepted. Resend the
+      // same stock command and message IDs when retrying the same submission.
+      const submission =
+        t3SubmissionRef.current?.fingerprint === fingerprint
+          ? t3SubmissionRef.current
+          : {
+              fingerprint,
+              commandId: newCommandId(),
+              messageId: newMessageId(),
+              existingThread: isServerThread ? { worktreePath: activeThread.worktreePath } : null,
+            };
+      t3SubmissionRef.current = submission;
+      setSubmissionValidationMessage(null);
+      sendInFlightRef.current = true;
+      beginSendPhase("sending-turn");
+      setThreadError(threadId, null);
+      try {
+        const projection = await sendT3WorkerMessage(
+          await environmentApi(environmentId),
+          {
+            threadId,
+            projectId: activeProject.id,
+            commandId: submission.commandId,
+            creationSource: "web",
+            title: truncateTitle(text),
+            modelSelection: selectedModelSelection,
+            runtimeMode,
+            interactionMode,
+            initialMessage: { messageId: submission.messageId, text, attachments: [] },
+          },
+          activeProject.cwd,
+          submission.existingThread,
+        );
+        if (projection) applyThreadProjectionToAtoms(projection, environmentId);
+        if (t3SubmissionRef.current === submission) t3SubmissionRef.current = null;
+        if (composerScopeRef.current === scopeForSend && promptRef.current === promptForSend) {
+          promptRef.current = "";
+          clearComposerDraftContent(threadId);
+        }
+        return true;
+      } finally {
+        sendInFlightRef.current = false;
+        resetSendPhase();
+      }
+    }
     const {
       trimmedPrompt: trimmed,
       sendableTerminalContexts: sendableComposerTerminalContexts,
@@ -6957,8 +7066,8 @@ export default function ChatView({
   // machines is moved to one picked in proportion to the saved weights, once.
   const balancedDraftsRef = useRef(new Set<string>());
   useEffect(() => {
-    if (!settings.loadBalancingEnabled || !isLocalDraftThread || envLocked || !activeProject)
-      return;
+    if (!isLocalDraftThread || envLocked || !activeProject || isT3Worker) return;
+    if (!settings.loadBalancingEnabled) return;
     if (balancedDraftsRef.current.has(threadId)) return;
     balancedDraftsRef.current.add(threadId);
     if (justSwitchedMachine()) return;
@@ -6970,23 +7079,12 @@ export default function ChatView({
       composerReviewCommentsRef.current.length
     )
       return;
-    const descriptors = connectedEnvironmentIds().flatMap((id) => {
-      const descriptor = environmentConfig(id)?.environment;
-      return descriptor ? [descriptor] : [];
-    });
-    const options = resolveComposerMachines(activeProject, projects, descriptors).filter(
-      (option) => option.project,
-    );
-    if (options.length < 2) return;
-    const weights = settings.loadBalancingWeights as Record<string, number>;
-    const pick = pickBalancedEnvironment(
-      options.map((option) => ({
-        environmentId: option.environmentId,
-        weight: weightFor(weights, option.environmentId),
-      })),
+    const target = pickBalancedComposerMachine(
+      settings.loadBalancingEnabled,
+      connectedComposerMachines(activeProject, projects),
+      settings.loadBalancingWeights,
       Math.random(),
-    );
-    const target = options.find((option) => option.environmentId === pick)?.project;
+    )?.project;
     if (!target || target.environmentId === environmentId) return;
     if (
       createScopedComposerDraftActions(target.environmentId!).getDraftThreadByProjectId(target.id)
@@ -7001,6 +7099,7 @@ export default function ChatView({
     envLocked,
     environmentId,
     isLocalDraftThread,
+    isT3Worker,
     onMachineChange,
     projects,
     settings.loadBalancingEnabled,
@@ -8250,7 +8349,7 @@ export default function ChatView({
     </div>
   ) : phase === "running" ? (
     <div className="flex flex-col items-end gap-1.5">
-      {runStop.waiting && activeThread && threadApi && stopRunId && (
+      {!isT3Worker && runStop.waiting && activeThread && threadApi && stopRunId && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300 dark:border-amber-400/20 dark:bg-amber-400/10">
           <span role="status">Agent may be stuck.</span>
           {runStop.canEscalate && (
@@ -8295,7 +8394,12 @@ export default function ChatView({
         </div>
       )}
       <div className="flex items-center gap-1.5">
-        {(composerSendState.hasSendableContent || dictationActive) && (
+        {isT3Worker && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {T3_ACTIVE_RUN_MESSAGE}
+          </span>
+        )}
+        {!isT3Worker && (composerSendState.hasSendableContent || dictationActive) && (
           <div data-slot="joined-control" className="flex items-center">
             <Button
               type="button"
@@ -8331,7 +8435,7 @@ export default function ChatView({
       </div>
     </div>
   ) : pendingUserInputs.length === 0 ? (
-    showPlanFollowUpPrompt ? (
+    showPlanFollowUpPrompt && !isT3Worker ? (
       prompt.trim().length > 0 || dictationActive ? (
         <Button
           type="submit"
@@ -8386,6 +8490,7 @@ export default function ChatView({
           disabled={
             isSendBusy ||
             isConnecting ||
+            t3RunActive ||
             threadDetailLoading ||
             (!composerSendState.hasSendableContent && !dictationActive) ||
             Boolean(composerPromptLengthValidationMessage)
@@ -8468,14 +8573,18 @@ export default function ChatView({
       onEnvModeChange={onEnvModeChange}
       envLocked={envLocked || isPreparingWorktree}
       showGitControls={
-        !isPreparingWorktree && (isLocalDraftThread ? projectIsRepository : isGitRepo)
+        !isT3Worker &&
+        !isPreparingWorktree &&
+        (isLocalDraftThread ? projectIsRepository : isGitRepo)
       }
       showWorkspaceMode={
-        isLocalDraftThread
+        !isT3Worker &&
+        (isLocalDraftThread
           ? projectIsRepository || worktreeRepositories.choices.length > 0 || envMode === "worktree"
-          : isGitRepo || Boolean(activeWorktreePath)
+          : isGitRepo || Boolean(activeWorktreePath))
       }
       worktreeRepositories={
+        !isT3Worker &&
         isLocalDraftThread &&
         startsNewWorktree &&
         !isPreparingWorktree &&
@@ -8524,6 +8633,12 @@ export default function ChatView({
             attachmentPickerTarget.current = null;
           }}
         />
+        {isT3Worker && isLocalDraftThread && t3ProjectStatus.data?.isRepo === false && (
+          <p role="status" className="px-2 pb-2 text-xs text-muted-foreground">
+            This T3 project is outside a Git repository. You can run the agent here without a branch
+            handoff.
+          </p>
+        )}
         {freshSessionArmed && (
           <div className="mb-2 flex items-center justify-between gap-3 px-2 text-xs">
             <p role="status" className="text-muted-foreground">
@@ -8688,34 +8803,38 @@ export default function ChatView({
               onDelete: (id) => removeStashedPrompt(id),
               onOpenAll: () => openRightPanelSurface("stash"),
             }}
-            queue={{
-              // The server's queue, plus anything still syncing from this device. A message
-              // moves from the second to the first once the server has it.
-              items: [
-                ...(activeThread.queuedRuns ?? []).map((run) => ({
-                  id: run.userMessageId as string,
-                  text: run.text,
-                  scheduledFor: run.scheduledFor ?? null,
-                  failed: false,
-                })),
-                ...threadQueuedMessages
-                  .filter(
-                    (message) =>
-                      !(activeThread.queuedRuns ?? []).some(
-                        (run) => run.userMessageId === message.id,
-                      ),
-                  )
-                  .map((message) => ({
-                    id: message.id,
-                    text: message.text,
-                    scheduledFor: message.scheduledFor ?? null,
-                    failed: Boolean(message.dispatchError),
-                  })),
-              ],
-              onOpenAll: () => openRightPanelSurface("queue"),
-            }}
+            queue={
+              isT3Worker
+                ? undefined
+                : {
+                    // The server's queue, plus anything still syncing from this device. A message
+                    // moves from the second to the first once the server has it.
+                    items: [
+                      ...(activeThread.queuedRuns ?? []).map((run) => ({
+                        id: run.userMessageId as string,
+                        text: run.text,
+                        scheduledFor: run.scheduledFor ?? null,
+                        failed: false,
+                      })),
+                      ...threadQueuedMessages
+                        .filter(
+                          (message) =>
+                            !(activeThread.queuedRuns ?? []).some(
+                              (run) => run.userMessageId === message.id,
+                            ),
+                        )
+                        .map((message) => ({
+                          id: message.id,
+                          text: message.text,
+                          scheduledFor: message.scheduledFor ?? null,
+                          failed: Boolean(message.dispatchError),
+                        })),
+                    ],
+                    onOpenAll: () => openRightPanelSurface("queue"),
+                  }
+            }
             onAttach={
-              pendingUserInputs.length === 0 || canAttachToQuestion
+              !isT3Worker && (pendingUserInputs.length === 0 || canAttachToQuestion)
                 ? () => {
                     attachmentPickerTarget.current = currentAttachmentTarget;
                     fileInputRef.current?.click();
@@ -8723,6 +8842,7 @@ export default function ChatView({
                 : undefined
             }
             onSchedule={
+              !isT3Worker &&
               !isComposerApprovalState &&
               pendingUserInputs.length === 0 &&
               composerSendState.hasSendableContent &&
@@ -8797,10 +8917,14 @@ export default function ChatView({
             compactDisabledReason={compactDisabledReason}
             overmindProviders={overmindProviders}
             overmindLead={selectedModelSelection}
-            onStartOvermind={(goal) => {
-              setPrompt(`/overmind ${goal.trim()}`);
-              window.requestAnimationFrame(() => composerEditorRef.current?.focusAtEnd());
-            }}
+            onStartOvermind={
+              isT3Worker
+                ? undefined
+                : (goal) => {
+                    setPrompt(`/overmind ${goal.trim()}`);
+                    window.requestAnimationFrame(() => composerEditorRef.current?.focusAtEnd());
+                  }
+            }
             agentWorkflow={
               loadedProjectionKey === projectionKey &&
               workspaceAgentContext?.thread.id === activeThread.id ? (
@@ -8863,7 +8987,7 @@ export default function ChatView({
             openInCwd={gitCwd}
             keybindings={keybindings}
             availableEditors={availableEditors}
-            terminalAvailable={activeProject !== undefined}
+            terminalAvailable={!isT3Worker && activeProject !== undefined}
             terminalOpen={terminalState.terminalOpen}
             terminalToggleShortcutLabel={terminalToggleShortcutLabel}
             diffToggleShortcutLabel={diffPanelShortcutLabel}
@@ -9035,7 +9159,7 @@ export default function ChatView({
                       paintOnlyDisplayedTimeline ? undefined : reviewCurrentDeviceComparison
                     }
                     terminalInputEnvironmentId={
-                      paintOnlyDisplayedTimeline ? undefined : activeEnvironmentId
+                      paintOnlyDisplayedTimeline || isT3Worker ? undefined : activeEnvironmentId
                     }
                     observedBrowserWorkflowResults={
                       paintOnlyDisplayedTimeline || !activeThreadKey
@@ -9078,8 +9202,10 @@ export default function ChatView({
                     isRevertingCheckpoint={!paintOnlyDisplayedTimeline && isRevertingCheckpoint}
                     onImageExpand={onExpandTimelineImage}
                     markdownCwd={
-                      (paintOnlyDisplayedTimeline ? heldPaintContext?.markdownCwd : gitCwd) ??
-                      undefined
+                      isT3Worker
+                        ? undefined
+                        : ((paintOnlyDisplayedTimeline ? heldPaintContext?.markdownCwd : gitCwd) ??
+                          undefined)
                     }
                     skills={
                       paintOnlyDisplayedTimeline ? heldPaintContext?.skills : selectedProviderSkills

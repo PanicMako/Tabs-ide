@@ -6,11 +6,19 @@ import { appAtomRegistry } from "../state/atomRegistry";
 import { createWsNativeApi } from "../wsNativeApi";
 import { WsTransport } from "../wsTransport";
 import { ensureNativeApi } from "../nativeApi";
-import { resolveManualConnectionSocketUrl } from "./manualConnections";
+import { resolveManualConnectionSocket, t3EnvironmentLabel } from "./manualConnections";
+import { rememberEnvironmentKind } from "./environmentKind";
+import {
+  classifySshEnvironmentDescriptor,
+  verifySshEnvironment,
+} from "./sshEnvironmentCompatibility";
+
+export { environmentKind, useEnvironmentKind } from "./environmentKind";
 
 interface EnvironmentApiEntry {
   readonly api: NativeApi;
   readonly transport: WsTransport | null;
+  readonly t3Hostname?: string;
   config: ServerConfig;
   verifiedGeneration?: number | null;
 }
@@ -27,6 +35,31 @@ export type EnvironmentApiRegistryEvent =
 export const remoteEnvironmentConfigsAtom = Atom.make<ReadonlyMap<string, ServerConfig>>(
   new Map(),
 ).pipe(Atom.keepAlive);
+export const remoteEnvironmentConnectionErrorsAtom = Atom.make<ReadonlyMap<string, string>>(
+  new Map(),
+).pipe(Atom.keepAlive);
+
+function setConnectionError(environmentId: string, message: string | null) {
+  appAtomRegistry.update(remoteEnvironmentConnectionErrorsAtom, (current) => {
+    if (message === null && !current.has(environmentId)) return current;
+    const next = new Map(current);
+    if (message === null) next.delete(environmentId);
+    else next.set(environmentId, message);
+    return next;
+  });
+}
+
+function publishConnectedT3Labels() {
+  const workers = Array.from(entries.entries()).filter(
+    ([, entry]) => entry.t3Hostname !== undefined && isVerifiedEntry(entry),
+  );
+  for (const [environmentId, entry] of workers) {
+    const label = t3EnvironmentLabel(workers.length, entry.t3Hostname ?? "");
+    if (label === entry.config.environment.label) continue;
+    entry.config = { ...entry.config, environment: { ...entry.config.environment, label } };
+    publishRemoteConfig(environmentId, entry.config);
+  }
+}
 
 function publishRemoteConfig(environmentId: string, config: ServerConfig | null) {
   appAtomRegistry.update(remoteEnvironmentConfigsAtom, (current) => {
@@ -50,6 +83,10 @@ export function applyRemoteSettingsFields(
 }
 
 const entries = new Map<string, EnvironmentApiEntry>();
+
+function isVerifiedEntry(entry: EnvironmentApiEntry): boolean {
+  return entry.t3Hostname === undefined || entry.verifiedGeneration != null;
+}
 const listeners = new Set<(event: EnvironmentApiRegistryEvent) => void>();
 let primaryEnvironmentId: string | null = null;
 
@@ -89,6 +126,7 @@ export function onEnvironmentApiRegistryEvent(
 ): () => void {
   listeners.add(listener);
   for (const [environmentId, entry] of entries) {
+    if (!isVerifiedEntry(entry)) continue;
     listener({
       type: "connected",
       environmentId: environmentId as EnvironmentId,
@@ -111,12 +149,55 @@ export async function initializePrimaryEnvironmentApi(): Promise<EnvironmentId> 
 
 export async function connectEnvironmentApi(environmentId: string): Promise<NativeApi> {
   const existing = entries.get(environmentId);
-  if (existing) return existing.api;
-  const refreshUrl = () => resolveManualConnectionSocketUrl(environmentId);
+  if (existing && isVerifiedEntry(existing)) return existing.api;
+  if (existing) disconnectEnvironmentApi(environmentId);
+  setConnectionError(environmentId, null);
+  const connection = await resolveManualConnectionSocket(environmentId);
+  const { environmentKind, sshHostname } = connection;
+  const failT3Reconnect = (error: unknown) => {
+    if (environmentKind !== "t3" || entries.get(environmentId)?.transport !== transport) return;
+    disconnectEnvironmentApi(environmentId);
+    setConnectionError(
+      environmentId,
+      error instanceof Error ? error.message : "Could not reconnect to T3 Code.",
+    );
+  };
+  const refreshUrl = async (): Promise<string> => {
+    try {
+      const refreshed = await resolveManualConnectionSocket(environmentId, environmentKind);
+      if (refreshed.environmentKind !== environmentKind) {
+        throw new Error(
+          "The SSH server changed between Tabs and T3 Code. Add it in Connections to use it.",
+        );
+      }
+      return refreshed.socketUrl;
+    } catch (error) {
+      failT3Reconnect(error);
+      throw error;
+    }
+  };
+  const verifyConfig = (config: ServerConfig): ServerConfig => {
+    if (sshHostname !== undefined) {
+      const verified = classifySshEnvironmentDescriptor(config.environment);
+      verifySshEnvironment(
+        verified.descriptor,
+        verified.environmentKind,
+        environmentId,
+        environmentKind,
+      );
+    } else if (config.environment.environmentId !== environmentId) {
+      throw new Error(
+        `Environment identity mismatch: expected ${environmentId}, received ${config.environment.environmentId}.`,
+      );
+    }
+    return config;
+  };
   const transport = new WsTransport({
-    url: await refreshUrl(),
+    url: connection.socketUrl,
     environmentId,
+    environmentKind,
     refreshUrl,
+    onHandshakeError: failT3Reconnect,
     protocol: "rpc",
   });
   let streamedSettings: ServerConfig["settings"] | undefined;
@@ -135,24 +216,31 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       publishRemoteConfig(environmentId, current.config);
     },
   });
-  const config = await api.server.getConfig().catch((error: unknown) => {
-    transport.dispose();
-    throw error;
-  });
-  if (config.environment.environmentId !== environmentId) {
+  const config = await api.server
+    .getConfig()
+    .then(verifyConfig)
+    .catch((error: unknown) => {
+      transport.dispose();
+      throw error;
+    });
+  const verifiedGeneration = transport.getOpenConnectionGeneration();
+  if (environmentKind === "t3" && verifiedGeneration === null) {
     transport.dispose();
     throw new Error(
-      `Environment identity mismatch: expected ${environmentId}, received ${config.environment.environmentId}.`,
+      "The T3 Code connection closed while verifying the server. Try connecting again.",
     );
   }
   const entry = {
     api,
     transport,
-    verifiedGeneration: transport.getOpenConnectionGeneration(),
+    ...(environmentKind === "t3" && sshHostname !== undefined ? { t3Hostname: sshHostname } : {}),
+    verifiedGeneration,
     config: streamedSettings ? { ...config, settings: streamedSettings } : config,
   };
   identityVerified = true;
+  rememberEnvironmentKind(environmentId, environmentKind);
   entries.set(environmentId, entry);
+  if (environmentKind === "t3") publishConnectedT3Labels();
   publishRemoteConfig(environmentId, entry.config);
   let stillRegistering = true;
   let reconnectRevision = 0;
@@ -170,11 +258,11 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
           if (
             entries.get(environmentId) !== entry ||
             reconnect !== reconnectRevision ||
-            generation !== transport.getOpenConnectionGeneration() ||
-            refreshed.environment.environmentId !== environmentId
+            generation !== transport.getOpenConnectionGeneration()
           ) {
             return;
           }
+          verifyConfig(refreshed);
           const settings =
             requestedAt !== settingsRevision && streamedSettings !== undefined
               ? streamedSettings
@@ -182,6 +270,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
           identityVerified = true;
           entry.verifiedGeneration = generation;
           entry.config = { ...refreshed, settings };
+          if (environmentKind === "t3") publishConnectedT3Labels();
           publishRemoteConfig(environmentId, entry.config);
           emit({
             type: "connected",
@@ -190,14 +279,29 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
             primary: false,
           });
         })
-        .catch((error) => console.warn("Could not refresh environment configuration", error));
+        .catch((error) => {
+          failT3Reconnect(error);
+          console.warn("Could not refresh environment configuration", error);
+        });
     }
-    void import("../stores/messageQueueStore")
-      .then(({ reconcileAllPendingCancellations }) =>
-        reconcileAllPendingCancellations(api, undefined, environmentId),
-      )
-      .catch((error) => console.error("Environment queue cancellation recovery failed", error));
+    if (environmentKind === "tabs") {
+      void import("../stores/messageQueueStore")
+        .then(({ reconcileAllPendingCancellations }) =>
+          reconcileAllPendingCancellations(api, undefined, environmentId),
+        )
+        .catch((error) => console.error("Environment queue cancellation recovery failed", error));
+    }
   });
+  if (environmentKind === "t3") {
+    transport.onClose(() => {
+      if (entries.get(environmentId) !== entry || !isVerifiedEntry(entry)) return;
+      entry.verifiedGeneration = null;
+      identityVerified = false;
+      publishRemoteConfig(environmentId, null);
+      publishConnectedT3Labels();
+      emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
+    });
+  }
   stillRegistering = false;
   emit({ type: "connected", environmentId: environmentId as EnvironmentId, api, primary: false });
   return api;
@@ -209,7 +313,8 @@ export async function environmentApi(environmentId?: string | null): Promise<Nat
 }
 
 export function connectedEnvironmentApi(environmentId: string): NativeApi | null {
-  return entries.get(environmentId)?.api ?? null;
+  const entry = entries.get(environmentId);
+  return entry && isVerifiedEntry(entry) ? entry.api : null;
 }
 
 /** Pins work associated with a remote environment to its currently verified socket. */
@@ -228,11 +333,12 @@ export function bindConnectedRemoteEnvironment(environmentId: EnvironmentId) {
 }
 
 export function environmentConfig(environmentId: string): ServerConfig | null {
-  return entries.get(environmentId)?.config ?? null;
+  const entry = entries.get(environmentId);
+  return entry && isVerifiedEntry(entry) ? entry.config : null;
 }
 
 export function connectedEnvironmentIds(): ReadonlyArray<string> {
-  return [...entries.keys()];
+  return [...entries].flatMap(([id, entry]) => (isVerifiedEntry(entry) ? [id] : []));
 }
 
 export function getPrimaryEnvironmentId(): string | null {
@@ -254,8 +360,10 @@ export function isPrimaryEnvironment(environmentId?: string): boolean {
 export function disconnectEnvironmentApi(environmentId: string): void {
   if (environmentId === primaryEnvironmentId) return;
   const entry = entries.get(environmentId);
-  entry?.transport?.dispose();
   entries.delete(environmentId);
+  entry?.transport?.dispose();
+  setConnectionError(environmentId, null);
+  if (entry?.t3Hostname !== undefined) publishConnectedT3Labels();
   publishRemoteConfig(environmentId, null);
   emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
 }

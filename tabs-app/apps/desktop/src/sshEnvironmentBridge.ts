@@ -129,7 +129,16 @@ export async function createSshEnvironmentBridge(options: SshEnvironmentBridgeOp
       runHttp(
         fetchRemoteEnvironmentDescriptor({
           httpBaseUrl: await loopback(httpBaseUrl),
-        }),
+        }).pipe(
+          Effect.mapError(
+            (error) =>
+              new Error(
+                error._tag === "RemoteEnvironmentAuthInvalidJsonError"
+                  ? "The SSH server returned an invalid environment descriptor."
+                  : "Could not read the SSH server descriptor. Check that the server is running and try again.",
+              ),
+          ),
+        ),
       ),
     bootstrapBearerSession: async (httpBaseUrl: string, credential: string) =>
       runHttp(

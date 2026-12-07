@@ -1,4 +1,4 @@
-import { type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
+import { FileDiff, type FileDiffMetadata, Virtualizer } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -32,6 +32,7 @@ import { checkpointDiffQueryOptions } from "~/lib/providerReactQuery";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { environmentApi } from "../connection/environmentApiRegistry";
+import { useEnvironmentKind } from "../connection/environmentKind";
 import {
   checkpointFileRelativePath,
   groupCheckpointFiles,
@@ -64,6 +65,32 @@ function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return fileDiff.cacheKey ?? `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
 }
 
+function stockRepositoryPatch(value: unknown) {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("name" in value) ||
+    typeof value.name !== "string" ||
+    !("relativePath" in value) ||
+    typeof value.relativePath !== "string" ||
+    !("repositoryPath" in value) ||
+    typeof value.repositoryPath !== "string" ||
+    !("diff" in value) ||
+    typeof value.diff !== "string"
+  )
+    return [];
+  return [
+    {
+      repository: {
+        name: value.name,
+        pathPrefix: value.relativePath,
+        checkoutPath: value.repositoryPath,
+      },
+      diff: value.diff,
+    },
+  ];
+}
+
 interface DiffPanelProps {
   mode?: DiffPanelMode;
 }
@@ -90,6 +117,7 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
     select: (params) =>
       params.environmentId ? EnvironmentId.makeUnsafe(params.environmentId) : null,
   });
+  const isT3 = useEnvironmentKind(routeEnvironmentId) === "t3";
   const diffSearch = useSearch({ strict: false, select: (search) => parseDiffRouteSearch(search) });
   const diffOpen = diffSearch.diff === "1";
   const activeThreadId = routeThreadId;
@@ -115,8 +143,10 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
       : undefined,
   );
   const activeCwd = activeThread?.worktreePath ?? activeProject?.cwd;
-  const { branches: gitBranches } = useVcs(activeCwd ?? null, activeThread?.environmentId);
-  const isGitRepo = gitBranches?.isRepo ?? true;
+  const { branches: gitBranches } = useVcs(
+    isT3 ? null : (activeCwd ?? null),
+    activeThread?.environmentId,
+  );
   const { turnDiffSummaries, inferredCheckpointTurnCountByTurnId } =
     useTurnDiffSummaries(activeThread);
   const orderedTurnDiffSummaries = useMemo(
@@ -182,8 +212,10 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
   const activeCheckpointRange = selectedTurn
     ? selectedCheckpointRange
     : conversationCheckpointRange;
-  const canReviewCheckpoints =
-    isGitRepo || orderedTurnDiffSummaries.some((summary) => Boolean(summary.repositories?.length));
+  const canReviewCheckpoints = isT3
+    ? Boolean(activeThread?.worktreePath || orderedTurnDiffSummaries.length > 0)
+    : (gitBranches?.isRepo ?? true) ||
+      orderedTurnDiffSummaries.some((summary) => Boolean(summary.repositories?.length));
   const closeDiffPanel = useCallback(() => {
     if (!activeThreadId || !routeEnvironmentId) return;
     void navigate({
@@ -227,11 +259,46 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
 
   const selectedPatch = selectedTurn ? selectedTurnCheckpointDiff : conversationCheckpointDiff;
   const hasResolvedPatch = typeof selectedPatch === "string";
-  const hasNoNetChanges = hasResolvedPatch && selectedPatch.trim().length === 0;
-  const renderablePatch = useMemo(
-    () => getRenderablePatch(selectedPatch, `diff-panel:${resolvedTheme}`),
-    [resolvedTheme, selectedPatch],
+  const responseRepositories = activeCheckpointDiffQuery.data?.repositories;
+  const stockRepositories = useMemo(
+    () =>
+      isT3 && Array.isArray(responseRepositories)
+        ? responseRepositories.flatMap(stockRepositoryPatch)
+        : [],
+    [isT3, responseRepositories],
   );
+  const hasNoNetChanges =
+    hasResolvedPatch &&
+    selectedPatch.trim().length === 0 &&
+    !stockRepositories.some(({ diff }) => diff.trim().length > 0);
+  const renderablePatch = useMemo((): RenderablePatch | null => {
+    const scope = `diff-panel:${resolvedTheme}`;
+    const primary = getRenderablePatch(selectedPatch, scope);
+    if (stockRepositories.length === 0) return primary;
+    const files = primary?.kind === "files" ? [...primary.files] : [];
+    let rawReason = primary?.kind === "raw" ? primary.reason : undefined;
+    for (const { repository, diff } of stockRepositories) {
+      const patch = getRenderablePatch(diff, `${scope}:${repository.checkoutPath}`);
+      if (patch?.kind === "raw") rawReason ??= patch.reason;
+      if (patch?.kind !== "files") continue;
+      const prefix = repository.pathPrefix ? `${repository.pathPrefix}/` : "";
+      for (const file of patch.files) {
+        files.push({
+          ...file,
+          name: `${prefix}${file.name}`,
+          ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
+        });
+      }
+    }
+    if (rawReason) {
+      return {
+        kind: "raw",
+        reason: rawReason,
+        text: [selectedPatch, ...stockRepositories.map(({ diff }) => diff)].join("\n"),
+      };
+    }
+    return files.length > 0 ? { kind: "files", files } : null;
+  }, [resolvedTheme, selectedPatch, stockRepositories]);
   const hideTestFiles = useHideTestFilesStore((state) => state.hidden);
   const allRenderableFiles = useMemo(() => {
     if (!renderablePatch || renderablePatch.kind !== "files") {
@@ -259,10 +326,14 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
     [allRenderableFiles, hideTestFiles, selectedFilePath],
   );
   const hiddenTestFileCount = allRenderableFiles.length - renderableFiles.length;
-  const repositories = activeCheckpointDiffQuery.data?.repositories;
   const repositoryGroups = useMemo(
-    () => groupCheckpointFiles(renderableFiles, repositories, resolveFileDiffPath),
-    [renderableFiles, repositories],
+    () =>
+      groupCheckpointFiles(
+        renderableFiles,
+        isT3 ? stockRepositories.map(({ repository }) => repository) : responseRepositories,
+        resolveFileDiffPath,
+      ),
+    [isT3, renderableFiles, responseRepositories, stockRepositories],
   );
 
   useEffect(() => {
@@ -578,53 +649,62 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
                       </h3>
                     )}
                     {files.map((fileDiff) => {
-                  const filePath = resolveFileDiffPath(fileDiff);
-                  const fileKey = buildFileDiffRenderKey(fileDiff);
+                      const filePath = resolveFileDiffPath(fileDiff);
+                      const fileKey = buildFileDiffRenderKey(fileDiff);
                       const themedFileKey = `${routeEnvironmentId}:${activeThreadId}:${reviewSectionId}:${fileKey}:${resolvedTheme}`;
-                  return (
-                    <div
-                      key={themedFileKey}
-                      data-diff-file-path={filePath}
-                      className="diff-render-file mb-2 rounded-md first:mt-2 last:mb-0"
-                      onClickCapture={(event) => {
-                        const nativeEvent = event.nativeEvent as MouseEvent;
-                        const composedPath = nativeEvent.composedPath?.() ?? [];
-                            if (
-                              composedPath.some(
-                                (node) =>
-                                  node instanceof Element &&
-                                  node.hasAttribute("data-diff-comment-action"),
-                              )
-                            )
-                              return;
-                        const clickedHeader = composedPath.some((node) => {
-                          if (!(node instanceof Element)) return false;
-                          return node.hasAttribute("data-title");
-                        });
-                        if (!clickedHeader) return;
-                            openDiffFileInEditor(filePath, repository);
-                      }}
-                    >
-                          <ConversationFileDiff
-                        fileDiff={fileDiff}
-                            filePath={filePath}
-                            sectionId={reviewSectionId}
-                            sectionTitle={reviewSectionTitle}
-                            comments={reviewComments}
-                            onAddComment={addComment}
-                            onRemoveComment={removeComment}
-                        options={{
-                          diffStyle: diffRenderMode === "split" ? "split" : "unified",
-                          lineDiffType: "none",
-                          overflow: diffWordWrap ? "wrap" : "scroll",
-                          theme: resolveDiffThemeName(resolvedTheme),
-                          themeType: resolvedTheme as DiffThemeType,
-                          unsafeCSS: DIFF_PANEL_UNSAFE_CSS,
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                      const options = {
+                        diffStyle: diffRenderMode === "split" ? "split" : "unified",
+                        lineDiffType: "none",
+                        overflow: diffWordWrap ? "wrap" : "scroll",
+                        theme: resolveDiffThemeName(resolvedTheme),
+                        themeType: resolvedTheme as DiffThemeType,
+                        unsafeCSS: DIFF_PANEL_UNSAFE_CSS,
+                      } as const;
+                      return (
+                        <div
+                          key={themedFileKey}
+                          data-diff-file-path={filePath}
+                          className="diff-render-file mb-2 rounded-md first:mt-2 last:mb-0"
+                          onClickCapture={
+                            isT3
+                              ? undefined
+                              : (event) => {
+                                  const nativeEvent = event.nativeEvent as MouseEvent;
+                                  const composedPath = nativeEvent.composedPath?.() ?? [];
+                                  if (
+                                    composedPath.some(
+                                      (node) =>
+                                        node instanceof Element &&
+                                        node.hasAttribute("data-diff-comment-action"),
+                                    )
+                                  )
+                                    return;
+                                  const clickedHeader = composedPath.some((node) => {
+                                    if (!(node instanceof Element)) return false;
+                                    return node.hasAttribute("data-title");
+                                  });
+                                  if (!clickedHeader) return;
+                                  openDiffFileInEditor(filePath, repository);
+                                }
+                          }
+                        >
+                          {isT3 ? (
+                            <FileDiff fileDiff={fileDiff} options={options} />
+                          ) : (
+                            <ConversationFileDiff
+                              fileDiff={fileDiff}
+                              filePath={filePath}
+                              sectionId={reviewSectionId}
+                              sectionTitle={reviewSectionTitle}
+                              comments={reviewComments}
+                              onAddComment={addComment}
+                              onRemoveComment={removeComment}
+                              options={options}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </Fragment>
                 ))}
               </Virtualizer>

@@ -26,6 +26,7 @@ import {
 import type { Project } from "../types";
 import type { ThreadId } from "@tabs/contracts";
 import { appAtomRegistry } from "./atomRegistry";
+import { environmentKind } from "../connection/environmentKind";
 
 const EMPTY_APP_STATE: AppState = readPersistedAppState();
 
@@ -60,7 +61,12 @@ export function applyThreadProjectionToAtoms(
   environmentId?: EnvironmentId,
 ) {
   appAtomRegistry.update(readModelStateAtom, (state) => {
-    const next = applyThreadProjection(state, projection, environmentId);
+    const next = applyThreadProjection(
+      state,
+      projection,
+      environmentId,
+      environmentKind(environmentId),
+    );
     persistAppState(next);
     return next;
   });

@@ -1,3 +1,4 @@
+import { useEnvironmentKind } from "~/connection/environmentKind";
 import type { TeammateMood } from "@tabs/contracts";
 import { useEffect, useRef, useState } from "react";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -57,8 +58,9 @@ export function DockFace({ members }: { members: ReadonlyArray<DockMember> }) {
  * floating avatar has (ask, what needs you, and a menu that includes bringing the avatar back to
  * the screen); click it to open the Teammates space.
  */
-export function TeammateDock() {
-  const enabled = useTeammatesEnabled();
+export function TeammateDock({ environmentId }: { environmentId?: string | undefined } = {}) {
+  const kind = useEnvironmentKind(environmentId);
+  const enabled = useTeammatesEnabled() && kind === "tabs";
   const minimised = useTeammatesUiStore((state) => state.cornerHidden);
   const setCornerHidden = useTeammatesUiStore((state) => state.setCornerHidden);
   const { teammates, pinned, snapshot } = useTeammatesData();

@@ -26,7 +26,10 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock("../connection/manualConnections", () => ({
-  resolveManualConnectionSocketUrl: async () => "ws://linked.test",
+  resolveManualConnectionSocket: async () => ({
+    socketUrl: "ws://linked.test",
+    environmentKind: "tabs",
+  }),
 }));
 vi.mock("../wsTransport", () => ({
   WsTransport: class {

@@ -1,10 +1,22 @@
-import { EnvironmentId, ThreadId, WS_CHANNELS, WS_METHODS } from "@tabs/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  WS_CHANNELS,
+  WS_METHODS,
+  type NativeApi,
+} from "@tabs/contracts";
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./desktopWebSocketAuth", () => ({ authorizeDesktopWebSocket: vi.fn() }));
 import { authorizeDesktopWebSocket } from "./desktopWebSocketAuth";
-import { WsTransport } from "./wsTransport";
+import { UnsupportedOnT3Error, WsTransport } from "./wsTransport";
 import { createWsNativeApi } from "./wsNativeApi";
 
 type WsEventType = "open" | "message" | "close" | "error";
@@ -91,6 +103,372 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.WebSocket = originalWebSocket;
   vi.restoreAllMocks();
+});
+
+describe("stock T3 worker transport", () => {
+  const threadId = ThreadId.make("t3-thread");
+  const commandId = CommandId.make("t3-command");
+  const runId = RunId.make("queued-run");
+  const messageId = MessageId.make("t3-message");
+  const queueOperations = (api: NativeApi) => [
+    {
+      method: "orchestration.reconcileIntake",
+      call: () => api.orchestration.reconcileIntake({ threadId, messageId }),
+    },
+    {
+      method: "orchestration.recordCancellationIntent",
+      call: () => api.orchestration.recordCancellationIntent({ threadId, messageId }),
+    },
+    {
+      method: "orchestration.queue.resume",
+      call: () => api.orchestration.dispatchCommand({ type: "queue.resume", threadId, commandId }),
+    },
+    {
+      method: "orchestration.queued-run.reorder",
+      call: () =>
+        api.orchestration.dispatchCommand({
+          type: "queued-run.reorder",
+          threadId,
+          commandId,
+          runId,
+          beforeRunId: null,
+        }),
+    },
+    {
+      method: "orchestration.queued-run.cancel",
+      call: () =>
+        api.orchestration.dispatchCommand({
+          type: "queued-run.cancel",
+          threadId,
+          commandId,
+          runId,
+        }),
+    },
+    {
+      method: "orchestration.queued-run.edit",
+      call: () =>
+        api.orchestration.dispatchCommand({
+          type: "queued-run.edit",
+          threadId,
+          commandId,
+          runId,
+          text: "Edited note",
+        }),
+    },
+    {
+      method: "orchestration.queued-message.promote-to-steer",
+      call: () =>
+        api.orchestration.dispatchCommand({
+          type: "queued-message.promote-to-steer",
+          threadId,
+          commandId,
+          queuedRunId: runId,
+          targetRunId: RunId.make("active-run"),
+        }),
+    },
+  ];
+
+  it("rejects and logs all seven queue operations before writing to a T3 socket", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const transport = new WsTransport({ url: "ws://localhost:3020", environmentKind: "t3" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      socket.open();
+      const supportedSetup = [...socket.sent];
+      const operations = queueOperations(api);
+      for (const operation of operations) {
+        await expect(operation.call()).rejects.toBeInstanceOf(UnsupportedOnT3Error);
+      }
+      expect(socket.sent).toEqual(supportedSetup);
+      expect(debug.mock.calls).toEqual(
+        operations.map(({ method }) => [`Blocked unsupported T3 RPC: ${method}`]),
+      );
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("sends all seven queue operations to a Tabs socket", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const transport = new WsTransport({ url: "ws://localhost:3020", environmentKind: "tabs" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      socket.open();
+      const operations = queueOperations(api);
+      for (const [index, operation] of operations.entries()) {
+        const reply = operation.call();
+        const request = JSON.parse(socket.sent.at(-1)!);
+        if (index < 2) {
+          expect(request.tag).toBe(operation.method);
+        } else {
+          expect(request.tag).toBe(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+          expect(request.payload.type).toBe(operation.method.replace(/^orchestration\./, ""));
+        }
+        socket.serverMessage(
+          JSON.stringify({
+            _tag: "Exit",
+            requestId: request.id,
+            exit: { _tag: "Success", value: {} },
+          }),
+        );
+        await expect(reply).resolves.toEqual({});
+      }
+      expect(socket.sent).toHaveLength(1 + operations.length);
+      expect(debug).not.toHaveBeenCalled();
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("prevents workspace file reads, Tabs streams and queued dispatch on T3", async () => {
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+    const transport = new WsTransport({ url: "ws://localhost:3020", environmentKind: "t3" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      socket.open();
+      const supportedSetup = [...socket.sent];
+      const onError = vi.fn();
+      const stop = transport.subscribeRpc(
+        WS_METHODS.teammatesSubscribe,
+        () => ({}),
+        String,
+        vi.fn(),
+        onError,
+      );
+      await expect(transport.request(WS_METHODS.projectsReadFile)).rejects.toBeInstanceOf(
+        UnsupportedOnT3Error,
+      );
+      await expect(
+        api.orchestration.dispatchCommand({
+          type: "message.dispatch",
+          commandId,
+          messageId,
+          threadId,
+          text: "Queue me",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        }),
+      ).rejects.toBeInstanceOf(UnsupportedOnT3Error);
+      expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(UnsupportedOnT3Error));
+      expect(socket.sent).toEqual(supportedSetup);
+      stop();
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("uses stock launch, thread stream, and read-only checkpoint RPCs", async () => {
+    const transport = new WsTransport({ url: "ws://localhost:3020", environmentKind: "t3" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      socket.open();
+      const launchInput = {
+        commandId,
+        threadId,
+        projectId: ProjectId.make("project"),
+        title: "T3 worker",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        workspaceStrategy: { type: "worktree", baseRef: "main", branch: "t3/test" },
+        initialMessage: { messageId, text: "Update the test", attachments: [] },
+      } as const;
+      const launch = api.orchestration.launchThread(launchInput);
+      const launchFrame = JSON.parse(socket.sent.at(-1)!);
+      const launchedThread = { id: threadId, worktreePath: "/remote/worktree", branch: "t3/test" };
+      expect(launchFrame).toMatchObject({
+        tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
+        payload: {
+          ...launchInput,
+          workspaceStrategy: { ...launchInput.workspaceStrategy, repositories: [] },
+        },
+      });
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: launchFrame.id,
+          exit: {
+            _tag: "Success",
+            value: { threadId, resumed: false, projection: { thread: launchedThread } },
+          },
+        }),
+      );
+      await expect(launch).resolves.toMatchObject({
+        threadId,
+        projection: { thread: launchedThread },
+      });
+
+      const onThreadEvent = vi.fn();
+      const unsubscribe = api.orchestration.subscribeThread(
+        { threadId, afterSequence: 1 },
+        onThreadEvent,
+      );
+      const subscription = JSON.parse(socket.sent.at(-1)!);
+      expect(subscription.tag).toBe(ORCHESTRATION_V2_WS_METHODS.subscribeThread);
+      expect(subscription.payload).toEqual({ threadId, afterSequence: 1 });
+      const capturedAt = "2026-11-30T00:00:00.000Z";
+      const checkpointEvent = {
+        kind: "event",
+        sequence: 2,
+        event: {
+          id: "event-2",
+          type: "checkpoint.captured",
+          threadId,
+          occurredAt: capturedAt,
+          payload: {
+            id: "checkpoint-2",
+            threadId,
+            scopeId: "scope-1",
+            runId,
+            nodeId: "node-1",
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: "refs/t3/checkpoints/test/1",
+            status: "ready",
+            files: [{ path: "test.ts", additions: 1, deletions: 1 }],
+            capturedAt,
+          },
+        },
+      };
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Chunk",
+          requestId: subscription.id,
+          values: [checkpointEvent],
+        }),
+      );
+      expect(onThreadEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          kind: "event",
+          sequence: 2,
+          event: expect.objectContaining({
+            type: "checkpoint.captured",
+            payload: expect.objectContaining({ ref: "refs/t3/checkpoints/test/1" }),
+          }),
+        }),
+      );
+      unsubscribe();
+
+      const checkpoint = api.orchestration.getFullThreadDiff({ threadId, toTurnCount: 1 });
+      const checkpointRequest = JSON.parse(socket.sent.at(-1)!);
+      const diff = "diff --git a/test.ts b/test.ts\n-old\n+new\n";
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: checkpointRequest.id,
+          exit: { _tag: "Success", value: { threadId, fromTurnCount: 0, toTurnCount: 1, diff } },
+        }),
+      );
+      await expect(checkpoint).resolves.toMatchObject({ diff });
+      expect(
+        socket.sent
+          .map((frame) => JSON.parse(frame))
+          .filter((frame) => frame._tag === "Request")
+          .map((frame) => frame.tag),
+      ).toEqual([
+        WS_METHODS.subscribeServerConfig,
+        ORCHESTRATION_V2_WS_METHODS.launchThread,
+        ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+        ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
+      ]);
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("reports an initial authenticated socket refusal without waiting for the RPC timeout", async () => {
+    const transport = new WsTransport({ url: "ws://localhost:3020/ws", environmentKind: "t3" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const config = api.server.getConfig();
+      getSocket().close();
+      await expect(config).rejects.toThrow("Could not open the authenticated T3 Code connection.");
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("reports a rejected T3 socket upgrade after refreshing its ticket", async () => {
+    vi.useFakeTimers();
+    const onHandshakeError = vi.fn();
+    const transport = new WsTransport({
+      url: "ws://localhost:3020/ws?wsTicket=first",
+      environmentId: "stock-t3",
+      environmentKind: "t3",
+      refreshUrl: async () => "ws://localhost:3020/ws?wsTicket=reconnect",
+      onHandshakeError,
+    });
+    try {
+      const socket = getSocket();
+      const firstUrl = new URL(socket.url);
+      expect(firstUrl.searchParams.get("orchestrationProtocol")).toBe("2");
+      expect(firstUrl.searchParams.get("wsTicket")).toBe("first");
+      socket.open();
+      socket.close();
+      expect(onHandshakeError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      const replacement = getSocket();
+      expect(replacement).not.toBe(socket);
+      const replacementUrl = new URL(replacement.url);
+      expect(replacementUrl.searchParams.get("orchestrationProtocol")).toBe("2");
+      expect(replacementUrl.searchParams.get("wsTicket")).toBe("reconnect");
+      replacement.close();
+      expect(onHandshakeError).toHaveBeenCalledExactlyOnceWith(
+        new Error("Could not open the authenticated T3 Code connection. Reconnect and try again."),
+      );
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the remote Git authentication reason from stock action failures", async () => {
+    const transport = new WsTransport({ url: "ws://localhost:3020/ws", environmentKind: "t3" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      socket.open();
+      const input = {
+        action: "commit_push",
+        actionId: "action-id",
+        cwd: "/remote/worktree",
+      } as const;
+      const operation = api.git.runStackedAction(input);
+      const request = JSON.parse(socket.sent.at(-1)!);
+      expect(request).toMatchObject({ tag: WS_METHODS.gitRunStackedAction, payload: input });
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: {
+            _tag: "Failure",
+            cause: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "GitCommandError",
+                  reason: "authentication_failed",
+                  detail: "Permission denied",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await expect(operation).rejects.toMatchObject({
+        _tag: "GitCommandError",
+        reason: "authentication_failed",
+        message: "Permission denied",
+      });
+    } finally {
+      transport.dispose();
+    }
+  });
 });
 
 describe("WsTransport", () => {

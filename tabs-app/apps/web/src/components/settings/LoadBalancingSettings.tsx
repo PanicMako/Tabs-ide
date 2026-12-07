@@ -4,6 +4,7 @@ import { useT } from "~/i18n/I18nProvider";
 import {
   connectedEnvironmentIds,
   environmentConfig,
+  environmentKind,
   onEnvironmentApiRegistryEvent,
 } from "~/connection/environmentApiRegistry";
 import { weightFor } from "~/lib/loadBalancing";
@@ -24,10 +25,12 @@ export function LoadBalancingSettings() {
   useEffect(() => onEnvironmentApiRegistryEvent(() => setRevision((value) => value + 1)), []);
   const machines = useMemo(
     () =>
-      connectedEnvironmentIds().map((id) => ({
-        id,
-        label: environmentConfig(id)?.environment.label ?? id,
-      })),
+      connectedEnvironmentIds()
+        .filter((id) => environmentKind(id) === "tabs")
+        .map((id) => ({
+          id,
+          label: environmentConfig(id)?.environment.label ?? id,
+        })),
     // The registry changes without a prop changing, so `revision` stands in for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [revision],

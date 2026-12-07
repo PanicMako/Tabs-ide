@@ -1,3 +1,4 @@
+import { useEnvironmentKind } from "~/connection/environmentApiRegistry";
 import { useTeammatesData } from "../teammates/useTeammates";
 import {
   createContext,
@@ -78,10 +79,16 @@ export function QuickActionsHost({
   execute,
   disabled,
   projectPicker,
-}: ActionContext & { children: ReactNode; projectPicker?: ProjectPicker }) {
+  environmentId,
+}: ActionContext & {
+  children: ReactNode;
+  projectPicker?: ProjectPicker;
+  environmentId?: string | null | undefined;
+}) {
   const settings = useSettings((s) => s.quickActions);
   const sessionSearchEnabled = useSettings((s) => s.sessionSearchEnabled);
   const teammatesEnabled = useSettings((s) => s.teammatesEnabled);
+  const showTeammates = useEnvironmentKind(environmentId) === "tabs" && teammatesEnabled;
   const teammateName = useTeammatesData().active?.name;
   const keybindings = useKeybindings();
   const extraActions = useLauncherExtraActions();
@@ -324,7 +331,7 @@ export function QuickActionsHost({
                     [
                       ...settings.hiddenActions,
                       ...(sessionSearchEnabled ? [] : ["session-search"]),
-                      ...(teammatesEnabled ? [] : ["ask-teammate"]),
+                      ...(showTeammates ? [] : ["ask-teammate"]),
                     ],
                     settings.customActions,
                     extraActions,

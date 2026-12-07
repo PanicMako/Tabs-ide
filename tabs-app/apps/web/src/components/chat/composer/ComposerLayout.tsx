@@ -48,7 +48,7 @@ export interface ComposerSlots {
 export interface ComposerLayoutProps {
   readonly slots: ComposerSlots;
   readonly drafts: ComposerDraftsModel;
-  readonly queue: ComposerQueueModel;
+  readonly queue?: ComposerQueueModel | undefined;
   readonly cardRef: RefObject<HTMLDivElement | null>;
   readonly controlsRef: RefObject<HTMLDivElement | null>;
   readonly isDragOver: boolean;
@@ -274,7 +274,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
 
   return (
     <div ref={rootRef} className="composer">
-      {sheet !== null && (
+      {(sheet === "drafts" || (sheet === "queue" && props.queue)) && (
         <ComposerSheet
           kind={sheet}
           drafts={props.drafts}
@@ -283,7 +283,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
           onClose={closeSheet}
         />
       )}
-      {props.queue.items.length > 0 && sheet !== "queue" && (
+      {props.queue && props.queue.items.length > 0 && sheet !== "queue" && (
         <UpNextStrip
           queue={props.queue}
           open={false}
@@ -336,10 +336,12 @@ export function ComposerLayout(props: ComposerLayoutProps) {
               open={sheet === "drafts"}
               onToggle={() => toggleSheet("drafts")}
             />
-            <FoldedTools reducedMotion={reducedMotion}>
-              {attachButton}
-              {sendLaterButton}
-            </FoldedTools>
+            {(attachButton || props.queue) && (
+              <FoldedTools reducedMotion={reducedMotion}>
+                {attachButton}
+                {props.queue && sendLaterButton}
+              </FoldedTools>
+            )}
             <SpeakOrSend slots={slots} />
           </div>
         </div>

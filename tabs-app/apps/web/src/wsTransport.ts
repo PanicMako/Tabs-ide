@@ -1,4 +1,8 @@
 import {
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type WsPush,
   type WsPushChannel,
   type WsPushMessage,
@@ -48,7 +52,9 @@ interface QueuedOutboundMessage {
 export interface WsTransportOptions {
   readonly url?: string;
   readonly environmentId?: string;
+  readonly environmentKind?: "tabs" | "t3";
   readonly refreshUrl?: () => Promise<string>;
+  readonly onHandshakeError?: (error: Error) => void;
   readonly protocol?: "legacy" | "rpc";
 }
 
@@ -64,6 +70,55 @@ interface RpcSubscription {
 }
 
 type TransportState = "connecting" | "open" | "reconnecting" | "closed" | "disposed";
+
+export class UnsupportedOnT3Error extends Error {
+  readonly _tag = "UnsupportedOnT3Error";
+
+  constructor(readonly method: string) {
+    super(`${method} is unsupported on T3.`);
+  }
+}
+
+// Stock T3 0.1.12 serves these thread, configuration and Git operations. Keep stock
+// workers isolated from Tabs' workspace, Code-OSS, and automation integrations.
+const stockT3Methods: ReadonlySet<string> = new Set([
+  WS_METHODS.serverGetConfig,
+  WS_METHODS.subscribeServerConfig,
+  WS_METHODS.vcsRefreshStatus,
+  WS_METHODS.vcsListRefs,
+  WS_METHODS.vcsRefreshBranch,
+  WS_METHODS.subscribeVcsBranch,
+  WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
+  WS_METHODS.gitRunStackedAction,
+  ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+  ORCHESTRATION_V2_WS_METHODS.launchThread,
+  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+  ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+  ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+  ORCHESTRATION_V2_WS_METHODS.getThreadTitles,
+  ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+  ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+  ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+  ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,
+  ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+  ORCHESTRATION_V2_WS_METHODS.getTurnDiff,
+  ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
+  ORCHESTRATION_V2_WS_METHODS.searchThread,
+  ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+]);
+
+const stockT3Commands: ReadonlySet<string> = new Set([
+  "thread.archive",
+  "thread.unarchive",
+  "thread.delete",
+  "thread.metadata.update",
+  "thread.model-selection.set",
+  "thread.runtime-mode.set",
+  "thread.interaction-mode.set",
+  "message.dispatch",
+  "run.interrupt",
+  "runtime-request.respond",
+]);
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
@@ -97,7 +152,10 @@ const rpcError = (value: unknown, fallback: string): Error => {
     typeof value === "object" &&
     value !== null &&
     "_tag" in value &&
-    value._tag === "SourceControlRepositoryError" &&
+    (value._tag === "SourceControlRepositoryError" ||
+      value._tag === "WorkspaceCompatibilityError" ||
+      value._tag === "GitCommandError" ||
+      value._tag === "GitManagerError") &&
     "detail" in value &&
     typeof value.detail === "string"
   ) {
@@ -162,6 +220,7 @@ function resolveWsUrlFromLocation(): string | null {
 
 export class WsTransport {
   private ws: WebSocket | null = null;
+  private openingSocket: WebSocket | null = null;
   private nextId = 1;
   private readonly pending = new Map<string, PendingRequest>();
   private readonly listeners = new Map<string, Set<(message: WsPush) => void>>();
@@ -180,7 +239,9 @@ export class WsTransport {
   private url: string;
   private readonly configuredUrl: string | undefined;
   public readonly environmentId: string | undefined;
+  public readonly environmentKind: "tabs" | "t3";
   private readonly refreshUrl: (() => Promise<string>) | undefined;
+  private readonly onHandshakeError: ((error: Error) => void) | undefined;
   private refreshingRemoteTicket = false;
   private readonly protocol: "legacy" | "rpc";
   private readonly rpcSubscriptions = new Set<RpcSubscription>();
@@ -190,7 +251,9 @@ export class WsTransport {
     const options = typeof input === "string" ? { url: input } : (input ?? {});
     this.configuredUrl = options.url;
     this.environmentId = options.environmentId;
+    this.environmentKind = options.environmentKind ?? "tabs";
     this.refreshUrl = options.refreshUrl;
+    this.onHandshakeError = options.onHandshakeError;
     this.protocol = options.protocol ?? "rpc";
     this.url = this.resolveUrl(options.url);
     this.connect();
@@ -205,6 +268,7 @@ export class WsTransport {
 
   /** Issue a short-lived ticket for a device HTTP request or socket upgrade. */
   async authorizeDeviceMedia(raw: string): Promise<string> {
+    this.assertEnvironmentMethod("device.authorizeMedia");
     const endpoint = new URL(raw);
     const origin = new URL(this.resolveHttpUrl("/")).origin;
     const httpOrigin = endpoint.origin.replace(/^ws/, "http");
@@ -246,6 +310,13 @@ export class WsTransport {
     return endpoint.href;
   }
 
+  private withEnvironmentProtocol(raw: string): string {
+    if (this.environmentKind !== "t3") return raw;
+    const url = new URL(raw);
+    url.searchParams.set(ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_PROTOCOL_VERSION_TEXT);
+    return url.toString();
+  }
+
   private resolveUrl(explicitUrl?: string): string {
     if (explicitUrl && explicitUrl.length > 0) {
       return explicitUrl;
@@ -277,6 +348,7 @@ export class WsTransport {
     if (typeof method !== "string" || method.length === 0) {
       throw new Error("Request method is required");
     }
+    this.assertEnvironmentMethod(method, params);
 
     if (options?.signal?.aborted) {
       throw new Error("Request aborted");
@@ -414,6 +486,12 @@ export class WsTransport {
     onComplete?: () => void,
     onDisconnect?: () => void,
   ): () => void {
+    try {
+      this.assertEnvironmentMethod(method);
+    } catch (error) {
+      onError(asError(error, "Could not subscribe to server stream."));
+      return () => {};
+    }
     const subscription: RpcSubscription = {
       requestId: null,
       method,
@@ -434,6 +512,28 @@ export class WsTransport {
         subscription.requestId = null;
       }
     };
+  }
+
+  private assertEnvironmentMethod(method: string, payload?: unknown): void {
+    if (this.environmentKind !== "t3") return;
+
+    let unsupportedMethod = method;
+    if (method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {
+      const command = payload as { type?: unknown; dispatchMode?: { type?: unknown } } | null;
+      const type = command?.type;
+      if (typeof type === "string") {
+        if (stockT3Commands.has(type)) {
+          if (type !== "message.dispatch" || command?.dispatchMode?.type === "start_immediately")
+            return;
+        }
+        unsupportedMethod = `orchestration.${type}`;
+      }
+    } else if (stockT3Methods.has(method)) {
+      return;
+    }
+
+    console.debug(`Blocked unsupported T3 RPC: ${unsupportedMethod}`);
+    throw new UnsupportedOnT3Error(unsupportedMethod);
   }
 
   private interruptRpcRequest(requestId: string): void {
@@ -536,6 +636,8 @@ export class WsTransport {
     this.disconnectRpcSubscriptions();
     this.rpcSubscriptions.clear();
     this.outboundQueue.length = 0;
+    this.openingSocket?.close();
+    this.openingSocket = null;
     this.ws?.close();
     this.ws = null;
   }
@@ -620,7 +722,9 @@ export class WsTransport {
       if (!useCurrentUrl) {
         this.url = this.resolveUrl(this.configuredUrl);
       }
+      this.url = this.withEnvironmentProtocol(this.url);
       ws = new WebSocket(this.url);
+      this.openingSocket = ws;
     } catch {
       console.warn("WebSocket failed to initialize; scheduling reconnect");
       this.scheduleReconnect();
@@ -634,6 +738,8 @@ export class WsTransport {
     }, 5000);
 
     ws.addEventListener("open", () => {
+      if (this.disposed) return;
+      if (this.openingSocket === ws) this.openingSocket = null;
       if (this.connectionTimeoutTimer !== null) {
         clearTimeout(this.connectionTimeoutTimer);
         this.connectionTimeoutTimer = null;
@@ -653,11 +759,18 @@ export class WsTransport {
     });
 
     ws.addEventListener("close", () => {
+      const handshakeError =
+        this.openingSocket === ws && this.environmentKind === "t3" && !this.disposed
+          ? new Error(
+              "Could not open the authenticated T3 Code connection. Reconnect and try again.",
+            )
+          : null;
+      if (this.openingSocket === ws) this.openingSocket = null;
       if (this.connectionTimeoutTimer !== null) {
         clearTimeout(this.connectionTimeoutTimer);
         this.connectionTimeoutTimer = null;
       }
-      if (this.ws === ws) {
+      if (this.ws === ws || handshakeError) {
         this.ws = null;
         for (const listener of this.closeListeners) listener();
         this.outboundQueue.length = 0;
@@ -669,9 +782,10 @@ export class WsTransport {
           pending.onAbort?.();
           this.pending.delete(id);
           acknowledgeRpcRequest(id);
-          pending.reject(new Error("WebSocket connection closed."));
+          pending.reject(handshakeError ?? new Error("WebSocket connection closed."));
         }
       }
+      if (handshakeError) this.onHandshakeError?.(handshakeError);
       if (this.disposed) {
         this.state = "disposed";
         return;
@@ -687,6 +801,10 @@ export class WsTransport {
       // `scheduleReconnect` is idempotent (guards on an in-flight timer), so the
       // subsequent `close` (if any) won't double-connect.
       console.warn("WebSocket connection error", { type: event.type });
+      if (this.environmentKind === "t3" && this.openingSocket === ws) {
+        ws.close();
+        return;
+      }
       if (this.ws !== ws && !this.disposed) {
         this.scheduleReconnect();
       }

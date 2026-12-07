@@ -1267,6 +1267,7 @@ export function applyThreadProjection(
   state: AppState,
   projection: OrchestrationV2ThreadProjection,
   environmentId?: EnvironmentId,
+  environmentKind: "tabs" | "t3" = "tabs",
 ): AppState {
   const existing = state.threads.find(
     (t) =>
@@ -1376,6 +1377,19 @@ export function applyThreadProjection(
   );
   const activeRunId = activeRun?.id ?? null;
   const activeRunUserMessageId = activeRun?.userMessageId ?? null;
+  const stockT3 = environmentKind === "t3";
+  const completedStockRunIds = stockT3
+    ? new Set(projection.runs.filter((run) => run.status === "completed").map((run) => run.id))
+    : undefined;
+  const stockAssistantsByRun = stockT3
+    ? new Map(
+        ownMessages.flatMap((message) =>
+          message.role === "assistant" && message.runId
+            ? [[message.runId, message.id] as const]
+            : [],
+        ),
+      )
+    : undefined;
 
   const updatedThread: Thread = {
     id: projection.thread.id,
@@ -1435,26 +1449,40 @@ export function applyThreadProjection(
     titleRegeneration: existing?.titleRegeneration ?? null,
     branch: projection.thread.branch ?? null,
     worktreePath: projection.thread.worktreePath ?? null,
-    turnDiffSummaries: projection.checkpoints.map((cp) => ({
-      turnId: (cp as any).turnId ?? TurnId.makeUnsafe(cp.id),
-      completedAt: toIsoDate(cp.capturedAt),
-      status: cp.status,
-      assistantMessageId: (cp as any).assistantMessageId ?? undefined,
-      checkpointTurnCount: (cp as any).checkpointTurnCount ?? cp.ordinalWithinScope,
-      checkpointRef: cp.ref,
-      files: cp.files.map((f) => ({ ...f })),
-      ...(cp.repositories
-        ? {
-            repositories: cp.repositories.map(
-              ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
-                name: name || repositoryPath.split(/[\\/]/).at(-1) || "Repository",
-                pathPrefix,
-                checkoutPath,
-              }),
-            ),
-          }
-        : {}),
-    })),
+    turnDiffSummaries: projection.checkpoints
+      .filter(
+        (cp) =>
+          !stockT3 ||
+          (cp.appRunOrdinal !== null &&
+            cp.runId !== null &&
+            completedStockRunIds?.has(cp.runId) &&
+            (cp.status === "ready" || cp.status === "missing")),
+      )
+      .map((cp) => ({
+        turnId: (cp as any).turnId ?? TurnId.makeUnsafe(cp.id),
+        completedAt: toIsoDate(cp.capturedAt),
+        status: cp.status,
+        assistantMessageId:
+          stockT3 && cp.runId !== null
+            ? stockAssistantsByRun?.get(cp.runId)
+            : ((cp as any).assistantMessageId ?? undefined),
+        checkpointTurnCount: stockT3
+          ? (cp.appRunOrdinal ?? undefined)
+          : ((cp as any).checkpointTurnCount ?? cp.ordinalWithinScope),
+        checkpointRef: cp.ref,
+        files: cp.files.map((f) => ({ ...f })),
+        ...(cp.repositories
+          ? {
+              repositories: cp.repositories.map(
+                ({ name, repositoryPath, pathPrefix, checkoutPath }) => ({
+                  name: name || repositoryPath.split(/[\\/]/).at(-1) || "Repository",
+                  pathPrefix,
+                  checkoutPath,
+                }),
+              ),
+            }
+          : {}),
+      })),
     // Tool calls, commands and errors live in the projection's turn items, not its messages.
     activities: mergeTurnItemActivities(
       existing?.activities,
