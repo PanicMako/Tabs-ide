@@ -193,7 +193,7 @@ import {
   clampCollapsedComposerCursor,
   type ComposerTrigger,
   collapseExpandedComposerCursor,
-  detectComposerTrigger,
+  detectComposerTrigger as detectBaseComposerTrigger,
   expandCollapsedComposerCursor,
   isOvermindComposerPrompt,
   overmindSendText,
@@ -360,7 +360,11 @@ import {
   markMachineSwitch,
   pickBalancedComposerMachine,
 } from "~/lib/loadBalancing";
-import { sendT3WorkerMessage, T3_ACTIVE_RUN_MESSAGE } from "~/lib/t3WorkerThread";
+import {
+  sendT3WorkerMessage,
+  T3_ACTIVE_RUN_MESSAGE,
+  T3_UNBORN_CHECKOUT_CONFIRMATION,
+} from "~/lib/t3WorkerThread";
 import {
   getProviderModelCapabilities,
   getProviderModels,
@@ -555,8 +559,16 @@ import {
 } from "./ChatView.logic";
 import { scopedThreadKey, scopeThreadRef } from "@tabs/client-runtime/environment";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import {
+  claimsMachineMention,
+  resolveMentionAtSend,
+} from "./remoteMachines/agents/mentionRegistry";
 
 const noop = () => {};
+
+/** `@stu` that starts a machine name opens the machine picker, not the file menu. */
+const detectComposerTrigger = (text: string, cursor: number) =>
+  detectBaseComposerTrigger(text, cursor, { ignoreMention: claimsMachineMention });
 
 const ATTACHMENT_PREVIEW_HANDOFF_TTL_MS = 5000;
 const IMAGE_SIZE_LIMIT_LABEL = `${Math.round(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / (1024 * 1024))}MB`;
@@ -5588,7 +5600,23 @@ export default function ChatView({
       onAdvanceActivePendingUserInput();
       return;
     }
-    const promptForSend = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
+    const promptBeforeRouting = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
+    // A message that ends in `@machine` or `@auto` is routed there and sent without that word.
+    const mentionRoute =
+      queued || dictatedDraft || isT3Worker ? null : resolveMentionAtSend(promptBeforeRouting);
+    if (mentionRoute) {
+      promptRef.current = mentionRoute.text;
+      setPrompt(mentionRoute.text);
+      if (mentionRoute.warning) {
+        toastManager.add({ type: "warning", ...mentionRoute.warning });
+        return false;
+      }
+      if (mentionRoute.target && mentionRoute.target.environmentId !== environmentId) {
+        void onMachineChange(mentionRoute.target);
+        return false;
+      }
+    }
+    const promptForSend = mentionRoute?.text ?? promptBeforeRouting;
     if (isT3Worker) {
       if (t3RunActive || queued || !activeProject) return false;
       if (
@@ -5652,7 +5680,11 @@ export default function ChatView({
           },
           activeProject.cwd,
           submission.existingThread,
+          async () =>
+            (await confirm(T3_UNBORN_CHECKOUT_CONFIRMATION)) &&
+            composerScopeRef.current === scopeForSend,
         );
+        if (projection === undefined) return false;
         if (projection) applyThreadProjectionToAtoms(projection, environmentId);
         if (t3SubmissionRef.current === submission) t3SubmissionRef.current = null;
         if (composerScopeRef.current === scopeForSend && promptRef.current === promptForSend) {
@@ -7025,7 +7057,7 @@ export default function ChatView({
           branch: null,
           worktreePath: null,
         });
-        actions.setPrompt(nextId, prompt);
+        actions.setPrompt(nextId, getThreadDraftPrompt());
         actions.setModelSelection(nextId, selectedModelSelection);
         await navigate({
           to: "/$environmentId/$threadId",
@@ -7055,7 +7087,7 @@ export default function ChatView({
       runtimeMode,
       interactionMode,
       draftThread?.envMode,
-      prompt,
+      getThreadDraftPrompt,
       selectedModelSelection,
       navigate,
       clearProjectDraftThreadId,

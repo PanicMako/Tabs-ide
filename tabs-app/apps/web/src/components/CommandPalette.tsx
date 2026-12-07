@@ -137,6 +137,7 @@ import "./project-source-picker.css";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { ProjectFavicon } from "./Sidebar";
+import { useAgentsPaletteGroups } from "./remoteMachines/agents/usePaletteGroups";
 import {
   copyPromptLink,
   draftPromptLinks,
@@ -1114,7 +1115,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add({
             type: "info",
             title: t("No linked environments"),
-            description: t("Pair another Tabs server in Settings → Connections."),
+            description: t("Pair another Tabs server in Settings → Remote Machines."),
           });
         }
       },
@@ -1281,7 +1282,11 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems });
+  const agentsPaletteGroups = useAgentsPaletteGroups();
+  const rootGroups = [
+    ...agentsPaletteGroups,
+    ...buildRootGroups({ actionItems, recentThreadItems }),
+  ];
 
   const activeGroups = useMemo(() => {
     if (addProjectCloneFlow) {

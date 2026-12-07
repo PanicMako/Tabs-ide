@@ -11,6 +11,7 @@ import { projectsAtom } from "~/state/threads";
 import type { Thread } from "~/types";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import GitNextStep from "../remoteMachines/gitHandoff/GitNextStep";
 
 type Action = { kind: "push" | "pr" } | { kind: "fetch"; cwd: string };
 
@@ -39,7 +40,7 @@ function remoteGitError(error: unknown) {
   return message;
 }
 
-export function T3GitHandoff({
+function T3GitHandoffClassic({
   branch,
   cwd,
   environmentId,
@@ -204,4 +205,8 @@ export function T3GitHandoff({
       </MenuPopup>
     </Menu>
   );
+}
+
+export function T3GitHandoff(props: Parameters<typeof T3GitHandoffClassic>[0]) {
+  return <GitNextStep thread={props.thread} environmentId={props.environmentId} />;
 }
