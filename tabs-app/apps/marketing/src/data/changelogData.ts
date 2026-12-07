@@ -21,15 +21,51 @@ export interface ChangelogRelease {
   }[];
 }
 
-export const TOTAL_TAGS_COUNT = 198;
+export const TOTAL_TAGS_COUNT = 206;
 
 export const changelogData: ChangelogRelease[] = [
+  {
+    tag: "v2.14.0",
+    title: "Split your terminals, review pull requests, and pick up where you left off",
+    date: "December 8, 2026",
+    shortDate: "Dec 8",
+    isLatest: true,
+    type: "feature",
+    summary:
+      "Tabs 2.14.0 gives project terminals a workspace of their own in Dock. Pull requests open into a dedicated review workspace, and the new Workspace Tour walks you through the tools in your project.",
+    highlights: [
+      "Split Dock terminals, run saved commands, and clip output to a chat draft.",
+      "Review pull requests in a dedicated workspace and attach screenshots or text logs.",
+      "Name browser captures and search, preview, or delete them from Worktrees & Storage.",
+      "Start from an issue, set up remote machines, and choose from five desktop icon finishes on Windows and Linux.",
+    ],
+    categories: [],
+  },
+  {
+    tag: "v2.13.0",
+    title: "Code now runs on VS Code 1.149",
+    date: "December 6, 2026",
+    shortDate: "Dec 6",
+    type: "feature",
+    summary: "Tabs 2.13.0 updates the built-in editor and its bundled GitHub Copilot extension.",
+    highlights: ["Code uses VS Code 1.149.0.", "GitHub Copilot in Code moves to version 0.77.0."],
+    categories: [],
+  },
+  {
+    tag: "v2.12.1",
+    title: "Protect your GitHub Copilot sign-in during Tabs updates",
+    date: "December 6, 2026",
+    shortDate: "Dec 6",
+    type: "patch",
+    summary: "Tabs keeps your encrypted Code login available for recovery if it can't read it after an update.",
+    highlights: ["Tabs restores the saved login when it can read it again and keeps any newer sign-in."],
+    categories: [],
+  },
   {
     tag: "v2.12.0",
     title: "Hand the agent the exact tab, device or window, and correct it with My turn",
     date: "November 29, 2026",
     shortDate: "Nov 29",
-    isLatest: true,
     type: "feature",
     summary:
       "Tabs 2.12.0 lets you give an agent exactly what you mean: a browser tab, a terminal session, a toolbar app, a simulator, or a desktop window. When the agent gets one step wrong, take over for that step and hand control back without restarting the task.",

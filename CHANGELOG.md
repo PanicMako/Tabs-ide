@@ -2,6 +2,26 @@
 
 All notable changes to Tabs IDE will be documented in this file.
 
+## [v2.14.0] - 2026-12-08
+
+### Split your terminals, review pull requests, and pick up where you left off
+
+Tabs 2.14.0 gives project terminals a workspace of their own in Dock. Pull requests open into a dedicated review workspace, and the new Workspace Tour walks you through the tools in your project.
+
+### What changed
+
+- **Dock** keeps shells and saved commands in tabs you can arrange side by side or stack. Run an interactive command in Live, switch to Read to search its output, and collect useful lines in the clip tray to add to a chat draft. Close a finished tab and reopen its saved preset from the sidebar.
+- **Pull requests** open in a dedicated review workspace with the summary, changed files, evidence, commits, and activity close at hand. Drag in or paste a PNG screenshot or a text log to attach evidence to the revision you reviewed.
+- **Browser captures** can be named when you save them, with a folder you can remember for next time. Open **Worktrees & Storage** to search, preview, and delete selected screenshots and recordings from the capture library.
+- **Workspace Tour** tracks your progress as you try Tabs features in a real project. Tabs remembers your workspace so you can return to the project you had open.
+- **Start from an issue** opens from the command palette and turns an issue link, title, and acceptance criteria into an editable plan draft. When an agent asks a question, picking a suggested answer moves you to the next question or sends your reply. You can also write your own answer.
+- **Remote machines** guide you through setting up SSH connections from Settings. For a compatible T3 worker, push the worker branch and fetch it into your local checkout to continue there.
+- **Tabs identity** offers five desktop icon finishes on Windows and Linux. The workspace chrome also adapts to available space and zoom around the window controls on macOS, Windows, and Linux.
+
+### Upgrade notes
+
+- On Windows, unpin and pin Tabs again if a pinned taskbar shortcut still shows the previous icon.
+
 ## [v2.13.0] - 2026-12-06
 
 ### Code now runs on VS Code 1.149
