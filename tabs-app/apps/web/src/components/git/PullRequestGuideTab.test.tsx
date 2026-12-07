@@ -70,5 +70,6 @@ describe("PullRequestGuideTab", () => {
     );
     expect(html).toContain("earlier version");
     expect(html).toContain("Rewrite for the latest");
+    expect(html).not.toContain("+added line");
   });
 });

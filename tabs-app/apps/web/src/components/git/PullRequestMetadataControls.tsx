@@ -8,7 +8,7 @@ import type {
   GitPullRequestComment,
   GitPullRequestAction,
 } from "@tabs/contracts";
-import { User, Tag, Check, X, AlertCircle } from "lucide-react";
+import { User, Tag, Check, X, AlertCircle, MessageCircle } from "lucide-react";
 import { AssistantBubbleIcon } from "../AssistantBubbleIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -309,18 +309,18 @@ function EditableComment({
   };
 
   return (
-    <div className="rounded-lg border border-border/70 bg-card p-3 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="size-5 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-foreground">
+    <article className="git-pr-review-list space-y-2 border border-border/70 bg-card p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="size-6 shrink-0 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-foreground">
             {comment.author?.login?.slice(0, 1).toUpperCase() ?? "?"}
           </span>
           <span className="text-xs font-semibold text-foreground">
             @{comment.author?.login ?? "Unknown"}
           </span>
-          <span className="text-[11px] text-muted-foreground">
+          <time dateTime={comment.createdAt} className="text-xs text-muted-foreground">
             {new Date(comment.createdAt).toLocaleString()}
-          </span>
+          </time>
         </div>
         {onEdit && draft === null ? (
           <button
@@ -380,7 +380,7 @@ function EditableComment({
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
@@ -410,8 +410,9 @@ export function PullRequestActivityView({
 
   if (!hasContent) {
     return (
-      <div className="py-6 text-center text-sm text-muted-foreground">
-        No formal reviews or conversation comments on this pull request yet.
+      <div className="git-pr-empty">
+        <MessageCircle aria-hidden="true" className="size-5" />
+        <p>No reviews or comments yet.</p>
       </div>
     );
   }
@@ -421,9 +422,7 @@ export function PullRequestActivityView({
       {/* Formal Reviews */}
       {reviews.length > 0 ? (
         <div className="space-y-2">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Formal Reviews ({reviews.length})
-          </h4>
+          <h4 className="text-sm font-semibold">Formal Reviews ({reviews.length})</h4>
           <div className="space-y-2">
             {reviews.map((review) => {
               const state = review.state.toUpperCase();
@@ -444,20 +443,23 @@ export function PullRequestActivityView({
               return (
                 <div
                   key={review.id}
-                  className="rounded-lg border border-border/70 bg-card p-3 space-y-2"
+                  className="git-pr-review-list space-y-2 border border-border/70 bg-card p-3"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="size-5 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="size-6 shrink-0 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-foreground">
                         {review.author?.login?.slice(0, 1).toUpperCase() ?? "?"}
                       </span>
                       <span className="text-xs font-semibold text-foreground">
                         @{review.author?.login ?? "Unknown"}
                       </span>
                       {review.submittedAt ? (
-                        <span className="text-[11px] text-muted-foreground">
+                        <time
+                          dateTime={review.submittedAt}
+                          className="text-xs text-muted-foreground"
+                        >
                           {new Date(review.submittedAt).toLocaleString()}
-                        </span>
+                        </time>
                       ) : null}
                     </div>
                     <Badge variant={badgeVariant} className={`text-xs capitalize ${badgeClass}`}>
@@ -493,9 +495,7 @@ export function PullRequestActivityView({
       {/* Conversation Comments */}
       {comments.length > 0 ? (
         <div className="space-y-2">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Conversation ({comments.length})
-          </h4>
+          <h4 className="text-sm font-semibold">Conversation ({comments.length})</h4>
           <div className="space-y-2">
             {comments.map((comment) => (
               <EditableComment

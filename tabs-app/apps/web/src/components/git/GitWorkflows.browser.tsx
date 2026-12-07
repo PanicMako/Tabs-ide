@@ -1,12 +1,18 @@
-import type { GitEnvironmentResult, GitStatusFile, NativeApi } from "@tabs/contracts";
+import { RegistryProvider } from "@effect/atom-react";
+import { EnvironmentId, ProjectId } from "@tabs/contracts";
+import type { GitEnvironmentResult, GitStatusFile, NativeApi, ServerConfig } from "@tabs/contracts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createRef } from "react";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import "../../index.css";
+import "./GitToolV2.css";
 import { environmentApi } from "../../connection/environmentApiRegistry";
+import { serverConfigAtom } from "../../state/settings";
+import { projectsAtom } from "../../state/threads";
+import type { Project } from "../../types";
 import { useScopedStateStore } from "../../state/scopedStateStore";
 import { gitStatusQueryOptions } from "../../lib/gitReactQuery";
 import { ChangesPanel, FileRow } from "./ChangesPanel";
@@ -21,6 +27,7 @@ import { PRsPanel } from "./PRsPanel";
 vi.mock("../../connection/environmentApiRegistry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connection/environmentApiRegistry")>()),
   environmentApi: vi.fn(),
+  isPrimaryEnvironment: () => true,
 }));
 
 const environment = (authenticated: boolean): GitEnvironmentResult => ({
@@ -163,6 +170,42 @@ describe("Git workflow interaction states", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Recovered panel"));
   });
 
+  it("truncates the directory and filename within a narrow change row", async () => {
+    const directory = "src/components/saved-workspace";
+    const filename = "WorkspaceRestoreWithSeveralConnectedEnvironments.test.tsx";
+    const path = `${directory}/${filename}`;
+    const openDiff = vi.fn();
+    await using _ = await mount(
+      <div style={{ width: 264 }}>
+        <FileRow
+          f={{
+            path,
+            staged: false,
+            unstaged: true,
+            conflicted: false,
+            untracked: false,
+            insertions: 2,
+            deletions: 1,
+          }}
+          staged={false}
+          onOpenDiff={openDiff}
+          onToggleStage={vi.fn()}
+        />
+      </div>,
+    );
+    const directoryLabel = page
+      .getByText(`${directory}/`, { exact: true })
+      .element() as HTMLElement;
+    const filenameLabel = page.getByText(filename, { exact: true }).element() as HTMLElement;
+    for (const label of [directoryLabel, filenameLabel]) {
+      expect(label.clientWidth).toBeGreaterThan(0);
+      expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+      expect(getComputedStyle(label).textOverflow).toBe("ellipsis");
+    }
+    await page.getByRole("button", { name: `Open full diff for ${path}` }).click();
+    expect(openDiff).toHaveBeenCalledWith(expect.objectContaining({ path }));
+  });
+
   it("routes a change-row diff through its injected environment API", async () => {
     const diff = vi.fn().mockResolvedValue({ patch: "@@ -1 +1 @@\n-old\n+new" });
     const remoteApi = { git: { diff } } as unknown as NativeApi;
@@ -197,6 +240,15 @@ describe("Git workflow interaction states", () => {
   });
 
   it("transitions repository pull requests through provider-backed state filters", async () => {
+    const project = {
+      id: ProjectId.make("remote-pr-project"),
+      environmentId: EnvironmentId.make("remote-pr-environment"),
+      name: "Example",
+      cwd: "/workspace",
+      defaultModelSelection: null,
+      expanded: true,
+      scripts: [],
+    } satisfies Project;
     const capabilities = {
       provider: "azure-devops" as const,
       diff: true,
@@ -212,6 +264,23 @@ describe("Git workflow interaction states", () => {
       baseBranch: "main",
       headBranch: `feature/${state}`,
       state,
+      body: "Pull request description for review.",
+      headSha: "f00d1234abcd",
+      checks: [
+        { name: "Unit tests", workflowName: "CI", status: "completed", conclusion: "success" },
+        { name: "Lint", workflowName: "CI", status: "completed", conclusion: "failure" },
+      ],
+      files: [
+        {
+          path: "src/review.ts",
+          status: "modified" as const,
+          additions: 1,
+          deletions: 0,
+          patch: null,
+          patchTruncated: false,
+        },
+      ],
+      commits: [{ sha: "abcdef123", subject: "Update review workflow", authors: [] }],
     });
     const listPullRequests = vi.fn().mockImplementation(({ state }: { state?: string }) =>
       Promise.resolve({
@@ -221,7 +290,31 @@ describe("Git workflow interaction states", () => {
       }),
     );
     const mutatePullRequest = vi.fn().mockResolvedValue({ pullRequest: pullRequest("open") });
+    const label = "ReleaseBlockedByUpstreamWorkspaceConfiguration".repeat(4);
+    const listFilteredPullRequests = vi.fn().mockResolvedValue({
+      entries: [
+        {
+          ...pullRequest("open"),
+          isDraft: false,
+          labels: [{ name: label }],
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+      truncated: false,
+    });
     const api = {
+      pullRequests: {
+        list: listFilteredPullRequests,
+        filesViewed: vi.fn().mockResolvedValue({ files: [], truncated: false }),
+        reviewGuide: vi
+          .fn()
+          .mockResolvedValue({ guide: null, run: null, currentHeadSha: "f00d1234abcd" }),
+        listReviewEvidence: vi
+          .fn()
+          .mockResolvedValue({ items: [], currentHeadSha: "f00d1234abcd" }),
+        listReviewWorkflow: vi.fn().mockResolvedValue({ runs: [], currentHeadSha: "f00d1234abcd" }),
+      },
       git: {
         listPullRequests,
         mutatePullRequest,
@@ -235,20 +328,51 @@ describe("Git workflow interaction states", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     await using _ = await mount(
-      <QueryClientProvider client={queryClient}>
-        <GitApiProvider api={api} scopeKey="remote-pr-environment">
-          <PRsPanel
-            cwd="/workspace"
-            environmentId="remote-pr-environment"
-            branchName="feature/open"
-            onOpenCreatePR={vi.fn()}
-          />
-        </GitApiProvider>
-      </QueryClientProvider>,
+      <RegistryProvider
+        initialValues={[
+          [projectsAtom, [project]],
+          [
+            serverConfigAtom,
+            {
+              environment: { environmentId: project.environmentId },
+              settings: { reviewGuidesEnabled: true },
+            } as ServerConfig,
+          ],
+        ]}
+      >
+        <QueryClientProvider client={queryClient}>
+          <GitApiProvider api={api} scopeKey="remote-pr-environment">
+            <div className="git-content-scroll h-96 overflow-y-auto">
+              <PRsPanel
+                cwd="/workspace"
+                environmentId="remote-pr-environment"
+                branchName="feature/open"
+                onOpenCreatePR={vi.fn()}
+              />
+              <div className="h-screen" aria-hidden="true" />
+            </div>
+          </GitApiProvider>
+        </QueryClientProvider>
+      </RegistryProvider>,
     );
 
-    await page.getByRole("radio", { name: /^(All repository PRs|Repository)$/ }).click();
+    await page.getByRole("radio", { name: "All repository PRs" }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Open provider result"));
+    const filters = page.getByRole("button", { name: /^Filter pull requests/ });
+    await expect
+      .element(page.getByRole("combobox", { name: "Draft filter" }))
+      .not.toBeInTheDocument();
+    await filters.click();
+    await expect.element(page.getByRole("combobox", { name: "Draft filter" })).toBeVisible();
+    await page.getByRole("radio", { name: "Mine" }).click();
+    await vi.waitFor(() =>
+      expect(listFilteredPullRequests).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: project.id, involvement: "authored" }),
+      ),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(filters).toHaveFocus();
+    await page.getByRole("button", { name: "More actions for pull request 41" }).click();
     await page.getByRole("button", { name: "Enable auto-merge…" }).click();
     await page.getByRole("button", { name: "Enable auto-merge", exact: true }).click();
     await vi.waitFor(() =>
@@ -259,7 +383,101 @@ describe("Git workflow interaction states", () => {
         mergeMethod: "squash",
       }),
     );
-    await page.getByRole("button", { name: "Details" }).click();
+    const detailsButton = page.getByRole("button", { name: "Details" });
+    const scroll = detailsButton.element().closest<HTMLElement>(".git-content-scroll")!;
+    scroll.style.width = "360px";
+    const rowLabel = page.getByText(label, { exact: true });
+    await expect.element(rowLabel).toBeVisible();
+    expect(rowLabel.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      detailsButton.element().getBoundingClientRect().left,
+    );
+    expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+    scroll.style.removeProperty("width");
+    detailsButton.element().focus({ preventScroll: true });
+    scroll.scrollTop = 48;
+    await userEvent.keyboard("{Enter}");
+    const detail = page.getByRole("region", { name: "Pull request #41", exact: true });
+    const back = detail.getByRole("button", { name: "Back to pull requests" });
+    await expect.element(back).toHaveFocus();
+    expect(scroll.scrollTop).toBe(0);
+    await expect
+      .element(detail.getByRole("heading", { name: "Open provider result" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("radio", { name: "Merged", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(detail.getByRole("heading", { name: "Description" })).toBeVisible();
+    await expect.element(detail.getByText("Pull request description for review.")).toBeVisible();
+    const summaryLayout = detail.element().querySelector<HTMLElement>(".git-pr-summary")!;
+    scroll.style.width = "880px";
+    expect(getComputedStyle(summaryLayout).gridTemplateColumns.split(" ")).toHaveLength(2);
+    scroll.style.width = "480px";
+    expect(getComputedStyle(summaryLayout).gridTemplateColumns.split(" ")).toHaveLength(1);
+    scroll.style.removeProperty("width");
+    const summary = detail.getByRole("tab", { name: "Summary" });
+    const evidenceTab = detail.getByRole("tab", { name: "Evidence" });
+    const indicatorColors = new Set<string>();
+    for (const theme of ["tabs-light", "true-black"]) {
+      scroll.dataset.theme = theme;
+      await evidenceTab.click();
+      await expect.element(evidenceTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(summary).toHaveAttribute("aria-selected", "false");
+      const tab = evidenceTab.element();
+      const indicator = getComputedStyle(tab, "::after");
+      expect(indicator.height).toBe("3px");
+      const tabBounds = tab.getBoundingClientRect();
+      const iconBounds = tab.querySelector("svg")!.getBoundingClientRect();
+      const labelBounds = tab.querySelector("span")!.getBoundingClientRect();
+      expect(
+        iconBounds.left - (tabBounds.left + Number.parseFloat(indicator.left)),
+      ).toBeGreaterThanOrEqual(10);
+      expect(
+        tabBounds.right - Number.parseFloat(indicator.right) - labelBounds.right,
+      ).toBeGreaterThanOrEqual(10);
+      indicatorColors.add(indicator.backgroundColor);
+      expect(getComputedStyle(summary.element(), "::after").content).toBe("none");
+      const evidence = detail.getByRole("region", { name: "Review evidence" });
+      await expect.element(evidence.getByText("No evidence attached yet.")).toBeVisible();
+      const dropZone = evidence.getByRole("group", { name: "Add review evidence" });
+      await expect.element(dropZone.getByText("Drag and drop evidence here")).toBeVisible();
+      expect(getComputedStyle(dropZone.element()).borderTopStyle).toBe("dashed");
+      await expect
+        .element(dropZone.getByRole("button", { name: "Choose screenshot or test log" }))
+        .toBeEnabled();
+      await expect.element(detail.getByRole("button", { name: "New workflow" })).toBeEnabled();
+    }
+    expect(indicatorColors.size).toBe(2);
+    delete scroll.dataset.theme;
+    await summary.click();
+    summary.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const code = detail.getByRole("tab", { name: "Code" });
+    await expect.element(code).toHaveFocus();
+    await expect.element(code).toHaveAttribute("aria-selected", "true");
+    const files = detail.getByRole("region", { name: "Changed files" });
+    await expect.element(files.getByRole("button", { name: /src\/review\.ts/ })).toBeVisible();
+    await expect.element(files.getByText("review.ts", { exact: true })).toBeVisible();
+    await expect.element(files.getByRole("progressbar", { name: "Viewed files" })).toBeVisible();
+    await detail.getByRole("tab", { name: "Guide" }).click();
+    await expect
+      .element(detail.getByRole("button", { name: "Write a review guide" }))
+      .toBeEnabled();
+    await detail.getByRole("tab", { name: "Checks" }).click();
+    await expect
+      .element(detail.getByRole("heading", { name: "1 of 2 checks failed" }))
+      .toBeVisible();
+    const failed = detail.getByRole("button", { name: "Failed (1)" });
+    await failed.click();
+    await expect.element(failed).toHaveAttribute("aria-pressed", "true");
+    await expect.element(detail.getByText("Unit tests", { exact: true })).not.toBeInTheDocument();
+    await detail.getByRole("tab", { name: "Activity" }).click();
+    await expect.element(detail.getByText("No reviews or comments yet.")).toBeVisible();
+    await expect.element(detail.getByLabelText("Add review feedback")).toBeVisible();
+    await detail.getByRole("tab", { name: "Commits" }).click();
+    await expect
+      .element(detail.getByRole("list", { name: "Commits" }).getByText("Update review workflow"))
+      .toBeVisible();
+    await summary.click();
     await page.getByRole("button", { name: "Edit title and description" }).click();
     await page.getByRole("textbox", { name: "Title" }).fill("Updated provider title");
     await page.getByRole("textbox", { name: "Description" }).fill("Updated provider description");
@@ -273,12 +491,135 @@ describe("Git workflow interaction states", () => {
         body: "Updated provider description",
       }),
     );
+    await back.click();
+    await expect.element(detailsButton).toHaveFocus();
+    expect(scroll.scrollTop).toBe(48);
+    await expect.element(page.getByRole("radio", { name: "All repository PRs" })).toBeChecked();
+    await expect.element(filters).toHaveAccessibleName("Filter pull requests, 1 active");
+    await filters.click();
+    await expect.element(page.getByRole("radio", { name: "Mine" })).toBeChecked();
+    await page.getByRole("radio", { name: "Everyone" }).click();
+    await userEvent.keyboard("{Escape}");
     await page.getByRole("radio", { name: "Merged", exact: true }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Merged provider result"));
     expect(listPullRequests).toHaveBeenCalledWith({
       cwd: "/workspace",
       state: "merged",
       limit: 20,
+    });
+  });
+
+  it("pins classic GitHub review actions and keeps ordinary discussion comments available", async () => {
+    const firstHead = "a".repeat(40);
+    const newHead = "b".repeat(40);
+    let headSha = firstHead;
+    const capabilities = {
+      provider: "github" as const,
+      diff: true,
+      create: true,
+      search: true,
+      actions: ["comment", "approve", "request_changes", "inline_comment"] as const,
+      mergeMethods: ["merge", "squash"] as const,
+    };
+    const current = () => ({
+      provider: "github" as const,
+      number: 17,
+      title: "Review the displayed revision",
+      url: "https://github.com/tabs/example/pull/17",
+      baseBranch: "main",
+      headBranch: "feature/review",
+      state: "open" as const,
+      headSha,
+      files: [
+        {
+          path: "component.ts",
+          status: "modified" as const,
+          additions: 1,
+          deletions: 1,
+          patch: "@@ -1 +1 @@\n-previous\n+next",
+          patchTruncated: false,
+        },
+      ],
+    });
+    const mutatePullRequest = vi.fn(async () => ({ pullRequest: current() }));
+    const api = {
+      git: {
+        environment: () => Promise.resolve(environment(true)),
+        listPullRequests: vi.fn(async () => ({
+          pullRequests: [current()],
+          hasMore: false,
+          capabilities,
+        })),
+        resolvePullRequest: vi.fn(async () => ({ pullRequest: current(), capabilities })),
+        mutatePullRequest,
+      },
+    } as unknown as NativeApi;
+    vi.mocked(environmentApi).mockResolvedValue(api);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    await using _ = await mount(
+      <QueryClientProvider client={queryClient}>
+        <GitApiProvider api={api} scopeKey="github-review-environment">
+          <PRsPanel
+            cwd="/workspace"
+            environmentId="github-review-environment"
+            branchName="feature/review"
+            onOpenCreatePR={vi.fn()}
+          />
+        </GitApiProvider>
+      </QueryClientProvider>,
+    );
+
+    await page.getByRole("button", { name: "Details" }).click();
+    const detail = page.getByRole("region", { name: "Pull request #17", exact: true });
+    await detail.getByRole("tab", { name: "Code" }).click();
+    await detail.getByRole("button", { name: "Comment on new line 1" }).click();
+    await detail.getByPlaceholder(/Write your review comment/).fill("First revision line.");
+    await detail.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect.poll(() => mutatePullRequest.mock.calls.length).toBe(1);
+    expect(mutatePullRequest).toHaveBeenCalledWith({
+      cwd: "/workspace",
+      reference: "17",
+      action: "inline_comment",
+      expectedHeadSha: firstHead,
+      body: "First revision line.",
+      path: "component.ts",
+      line: 1,
+      side: "right",
+    });
+    await detail.getByRole("tab", { name: "Activity" }).click();
+    const approve = detail.getByRole("button", { name: "Approve", exact: true });
+    await expect.element(approve).toBeEnabled();
+
+    headSha = newHead;
+    await queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => queryKey.includes("pull-request") && queryKey.includes("17"),
+    });
+    await expect.element(detail.getByText(/The pull request changed/)).toBeVisible();
+    await expect.element(approve).toBeDisabled();
+    await detail.getByRole("textbox", { name: "Add review feedback" }).fill("Discussion only.");
+    await detail.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect.poll(() => mutatePullRequest.mock.calls.length).toBe(2);
+    expect(mutatePullRequest).toHaveBeenLastCalledWith({
+      cwd: "/workspace",
+      reference: "17",
+      action: "comment",
+      body: "Discussion only.",
+    });
+
+    await detail.getByRole("button", { name: "Review latest changes" }).click();
+    await expect
+      .element(detail.getByRole("tab", { name: "Code" }))
+      .toHaveAttribute("aria-selected", "true");
+    await detail.getByRole("tab", { name: "Activity" }).click();
+    await approve.click();
+    await expect.poll(() => mutatePullRequest.mock.calls.length).toBe(3);
+    expect(mutatePullRequest).toHaveBeenLastCalledWith({
+      cwd: "/workspace",
+      reference: "17",
+      action: "approve",
+      body: "",
+      expectedHeadSha: newHead,
     });
   });
 

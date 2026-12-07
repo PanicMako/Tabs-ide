@@ -40,6 +40,16 @@ describe("PullRequestChecksSummary", () => {
     expect(stats.state).toBe("failure");
   });
 
+  it("reports skipped checks separately from successful checks", () => {
+    const html = renderToStaticMarkup(
+      <PullRequestChecksView
+        checks={[{ name: "Optional check", status: "completed", conclusion: "skipped" }]}
+      />,
+    );
+    expect(html).toContain("0 passed · 1 skipped");
+    expect(html).toContain("Skipped (1)");
+  });
+
   it("renders rollup badge with failing count when there is a failed check", () => {
     const html = renderToStaticMarkup(<PullRequestChecksRollupBadge checks={sampleChecks} />);
     expect(html).toContain("1 failing");

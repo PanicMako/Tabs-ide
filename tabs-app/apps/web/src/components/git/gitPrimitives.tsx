@@ -156,13 +156,15 @@ export function FilePathLabel({ path, size = "text-[11px]" }: { path: string; si
   const file = parts.pop();
   const dir = parts.join("/");
   const content = (
-    <span className="min-w-0 flex-1 flex items-baseline gap-1.5 truncate">
+    <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
       {dir && (
-        <span className="text-[10px] font-mono text-muted-foreground/60 truncate min-w-0 shrink">
+        <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground/60">
           {dir}/
         </span>
       )}
-      <span className={`${size} font-mono text-foreground/90 shrink-0 font-medium`}>{file}</span>
+      <span className={`${size} min-w-0 truncate font-mono font-medium text-foreground/90`}>
+        {file}
+      </span>
     </span>
   );
   return (

@@ -103,8 +103,8 @@ it("loads the next server page without duplicating rows or carrying cursors acro
   }
 });
 
-it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewer requests", async () => {
-  const detailResult: PullRequestDetail = {
+function detailFixture(title: string): PullRequestDetail {
+  return {
     provider: "tanstack-source",
     capabilities: {
       diff: true,
@@ -149,7 +149,7 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
     workspaceRoot: "/repo",
     repository,
     number: 17,
-    title: "Source actions",
+    title,
     body: "Initial body",
     url: `https://${host}/@${repository}/pull/17`,
     author: { login: "alice", name: null, avatarUrl: null },
@@ -173,6 +173,11 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
     baseComparison: "behind",
     viewer: "bob",
   };
+}
+
+it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewer requests", async () => {
+  const title = "SynchronizeWorkspaceConfigurationWithSource".repeat(5);
+  const detailResult = detailFixture(title);
   const activityResult: PullRequestActivity = {
     comments: [],
     commentCount: 0,
@@ -247,6 +252,17 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
 
   try {
     await expect.element(page.getByText("Branch is behind base")).toBeVisible();
+    const viewport = view.container;
+    viewport.style.width = "255px";
+    const heading = page.getByRole("heading", { name: `#17 ${title}` });
+    const tablist = page.getByRole("tablist", { name: "Pull request sections" });
+    await expect.element(heading).toBeVisible();
+    expect(heading.element().scrollWidth).toBeLessThanOrEqual(heading.element().clientWidth);
+    expect(tablist.element().scrollWidth).toBeLessThanOrEqual(tablist.element().clientWidth);
+    await page.getByRole("tab", { name: "Checks (0)" }).click();
+    await expect.element(page.getByText("No checks reported.")).toBeVisible();
+    await page.getByRole("tab", { name: "Overview" }).click();
+    viewport.style.removeProperty("width");
     await page.getByRole("button", { name: "Enable auto-merge" }).click();
     expect(runAction).toHaveBeenCalledWith({
       projectId,
@@ -371,6 +387,107 @@ it("drives Source PR actions, auto-merge, PR editing, labels, and manual reviewe
     } finally {
       recording.restore();
     }
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("pins a GitHub review to its loaded diff and blocks drafts after the head changes", async () => {
+  const firstHead = "a".repeat(40);
+  const newHead = "b".repeat(40);
+  let headSha = firstHead;
+  const githubHost = "github.com";
+  const detail = () => ({
+    ...detailFixture("Pin the reviewed change"),
+    provider: "github" as const,
+    url: `https://${githubHost}/${repository}/pull/17`,
+    headSha,
+  });
+  const patch =
+    "diff --git a/component.ts b/component.ts\n--- a/component.ts\n+++ b/component.ts\n@@ -1 +1 @@\n-previous\n+next\n";
+  const diff = vi.fn(async () => ({ patch, truncated: false, nextCursor: null }));
+  const submitReview = vi.fn(async () => undefined);
+  const api = {
+    pullRequests: {
+      detail: vi.fn(async () => detail()),
+      activity: vi.fn(async () => ({
+        comments: [],
+        commentCount: 0,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+      })),
+      changeBreakdown: vi.fn(async () => null),
+      diff,
+      submitReview,
+    },
+  } as unknown as NativeApi;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <HostPullRequestDetail
+          api={api}
+          projectId={projectId}
+          repository={repository}
+          host={githubHost}
+          number={17}
+          environmentId="owning-environment"
+          onChanged={() => {}}
+        />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+
+  try {
+    await page.getByRole("tab", { name: /Files/ }).click();
+    await page.getByRole("button", { name: "Load changes" }).click();
+    await page.getByText("component.ts", { exact: true }).click();
+    expect(diff).toHaveBeenLastCalledWith({
+      projectId,
+      repository,
+      host: githubHost,
+      number: 17,
+      expectedHeadSha: firstHead,
+    });
+    await page.getByRole("textbox", { name: "Line number in component.ts" }).fill("1");
+    await page.getByRole("textbox", { name: "Comment on component.ts" }).fill("Check this line");
+    await page.getByRole("button", { name: "Add to review" }).click();
+    await page.getByRole("tab", { name: "Overview" }).click();
+    const submit = page.getByRole("button", { name: "Submit review" });
+    await expect.element(submit).toBeEnabled();
+
+    headSha = newHead;
+    client.setQueryData(
+      ["host-pull-request", "owning-environment", projectId, githubHost, repository, 17],
+      detail(),
+    );
+    await expect
+      .element(page.getByRole("status").filter({ hasText: "The pull request changed." }))
+      .toBeVisible();
+    await expect.element(submit).toBeDisabled();
+    expect(submitReview).not.toHaveBeenCalled();
+
+    await page.getByRole("button", { name: "Clear line comments and review latest" }).click();
+    await page.getByRole("button", { name: "Load changes" }).click();
+    await page.getByText("component.ts", { exact: true }).click();
+    expect(diff).toHaveBeenLastCalledWith(expect.objectContaining({ expectedHeadSha: newHead }));
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await page
+      .getByRole("textbox", { name: "Review summary" })
+      .fill("Reviewed the latest changes.");
+    await submit.click();
+    expect(submitReview).toHaveBeenCalledWith({
+      projectId,
+      repository,
+      host: githubHost,
+      number: 17,
+      expectedHeadSha: newHead,
+      verdict: "comment",
+      body: "Reviewed the latest changes.",
+      comments: [],
+    });
   } finally {
     await view.unmount();
     client.clear();

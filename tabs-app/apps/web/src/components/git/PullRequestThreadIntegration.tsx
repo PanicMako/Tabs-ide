@@ -7,6 +7,7 @@ import type {
 } from "@tabs/contracts";
 import type { Thread } from "../../types";
 import { Bot, ExternalLink, Link2, Unlink, Wrench } from "lucide-react";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Select } from "./gitPrimitives";
 import { findThreadsForPullRequest } from "@tabs/shared/threadPullRequests";
@@ -40,6 +41,7 @@ type LinkedThread = Pick<Thread, "id" | "title" | "branch" | "environmentId" | "
 
 export function PullRequestThreadIntegration({
   pr,
+  quiet = false,
   reviewThreads = [],
   threads,
   linked,
@@ -49,6 +51,7 @@ export function PullRequestThreadIntegration({
   onUnlinkThread,
   onCreateFixThread,
 }: {
+  quiet?: boolean;
   pr: {
     readonly number: number;
     readonly title: string;
@@ -125,12 +128,19 @@ export function PullRequestThreadIntegration({
   };
 
   return (
-    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-3">
+    <div
+      className={cn(
+        "space-y-3",
+        quiet ? "git-pr-linked-threads" : "rounded-lg border border-primary/25 bg-primary/5 p-3",
+      )}
+    >
       {/* Header with counts and shortcut action */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
           <Bot className="size-3.5 text-foreground" />
-          <span>Linked Agent Threads ({linkedThreads.length})</span>
+          <span>
+            {quiet ? "Linked agent threads" : `Linked Agent Threads (${linkedThreads.length})`}
+          </span>
         </div>
 
         {unresolvedReviewCount > 0 ? (

@@ -48,11 +48,13 @@ const FACETS: ReadonlyArray<{
  */
 export function PullRequestFilterBar({
   involvement,
+  neutral = false,
   onInvolvement,
   filters,
   onFilters,
 }: {
   involvement: PullRequestInvolvement;
+  neutral?: boolean;
   onInvolvement: (next: PullRequestInvolvement) => void;
   filters: PullRequestListFilters;
   onFilters: (next: PullRequestListFilters) => void;
@@ -65,6 +67,7 @@ export function PullRequestFilterBar({
     <>
       <SegmentedControl
         size="sm"
+        {...(neutral ? { className: "git-pr-segments" } : {})}
         aria-label="Pull request involvement"
         value={involvement}
         onValueChange={onInvolvement}

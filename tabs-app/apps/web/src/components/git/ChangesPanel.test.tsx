@@ -44,8 +44,6 @@ describe("Git change row accessibility", () => {
     );
     expect(nestedMarkup).toContain("apps/web/src/components/git/");
     expect(nestedMarkup).toContain("ChangesPanel.tsx");
-    // Ensure both are inside the same flex container on a single line
-    expect(nestedMarkup).toContain("flex items-baseline gap-1.5 truncate");
 
     const rootMarkup = renderToStaticMarkup(<FilePathLabel path="README.md" />);
     expect(rootMarkup).toContain("README.md");

@@ -1,6 +1,8 @@
 import { isTestChangedFile } from "@tabs/shared/changedFileKind";
 import { useHideTestFilesStore } from "~/stores/hideTestFilesStore";
 import { HideTestFilesToggle } from "../HideTestFilesToggle";
+import { ReviewEvidencePanel } from "./ReviewEvidencePanel";
+import { ReviewWorkflowPanel } from "./ReviewWorkflowPanel";
 import type {
   NativeApi,
   ProjectId,
@@ -31,7 +33,7 @@ import {
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import { SimpleSelect } from "../ui/simple-select";
@@ -231,7 +233,7 @@ export function HostPullRequestsPanel({
       ) : query.isLoading ? (
         <p className="text-xs text-muted-foreground">Loading pull requests…</p>
       ) : query.isError && !firstPage ? (
-        <p className="text-xs text-destructive-foreground">
+        <p className="wrap-anywhere text-xs text-destructive-foreground">
           {query.error instanceof Error ? query.error.message : "Could not read pull requests."}
         </p>
       ) : entries.length === 0 ? (
@@ -248,9 +250,12 @@ export function HostPullRequestsPanel({
               key={`${entry.host}/${entry.repository}#${entry.number}`}
               className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-card p-3"
             >
-              <div className="min-w-0 space-y-0.5">
-                <p className="truncate text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
-                  <span className="text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">#{entry.number}</span> {entry.title}
+              <div className="min-w-0 flex-[1_1_12rem] space-y-0.5">
+                <p className="wrap-anywhere text-sm font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
+                  <span className="text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+                    #{entry.number}
+                  </span>{" "}
+                  {entry.title}
                 </p>
                 <p className="truncate text-xs text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
                   {entry.headBranch} → {entry.baseBranch}
@@ -259,7 +264,7 @@ export function HostPullRequestsPanel({
                   {entry.isDraft ? " · draft" : ""}
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
                 <span className="text-xs capitalize text-muted-foreground">{entry.state}</span>
                 {entry.additions || entry.deletions ? (
                   <PullRequestChangeBreakdownStat
@@ -296,8 +301,15 @@ export function HostPullRequestsPanel({
                 </a>
               </div>
               {openNumber === entry.number && api !== null && projectId !== null ? (
-                <div className="basis-full pt-2">
+                <div className="min-w-0 basis-full pt-2">
                   <HostPullRequestDetail
+                    key={JSON.stringify([
+                      environmentId,
+                      projectId,
+                      entry.host,
+                      entry.repository,
+                      entry.number,
+                    ])}
                     api={api}
                     projectId={projectId}
                     repository={entry.repository}
@@ -382,16 +394,29 @@ export function HostPullRequestDetail({
   const [busy, setBusy] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
-  const [tab, setTab] = useState<"overview" | "files" | "checks">("overview");
+  const [tab, setTab] = useState<"overview" | "files" | "checks" | "evidence">("overview");
   const [drafts, setDrafts] = useState<ReadonlyArray<PullRequestReviewCommentDraft>>([]);
+  const [reviewedHead, setReviewedHead] = useState<string>();
   const [verdict, setVerdict] = useState<PullRequestReviewVerdict>("comment");
   const [reviewBody, setReviewBody] = useState("");
   const scope = JSON.stringify([environmentId, projectId, host, repository, number]);
+  const detail = detailQuery.data;
+  const github = detail?.provider === "github";
+  const displayedHead = github ? detail.headSha : undefined;
+  const reviewHeadChanged = reviewedHead !== undefined && reviewedHead !== displayedHead;
+  const reviewHeadUnavailable = github && displayedHead === undefined;
+  const rememberReviewHead = () => {
+    if (displayedHead !== undefined) setReviewedHead((head) => head ?? displayedHead);
+  };
+  const updateReviewBody = (text: string) => {
+    rememberReviewHead();
+    setReviewBody(text);
+  };
   const reviewSpeech = useTextFieldSpeech({
     scope,
     label: "review summary",
     text: reviewBody,
-    onTextChange: setReviewBody,
+    onTextChange: updateReviewBody,
     disabled: busy,
     maxLength: 65_536,
   });
@@ -410,8 +435,11 @@ export function HostPullRequestDetail({
     undefined,
   );
 
-  const detail = detailQuery.data;
   const activity = activityQuery.data;
+  const reloadReviewHead = async () => {
+    await api.pullRequests.invalidate?.({ reference: ref }).catch(() => undefined);
+    await detailQuery.refetch();
+  };
 
   const attempt = async (title: string, work: () => Promise<void>) => {
     setBusy(true);
@@ -499,30 +527,35 @@ export function HostPullRequestDetail({
   const tabs = (
     <div className="space-y-2">
       {showHeading ? (
-        <h3 className="text-sm font-medium text-foreground">
+        <h3 className="wrap-anywhere text-sm font-medium text-foreground">
           <span className="text-muted-foreground">#{number}</span> {detail.title}
         </h3>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    <div role="tablist" aria-label="Pull request sections" className="flex items-center gap-1">
-      {(
-        [
-          ["overview", "Overview"],
-          ["files", `Files (${detail.changedFiles})`],
-          ["checks", `Checks (${detail.checks.length})`],
-        ] as const
-      ).map(([value, label]) => (
-        <Button
-          key={value}
-          role="tab"
-          aria-selected={tab === value}
-          size="sm"
-          variant={tab === value ? "secondary" : "ghost"}
-          onClick={() => setTab(value)}
+        <div
+          role="tablist"
+          aria-label="Pull request sections"
+          className="flex flex-wrap items-center gap-1"
         >
-          {label}
-        </Button>
-      ))}
+          {(
+            [
+              ["overview", "Overview"],
+              ["files", `Files (${detail.changedFiles})`],
+              ["checks", `Checks (${detail.checks.length})`],
+              ["evidence", "Evidence"],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              role="tab"
+              aria-selected={tab === value}
+              size="sm"
+              variant={tab === value ? "secondary" : "ghost"}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
         <PullRequestChangeBreakdownStat
           api={api}
@@ -541,17 +574,41 @@ export function HostPullRequestDetail({
     </div>
   );
 
+  if (tab === "evidence") {
+    return (
+      <div className="space-y-4 border-t border-border/60 pt-3">
+        {tabs}
+        <ReviewEvidencePanel api={api} reference={ref} environmentId={environmentId} />
+        <ReviewWorkflowPanel api={api} reference={ref} environmentId={environmentId} />
+      </div>
+    );
+  }
+
   if (tab === "files")
     return (
       <div className="space-y-3 border-t border-border/60 pt-3 text-xs">
         {tabs}
         {detail.capabilities.diff ? (
           <HostPullRequestFiles
+            key={displayedHead}
             api={api}
-            refInput={ref}
-            canInline={detail.capabilities.review.inlineComment && permissions.comment}
+            refInput={{
+              ...ref,
+              ...(displayedHead === undefined ? {} : { expectedHeadSha: displayedHead }),
+            }}
+            canInline={
+              detail.capabilities.review.inlineComment &&
+              permissions.comment &&
+              !reviewHeadChanged &&
+              !reviewHeadUnavailable
+            }
             drafts={drafts}
-            onDraft={(draft) => setDrafts((current) => [...current, draft])}
+            onLoad={rememberReviewHead}
+            onReadFailed={() => void reloadReviewHead()}
+            onDraft={(draft) => {
+              rememberReviewHead();
+              setDrafts((current) => [...current, draft]);
+            }}
             onRemoveDraft={(index) =>
               setDrafts((current) => current.filter((_, position) => position !== index))
             }
@@ -836,7 +893,35 @@ export function HostPullRequestDetail({
           <h4 className="font-semibold uppercase tracking-wider text-muted-foreground">
             Submit a review
           </h4>
-          {drafts.length > 0 ? (
+          {reviewHeadChanged ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status">
+                The pull request changed. Review the new diff before submitting.
+                {drafts.length > 0 && " Pending line comments belong to the previous revision."}
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || reviewHeadUnavailable}
+                onClick={() => {
+                  setReviewedHead(undefined);
+                  setDrafts([]);
+                  setTab("files");
+                }}
+              >
+                {drafts.length > 0
+                  ? "Clear line comments and review latest"
+                  : "Review latest changes"}
+              </Button>
+            </div>
+          ) : reviewHeadUnavailable ? (
+            <p role="status">GitHub did not return the pull request revision. Reload to review.</p>
+          ) : displayedHead === undefined ? null : (
+            <p className="text-muted-foreground">
+              Reviewing revision <code>{displayedHead.slice(0, 12)}</code>
+            </p>
+          )}
+          {drafts.length > 0 && !reviewHeadChanged ? (
             <p className="text-muted-foreground">
               {drafts.length} pending line comment{drafts.length === 1 ? "" : "s"} from the Files
               tab will be sent with this review.
@@ -849,7 +934,8 @@ export function HostPullRequestDetail({
             maxLength={65_536}
             readOnly={reviewSpeech.readOnly}
             disabled={busy}
-            onChange={(event) => setReviewBody(event.target.value)}
+            onFocus={rememberReviewHead}
+            onChange={(event) => updateReviewBody(event.target.value)}
             rows={3}
             placeholder="Summary (optional for an approval)"
             className="w-full rounded-md border border-border bg-background px-2 py-1.5"
@@ -860,7 +946,10 @@ export function HostPullRequestDetail({
               aria-label="Review verdict"
               size="xs"
               value={verdict}
-              onValueChange={(next) => setVerdict(next as PullRequestReviewVerdict)}
+              onValueChange={(next) => {
+                rememberReviewHead();
+                setVerdict(next as PullRequestReviewVerdict);
+              }}
               options={permissions.verdicts.map((candidate) => ({
                 value: candidate,
                 label: candidate.replace("-", " "),
@@ -871,12 +960,17 @@ export function HostPullRequestDetail({
               disabled={
                 busy ||
                 reviewSpeech.preparing ||
+                reviewHeadChanged ||
+                reviewHeadUnavailable ||
                 (verdict !== "approve" &&
                   !reviewSpeech.readOnly &&
                   !reviewBody.trim() &&
                   drafts.length === 0)
               }
               onClick={async () => {
+                if (reviewHeadChanged || reviewHeadUnavailable) return;
+                const expectedHeadSha = reviewedHead ?? displayedHead;
+                rememberReviewHead();
                 const summary = await reviewSpeech.finish();
                 if (
                   summary === null ||
@@ -886,15 +980,19 @@ export function HostPullRequestDetail({
                 const saved = await attempt("Could not submit the review", () =>
                   api.pullRequests.submitReview({
                     ...ref,
+                    ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
                     verdict,
                     body: summary,
                     comments: drafts,
                   }),
                 );
                 if (saved) {
-                    setReviewBody("");
-                    setDrafts([]);
-                  }
+                  setReviewBody("");
+                  setDrafts([]);
+                  setReviewedHead(undefined);
+                } else if (expectedHeadSha !== undefined) {
+                  void reloadReviewHead();
+                }
               }}
             >
               Submit review
@@ -931,11 +1029,11 @@ export function HostPullRequestDetail({
           />
           <div className="flex items-center gap-2">
             {commentSpeech.controls}
-          <Button
-            size="sm"
+            <Button
+              size="sm"
               disabled={
                 busy || commentSpeech.preparing || (!body.trim() && !commentSpeech.readOnly)
-            }
+              }
               onClick={async () => {
                 const text = await commentSpeech.finish();
                 if (!text?.trim()) return;
@@ -944,9 +1042,9 @@ export function HostPullRequestDetail({
                 );
                 if (saved) setBody("");
               }}
-          >
-            Comment
-          </Button>
+            >
+              Comment
+            </Button>
           </div>
         </div>
       ) : null}
@@ -989,6 +1087,8 @@ function HostPullRequestFiles({
   refInput,
   canInline,
   drafts,
+  onLoad,
+  onReadFailed,
   onDraft,
   onRemoveDraft,
 }: {
@@ -996,6 +1096,8 @@ function HostPullRequestFiles({
   refInput: Parameters<NativeApi["pullRequests"]["diff"]>[0];
   canInline: boolean;
   drafts: ReadonlyArray<PullRequestReviewCommentDraft>;
+  onLoad: () => void;
+  onReadFailed: () => void;
   onDraft: (draft: PullRequestReviewCommentDraft) => void;
   onRemoveDraft: (index: number) => void;
 }) {
@@ -1005,8 +1107,16 @@ function HostPullRequestFiles({
   const [started, setStarted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const loadVersion = useRef(0);
+  useEffect(
+    () => () => {
+      loadVersion.current += 1;
+    },
+    [],
+  );
 
   const load = async (from: string | null) => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setFailure(null);
     try {
@@ -1014,13 +1124,17 @@ function HostPullRequestFiles({
         ...refInput,
         ...(from === null ? {} : { cursor: from }),
       });
+      if (version !== loadVersion.current) return;
       setFiles((current) => [...current, ...splitPatchByFile(slice.patch)]);
       setCursor(slice.nextCursor);
       setStarted(true);
+      onLoad();
     } catch (error) {
+      if (version !== loadVersion.current) return;
       setFailure(error instanceof Error ? error.message : "Could not read the diff.");
+      if (refInput.expectedHeadSha !== undefined) onReadFailed();
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   };
 

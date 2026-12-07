@@ -1,9 +1,12 @@
+import { PullRequestChecksView } from "./PullRequestChecksSummary";
 import type {
+  GitPullRequestCheck,
   PullRequestReviewGuide,
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideStop,
 } from "@tabs/contracts";
 import { useState } from "react";
+import { BookOpen } from "lucide-react";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -105,14 +108,14 @@ function Stop({
 }) {
   return (
     <article className="min-w-0 space-y-3">
-      <h3 className="text-sm font-semibold text-foreground">{stop.title}</h3>
+      <h4 className="git-pr-section-heading">{stop.title}</h4>
       {stop.summary ? (
-        <div className="text-xs text-foreground/90">
+        <div className="text-sm leading-relaxed text-foreground/90">
           <ChatMarkdown text={stop.summary} cwd={undefined} />
         </div>
       ) : null}
       {stop.attention ? (
-        <div className="rounded-md border border-border/70 bg-muted/40 p-2.5 text-xs">
+        <div className="git-pr-review-list border border-border/70 bg-card p-3 text-sm">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             {ATTENTION_LABEL[stop.attention.kind]}
           </p>
@@ -168,6 +171,10 @@ export function PullRequestGuideTab({
   guide,
   run,
   currentHeadSha,
+  evidenceHeadSha = currentHeadSha,
+  checks,
+  onOpenChecks,
+  onOpenChanges,
   isLoading,
   writing,
   error,
@@ -178,6 +185,10 @@ export function PullRequestGuideTab({
   guide: PullRequestReviewGuide | null;
   run: { readonly _tag: "Running" | "Failed"; readonly detail?: string } | null;
   currentHeadSha: string | null;
+  evidenceHeadSha?: string | null;
+  checks?: ReadonlyArray<GitPullRequestCheck>;
+  onOpenChecks?: () => void;
+  onOpenChanges?: () => void;
   isLoading: boolean;
   writing: boolean;
   error: unknown;
@@ -188,7 +199,11 @@ export function PullRequestGuideTab({
   const [index, setIndex] = useState(0);
 
   if (isLoading) {
-    return <p className="py-6 text-center text-xs text-muted-foreground">Loading the guide…</p>;
+    return (
+      <p role="status" className="git-pr-empty">
+        Loading the guide…
+      </p>
+    );
   }
 
   const failure =
@@ -200,58 +215,94 @@ export function PullRequestGuideTab({
 
   if (guide === null || guide.stops.length === 0) {
     return (
-      <div className="space-y-3 py-6 text-center">
-        <p className="text-sm font-medium text-foreground">A guided tour of this pull request</p>
-        <p className="mx-auto max-w-md text-xs text-muted-foreground">
-          The writing model reads the diff and orders the change into a few stops, each with the
-          lines worth a reviewer&apos;s attention. It runs once you ask and takes a minute or two.
-        </p>
-        {failure ? (
-          <p
-            role="alert"
-            className="mx-auto max-w-md break-words text-xs text-destructive-foreground"
-          >
-            {failure}
-          </p>
-        ) : null}
-        <Button size="sm" disabled={writing} onClick={onWrite}>
-          {writing ? <Spinner className="size-3.5" /> : null}
-          {writing ? "Writing the guide…" : failure ? "Try again" : "Write a review guide"}
-        </Button>
+      <div className="git-pr-guide-start git-pr-review-list border border-border bg-card p-4">
+        <BookOpen aria-hidden="true" className="mt-0.5 size-5 text-muted-foreground" />
+        <div className="min-w-0 space-y-3">
+          <div className="space-y-1">
+            <h3 className="git-pr-section-heading">Review guide</h3>
+            <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+              Generate a walkthrough of this revision with key changes, code excerpts, and questions
+              to consider while reviewing.
+            </p>
+          </div>
+          {failure ? (
+            <p role="alert" className="break-words text-sm text-destructive">
+              {failure}
+            </p>
+          ) : null}
+          <Button size="sm" disabled={writing} onClick={onWrite}>
+            {writing ? <Spinner className="size-3.5" /> : null}
+            {writing ? "Writing the guide…" : failure ? "Try again" : "Write a review guide"}
+          </Button>
+        </div>
       </div>
     );
   }
 
   const stale = isGuideStale(guide, currentHeadSha);
-  const stop = guide.stops[Math.min(index, guide.stops.length - 1)]!;
+  const patchesMatch = !stale && evidenceHeadSha === guide.headSha;
+  const activeIndex = Math.min(index, guide.stops.length - 1);
+  const stop = guide.stops[activeIndex]!;
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <span>
-          {stale
-            ? "Written for an earlier version of this pull request."
-            : `Written ${new Date(guide.generatedAt).toLocaleString()}.`}
-        </span>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h3 className="git-pr-section-heading">Review guide</h3>
+          <p className={stale ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
+            {stale
+              ? "Written for an earlier version of this pull request."
+              : `Written ${new Date(guide.generatedAt).toLocaleString()}.`}
+            {" · "}
+            <span title={guide.headSha} className="font-mono">
+              {guide.headSha.slice(0, 12)}
+            </span>
+          </p>
+        </div>
         <Button size="sm" variant="outline" disabled={writing} onClick={onWrite}>
           {writing ? <Spinner className="size-3.5" /> : null}
           {writing ? "Writing…" : stale ? "Rewrite for the latest" : "Rewrite"}
         </Button>
       </div>
+      {onOpenChecks || onOpenChanges ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {onOpenChanges ? (
+            <Button size="sm" variant="outline" onClick={onOpenChanges}>
+              View changes
+            </Button>
+          ) : null}
+          {onOpenChecks ? (
+            <Button size="sm" variant="outline" onClick={onOpenChecks}>
+              View checks
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {checks?.length && patchesMatch ? (
+        <details className="border-y border-border/60 py-2 text-xs">
+          <summary className="cursor-pointer font-medium">
+            Checks for {guide.headSha.slice(0, 12)}
+          </summary>
+          <PullRequestChecksView checks={checks} />
+        </details>
+      ) : null}
       {failure ? (
-        <p role="alert" className="break-words text-xs text-destructive-foreground">
+        <p role="alert" className="break-words text-sm text-destructive">
           {failure}
         </p>
       ) : null}
-      <div className="grid gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
-        <nav aria-label="Guide stops" className="min-w-0">
+      <div className="git-pr-guide-layout">
+        <nav
+          aria-label="Guide stops"
+          className="git-pr-review-list min-w-0 border border-border bg-card p-2"
+        >
           <ol className="space-y-0.5">
             {guide.stops.map((entry, position) => (
               <li key={`${position}-${entry.title}`}>
                 <button
                   type="button"
-                  aria-current={position === index ? "step" : undefined}
-                  className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                    position === index
+                  aria-current={position === activeIndex ? "step" : undefined}
+                  className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+                    position === activeIndex
                       ? "bg-accent font-medium text-accent-foreground"
                       : "text-foreground hover:bg-muted/40"
                   }`}
@@ -267,24 +318,32 @@ export function PullRequestGuideTab({
           </ol>
         </nav>
         <div className="min-w-0 space-y-3">
-          <Stop stop={stop} patchOf={patchOf} onOpenFile={onOpenFile} />
+          {patchesMatch ? (
+            <Stop stop={stop} patchOf={patchOf} onOpenFile={onOpenFile} />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {stale
+                ? "Rewrite the guide to see excerpts for the current revision."
+                : "The file revision could not be verified. Open the changes to review the patch."}
+            </p>
+          )}
           <div className="flex items-center justify-between border-t border-border/60 pt-2">
             <Button
               size="sm"
               variant="ghost"
-              disabled={index === 0}
-              onClick={() => setIndex((current) => Math.max(0, current - 1))}
+              disabled={activeIndex === 0}
+              onClick={() => setIndex(activeIndex - 1)}
             >
               Previous
             </Button>
             <span className="text-[11px] tabular-nums text-muted-foreground">
-              {Math.min(index, guide.stops.length - 1) + 1} of {guide.stops.length}
+              {activeIndex + 1} of {guide.stops.length}
             </span>
             <Button
               size="sm"
               variant="ghost"
-              disabled={index >= guide.stops.length - 1}
-              onClick={() => setIndex((current) => Math.min(guide.stops.length - 1, current + 1))}
+              disabled={activeIndex >= guide.stops.length - 1}
+              onClick={() => setIndex(activeIndex + 1)}
             >
               Next
             </Button>
