@@ -444,7 +444,7 @@ export function OverviewPanel({
   if (repoState.kind === "read_only_remote") {
     return (
       <Card className="p-8 text-center max-w-xl mx-auto">
-        <CircleAlert className="mx-auto mb-3" size={32}  />
+        <CircleAlert className="mx-auto mb-3" size={32} />
         <h3 className="text-base font-semibold text-foreground mb-1">
           Read-only remote repository
         </h3>
@@ -495,7 +495,7 @@ export function OverviewPanel({
           actions={
             repoState.primaryAction ? (
               <div className="flex flex-wrap items-center gap-2">
-              <Button
+                <Button
                   ref={
                     repoState.primaryAction.actionType === "add_remote"
                       ? addRemoteButton
@@ -530,10 +530,10 @@ export function OverviewPanel({
                         onGoToChanges();
                         break;
                     }
-                }}
-              >
-                {repoState.primaryAction.label}
-              </Button>
+                  }}
+                >
+                  {repoState.primaryAction.label}
+                </Button>
                 {repoState.primaryAction.actionType === "add_remote" && publishButton}
               </div>
             ) : undefined
@@ -551,8 +551,8 @@ export function OverviewPanel({
             notice.actionLabel && notice.actionType === "add_remote" ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Button ref={addRemoteButton} size="sm" onClick={onOpenAddRemote}>
-                {notice.actionLabel}
-              </Button>
+                  {notice.actionLabel}
+                </Button>
                 {publishButton}
               </div>
             ) : notice.actionLabel && notice.actionType === "pull_merge" ? (
@@ -605,13 +605,13 @@ export function OverviewPanel({
           </div>
           <div className="text-xs [font-family:var(--font-ui-meta,var(--font-sans))] text-foreground/90 flex items-center gap-2">
             {ahead > 0 && (
-              <span className="flex items-center gap-0.5" >
+              <span className="flex items-center gap-0.5">
                 <ArrowUp size={11} />
                 {ahead}
               </span>
             )}
             {behind > 0 && (
-              <span className="flex items-center gap-0.5" >
+              <span className="flex items-center gap-0.5">
                 <ArrowDown size={11} />
                 {behind}
               </span>
@@ -678,17 +678,13 @@ export function OverviewPanel({
                       </span>
                       {b.isRemote && <Badge variant="secondary">remote</Badge>}
                       {b.behindCount > 0 && (
-                        <span
-                          className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0"
-                        >
+                        <span className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0">
                           <ArrowDown size={11} />
                           {b.behindCount} behind
                         </span>
                       )}
                       {b.aheadCount > 0 && (
-                        <span
-                          className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0"
-                        >
+                        <span className="flex items-center gap-0.5 text-[11px] [font-family:var(--font-ui-meta,var(--font-sans))] shrink-0">
                           <ArrowUp size={11} />
                           {b.aheadCount} ahead
                         </span>
@@ -1043,9 +1039,7 @@ export function OverviewPanel({
           if (!hasRemote) return null;
           if (pushAccess === "read_only") {
             return (
-              <div
-                className="text-[10px] mt-2 [font-family:var(--font-ui-meta,var(--font-sans))] flex items-center gap-1"
-              >
+              <div className="text-[10px] mt-2 [font-family:var(--font-ui-meta,var(--font-sans))] flex items-center gap-1">
                 <CircleAlert size={10} />
                 Remote is read-only (404 / no write access). Pushing disabled.
               </div>
@@ -1077,7 +1071,9 @@ export function OverviewPanel({
               style={{ backgroundColor: TONE[tone as keyof typeof TONE].dot }}
             />
             <span className="text-xs text-muted-foreground flex-1">{label}</span>
-            <span className="text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">{val}</span>
+            <span className="text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+              {val}
+            </span>
           </div>
         ))}
       </Card>

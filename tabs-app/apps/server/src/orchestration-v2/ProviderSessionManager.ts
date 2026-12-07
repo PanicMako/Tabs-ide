@@ -2138,7 +2138,10 @@ export const layerWithOptions = (
               // OpenCode selects the runtime version during open and installs its
               // MCP client during turn preparation, so its capability can be exact.
               const runtimeBackgroundWait = runtime.awaitBackgroundTasks !== undefined;
-              if (adapter.driver === "opencode" && preOpenBackgroundWait !== runtimeBackgroundWait) {
+              if (
+                adapter.driver === "opencode" &&
+                preOpenBackgroundWait !== runtimeBackgroundWait
+              ) {
                 const replacement = yield* prepareMcpSession(
                   input.threadId,
                   input.modelSelection.instanceId,

@@ -61,7 +61,9 @@ export function WorktreeRepositoriesControl(props: {
       <PopoverPopup side="top" align="start">
         <div className="grid w-72 max-w-full gap-3">
           <div className="grid gap-1">
-            <PopoverTitle className="[font-family:var(--font-section,var(--font-display))]">Repositories in the new worktree</PopoverTitle>
+            <PopoverTitle className="[font-family:var(--font-section,var(--font-display))]">
+              Repositories in the new worktree
+            </PopoverTitle>
             <PopoverDescription>
               {props.projectIsRepository
                 ? "The project repository is always included. Choose any additional repositories to isolate."
@@ -87,10 +89,7 @@ export function WorktreeRepositoriesControl(props: {
                 </p>
               )}
               {visible.map(({ name, path }) => (
-                <label
-                  key={path}
-                  className="cm-item cursor-pointer"
-                >
+                <label key={path} className="cm-item cursor-pointer">
                   <Checkbox
                     checked={selected.includes(path)}
                     onCheckedChange={(checked) =>

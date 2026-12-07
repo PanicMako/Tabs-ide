@@ -335,7 +335,9 @@ export function PreviewAnnotationEditor(props: {
             </label>
             {commentSpeech.controls}
             <div className="space-y-2">
-              <p className="text-sm font-medium [font-family:var(--font-section,var(--font-display))]">Requested style changes</p>
+              <p className="text-sm font-medium [font-family:var(--font-section,var(--font-display))]">
+                Requested style changes
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 <Input
                   value={property}
@@ -404,14 +406,14 @@ export function PreviewAnnotationEditor(props: {
             onClick={async () => {
               const text = await commentSpeech.finish();
               if (text !== null) {
-              props.onAttach({
-                ...annotation,
+                props.onAttach({
+                  ...annotation,
                   comment: text.trim(),
-                regions,
-                strokes,
-                styleChanges,
+                  regions,
+                  strokes,
+                  styleChanges,
                 });
-            }
+              }
             }}
           >
             Attach to chat

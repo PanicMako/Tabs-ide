@@ -364,8 +364,8 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
       void api
         .then((value) => (value ? openInPreferredEditor(value, targetPath) : null))
         .catch((error) => {
-        console.warn("Failed to open diff file in editor.", error);
-      });
+          console.warn("Failed to open diff file in editor.", error);
+        });
     },
     [activeCwd, routeEnvironmentId],
   );

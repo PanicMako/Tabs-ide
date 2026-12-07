@@ -754,12 +754,16 @@ describe("OpenCode2 adapter", () => {
           // Leave the next read unresolved so the terminal event can overtake it.
           readShellOutput(12),
           reply("shell.output", "<hang>"),
-          event("session.tool.success", {
-            ...shellTool,
-            content: [{ type: "text", text: "canonical result" }],
-            metadata: { exit: 0 },
-            executed: true,
-          }, 2),
+          event(
+            "session.tool.success",
+            {
+              ...shellTool,
+              content: [{ type: "text", text: "canonical result" }],
+              metadata: { exit: 0 },
+              executed: true,
+            },
+            2,
+          ),
           event("session.execution.succeeded", { sessionID: SESSION }),
         ],
         {

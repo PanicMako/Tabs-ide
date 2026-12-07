@@ -72,9 +72,7 @@ import {
   isFavoritesFirst,
 } from "../../modelFavorites";
 import { getPinnedModels, isPinnedModel, togglePinnedModel } from "../../modelPinning";
-import {
-  applyCustomModelOrdering,
-} from "../../modelOrdering";
+import { applyCustomModelOrdering } from "../../modelOrdering";
 import { collectReasoningChoices, formatThinkingHeaderWords } from "../../reasoningOrdering";
 import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { useTheme } from "../../hooks/useTheme";
@@ -404,7 +402,6 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     const provModels = getProviderModels(props.providers, activeTab);
     return provModels.find((m) => m.slug === props.model) ?? provModels[0];
   }, [activeTab, pinnedModels, props.providers, props.provider, props.model]);
-
 
   const setModelAndOptions = useCallback(
     (
@@ -1152,7 +1149,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                       key={stop.id}
                       title={fullLabel}
                       className={cn(
-                        "absolute bottom-1.5 -translate-x-1/2 flex flex-col items-center justify-end text-center font-[family-name:var(--font-ui-meta)] text-[11px] font-medium transition-colors leading-[1.15] pointer-events-none px-0.5 text-muted-foreground"
+                        "absolute bottom-1.5 -translate-x-1/2 flex flex-col items-center justify-end text-center font-[family-name:var(--font-ui-meta)] text-[11px] font-medium transition-colors leading-[1.15] pointer-events-none px-0.5 text-muted-foreground",
                       )}
                       style={{
                         left: `calc(${MODEL_COLUMN_WIDTH_PX}px + ${TRACK_PADDING_PX}px + (100% - ${MODEL_COLUMN_WIDTH_PX}px - ${TRACK_PADDING_PX * 2}px) * ${idx / (globalStops.length - 1)})`,
@@ -1738,7 +1735,9 @@ const ModelRow = memo(function ModelRow(props: {
         <span
           title={props.model.name}
           className="text-[13px] font-semibold transition-colors truncate"
-          style={{ color: props.isActive && props.showModelColor ? props.themeColor.hex : undefined }}
+          style={{
+            color: props.isActive && props.showModelColor ? props.themeColor.hex : undefined,
+          }}
         >
           {getCleanModelName(props.model.name, props.activeTab ?? null)}
         </span>

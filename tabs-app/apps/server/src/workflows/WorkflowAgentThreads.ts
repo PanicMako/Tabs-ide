@@ -166,14 +166,14 @@ ${JSON.stringify(input.outputSchema)}`;
       const defaults = yield* projectDefaults(projectId);
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
-          ? (
-              resolveUsageFallback({
-                defaultSelection: defaults.defaultModelSelection,
-                fallbackSelection: defaults.fallbackModelSelection,
-                providers: defaults.fallbackModelSelection ? yield* providers.getProviders : [],
-                now: yield* Clock.currentTimeMillis,
-              }) ?? defaults.defaultModelSelection ?? undefined
-            )
+          ? (resolveUsageFallback({
+              defaultSelection: defaults.defaultModelSelection,
+              fallbackSelection: defaults.fallbackModelSelection,
+              providers: defaults.fallbackModelSelection ? yield* providers.getProviders : [],
+              now: yield* Clock.currentTimeMillis,
+            }) ??
+            defaults.defaultModelSelection ??
+            undefined)
           : {
               instanceId: ProviderInstanceId.make(input.model.instanceId),
               model: input.model.model,

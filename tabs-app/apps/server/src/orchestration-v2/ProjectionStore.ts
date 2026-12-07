@@ -3198,13 +3198,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             WHERE thread_id = ${threadId} AND subagent_id = ${filter.subagentId}
           `
               : window === undefined
-              ? sql<PayloadRow>`
+                ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_subagents
             WHERE thread_id = ${threadId}
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `
-              : sql<PayloadRow>`
+                : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents
             WHERE thread_id = ${threadId}
               AND (status IN ('pending','starting','running','waiting')
@@ -6904,9 +6904,12 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             turnItems: (() => {
               const filtered = projection.turnItems.filter(
                 (row) =>
-                  (filter?.turnItemRunIds === undefined || filter.turnItemRunIds.includes(row.runId)) &&
-                  (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(row.type)) &&
-                  (filter?.turnItemStatuses === undefined || filter.turnItemStatuses.includes(row.status)) &&
+                  (filter?.turnItemRunIds === undefined ||
+                    filter.turnItemRunIds.includes(row.runId)) &&
+                  (filter?.turnItemTypes === undefined ||
+                    filter.turnItemTypes.includes(row.type)) &&
+                  (filter?.turnItemStatuses === undefined ||
+                    filter.turnItemStatuses.includes(row.status)) &&
                   (filter?.turnItemRunId === undefined || filter.turnItemRunId === row.runId),
               );
               return filter?.latestTurnItemLimit === undefined

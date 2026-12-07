@@ -219,9 +219,14 @@ export function PullRequestReviewThreadCard({
                     {comment.author?.avatarUrl ? (
                       <img src={comment.author.avatarUrl} alt="" className="size-4 rounded-full" />
                     ) : null}
-                    <span className="font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">@{authorLogin}</span>
+                    <span className="font-medium text-foreground [font-family:var(--font-row,var(--font-sans))]">
+                      @{authorLogin}
+                    </span>
                     {dateLabel ? (
-                      <time className="text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]" title={dateLabel}>
+                      <time
+                        className="text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]"
+                        title={dateLabel}
+                      >
                         {dateLabel}
                       </time>
                     ) : null}

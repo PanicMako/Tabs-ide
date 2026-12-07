@@ -19,7 +19,11 @@ export function CommitDraftSettings() {
     setLoading(true);
     setError(null);
     try {
-      setCatalog(await ensureNativeApi().server.listTextGeneratorModels({ id: ProviderInstanceId.make("ollama") }));
+      setCatalog(
+        await ensureNativeApi().server.listTextGeneratorModels({
+          id: ProviderInstanceId.make("ollama"),
+        }),
+      );
     } catch {
       setCatalog(null);
       setError(t("This server could not list installed models."));

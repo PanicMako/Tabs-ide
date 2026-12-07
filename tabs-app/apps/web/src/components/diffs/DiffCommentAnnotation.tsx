@@ -135,7 +135,9 @@ export function DiffCommentAnnotation({
         }}
       />
       <div className="mt-1.5 flex items-center gap-1">
-        <span className="mr-auto text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">⌘/Ctrl Enter to send</span>
+        <span className="mr-auto text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+          ⌘/Ctrl Enter to send
+        </span>
         {speech.controls}
         <Button
           className="text-muted-foreground hover:text-foreground"

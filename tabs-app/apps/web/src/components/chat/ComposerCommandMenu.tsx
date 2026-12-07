@@ -147,14 +147,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     {heading}
                   </div>
                 ) : null}
-            <ComposerCommandMenuItem
+                <ComposerCommandMenuItem
                   optionId={props.listId ? `${props.listId}-${item.id}` : undefined}
-              item={item}
-              triggerKind={props.triggerKind}
-              resolvedTheme={props.resolvedTheme}
-              isActive={props.activeItemId === item.id}
-              onSelect={props.onSelect}
-            />
+                  item={item}
+                  triggerKind={props.triggerKind}
+                  resolvedTheme={props.resolvedTheme}
+                  isActive={props.activeItemId === item.id}
+                  onSelect={props.onSelect}
+                />
               </Fragment>
             );
           })}
@@ -166,14 +166,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                 ? "Searching pull requests..."
                 : (props.pullRequestError ?? "No matching pull requests.")
               : props.isLoading
-              ? props.triggerKind === "skill"
-                ? "Searching skills..."
-                : "Searching workspace files..."
-              : props.triggerKind === "path"
+                ? props.triggerKind === "skill"
+                  ? "Searching skills..."
+                  : "Searching workspace files..."
+                : props.triggerKind === "path"
                   ? "No matching files, folders, conversations, or models."
-                : props.triggerKind === "skill"
-                  ? "No matching skills."
-                  : "No matching command."}
+                  : props.triggerKind === "skill"
+                    ? "No matching skills."
+                    : "No matching command."}
           </p>
         )}
       </div>
@@ -250,9 +250,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       aria-selected={props.isActive}
       data-active={props.isActive}
       data-composer-item-id={props.item.id}
-      className={cn(
-        "cm-item min-h-10 cursor-pointer select-none gap-3 py-1.5 text-[13px]",
-      )}
+      className={cn("cm-item min-h-10 cursor-pointer select-none gap-3 py-1.5 text-[13px]")}
       onMouseDown={(event) => {
         event.preventDefault();
       }}

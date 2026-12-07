@@ -267,22 +267,22 @@ export function ServerReadinessBadge({
               const isCurrent = server.port === Number(currentPort);
               return (
                 <Fragment key={`${server.host}:${server.port}`}>
-                <MenuItem
-                  onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
-                  className="flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <CheckCircle2Icon
-                      className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
-                    />
-                    <span className="font-mono font-medium">{server.port}</span>
-                    <span className="text-[10px] text-muted-foreground">
-                      ({server.processName || "server"}
-                      {server.pid ? ` · pid ${server.pid}` : ""})
-                    </span>
-                  </div>
-                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
-                </MenuItem>
+                  <MenuItem
+                    onClick={() => onNavigateToUrl?.(server.requestedUrl || server.url)}
+                    className="flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2Icon
+                        className={`size-3 ${isCurrent ? "text-foreground" : "opacity-0"}`}
+                      />
+                      <span className="font-mono font-medium">{server.port}</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        ({server.processName || "server"}
+                        {server.pid ? ` · pid ${server.pid}` : ""})
+                      </span>
+                    </div>
+                    <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                  </MenuItem>
                   {server.canStop && window.desktopBridge && (
                     <MenuItem onClick={() => void stopServer(server)}>
                       <SquareIcon aria-hidden="true" className="size-3" />

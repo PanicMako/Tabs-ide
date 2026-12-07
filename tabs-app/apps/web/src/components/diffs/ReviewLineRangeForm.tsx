@@ -47,7 +47,9 @@ export function ReviewLineRangeForm({
     >
       {sides && (
         <fieldset className="flex gap-3 text-xs">
-          <legend className="mb-1 text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">Side</legend>
+          <legend className="mb-1 text-[11px] text-muted-foreground [font-family:var(--font-ui-meta,var(--font-sans))]">
+            Side
+          </legend>
           {sides.additions && (
             <label className="flex items-center gap-1">
               <input type="radio" name="side" value="additions" defaultChecked />

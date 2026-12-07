@@ -146,7 +146,9 @@ export function CommandOutputPanel({
           {status}
         </p>
       )}
-      {state.frame?.truncated && <p className="cmd-output-note">{t("Earlier output is omitted.")}</p>}
+      {state.frame?.truncated && (
+        <p className="cmd-output-note">{t("Earlier output is omitted.")}</p>
+      )}
       <AnimatedHeight>
         {text && !collapsed && (
           <div

@@ -104,7 +104,9 @@ function NewIssue({
                       className="h-auto min-h-14 w-full rounded-control px-3 py-2.5 text-left whitespace-normal sm:h-auto sm:px-3 flex-col items-start justify-center gap-1"
                       onClick={() => setDraft({ template })}
                     >
-                      <span className="min-w-0 break-words text-sm font-medium [font-family:var(--font-row,var(--font-sans))]">{template.name}</span>
+                      <span className="min-w-0 break-words text-sm font-medium [font-family:var(--font-row,var(--font-sans))]">
+                        {template.name}
+                      </span>
                       {template.about && (
                         <span className="min-w-0 break-words text-xs font-normal leading-snug text-muted-foreground [font-family:var(--font-supporting,var(--font-sans))]">
                           {template.about}
@@ -123,7 +125,9 @@ function NewIssue({
                       onClick={() => openExternal.mutate(template.url)}
                     >
                       <span className="grid min-w-0 gap-1 text-left">
-                        <span className="min-w-0 break-words text-sm font-medium [font-family:var(--font-row,var(--font-sans))]">{template.name}</span>
+                        <span className="min-w-0 break-words text-sm font-medium [font-family:var(--font-row,var(--font-sans))]">
+                          {template.name}
+                        </span>
                         <span className="min-w-0 break-words text-xs font-normal leading-snug text-muted-foreground [font-family:var(--font-supporting,var(--font-sans))]">
                           {template.about ? `${template.about} · ` : ""}
                           Opens in {trackerName(scope.tracker)}

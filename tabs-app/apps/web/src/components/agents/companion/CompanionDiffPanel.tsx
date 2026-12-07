@@ -404,7 +404,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
           role="tabpanel"
           aria-labelledby={`${tabsId}-${view}`}
           className="flex min-h-0 flex-1 flex-col"
-            >
+        >
           {view !== "turns" && (taskFolder || (canReview && view === "branch")) && (
             <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-2">
               {selectedRepository &&
@@ -464,7 +464,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
                       setCommitSelection(
                         value && value !== allBranchChanges ? { sha: value, scope } : null,
                       )
-              }
+                    }
                   >
                     <SelectTrigger
                       size="xs"
@@ -502,7 +502,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
                   {branchCommits.error ? (
                     <p role="status" className="text-xs text-muted-foreground">
                       Could not load branch commits.
-                </p>
+                    </p>
                   ) : branchCommits.isPending ? (
                     <p role="status" className="text-xs text-muted-foreground">
                       Loading branch commits…
@@ -605,7 +605,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
                 options={{ split, wrap, theme: resolvedTheme, cwd }}
               />
             )}
-        </DiffWorkerPoolProvider>
+          </DiffWorkerPoolProvider>
         </div>
       </div>
     );

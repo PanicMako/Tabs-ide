@@ -187,9 +187,7 @@ export function ThreadBackgroundWork({
                     <li key={task.taskId} className="min-w-0 space-y-2 text-sm">
                       <div className="flex items-baseline justify-between gap-2">
                         <h3 className="break-words font-medium">{heading}</h3>
-                        <span className="conv-card-meta shrink-0">
-                          {statusLabel([task])}
-                        </span>
+                        <span className="conv-card-meta shrink-0">{statusLabel([task])}</span>
                       </div>
                       {commandText && !outputTarget && (
                         <pre className="cmd-output-text rounded-surface border border-border/70 bg-muted/20 px-3 py-2">

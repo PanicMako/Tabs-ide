@@ -55,7 +55,10 @@ export function PullRequestDiffStat({
   if (additions === undefined && deletions === undefined) return null;
   return (
     <span
-      className={cn("inline-flex shrink-0 items-center gap-1.5 tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))]", className)}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 tabular-nums [font-family:var(--font-ui-meta,var(--font-sans))]",
+        className,
+      )}
     >
       {additions === undefined ? null : (
         <>

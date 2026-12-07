@@ -120,10 +120,7 @@ export function ComposerDictationIndicator() {
         </Button>
       )}
       <span className="flex items-center gap-1.5 px-2">
-        <span
-          aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-full bg-foreground/70"
-        />
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/70" />
         <span role="status">{composerDictationStatus(state.phase, t)}</span>
         {state.phase === "recording" ? (
           <span className="tabular-nums text-muted-foreground">{elapsed}</span>

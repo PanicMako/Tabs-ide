@@ -33,16 +33,16 @@ See the full schema for more details: [`packages/contracts/src/keybindings.ts`](
 
 ### Preview shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| Cmd/Ctrl+Alt+Shift+J | Open or close Browser in the Agents right panel |
-| Cmd/Ctrl+Shift+J | Close the focused right-panel Browser |
-| Cmd/Ctrl+L | Select the address |
-| Cmd/Ctrl+R | Reload the preview page |
-| Cmd/Ctrl+F | Find in the preview page |
-| Cmd/Ctrl++ or Cmd/Ctrl+= | Zoom in |
-| Cmd/Ctrl+- | Zoom out |
-| Cmd/Ctrl+0 | Reset preview zoom |
+| Shortcut                 | Action                                          |
+| ------------------------ | ----------------------------------------------- |
+| Cmd/Ctrl+Alt+Shift+J     | Open or close Browser in the Agents right panel |
+| Cmd/Ctrl+Shift+J         | Close the focused right-panel Browser           |
+| Cmd/Ctrl+L               | Select the address                              |
+| Cmd/Ctrl+R               | Reload the preview page                         |
+| Cmd/Ctrl+F               | Find in the preview page                        |
+| Cmd/Ctrl++ or Cmd/Ctrl+= | Zoom in                                         |
+| Cmd/Ctrl+-               | Zoom out                                        |
+| Cmd/Ctrl+0               | Reset preview zoom                              |
 
 Address, reload, find and zoom shortcuts apply when the preview page or its controls have focus.
 

@@ -415,7 +415,7 @@ function ScopedWorkspaceAgents({
           ...target,
           runId: agent.runId,
           startedAt: agent.startedAt,
-    });
+        });
       } catch (cause) {
         const fallback = agent.workflow ? "Could not stop workflow." : "Could not stop subagent.";
         const message = cause instanceof Error && action === "subagent" ? cause.message : fallback;
@@ -497,7 +497,10 @@ function ScopedWorkspaceAgents({
         </button>
 
         {lineage && expanded && (
-          <div id={`workspace-agents-${context.thread.id}`} className="flex flex-col gap-px px-1 pt-1">
+          <div
+            id={`workspace-agents-${context.thread.id}`}
+            className="flex flex-col gap-px px-1 pt-1"
+          >
             <p className="ws-agent-meta px-2 pb-1">
               Quick helpers this chat starts for a focused job. They work beside the chat and report
               back here, without adding threads to the sidebar.
@@ -559,13 +562,13 @@ function ScopedWorkspaceAgents({
                     <div key={lineageRow.threadId} className="ws-agent-row">
                       <div className="flex items-start gap-2">
                         <span className="ws-agent-glyph">
-                        {isParent ? (
+                          {isParent ? (
                             <CornerLeftUpIcon aria-hidden="true" className="size-3.5" />
-                        ) : isFork ? (
+                          ) : isFork ? (
                             <GitForkIcon aria-hidden="true" className="size-3.5" />
-                        ) : (
+                          ) : (
                             <WorkspaceStatusGlyph status={rowStatus} />
-                        )}
+                          )}
                         </span>
 
                         <div className="min-w-0 flex-1">
@@ -652,7 +655,6 @@ function ScopedWorkspaceAgents({
                           </p>
                         </Details>
                       )}
-
                     </div>
                   );
                 })}
@@ -674,19 +676,19 @@ function ScopedWorkspaceAgents({
                 <div className="flex items-start gap-2">
                   <span className="ws-agent-glyph">
                     <WorkspaceStatusGlyph status={agent.status} />
-                </span>
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="ws-agent-title">
-                  {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
-                </p>
+                      {agent.title ?? (agent.prompt.slice(0, 100) || "Sub-agent")}
+                    </p>
                     <p className="ws-agent-meta">
-                  {agent.origin === "provider_native"
+                      {agent.origin === "provider_native"
                         ? "Provider agent"
-                    : "Delegated task · child conversation not available yet"}
-                </p>
+                        : "Delegated task · child conversation not available yet"}
+                    </p>
                   </div>
                   <span role="status" className="ws-row-meta capitalize">
-                  {agent.status}
+                    {agent.status}
                   </span>
                   {renderStop(agent)}
                 </div>
@@ -749,9 +751,7 @@ function ScopedWorkspaceAgents({
             </button>
 
             {nativeChild && (
-              <p className="ws-agent-meta px-2">
-                Delegate tasks from the parent conversation.
-              </p>
+              <p className="ws-agent-meta px-2">Delegate tasks from the parent conversation.</p>
             )}
 
             {!parentRun && !nativeChild && (

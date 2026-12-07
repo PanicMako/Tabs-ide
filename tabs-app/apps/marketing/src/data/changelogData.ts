@@ -57,8 +57,11 @@ export const changelogData: ChangelogRelease[] = [
     date: "December 6, 2026",
     shortDate: "Dec 6",
     type: "patch",
-    summary: "Tabs keeps your encrypted Code login available for recovery if it can't read it after an update.",
-    highlights: ["Tabs restores the saved login when it can read it again and keeps any newer sign-in."],
+    summary:
+      "Tabs keeps your encrypted Code login available for recovery if it can't read it after an update.",
+    highlights: [
+      "Tabs restores the saved login when it can read it again and keeps any newer sign-in.",
+    ],
     categories: [],
   },
   {

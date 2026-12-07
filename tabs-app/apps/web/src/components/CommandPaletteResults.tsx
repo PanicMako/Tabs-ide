@@ -77,9 +77,7 @@ function DisabledCommandPaletteResultRow(props: {
             {props.item.titleLeadingContent}
             <span className="truncate">{props.item.title}</span>
           </span>
-          <span className="cmd-support truncate">
-            {props.item.description}
-          </span>
+          <span className="cmd-support truncate">{props.item.description}</span>
         </span>
       ) : (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 cmd-name">
@@ -110,7 +108,8 @@ function CommandPaletteResultRow(props: {
       className={cn(
         "cursor-pointer gap-2 hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
         // The keyboard/mouse highlight is the control-radius background from command-palette.css.
-        props.neutralHighlight && "data-highlighted:bg-transparent! data-result-active:bg-transparent!",
+        props.neutralHighlight &&
+          "data-highlighted:bg-transparent! data-result-active:bg-transparent!",
       )}
       onMouseDown={(event) => {
         event.preventDefault();
@@ -126,9 +125,7 @@ function CommandPaletteResultRow(props: {
             {props.item.titleLeadingContent}
             <span className="truncate">{props.item.title}</span>
           </span>
-          <span className="cmd-support truncate">
-            {props.item.description}
-          </span>
+          <span className="cmd-support truncate">{props.item.description}</span>
         </span>
       ) : (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 cmd-name">
@@ -138,9 +135,7 @@ function CommandPaletteResultRow(props: {
       )}
       {props.item.titleTrailingContent}
       {props.item.timestamp ? (
-        <span className="cmd-meta min-w-12 text-right">
-          {props.item.timestamp}
-        </span>
+        <span className="cmd-meta min-w-12 text-right">{props.item.timestamp}</span>
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (

@@ -376,37 +376,37 @@ function ScopedWorkspaceAutomations({
 
                     {/* Webhook endpoint controls */}
                     {isWebhook && task.webhook && (
-                        <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="ws-agent-meta min-w-0 truncate [font-family:var(--font-mono)]">
-                            {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
+                          {isRevealed ? webhookUrl : "••••••••••••••••••••••••••••••••"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
                             className="ws-row-action size-6"
-                              title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
-                              aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
-                              onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
-                            >
-                              {isRevealed ? (
-                                <EyeOffIcon className="size-3" />
-                              ) : (
-                                <EyeIcon className="size-3" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
+                            title={isRevealed ? "Hide webhook URL" : "Reveal webhook URL"}
+                            aria-label={isRevealed ? "Hide URL" : "Reveal URL"}
+                            onClick={() => setRevealedTaskId(isRevealed ? null : task.id)}
+                          >
+                            {isRevealed ? (
+                              <EyeOffIcon className="size-3" />
+                            ) : (
+                              <EyeIcon className="size-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
                             className="ws-row-action size-6"
-                              title="Copy webhook URL"
-                              aria-label="Copy webhook URL"
-                              onClick={() => void handleCopyWebhookUrl(task)}
-                            >
-                              {copiedTaskId === task.id ? (
-                                <CheckIcon className="size-3 text-emerald-500" />
-                              ) : (
-                                <CopyIcon className="size-3" />
-                              )}
-                            </button>
+                            title="Copy webhook URL"
+                            aria-label="Copy webhook URL"
+                            onClick={() => void handleCopyWebhookUrl(task)}
+                          >
+                            {copiedTaskId === task.id ? (
+                              <CheckIcon className="size-3 text-emerald-500" />
+                            ) : (
+                              <CopyIcon className="size-3" />
+                            )}
+                          </button>
                         </div>
                       </div>
                     )}
@@ -432,48 +432,48 @@ function ScopedWorkspaceAutomations({
                         <Menu>
                           <MenuTrigger
                             render={
-                        <button
-                          type="button"
+                              <button
+                                type="button"
                                 className="ws-row-action ml-auto size-6"
                                 aria-label={`More actions for ${task.title}`}
                               />
                             }
-                        >
+                          >
                             <MoreHorizontalIcon aria-hidden="true" className="size-4" />
                           </MenuTrigger>
                           <MenuPopup align="end">
-                      {!readonly && (
+                            {!readonly && (
                               <MenuItem disabled={busy !== null} onClick={() => openEditor(task)}>
-                          <PencilIcon aria-hidden="true" className="size-3" />
-                          Edit
+                                <PencilIcon aria-hidden="true" className="size-3" />
+                                Edit
                               </MenuItem>
-                      )}
-                      {isWebhook && !readonly && (
+                            )}
+                            {isWebhook && !readonly && (
                               <MenuItem
-                          disabled={busy !== null}
-                          onClick={() => void handleRotateWebhookToken(task)}
-                        >
-                          <KeyRoundIcon aria-hidden="true" className="size-3" />
-                          Rotate token
+                                disabled={busy !== null}
+                                onClick={() => void handleRotateWebhookToken(task)}
+                              >
+                                <KeyRoundIcon aria-hidden="true" className="size-3" />
+                                Rotate token
                               </MenuItem>
-                      )}
-                      {isWebhook && (
+                            )}
+                            {isWebhook && (
                               <MenuItem
-                          disabled={busy !== null}
-                          onClick={() => void handleOpenDeliveries(task)}
-                        >
-                          <ListIcon aria-hidden="true" className="size-3" />
-                          Deliveries
+                                disabled={busy !== null}
+                                onClick={() => void handleOpenDeliveries(task)}
+                              >
+                                <ListIcon aria-hidden="true" className="size-3" />
+                                Deliveries
                               </MenuItem>
-                      )}
-                      {!readonly && (
+                            )}
+                            {!readonly && (
                               <MenuItem
                                 variant="destructive"
-                          disabled={busy !== null}
-                          onClick={() => void handleDelete(task)}
-                        >
-                          <Trash2Icon aria-hidden="true" className="size-3" />
-                          Delete
+                                disabled={busy !== null}
+                                onClick={() => void handleDelete(task)}
+                              >
+                                <Trash2Icon aria-hidden="true" className="size-3" />
+                                Delete
                               </MenuItem>
                             )}
                           </MenuPopup>
@@ -486,11 +486,7 @@ function ScopedWorkspaceAutomations({
             </div>
 
             {!readonly && (
-              <button
-                type="button"
-                className="ws-row"
-                onClick={() => openEditor(null)}
-              >
+              <button type="button" className="ws-row" onClick={() => openEditor(null)}>
                 <PlusIcon aria-hidden="true" className="size-3.5" />
                 Add automation
               </button>

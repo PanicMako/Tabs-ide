@@ -799,7 +799,10 @@ export function ConnectionsSettings() {
                             }}
                           />
                           <span className="space-y-1">
-                            <span id={peerManagementLabelId} className="block text-xs font-semibold">
+                            <span
+                              id={peerManagementLabelId}
+                              className="block text-xs font-semibold"
+                            >
                               Request linked-environment access
                             </span>
                             <span

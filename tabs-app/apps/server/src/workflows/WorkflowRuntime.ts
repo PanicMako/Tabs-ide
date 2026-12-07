@@ -965,9 +965,7 @@ export const layer = Layer.effectContext(
         Effect.map(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
           (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(agents), Layer.provide(forge)),
+            engine.layer(definitions).pipe(Layer.provide(agents), Layer.provide(forge)),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

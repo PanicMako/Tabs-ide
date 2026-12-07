@@ -4266,7 +4266,10 @@ export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   projectId: ProjectId,
 });
 export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
-const OrchestrationV2ThreadLinkMetadataById = Schema.Record(ThreadId, OrchestrationV2ThreadLinkMetadata);
+const OrchestrationV2ThreadLinkMetadataById = Schema.Record(
+  ThreadId,
+  OrchestrationV2ThreadLinkMetadata,
+);
 
 export interface OrchestrationV2RpcSchemasShape {
   readonly dispatchCommand: OrchestrationV2RpcSchemaDefinition<

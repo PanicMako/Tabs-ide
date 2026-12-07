@@ -33,7 +33,11 @@ export function LinkedPullRequestPanel({
       data-issue-environment={environmentId}
       data-issue-project={reference.projectId}
     >
-      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium [font-family:var(--font-row,var(--font-sans))]">
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        className="text-sm font-medium [font-family:var(--font-row,var(--font-sans))]"
+      >
         {t("{projectName} · Pull request #{number}", { projectName, number: reference.number })}
       </h2>
       <div className="flex flex-wrap items-center justify-between gap-2">

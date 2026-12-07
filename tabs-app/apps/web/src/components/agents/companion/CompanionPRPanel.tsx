@@ -65,9 +65,7 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
   });
 
   if (taskTarget && taskFolderQuery.isPending) {
-    return (
-      <CompanionState kind="loading">Loading task repositories…</CompanionState>
-    );
+    return <CompanionState kind="loading">Loading task repositories…</CompanionState>;
   }
   if (taskTarget && taskFolderQuery.isError) {
     return (
@@ -96,9 +94,7 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
   // Pull requests come from the host and do not need git status first: the list starts loading
   // at once and the branch name fills in when status arrives.
   if (apiQuery.isPending)
-    return (
-      <CompanionState kind="loading">Loading repository...</CompanionState>
-    );
+    return <CompanionState kind="loading">Loading repository...</CompanionState>;
   const error = apiQuery.error;
   if (error)
     return (
@@ -109,12 +105,12 @@ export const CompanionPRPanel = memo(function CompanionPRPanel({
           <Button
             size="sm"
             variant="outline"
-          onClick={() => {
-            void apiQuery.refetch();
-            void status.refetch();
-          }}
-        >
-          Retry
+            onClick={() => {
+              void apiQuery.refetch();
+              void status.refetch();
+            }}
+          >
+            Retry
           </Button>
         }
       >

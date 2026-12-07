@@ -601,59 +601,58 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
 
 const PeerLinkOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError] as const;
 
-export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks")
-  .add(
-    HttpApiEndpoint.get("list", PEER_LINKS_PATH, {
-      headers: OptionalBearerHeaders,
-      success: PeerLinkList,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.get("names", PEER_LINK_NAMES_PATH, {
-      headers: OptionalBearerHeaders,
-      success: Schema.Array(PeerLinkName),
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("invite", PEER_LINK_INVITE_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerLinkInviteInput,
-      success: PeerLinkInvite,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("link", PEER_LINKS_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerLinkCreateInput,
-      success: PeerLink,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("unlink", PEER_LINK_UNLINK_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerLinkRemoveInput,
-      success: PeerLinkRemoveResult,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.get("session", PEER_LINK_SESSION_PATH, {
-      headers: OptionalBearerHeaders,
-      success: PeerLinkSession,
-      error: EnvironmentScopedOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("pairClient", PEER_LINK_PAIR_CLIENT_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerLinkClientPairingInput,
-      success: PeerLinkClientPairingResult,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("issueClientPairing", PEER_LINK_ISSUE_CLIENT_PAIRING_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerLinkClientPairingInput,
-      success: PeerLinkClientPairingCredential,
-      error: PeerLinkOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("endSession", PEER_LINK_SESSION_END_PATH, {
-      headers: OptionalBearerHeaders,
-      success: Schema.Struct({ ended: Schema.Boolean }),
-      error: EnvironmentScopedOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-  ) {}
+export class EnvironmentPeerLinksHttpApi extends HttpApiGroup.make("peerLinks").add(
+  HttpApiEndpoint.get("list", PEER_LINKS_PATH, {
+    headers: OptionalBearerHeaders,
+    success: PeerLinkList,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("names", PEER_LINK_NAMES_PATH, {
+    headers: OptionalBearerHeaders,
+    success: Schema.Array(PeerLinkName),
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("invite", PEER_LINK_INVITE_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkInviteInput,
+    success: PeerLinkInvite,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("link", PEER_LINKS_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkCreateInput,
+    success: PeerLink,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("unlink", PEER_LINK_UNLINK_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkRemoveInput,
+    success: PeerLinkRemoveResult,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("session", PEER_LINK_SESSION_PATH, {
+    headers: OptionalBearerHeaders,
+    success: PeerLinkSession,
+    error: EnvironmentScopedOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("pairClient", PEER_LINK_PAIR_CLIENT_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkClientPairingInput,
+    success: PeerLinkClientPairingResult,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("issueClientPairing", PEER_LINK_ISSUE_CLIENT_PAIRING_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkClientPairingInput,
+    success: PeerLinkClientPairingCredential,
+    error: PeerLinkOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("endSession", PEER_LINK_SESSION_END_PATH, {
+    headers: OptionalBearerHeaders,
+    success: Schema.Struct({ ended: Schema.Boolean }),
+    error: EnvironmentScopedOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
 
 const PeerWorkflowOperationErrors = [
   ...EnvironmentScopedOperationErrors,
@@ -661,29 +660,32 @@ const PeerWorkflowOperationErrors = [
   PeerWorkflowError,
 ] as const;
 
-export class EnvironmentPeerWorkflowsHttpApi extends HttpApiGroup.make("peerWorkflows")
-  .add(
-    HttpApiEndpoint.post("start", PEER_WORKFLOW_START_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerWorkflowStartInput,
-      success: PeerWorkflowTurn,
-      error: PeerWorkflowOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("result", PEER_WORKFLOW_RESULT_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerWorkflowTurn,
-      success: PeerWorkflowResult,
-      error: PeerWorkflowOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-    HttpApiEndpoint.post("interrupt", PEER_WORKFLOW_INTERRUPT_PATH, {
-      headers: OptionalBearerHeaders,
-      payload: PeerWorkflowTurn,
-      success: PeerWorkflowInterruptResult,
-      error: PeerWorkflowOperationErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-  ) {}
+export class EnvironmentPeerWorkflowsHttpApi extends HttpApiGroup.make("peerWorkflows").add(
+  HttpApiEndpoint.post("start", PEER_WORKFLOW_START_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerWorkflowStartInput,
+    success: PeerWorkflowTurn,
+    error: PeerWorkflowOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("result", PEER_WORKFLOW_RESULT_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerWorkflowTurn,
+    success: PeerWorkflowResult,
+    error: PeerWorkflowOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("interrupt", PEER_WORKFLOW_INTERRUPT_PATH, {
+    headers: OptionalBearerHeaders,
+    payload: PeerWorkflowTurn,
+    success: PeerWorkflowInterruptResult,
+    error: PeerWorkflowOperationErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
 
-const PeerThreadOperationErrors = [...EnvironmentScopedOperationErrors, PeerLinkError, PeerThreadError] as const;
+const PeerThreadOperationErrors = [
+  ...EnvironmentScopedOperationErrors,
+  PeerLinkError,
+  PeerThreadError,
+] as const;
 
 export class EnvironmentPeerThreadsHttpApi extends HttpApiGroup.make("peerThreads").add(
   HttpApiEndpoint.get("list", PEER_THREADS_PATH, {

@@ -37,7 +37,8 @@ export function exhaustedUsageWindow(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
       (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (window.providerIds === undefined ||
+        window.providerIds.includes(model.split("/")[0] ?? "")) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -92,7 +93,8 @@ export function resolveUsageFallback(input: {
     fallback.auth.status === "unauthenticated" ||
     !isProviderAvailable(fallback) ||
     exhaustedUsageWindow(fallback, now, fallbackSelection.model)
-  ) return null;
+  )
+    return null;
   return fallbackSelection;
 }
 

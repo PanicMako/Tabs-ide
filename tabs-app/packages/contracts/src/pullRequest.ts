@@ -1391,8 +1391,10 @@ const PROVIDER_REQUIREMENT: Partial<
     unauthenticated: "Azure CLI is not signed in. Run `az login` and retry.",
   },
   "tanstack-source": {
-    missing: "Set SRC_TOKEN on the Tabs server or install the src CLI and run `src auth login --web`.",
-    unauthenticated: "TanStack Source rejected the server credential. Check SRC_TOKEN or sign in again with `src auth login --web`.",
+    missing:
+      "Set SRC_TOKEN on the Tabs server or install the src CLI and run `src auth login --web`.",
+    unauthenticated:
+      "TanStack Source rejected the server credential. Check SRC_TOKEN or sign in again with `src auth login --web`.",
   },
   bitbucket: {
     missing:
