@@ -3,6 +3,7 @@ import { GUIDED_TOUR_STEPS, useGuidedTourStore } from "./guidedTourStore";
 
 describe("guidedTourStore", () => {
   beforeEach(() => {
+    useGuidedTourStore.setState({ completedTasks: [] });
     useGuidedTourStore.getState().resetTour();
   });
 
@@ -68,5 +69,15 @@ describe("guidedTourStore", () => {
     // After dismissal, advanceIfAtStep must not advance
     store.advanceIfAtStep("add_project");
     expect(useGuidedTourStore.getState().currentStepIndex).toBe(0);
+  });
+
+  it("keeps checklist progress when the tour is started again", () => {
+    const store = useGuidedTourStore.getState();
+    store.markTasks(["project", "code", "agents"]);
+    store.dismissTour();
+    store.resetTour(true);
+    const state = useGuidedTourStore.getState();
+    expect(state.isDismissed).toBe(false);
+    expect(state.completedTasks).toEqual(["project", "code", "agents"]);
   });
 });

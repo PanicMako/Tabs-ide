@@ -1,0 +1,32 @@
+/* Shared base for every Workspace Tour design. Designs add their own files beside this. */
+.tour-root {
+  position: fixed;
+  z-index: 45;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  color: var(--foreground);
+}
+
+.tour-root :where(button, a, input, [role="dialog"], [data-tour-interactive]) {
+  pointer-events: auto;
+}
+
+/* Neutral floating surface: hairline border, background blur, no glow or accent edges. */
+.tour-surface {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, var(--popover) 92%, transparent);
+  color: var(--popover-foreground);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 14%);
+  backdrop-filter: blur(18px) saturate(1.1);
+  pointer-events: auto;
+}
+
+.tour-kicker {
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}

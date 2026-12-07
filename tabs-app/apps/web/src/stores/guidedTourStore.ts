@@ -29,6 +29,9 @@ export function readTourProjectTool(search: string): TourProjectTool | null {
 }
 
 interface GuidedTourState {
+  /** Tour task ids the person has actually done (see tour/tourCatalog.ts). */
+  completedTasks: string[];
+  markTasks: (ids: ReadonlyArray<string>) => void;
   currentStepIndex: number;
   toolCursor: number;
   isExploring: boolean;
@@ -72,6 +75,12 @@ const safeStorage: StateStorage = {
 export const useGuidedTourStore = create<GuidedTourState>()(
   persist(
     (set, get) => ({
+      completedTasks: [],
+      markTasks: (ids) => {
+        const current = get().completedTasks;
+        const missing = ids.filter((id) => !current.includes(id));
+        if (missing.length > 0) set({ completedTasks: [...current, ...missing] });
+      },
       currentStepIndex: 0,
       toolCursor: 0,
       isExploring: false,
@@ -109,6 +118,11 @@ export const useGuidedTourStore = create<GuidedTourState>()(
           isStarted: true,
           isDismissed: false,
           isCollapsed: false,
+          // Restarting the tour picks up where the person left off.
+          completedTasks:
+            hasProject && !get().completedTasks.includes("project")
+              ? [...get().completedTasks, "project"]
+              : get().completedTasks,
         });
       },
       setCollapsed: (isCollapsed) => set({ isCollapsed }),
@@ -151,7 +165,18 @@ export const useGuidedTourStore = create<GuidedTourState>()(
           isDismissed: persisted === true || previous?.isDismissed === true,
         };
       },
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<GuidedTourState>;
+        return {
+          ...current,
+          ...saved,
+          completedTasks: Array.isArray(saved.completedTasks)
+            ? saved.completedTasks.filter((id): id is string => typeof id === "string")
+            : current.completedTasks,
+        };
+      },
       partialize: (state) => ({
+        completedTasks: state.completedTasks,
         isStarted: state.isStarted,
         currentStepIndex: state.currentStepIndex,
         toolCursor: state.toolCursor,

@@ -1,0 +1,237 @@
+.tour-checklist-dock {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+
+.tour-checklist-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 14px 10px 16px;
+}
+
+.tour-checklist-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.tour-checklist-icon-button {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+}
+
+.tour-checklist-icon-button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.tour-checklist-bar {
+  height: 3px;
+  margin: 0 16px 8px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--muted);
+}
+
+.tour-checklist-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+
+.tour-checklist-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.tour-checklist-row {
+  border-radius: 12px;
+}
+
+.tour-checklist-row[data-open="true"] {
+  background: var(--muted);
+}
+
+.tour-checklist-row-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--foreground);
+}
+
+.tour-checklist-row-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.tour-checklist-row-button:focus-visible,
+.tour-checklist-icon-button:focus-visible,
+.tour-checklist-pill:focus-visible,
+.tour-checklist-text-button:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.tour-checklist-row-button:disabled {
+  cursor: default;
+}
+
+.tour-checklist-mark {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-radius: 9999px;
+  color: var(--foreground);
+}
+
+.tour-checklist-mark[data-done="true"] {
+  border-color: transparent;
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.tour-checklist-label {
+  min-width: 0;
+  flex: 1;
+}
+
+.tour-checklist-label[data-done="true"] {
+  color: var(--muted-foreground);
+}
+
+.tour-checklist-hint {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.tour-checklist-collapse {
+  overflow: hidden;
+  height: 0;
+}
+
+.tour-checklist-collapse[data-open="true"] {
+  height: auto;
+}
+
+.tour-checklist-body {
+  padding: 0 12px 12px 36px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.tour-checklist-body p {
+  margin: 0 0 6px;
+}
+
+.tour-checklist-body p:first-child {
+  color: var(--foreground);
+}
+
+.tour-checklist-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 14px 12px;
+}
+
+.tour-checklist-text-button {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  border-radius: 6px;
+}
+
+.tour-checklist-text-button:hover {
+  color: var(--foreground);
+}
+
+.tour-checklist-done {
+  padding: 4px 16px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.tour-checklist-done p {
+  margin: 0 0 12px;
+}
+
+.tour-checklist-pill {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px 0 8px;
+  font-family: var(--font-ui-meta, var(--font-sans));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.tour-checklist-ring {
+  position: fixed;
+  border: 1px solid color-mix(in srgb, var(--foreground) 45%, transparent);
+  pointer-events: none;
+}
+
+/* Drag to move: the minimized pill and the card header are handles. */
+.tour-checklist-pill,
+.tour-checklist-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.tour-checklist-pill[data-dragging],
+.tour-checklist-dock[data-dragging] .tour-checklist-handle {
+  cursor: grabbing;
+}
+
+.tour-checklist-pill[data-dragging],
+.tour-checklist-dock[data-dragging] {
+  box-shadow: 0 16px 36px rgb(0 0 0 / 20%);
+}
+
+.tour-checklist-pill-mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+/* While the native overlay paints the checklist above Code and Browser, the page keeps the
+   real card for behaviour and layout but does not paint it. */
+[data-tour-mirrored] {
+  visibility: hidden;
+}
