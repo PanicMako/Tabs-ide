@@ -33,6 +33,7 @@ export interface GitHubPullRequestSummary {
   readonly url: string;
   readonly baseRefName: string;
   readonly headRefName: string;
+  readonly headSha?: string;
   readonly state?: "open" | "closed" | "merged";
   readonly isCrossRepository?: boolean | undefined;
   readonly headRepositoryNameWithOwner?: string | null | undefined;
@@ -145,6 +146,7 @@ export interface GitHubCliShape {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
     readonly timeoutMs?: number;
+    readonly stdin?: string;
   }) => Effect.Effect<ProcessRunResult, GitHubCliError>;
 
   /**
@@ -196,6 +198,7 @@ export interface GitHubCliShape {
     readonly cwd: string;
     readonly reference: string;
     readonly action: GitMutatePullRequestInput["action"];
+    readonly expectedHeadSha?: string;
     readonly mergeMethod?: "merge" | "squash" | "rebase";
     readonly deleteBranch?: boolean;
     readonly body?: string;

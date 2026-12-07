@@ -1,5 +1,6 @@
 import {
   directGraphqlFromGhArgs,
+  encodeGitHubLabelPathSegment,
   githubGraphqlResponse,
   githubRestResponse,
 } from "../git/Services/GitHubDirect.ts";
@@ -46,9 +47,10 @@ import { decodePullRequestReadinessJson } from "../pullRequest/gitHubPullRequest
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-const decodeGraphqlErrors = Schema.decodeUnknownOption(
+const decodeGraphqlDocument = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
+      data: Schema.optionalKey(Schema.Unknown),
       errors: Schema.optionalKey(
         Schema.Array(
           Schema.Struct({
@@ -381,11 +383,30 @@ export class GitHubCli extends Context.Service<
         readonly variables: Readonly<Record<string, unknown>>;
         readonly ignoreMissingPath?: string | undefined;
       };
+      /** GraphQL writes are direct only with an explicitly pinned credential. */
+      readonly graphqlMutation?: {
+        readonly host: string;
+        readonly query: string;
+        readonly variables: Readonly<Record<string, unknown>>;
+      };
       /** Posts only to the workflow approval endpoint with a pinned host credential. */
       readonly workflowApproval?: {
         readonly host: string;
         readonly repository: string;
         readonly runId: number;
+      };
+      /** Posts one complete review with a pinned host credential. The JSON body comes from stdin. */
+      readonly reviewSubmission?: {
+        readonly host: string;
+        readonly repository: string;
+        readonly number: number;
+      };
+      /** Adds labels or removes one named label with a pinned host credential. */
+      readonly labelMutation?: {
+        readonly host: string;
+        readonly repository: string;
+        readonly number: number;
+        readonly removeLabel?: string;
       };
     }) => Effect.Effect<GitHubExecuteOutput, GitHubCliError>;
 
@@ -928,7 +949,13 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitHubCli["Service"]["execute"]>[0],
     target:
       | NonNullable<typeof input.restRead | typeof input.graphqlRead>
-      | { readonly host: string; readonly path: string; readonly method: "POST" },
+      | {
+          readonly host: string;
+          readonly path: string;
+          readonly method: "POST" | "DELETE";
+          readonly body?: string;
+          readonly label?: string;
+        },
     token: string,
     credentialFingerprint: string,
   ): Effect.Effect<GitHubExecuteOutput, GitHubCliError> =>
@@ -958,17 +985,21 @@ export const make = Effect.gen(function* () {
                 ...request,
                 path: target.path,
                 method,
+                body: "body" in target ? target.body : undefined,
+                label: "label" in target ? target.label : undefined,
                 accept: "accept" in target ? target.accept : undefined,
                 ifNoneMatch: conditional?.etag,
-                discardSuccessBody: method === "POST" || conditional?.headersOnly,
+                discardSuccessBody: method !== undefined || conditional?.headersOnly,
               });
         },
         catch: () => new GitHubCliCommandError(context),
       });
       const { status, headers } = response;
+      const graphqlDocument =
+        "query" in target ? Option.getOrUndefined(decodeGraphqlDocument(response.text)) : undefined;
       const graphqlErrors =
         "query" in target
-          ? (Option.getOrUndefined(decodeGraphqlErrors(response.text))?.errors?.filter(
+          ? (graphqlDocument?.errors?.filter(
               (error) =>
                 error.type !== "NOT_FOUND" ||
                 target.ignoreMissingPath === undefined ||
@@ -1009,6 +1040,18 @@ export const make = Effect.gen(function* () {
         (graphqlErrors.length > 0 || response.truncated || response.invalidUtf8)
       ) {
         return yield* new GitHubCliCommandError(context);
+      }
+      if (input.graphqlMutation !== undefined) {
+        const data = graphqlDocument?.data;
+        if (
+          typeof data !== "object" ||
+          data === null ||
+          Array.isArray(data) ||
+          Object.keys(data).length === 0 ||
+          Object.values(data).some((value) => value == null)
+        ) {
+          return yield* new GitHubCliCommandError(context);
+        }
       }
       yield* limits.recordSuccess({ ...key, lease });
       return {
@@ -1255,37 +1298,83 @@ export const make = Effect.gen(function* () {
   const execute: GitHubCli["Service"]["execute"] = Effect.fn("GitHubCli.execute")(
     function* (input) {
       const [command, action] = input.args;
+      const graphqlMutation = input.graphqlMutation;
       const approval = input.workflowApproval;
-      if (approval !== undefined) {
+      const review = input.reviewSubmission;
+      const labels = input.labelMutation;
+      const mutation = approval ?? review ?? labels;
+      if (mutation !== undefined) {
+        const credential = yield* PinnedGitHubCredential;
+        const number = approval?.runId ?? review?.number ?? labels?.number;
+        if (
+          credential?.host !== mutation.host ||
+          !/^[\w.-]+\/[\w.-]+$/.test(mutation.repository) ||
+          mutation.repository.split("/").some((part) => part === "." || part === "..") ||
+          number === undefined ||
+          !Number.isSafeInteger(number) ||
+          number <= 0 ||
+          (review !== undefined && (approval !== undefined || input.stdin === undefined)) ||
+          (labels !== undefined &&
+            (approval !== undefined ||
+              review !== undefined ||
+              (labels.removeLabel === undefined
+                ? input.stdin === undefined
+                : input.stdin !== undefined ||
+                  encodeGitHubLabelPathSegment(labels.removeLabel) === null))) ||
+          input.graphqlRead !== undefined ||
+          graphqlMutation !== undefined ||
+          input.restRead !== undefined
+        ) {
+          return yield* new GitHubCliCommandError({
+            command: "gh",
+            cwd: input.cwd,
+            cause: new Error("The GitHub write does not target a verified resource."),
+          });
+        }
+      }
+      if (graphqlMutation !== undefined) {
         const credential = yield* PinnedGitHubCredential;
         if (
-          credential?.host !== approval.host ||
-          !/^[\w.-]+\/[\w.-]+$/.test(approval.repository) ||
-          !Number.isSafeInteger(approval.runId) ||
-          approval.runId <= 0 ||
+          credential?.host !== graphqlMutation.host ||
           input.graphqlRead !== undefined ||
           input.restRead !== undefined
         ) {
           return yield* new GitHubCliCommandError({
             command: "gh",
             cwd: input.cwd,
-            cause: new Error("The workflow approval does not target a verified GitHub run."),
+            cause: new Error("The GitHub GraphQL mutation does not target the verified host."),
           });
         }
       }
       const target =
-        approval === undefined
-          ? (input.graphqlRead ?? input.restRead)
-          : {
+        approval !== undefined
+          ? {
               host: approval.host,
               path: `repos/${approval.repository}/actions/runs/${approval.runId}/approve`,
               method: "POST" as const,
-            };
+            }
+          : review !== undefined
+            ? {
+                host: review.host,
+                path: `repos/${review.repository}/pulls/${review.number}/reviews`,
+                method: "POST" as const,
+                ...(input.stdin === undefined ? {} : { body: input.stdin }),
+              }
+            : labels !== undefined
+              ? {
+                  host: labels.host,
+                  path: `repos/${labels.repository}/issues/${labels.number}/labels`,
+                  ...(labels.removeLabel === undefined
+                    ? { method: "POST" as const, body: input.stdin! }
+                    : { method: "DELETE" as const, label: labels.removeLabel }),
+                }
+              : (graphqlMutation ?? input.graphqlRead ?? input.restRead);
       if (
         target !== undefined &&
         (!GitHubCredentials.isGitHubHost(target.host) ||
           !targetsVerifiedHost(input.args, target.host) ||
-          (input.graphqlRead !== undefined && (command !== "api" || action !== "graphql")))
+          ((graphqlMutation !== undefined || input.graphqlRead !== undefined) &&
+            (command !== "api" || action !== "graphql")))
       ) {
         return yield* new GitHubCliCommandError({
           command: "gh",
@@ -1302,7 +1391,11 @@ export const make = Effect.gen(function* () {
       ) {
         return yield* requestDirect(input, target, auth.token, auth.credentialFingerprint);
       }
-      if (input.graphqlRead !== undefined || approval !== undefined) {
+      if (
+        input.graphqlRead !== undefined ||
+        graphqlMutation !== undefined ||
+        mutation !== undefined
+      ) {
         return yield* new GitHubCliAuthenticationError({
           command: "gh",
           cwd: input.cwd,

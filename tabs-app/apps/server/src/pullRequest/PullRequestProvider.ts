@@ -489,6 +489,11 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestSummary, PullRequestProviderError>;
 
+  /** A fresh head probe for revision-bound reviews. */
+  readonly getChangeRequestHead?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<string, PullRequestProviderError>;
+
   /**
    * A cheap fingerprint of what a pull request watch reports, so it reads the change request in
    * full only when this moves. Null when the host gave no answer for it. Optional: a host
@@ -670,6 +675,7 @@ export interface PullRequestProviderApi {
   readonly submitReview: (
     input: ProviderRepositoryRef & {
       readonly number: number;
+      readonly expectedHeadSha?: string;
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;

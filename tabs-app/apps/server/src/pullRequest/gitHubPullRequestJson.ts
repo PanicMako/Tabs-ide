@@ -1224,6 +1224,23 @@ export const PULL_REQUEST_NODE_ID_GRAPHQL_QUERY = `query($owner: String!, $name:
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } }
 }`;
 
+export const PULL_REQUEST_HEAD_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid } }
+}`;
+
+const decodePullRequestHead = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      repository: Schema.Struct({
+        pullRequest: Schema.Struct({ headRefOid: TrimmedNonEmptyString }),
+      }),
+    }),
+  }),
+);
+
+export const decodePullRequestHeadJson = (raw: string): Result.Result<string, DecodeFailure> =>
+  Result.map(decodePullRequestHead(raw), ({ data }) => data.repository.pullRequest.headRefOid);
+
 const RawPullRequestNodeIdSchema = Schema.Struct({
   data: Schema.Struct({
     repository: Schema.Struct({
@@ -1256,6 +1273,14 @@ export const REACTION_SUBJECT_PULL_REQUEST_GRAPHQL_QUERY = `query($owner: String
   }
 }`;
 
+export const REVIEW_THREAD_PULL_REQUEST_GRAPHQL_QUERY = `query($owner: String!, $name: String!, $number: Int!, $subjectId: ID!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } }
+  node(id: $subjectId) {
+    id
+    ... on PullRequestReviewThread { pullRequest { id } }
+  }
+}`;
+
 const RawReactionSubjectScopeSchema = Schema.Struct({
   data: Schema.Struct({
     repository: Schema.NullOr(
@@ -1283,6 +1308,13 @@ export function decodeReactionSubjectScopeJson(raw: string): Result.Result<boole
   const node = decoded.success.data.node;
   const actual = node === null ? null : (node.pullRequest?.id ?? node.id);
   return Result.succeed(expected !== null && actual !== null && expected === actual);
+}
+
+export function decodeReviewThreadScopeJson(raw: string): Result.Result<boolean, DecodeFailure> {
+  return Result.map(decodeReactionSubjectScope(raw), ({ data }) => {
+    const expected = data.repository?.pullRequest?.id;
+    return expected !== undefined && expected === data.node?.pullRequest?.id;
+  });
 }
 
 export const ADD_REACTION_GRAPHQL_MUTATION = `mutation($subjectId: ID!, $content: ReactionContent!) {
@@ -1353,6 +1385,7 @@ export function encodeGraphQlRequestJson(input: {
 
 /** The body of `POST /repos/{owner}/{repo}/pulls/{number}/reviews`, which sends a review whole. */
 const ReviewSubmissionSchema = Schema.Struct({
+  commit_id: Schema.optionalKey(Schema.String),
   event: Schema.Literals(["COMMENT", "APPROVE", "REQUEST_CHANGES"]),
   body: Schema.String,
   comments: Schema.Array(
@@ -1406,11 +1439,13 @@ function gitHubReviewPosition(position: PullRequestReviewPosition): {
 
 /** The whole review as one request body, which is how GitHub keeps it invisible until sent. */
 export function buildReviewSubmissionJson(input: {
+  readonly expectedHeadSha?: string;
   readonly verdict: PullRequestReviewVerdict;
   readonly body: string;
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
 }): string {
   return encodeReviewSubmission({
+    ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
     comments: input.comments.map((comment) => ({

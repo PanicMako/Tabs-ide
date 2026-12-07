@@ -44,6 +44,7 @@ import {
   type PullRequestPreview,
 } from "@tabs/contracts";
 
+import { encodeGitHubLabelPathSegment } from "../git/Services/GitHubDirect.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as GitHubGraphQlBudget from "../sourceControl/githubGraphQlBudget.ts";
@@ -72,10 +73,12 @@ import {
   type GitHubPullRequestWatchFingerprint,
   decodePullRequestPreviewJson,
   PULL_REQUEST_PREVIEW_GRAPHQL_QUERY,
+  PULL_REQUEST_HEAD_GRAPHQL_QUERY,
   PULL_REQUEST_WORKFLOW_HEADS_GRAPHQL_QUERY,
   decodePullRequestFilesJson,
   decodePullRequestFileStats,
   decodePullRequestFilesViewedJson,
+  decodePullRequestHeadJson,
   decodePullRequestHeadsJson,
   decodePullRequestListJson,
   decodePullRequestNodeIdJson,
@@ -93,6 +96,7 @@ import {
   LABEL_CANDIDATES_GRAPHQL_QUERY,
   decodeReviewDismissalsJson,
   decodeReviewThreadCommentsJson,
+  decodeReviewThreadScopeJson,
   decodeReviewThreadsJson,
   buildPullRequestStatsGraphQlQuery,
   buildPullRequestSummariesGraphQlQuery,
@@ -119,6 +123,7 @@ import {
   RESOLVE_REVIEW_THREAD_GRAPHQL_MUTATION,
   REVIEWER_CANDIDATES_GRAPHQL_QUERY,
   REVIEW_THREAD_COMMENTS_GRAPHQL_QUERY,
+  REVIEW_THREAD_PULL_REQUEST_GRAPHQL_QUERY,
   REVIEW_DISMISSALS_GRAPHQL_QUERY,
   REVIEW_THREAD_REPLY_GRAPHQL_MUTATION,
   REVIEW_THREADS_GRAPHQL_QUERY,
@@ -630,6 +635,13 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestCore, GitHubPullRequestCliError>;
 
+    readonly getPullRequestHead: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<string, GitHubPullRequestCliError>;
+
     readonly getPullRequestPreview: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -875,6 +887,7 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
+      readonly expectedHeadSha?: string;
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
@@ -884,6 +897,7 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
+      readonly number: number;
       readonly threadId: string;
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestCliError>;
@@ -892,6 +906,7 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
+      readonly number: number;
       readonly threadId: string;
       readonly resolved: boolean;
     }) => Effect.Effect<void, GitHubPullRequestCliError>;
@@ -1579,14 +1594,64 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly query: string;
     readonly variables: Readonly<Record<string, string>>;
-  }) =>
-    github
+    readonly direct?: boolean;
+  }) => {
+    const host = GitHubCredentials.normalizeGitHubHost(input.host);
+    return github
       .execute({
         cwd: input.cwd,
-        args: ["api", "graphql", "--hostname", input.host, "--input", "-"],
-        stdin: encodeGraphQlRequestJson({ query: input.query, variables: input.variables }),
+        args: ["api", "graphql", "--hostname", host, "--input", "-"],
+        ...(input.direct
+          ? { graphqlMutation: { host, query: input.query, variables: input.variables } }
+          : {
+              stdin: encodeGraphQlRequestJson({ query: input.query, variables: input.variables }),
+            }),
       })
       .pipe(Effect.asVoid);
+  };
+
+  const writeReviewThread = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly threadId: string;
+    readonly operation: string;
+    readonly query: string;
+    readonly variables: Readonly<Record<string, string>>;
+  }) =>
+    withTokenReadCredential(input, (fingerprint) =>
+      Effect.gen(function* () {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const direct = fingerprint !== null;
+        const belongs = yield* graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: input.operation,
+          allowReserve: true,
+          ...(direct
+            ? { directVariables: { owner, name, number: input.number, subjectId: input.threadId } }
+            : {
+                variables: [
+                  ["-f", `owner=${owner}`],
+                  ["-f", `name=${name}`],
+                  ["-F", `number=${input.number}`],
+                  ["-f", `subjectId=${input.threadId}`],
+                ],
+              }),
+          query: REVIEW_THREAD_PULL_REQUEST_GRAPHQL_QUERY,
+          decode: decodeReviewThreadScopeJson,
+        });
+        if (!belongs) {
+          return yield* new GitHubSubjectScopeError({
+            command: "gh",
+            cwd: input.cwd,
+            operation: input.operation,
+          });
+        }
+        yield* graphql({ ...input, direct });
+      }),
+    );
 
   /** A GraphQL read whose answer is decoded, reporting a failure against the read that made it. */
   const graphqlRead = <A>(input: {
@@ -2780,6 +2845,28 @@ export const make = Effect.gen(function* () {
     getPullRequestWatchFingerprint,
 
     getPullRequestDetail,
+    getPullRequestHead: (input) => {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const read = {
+        cwd: input.cwd,
+        host: input.host,
+        operation: "getPullRequestHead",
+        query: PULL_REQUEST_HEAD_GRAPHQL_QUERY,
+        decode: decodePullRequestHeadJson,
+      };
+      return withTokenReads(
+        input,
+        graphqlRead({ ...read, directVariables: { owner, name, number: input.number } }),
+        graphqlRead({
+          ...read,
+          variables: [
+            ["-f", `owner=${owner}`],
+            ["-f", `name=${name}`],
+            ["-F", `number=${input.number}`],
+          ],
+        }),
+      );
+    },
     getPullRequestPreview: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
       return graphqlRead({
@@ -3460,36 +3547,61 @@ export const make = Effect.gen(function* () {
     },
 
     setLabels: (input) => {
+      const host = GitHubCredentials.normalizeGitHubHost(input.host);
       const { owner, name } = parseRepositorySelector(input.repository);
-      // A pull request is an issue to the labels API. Adding posts a list and leaves what was
-      // already there; taking off is one delete per label, since the endpoint names one in its
-      // path. The name goes into the path encoded, because a label may carry a space or a slash.
-      const issue = `repos/${owner}/${name}/issues/${input.number}/labels`;
-      if (input.applied) {
-        return github
-          .execute({
+      const repository = `${owner}/${name}`;
+      const target = { host, repository, number: input.number };
+      // GitHub treats a pull request as an issue when adding or removing labels.
+      const collection = `repos/${repository}/issues/${input.number}/labels`;
+      if (
+        !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
+        [owner, name].some((part) => part === "." || part === "..") ||
+        !Number.isSafeInteger(input.number) ||
+        input.number <= 0
+      ) {
+        return Effect.fail(
+          new GitHubCli.GitHubCliCommandError({
+            command: "gh",
             cwd: input.cwd,
-            args: ["api", "--method", "POST", "--hostname", input.host, issue, "--input", "-"],
-            stdin: buildLabelRequestJson(input.labels),
-          })
-          .pipe(Effect.asVoid);
-      }
-      return Effect.forEach(
-        input.labels,
-        (label) =>
-          github.execute({
-            cwd: input.cwd,
-            args: [
-              "api",
-              "--method",
-              "DELETE",
-              "--hostname",
-              input.host,
-              `${issue}/${encodeURIComponent(label)}`,
-            ],
+            cause: new Error("The GitHub label change does not target a pull request."),
           }),
-        { concurrency: 1, discard: true },
-      );
+        );
+      }
+      return withTokenReadCredential({ ...input, host }, (fingerprint) => {
+        if (input.applied) {
+          return github
+            .execute({
+              cwd: input.cwd,
+              args: ["api", "--method", "POST", "--hostname", host, collection, "--input", "-"],
+              stdin: buildLabelRequestJson(input.labels),
+              ...(fingerprint === null ? {} : { labelMutation: target }),
+            })
+            .pipe(Effect.asVoid);
+        }
+        const removals = input.labels.map((label) => ({
+          label,
+          segment: encodeGitHubLabelPathSegment(label),
+        }));
+        if (removals.some(({ segment }) => segment === null)) {
+          return Effect.fail(
+            new GitHubCli.GitHubCliCommandError({
+              command: "gh",
+              cwd: input.cwd,
+              cause: new Error("The GitHub label name is invalid."),
+            }),
+          );
+        }
+        return Effect.forEach(
+          removals,
+          ({ label, segment }) =>
+            github.execute({
+              cwd: input.cwd,
+              args: ["api", "--method", "DELETE", "--hostname", host, `${collection}/${segment}`],
+              ...(fingerprint === null ? {} : { labelMutation: { ...target, removeLabel: label } }),
+            }),
+          { concurrency: 1, discard: true },
+        );
+      });
     },
 
     runPullRequestAction: (input) => {
@@ -3658,35 +3770,36 @@ export const make = Effect.gen(function* () {
 
     submitReview: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return github
-        .execute({
-          cwd: input.cwd,
-          // The whole review is one request, so nothing is visible to anyone else until the
-          // verdict is sent. The payload travels over stdin for the same reason a comment
-          // body does: argv is visible in process listings and echoed back in failures.
-          args: [
-            "api",
-            "--method",
-            "POST",
-            "--hostname",
-            input.host,
-            `repos/${owner}/${name}/pulls/${input.number}/reviews`,
-            "--input",
-            "-",
-          ],
-          stdin: buildReviewSubmissionJson({
-            verdict: input.verdict,
-            body: input.body,
-            comments: input.comments,
-          }),
-        })
-        .pipe(Effect.asVoid);
+      const host = GitHubCredentials.normalizeGitHubHost(input.host);
+      const repository = `${owner}/${name}`;
+      const request = {
+        cwd: input.cwd,
+        // Send the complete review once. The fallback keeps review text out of process listings.
+        args: [
+          "api",
+          "--method",
+          "POST",
+          "--hostname",
+          host,
+          `repos/${repository}/pulls/${input.number}/reviews`,
+          "--input",
+          "-",
+        ],
+        stdin: buildReviewSubmissionJson(input),
+      };
+      return withTokenReadCredential({ ...input, host }, (fingerprint) =>
+        github.execute(
+          fingerprint === null
+            ? request
+            : { ...request, reviewSubmission: { host, repository, number: input.number } },
+        ),
+      ).pipe(Effect.asVoid);
     },
 
     replyToReviewThread: (input) =>
-      graphql({
-        cwd: input.cwd,
-        host: input.host,
+      writeReviewThread({
+        ...input,
+        operation: "replyToReviewThread",
         query: REVIEW_THREAD_REPLY_GRAPHQL_MUTATION,
         variables: { threadId: input.threadId, body: input.body },
       }),
@@ -3742,9 +3855,9 @@ export const make = Effect.gen(function* () {
     },
 
     setReviewThreadResolution: (input) =>
-      graphql({
-        cwd: input.cwd,
-        host: input.host,
+      writeReviewThread({
+        ...input,
+        operation: "setReviewThreadResolution",
         query: input.resolved
           ? RESOLVE_REVIEW_THREAD_GRAPHQL_MUTATION
           : UNRESOLVE_REVIEW_THREAD_GRAPHQL_MUTATION,

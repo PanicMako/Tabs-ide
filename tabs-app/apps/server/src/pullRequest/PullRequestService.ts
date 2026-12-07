@@ -701,6 +701,9 @@ function withRateLimitBackoff(
           listChangeRequestStats: wrap("listChangeRequestStats", api.listChangeRequestStats),
         }),
     getChangeRequest: wrap("getChangeRequest", api.getChangeRequest),
+    ...(api.getChangeRequestHead === undefined
+      ? {}
+      : { getChangeRequestHead: wrap("getChangeRequestHead", api.getChangeRequestHead) }),
     ...(api.getChangeRequestPreview === undefined
       ? {}
       : { getChangeRequestPreview: wrap("getChangeRequestPreview", api.getChangeRequestPreview) }),
@@ -1134,6 +1137,36 @@ export const make = Effect.gen(function* () {
         includeUpdateBranch,
       })
       .pipe(Effect.mapError(toPullRequestError(operation)));
+
+  const verifyGitHubReviewHead = (
+    project: SupportedProject,
+    ref: PullRequestRef,
+    expectedHeadSha: string,
+    operation: "diff" | "submitReview",
+  ) => {
+    const target = {
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: ref.number,
+    };
+    const read = project.api.getChangeRequestHead
+      ? project.api.getChangeRequestHead(target)
+      : project.api.getChangeRequest(target).pipe(Effect.map(({ headSha }) => headSha));
+    return read.pipe(
+      Effect.mapError(toPullRequestError(operation)),
+      Effect.flatMap((headSha) =>
+        headSha && headSha.toLowerCase() === expectedHeadSha.toLowerCase()
+          ? Effect.succeed(headSha)
+          : Effect.fail(
+              new PullRequestOperationError({
+                operation,
+                detail: "The pull request head changed. Review the new commits first.",
+              }),
+            ),
+      ),
+    );
+  };
 
   /**
    * The cursors the page sent back, read once before any host is asked anything. Null where the
@@ -2061,25 +2094,35 @@ export const make = Effect.gen(function* () {
 
   const diffUncached: PullRequestService["Service"]["diff"] = (input) =>
     requireProject(input).pipe(
-      Effect.flatMap((project) =>
-        project.api.capabilities.diff
-          ? project.api
-              .getDiff({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-                ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-                ...(input.commit === undefined ? {} : { commit: input.commit }),
-              })
-              .pipe(Effect.mapError(toPullRequestError("diff")))
-          : Effect.fail(
-              new PullRequestOperationError({
-                operation: "diff",
-                detail: "This host cannot provide a diff for a change request.",
-              }),
-            ),
-      ),
+      Effect.flatMap((project) => {
+        if (!project.api.capabilities.diff) {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "diff",
+              detail: "This host cannot provide a diff for a change request.",
+            }),
+          );
+        }
+        const read = project.api
+          .getDiff({
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            number: input.number,
+            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+            ...(input.commit === undefined ? {} : { commit: input.commit }),
+          })
+          .pipe(Effect.mapError(toPullRequestError("diff")));
+        if (project.api.kind !== "github" || input.expectedHeadSha === undefined) return read;
+
+        // GitHub's pull request patch endpoint follows its moving head. Check both sides of
+        // the read so a patch fetched while the head changes cannot be used for line comments.
+        const verify = verifyGitHubReviewHead(project, input, input.expectedHeadSha, "diff");
+        return verify.pipe(
+          Effect.andThen(read),
+          Effect.tap(() => verify),
+        );
+      }),
     );
 
   /** Pages walked looking for one file before giving up: a change request is never this large. */
@@ -2516,17 +2559,29 @@ export const make = Effect.gen(function* () {
                 "You need write access on this repository to comment on a line of a change request.",
               );
             }
-            return project.api
-              .submitReview({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-                verdict: input.verdict,
-                body: input.body,
-                comments: input.comments,
-              })
-              .pipe(Effect.mapError(toPullRequestError("submitReview")));
+            const submit = (expectedHeadSha?: string) =>
+              project.api
+                .submitReview({
+                  cwd: project.project.workspaceRoot,
+                  repository: project.repository,
+                  host: project.host,
+                  number: input.number,
+                  ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+                  verdict: input.verdict,
+                  body: input.body,
+                  comments: input.comments,
+                })
+                .pipe(Effect.mapError(toPullRequestError("submitReview")));
+
+            if (project.api.kind !== "github" || input.expectedHeadSha === undefined)
+              return submit();
+
+            return verifyGitHubReviewHead(
+              project,
+              input,
+              input.expectedHeadSha,
+              "submitReview",
+            ).pipe(Effect.flatMap((headSha) => submit(headSha)));
           }),
         );
       }),
@@ -3620,6 +3675,8 @@ export const make = Effect.gen(function* () {
     },
   );
   const diff: PullRequestService["Service"]["diff"] = (input) => {
+    // A held diff can belong to a different head, even when the PR number matches.
+    if (input.expectedHeadSha !== undefined) return diffUncached(input);
     const key = JSON.stringify([
       refCacheKey(input),
       input.cursor ?? null,

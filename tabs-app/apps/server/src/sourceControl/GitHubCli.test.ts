@@ -1266,6 +1266,195 @@ describe("GitHubCli per-host settings and credential policy", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("uses the pinned enterprise host for one direct review without a CLI retry", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const endpoint = "repos/org/repo/pulls/7/reviews";
+      const body = '{"event":"APPROVE","body":"Looks good"}';
+      const request = {
+        cwd: "/repo",
+        args: ["api", "--method", "POST", "--hostname", host, endpoint, "--input", "-"],
+        stdin: body,
+        reviewSubmission: { host, repository: "org/repo", number: 7 },
+      };
+      const pin = { host, token: Redacted.make("test-pinned"), credentialFingerprint: "test" };
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+        .mockResolvedValueOnce(Response.redirect("https://github.com/"));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const write = gh
+          .execute(request)
+          .pipe(Effect.provideService(GitHubCli.PinnedGitHubCredential, pin));
+        expect((yield* write).stdout).toBe("");
+        expect(fetch.mock.calls[0]).toEqual([
+          `https://${host}/api/v3/${endpoint}`,
+          expect.objectContaining({
+            method: "POST",
+            body,
+            redirect: "manual",
+            headers: expect.objectContaining({
+              authorization: "bearer test-pinned",
+              "content-type": "application/json",
+            }),
+          }),
+        ]);
+        const rejected = yield* write.pipe(Effect.flip);
+        expect(rejected).toMatchObject({ _tag: "GitHubCliCommandError", httpStatus: 302 });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("writes labels with the pinned token and never retries a direct write through gh", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const collection = "repos/org/repo/issues/7/labels";
+      const target = { host, repository: "org/repo", number: 7 };
+      const pin = { host, token: Redacted.make("test-pinned"), credentialFingerprint: "test" };
+      const body = '{"labels":["one","two"]}';
+      const add = {
+        cwd: "/repo",
+        args: ["api", "--method", "POST", "--hostname", host, collection, "--input", "-"],
+        stdin: body,
+        labelMutation: target,
+      };
+      const remove = {
+        cwd: "/repo",
+        args: ["api", "--method", "DELETE", "--hostname", host, `${collection}/topic%2F%C3%BC`],
+        labelMutation: { ...target, removeLabel: "topic/ü" },
+      };
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("[]"))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(Response.redirect("https://example.test/"))
+        .mockRejectedValueOnce(new Error("connection lost after request"));
+      const options = {
+        redirect: "manual",
+        headers: expect.objectContaining({ authorization: "bearer test-pinned" }),
+      };
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const attempt = (request: typeof add | typeof remove) =>
+          gh.execute(request).pipe(Effect.provideService(GitHubCli.PinnedGitHubCredential, pin));
+        yield* attempt(add);
+        yield* attempt(remove);
+        expect(fetch.mock.calls[0]).toEqual([
+          `https://${host}/api/v3/${collection}`,
+          expect.objectContaining({ ...options, method: "POST", body }),
+        ]);
+        expect(fetch.mock.calls[1]).toEqual([
+          `https://${host}/api/v3/${collection}/topic%2F%C3%BC`,
+          expect.objectContaining({ ...options, method: "DELETE" }),
+        ]);
+        const redirect = yield* attempt(remove).pipe(Effect.flip);
+        expect(redirect).toMatchObject({ _tag: "GitHubCliCommandError", httpStatus: 302 });
+        const networkError = yield* attempt(add).pipe(Effect.flip);
+        expect(networkError).toMatchObject({ _tag: "GitHubCliCommandError" });
+        expect(fetch).toHaveBeenCalledTimes(4);
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("rejects label targets that escape the issue path or the credential host", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const target = { host, repository: "org/repo", number: 7 };
+      const pin = { host, token: Redacted.make("test-pinned"), credentialFingerprint: "test" };
+      const request = {
+        cwd: "/repo",
+        args: ["api", "--method", "DELETE", "--hostname", host, "repos/org/repo/issues/7/labels/a"],
+      };
+      const fetch = vi.fn(() => Promise.reject(new Error("Unexpected network request")));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const badTargets = [
+          { ...target, host: "elsewhere.test", removeLabel: "a" },
+          { ...target, repository: "org/..", removeLabel: "a" },
+          { ...target, repository: "org/%2e%2e", removeLabel: "a" },
+          { ...target, number: 0, removeLabel: "a" },
+          ...[".", "..", "topic/../other", "%2e.", "a%252e", "topic%2f.."].map((removeLabel) => ({
+            ...target,
+            removeLabel,
+          })),
+        ];
+        for (const labelMutation of badTargets) {
+          const rejected = yield* gh
+            .execute({ ...request, labelMutation })
+            .pipe(Effect.provideService(GitHubCli.PinnedGitHubCredential, pin), Effect.flip);
+          expect(rejected).toMatchObject({ _tag: "GitHubCliCommandError" });
+        }
+        const missingPin = yield* gh
+          .execute({ ...request, labelMutation: { ...target, removeLabel: "a" } })
+          .pipe(Effect.flip);
+        expect(missingPin).toMatchObject({ _tag: "GitHubCliCommandError" });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("expects a successful GraphQL mutation response and never retries through gh", () =>
+    Effect.gen(function* () {
+      const host = "github.example.test";
+      const gh = yield* GitHubCli.GitHubCli;
+      const query = "mutation ResolveReview { resolveReviewThread { thread { id } } }";
+      const request = {
+        cwd: "/repo",
+        args: ["api", "graphql", "--hostname", host],
+        graphqlMutation: { host, query, variables: {} },
+      };
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ data: { resolveReviewThread: { thread: { id: "1" } } } }),
+        )
+        .mockResolvedValueOnce(Response.json({ data: { resolveReviewThread: null } }));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        const unpinned = yield* gh.execute(request).pipe(Effect.flip);
+        expect(unpinned).toMatchObject({ _tag: "GitHubCliCommandError" });
+        expect(fetch).not.toHaveBeenCalled();
+        const write = gh.execute(request).pipe(
+          Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+            host,
+            token: Redacted.make("test-pinned"),
+            credentialFingerprint: "test",
+          }),
+        );
+        yield* write;
+        expect(fetch.mock.calls[0]).toEqual([
+          `https://${host}/api/graphql`,
+          expect.objectContaining({
+            method: "POST",
+            redirect: "manual",
+            body: JSON.stringify({ query, variables: {} }),
+            headers: expect.objectContaining({ authorization: "bearer test-pinned" }),
+          }),
+        ]);
+        const badResult = yield* write.pipe(Effect.flip);
+        expect(badResult).toMatchObject({ _tag: "GitHubCliCommandError" });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(mockRun).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("refuses disabled hosts before touching gh or budgets even with a saved token", () =>
     Effect.gen(function* () {
       const runSpy = vi.fn(() => Effect.succeed(processOutput("[]")));

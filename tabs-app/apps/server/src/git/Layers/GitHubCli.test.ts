@@ -336,7 +336,7 @@ layer("GitHubCliLive", (it) => {
           "view",
           "#42",
           "--json",
-          "number,title,url,baseRefName,headRefName,state,mergedAt,isCrossRepository,headRepository,headRepositoryOwner,isDraft,author,labels,reviewDecision,mergeable,statusCheckRollup,additions,deletions,changedFiles,createdAt,updatedAt,body,reviewRequests,comments,reviews,commits",
+          "number,title,url,baseRefName,headRefName,headRefOid,state,mergedAt,isCrossRepository,headRepository,headRepositoryOwner,isDraft,author,labels,reviewDecision,mergeable,statusCheckRollup,additions,deletions,changedFiles,createdAt,updatedAt,body,reviewRequests,comments,reviews,commits",
         ],
         expect.objectContaining({ cwd: "/repo" }),
       );
@@ -435,6 +435,62 @@ layer("GitHubCliLive", (it) => {
       expect(mockedRunProcess).toHaveBeenCalledWith(
         "gh",
         ["pr", "edit", "42", "--add-label", "release;$(literal)"],
+        expect.objectContaining({ cwd: "/repo" }),
+      );
+    }),
+  );
+
+  it.effect("keeps classic GitHub verdicts and inline comments on the reviewed head", () =>
+    Effect.gen(function* () {
+      const reviewedHead = "a".repeat(40);
+      const newHead = "b".repeat(40);
+      mockedRunProcess
+        .mockResolvedValueOnce(ok(newHead))
+        .mockResolvedValueOnce(ok(newHead))
+        .mockResolvedValueOnce(ok(reviewedHead))
+        .mockResolvedValueOnce(ok("{}"))
+        .mockResolvedValueOnce(ok(reviewedHead))
+        .mockResolvedValueOnce(ok("{}"));
+      const gh = yield* GitHubCli;
+      const reference = { cwd: "/repo", reference: "42", expectedHeadSha: reviewedHead };
+      const inline = {
+        ...reference,
+        action: "inline_comment" as const,
+        body: "Update this line.",
+        path: "src/app.ts",
+        line: 9,
+        side: "right" as const,
+      };
+      const staleVerdict = yield* gh
+        .mutatePullRequest({ ...reference, action: "approve" })
+        .pipe(Effect.flip);
+      assert.strictEqual(staleVerdict.operation, "verifyReviewHead");
+      const staleComment = yield* gh.mutatePullRequest(inline).pipe(Effect.flip);
+      assert.strictEqual(staleComment.operation, "verifyReviewHead");
+      expect(mockedRunProcess).toHaveBeenCalledTimes(2);
+
+      yield* gh.mutatePullRequest({ ...reference, action: "request_changes", body: "Add a test." });
+      expect(mockedRunProcess).toHaveBeenNthCalledWith(
+        4,
+        "gh",
+        ["api", "--method", "POST", "repos/{owner}/{repo}/pulls/42/reviews", "--input", "-"],
+        expect.objectContaining({
+          stdin: JSON.stringify({
+            commit_id: reviewedHead,
+            event: "REQUEST_CHANGES",
+            body: "Add a test.",
+            comments: [],
+          }),
+        }),
+      );
+      yield* gh.mutatePullRequest(inline);
+      expect(mockedRunProcess).toHaveBeenNthCalledWith(
+        6,
+        "gh",
+        expect.arrayContaining([
+          "repos/{owner}/{repo}/pulls/42/comments",
+          `commit_id=${reviewedHead}`,
+        ]),
         expect.objectContaining({ cwd: "/repo" }),
       );
     }),

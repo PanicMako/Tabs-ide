@@ -2679,6 +2679,92 @@ it.effect(
     }),
 );
 
+it.effect(
+  "refuses a GitHub review after its head moves and sends the verified head when it matches",
+  () =>
+    Effect.gen(function* () {
+      const reviewedHead = "a".repeat(40);
+      let currentHead = "b".repeat(40);
+      const submitted: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "t3code",
+            workspaceRoot: "/a",
+            repository: "pingdotgg/t3code",
+          }),
+        ],
+        providers: [
+          fakeProvider("github", {
+            getChangeRequestHead: () => Effect.sync(() => currentHead),
+            submitReview: (input) => Effect.sync(() => void submitted.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const review = {
+        projectId: "p1" as ProjectId,
+        repository: "pingdotgg/t3code",
+        number: 1,
+        verdict: "approve" as const,
+        body: "",
+        comments: [],
+      };
+
+      const error = yield* service
+        .submitReview({ ...review, expectedHeadSha: reviewedHead })
+        .pipe(Effect.flip);
+      assert.include(error.message, "The pull request head changed.");
+      assert.deepEqual(submitted, []);
+
+      currentHead = reviewedHead;
+      yield* service.submitReview({ ...review, expectedHeadSha: reviewedHead.toUpperCase() });
+      yield* service.submitReview(review);
+      assert.deepEqual(submitted, [reviewedHead, undefined]);
+    }),
+);
+
+it.effect("rejects a GitHub review diff when the head moves during the read", () =>
+  Effect.gen(function* () {
+    const reviewedHead = "a".repeat(40);
+    const movedHead = "b".repeat(40);
+    let currentHead = reviewedHead;
+    let moveWhileReading = false;
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakeProvider("github", {
+          getChangeRequest: () =>
+            Effect.sync(() => ({ ...hostedChangeRequest(""), headSha: currentHead })),
+          getDiff: () =>
+            Effect.sync(() => {
+              reads += 1;
+              if (moveWhileReading) currentHead = movedHead;
+              return { patch: "diff", truncated: false, nextCursor: null };
+            }),
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "p1" as ProjectId,
+      repository: "pingdotgg/t3code",
+      number: 1,
+      expectedHeadSha: reviewedHead,
+    };
+    assert.strictEqual((yield* service.diff(reference)).patch, "diff");
+    moveWhileReading = true;
+    const moved = yield* service.diff(reference).pipe(Effect.flip);
+    assert.include(moved.message, "The pull request head changed.");
+    assert.equal(reads, 2);
+    const stale = yield* service.diff(reference).pipe(Effect.flip);
+    assert.include(stale.message, "The pull request head changed.");
+    assert.equal(reads, 2);
+  }),
+);
+
 it.effect("refuses to resolve a conversation on a host that cannot", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

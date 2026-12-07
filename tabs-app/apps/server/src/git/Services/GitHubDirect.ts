@@ -198,12 +198,33 @@ export async function githubGraphqlResponse(
   });
 }
 
+/** Encodes a label name as one path segment, including labels containing slashes. */
+export function encodeGitHubLabelPathSegment(label: string): string | null {
+  // Reject dot segments before and after URL decoding. Percent escapes for
+  // separators, dots, and percent itself can hide another decoding layer.
+  if (
+    !label ||
+    // eslint-disable-next-line no-control-regex
+    /[\\\u0000-\u001f\u007f]|%(?:25|2e|2f|5c)/i.test(label) ||
+    label.split("/").some((part) => part === "." || part === "..")
+  ) {
+    return null;
+  }
+  try {
+    return encodeURIComponent(label);
+  } catch {
+    return null;
+  }
+}
+
 /** A REST request with an already resolved credential. */
 export async function githubRestResponse(
   input: BoundedGitHubRequest & {
     readonly path: string;
     readonly accept?: "application/vnd.github.diff" | undefined;
-    readonly method?: "POST" | undefined;
+    readonly method?: "POST" | "DELETE" | undefined;
+    readonly label?: string | undefined;
+    readonly body?: string | undefined;
     readonly ifNoneMatch?: string | undefined;
     readonly discardSuccessBody?: boolean | undefined;
   },
@@ -212,6 +233,7 @@ export async function githubRestResponse(
   const pathname = input.path.split("?", 1)[0] ?? "";
   if (
     !isGitHubHost(host) ||
+    // eslint-disable-next-line no-control-regex
     /[#\u0000-\u0020\u007f]/.test(input.path) ||
     pathname
       .split("/")
@@ -220,10 +242,27 @@ export async function githubRestResponse(
     throw new Error("Invalid GitHub API target.");
   }
 
-  return githubApiResponse(`${restBase(host)}/${input.path}`, input, {
+  let path = input.path;
+  if (input.method === "DELETE") {
+    const label = input.label === undefined ? null : encodeGitHubLabelPathSegment(input.label);
+    if (
+      label === null ||
+      input.body !== undefined ||
+      !/^repos\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*\/labels$/.test(path)
+    ) {
+      throw new Error("Invalid GitHub API target.");
+    }
+    path += `/${label}`;
+  } else if (input.label !== undefined) {
+    throw new Error("Invalid GitHub API target.");
+  }
+
+  return githubApiResponse(`${restBase(host)}/${path}`, input, {
     ...(input.method === undefined ? {} : { method: input.method }),
+    ...(input.body === undefined ? {} : { body: input.body }),
     headers: {
       accept: input.accept ?? "application/vnd.github+json",
+      ...(input.body === undefined ? {} : { "content-type": "application/json" }),
       ...(input.ifNoneMatch === undefined ? {} : { "if-none-match": input.ifNoneMatch }),
     },
     discardSuccessBody: input.discardSuccessBody,
@@ -234,7 +273,7 @@ async function githubApiResponse(
   url: string,
   input: BoundedGitHubRequest,
   request: {
-    readonly method?: "POST";
+    readonly method?: "POST" | "DELETE";
     readonly body?: string;
     readonly headers: Record<string, string>;
     readonly discardSuccessBody?: boolean | undefined;

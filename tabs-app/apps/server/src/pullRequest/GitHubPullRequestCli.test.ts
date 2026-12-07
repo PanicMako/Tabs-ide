@@ -5,6 +5,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -3109,7 +3110,36 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("sends a whole review as one request body over stdin", () =>
+  it.effect("reads only the current head when validating a hosted GitHub review", () =>
+    Effect.gen(function* () {
+      const head = "a".repeat(40);
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest: { headRefOid: head } } } })),
+        ),
+      );
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      expect(
+        yield* cli.getPullRequestHead({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.acme.com",
+          number: 7,
+        }),
+      ).toBe(head);
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(callAt(0).args.slice(0, 4)).toEqual([
+        "api",
+        "graphql",
+        "--hostname",
+        "github.acme.com",
+      ]);
+      expect(callAt(0).args.join(" ")).toContain("pullRequest(number: $number) { headRefOid }");
+      expect(callAt(0).args.join(" ")).not.toContain("statusCheckRollup");
+    }),
+  );
+
+  it.effect("sends a whole review pinned to the verified commit over stdin", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
       const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
@@ -3119,6 +3149,7 @@ layer("GitHubPullRequestCli.layer", (it) => {
         repository: "acme/web",
         host: "github.com",
         number: 7,
+        expectedHeadSha: "a".repeat(40),
         verdict: "approve",
         body: "Looks right.",
         comments: [{ path: "src/a.ts", position: { kind: "added", newLine: 4 }, body: "nit" }],
@@ -3138,6 +3169,7 @@ layer("GitHubPullRequestCli.layer", (it) => {
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
       // @effect-diagnostics-next-line preferSchemaOverJson:off
       expect(JSON.parse(callAt(0).stdin ?? "")).toEqual({
+        commit_id: "a".repeat(40),
         event: "APPROVE",
         body: "Looks right.",
         comments: [{ path: "src/a.ts", line: 4, side: "RIGHT", body: "nit" }],
@@ -3145,21 +3177,30 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("sends a reply body over stdin, never in argv", () =>
+  const linkedReviewThread = output(
+    '{"data":{"repository":{"pullRequest":{"id":"PR_1"}},"node":{"id":"PRRT_1","pullRequest":{"id":"PR_1"}}}}',
+  );
+
+  it.effect("verifies the review thread before sending a reply body over stdin", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(linkedReviewThread))
+        .mockReturnValueOnce(Effect.succeed(output("{}")));
       const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
 
       yield* cli.replyToReviewThread({
         cwd: "/w",
         repository: "acme/web",
         host: "github.com",
+        number: 7,
         threadId: "PRRT_1",
         body: "Fixed in 42ff8ec.",
       });
 
       // A reply is the reader's own words, so it travels the same way a comment body does.
-      expect(callAt(0).args).toEqual([
+      expect(callAt(0).args).toContain("number=7");
+      expect(callAt(0).args).toContain("subjectId=PRRT_1");
+      expect(callAt(1).args).toEqual([
         "api",
         "graphql",
         "--hostname",
@@ -3168,25 +3209,30 @@ layer("GitHubPullRequestCli.layer", (it) => {
         "-",
       ]);
       // @effect-diagnostics-next-line preferSchemaOverJson:off
-      const request = JSON.parse(callAt(0).stdin ?? "") as {
+      const request = JSON.parse(callAt(1).stdin ?? "") as {
         query: string;
         variables: Record<string, string>;
       };
       expect(request.query).toContain("addPullRequestReviewThreadReply");
       expect(request.variables).toEqual({ threadId: "PRRT_1", body: "Fixed in 42ff8ec." });
-      expect(callAt(0).args.join(" ")).not.toContain("Fixed in 42ff8ec.");
+      expect(callAt(1).args.join(" ")).not.toContain("Fixed in 42ff8ec.");
     }),
   );
 
   it.effect("resolves and unresolves through the mutation each one needs", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(linkedReviewThread))
+        .mockReturnValueOnce(Effect.succeed(output("{}")))
+        .mockReturnValueOnce(Effect.succeed(linkedReviewThread))
+        .mockReturnValueOnce(Effect.succeed(output("{}")));
       const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
 
       yield* cli.setReviewThreadResolution({
         cwd: "/w",
         repository: "acme/web",
         host: "github.acme.dev",
+        number: 7,
         threadId: "PRRT_1",
         resolved: true,
       });
@@ -3194,15 +3240,79 @@ layer("GitHubPullRequestCli.layer", (it) => {
         cwd: "/w",
         repository: "acme/web",
         host: "github.acme.dev",
+        number: 7,
         threadId: "PRRT_1",
         resolved: false,
       });
 
       const parse = (index: number) => JSON.parse(callAt(index).stdin ?? "") as { query: string };
-      expect(parse(0).query).toContain("resolveReviewThread(");
-      expect(parse(1).query).toContain("unresolveReviewThread(");
+      expect(parse(1).query).toContain("resolveReviewThread(");
+      expect(parse(3).query).toContain("unresolveReviewThread(");
       // A GitHub Enterprise thread is resolved on its own host, not on github.com.
       expect(callAt(0).args).toContain("github.acme.dev");
+    }),
+  );
+
+  it.effect("does not write when the review thread belongs to a different pull request", () =>
+    Effect.gen(function* () {
+      const reply = output(
+        '{"data":{"repository":{"pullRequest":{"id":"PR_1"}},"node":{"id":"PRRT_2","pullRequest":{"id":"PR_2"}}}}',
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(reply));
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      const input = {
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        threadId: "PRRT_2",
+      };
+      const replyError = yield* cli
+        .replyToReviewThread({ ...input, body: "Needs a test" })
+        .pipe(Effect.flip);
+      const resolutionError = yield* cli
+        .setReviewThreadResolution({ ...input, resolved: true })
+        .pipe(Effect.flip);
+      assert.strictEqual(replyError._tag, "GitHubSubjectScopeError");
+      assert.strictEqual(resolutionError._tag, "GitHubSubjectScopeError");
+      assert.strictEqual(mockedExecute.mock.calls.length, 2);
+      expect(callAt(0).stdin).toBeUndefined();
+      expect(callAt(1).stdin).toBeUndefined();
+    }),
+  );
+
+  it.effect("uses the same verified credential for a review thread lookup and write", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(linkedReviewThread))
+        .mockReturnValueOnce(Effect.succeed(output("{}")));
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      const host = "github.acme.dev";
+      yield* cli
+        .replyToReviewThread({
+          cwd: "/w",
+          repository: "acme/web",
+          host,
+          number: 7,
+          threadId: "PRRT_1",
+          body: "Fixed.",
+        })
+        .pipe(
+          Effect.provideService(GitHubCli.PinnedGitHubCredential, {
+            host,
+            token: Redacted.make("test-pinned"),
+            credentialFingerprint: "test",
+          }),
+        );
+      expect(callAt(0).graphqlRead).toMatchObject({
+        host,
+        variables: { owner: "acme", name: "web", number: 7, subjectId: "PRRT_1" },
+      });
+      expect(callAt(1).graphqlMutation).toMatchObject({
+        host,
+        variables: { threadId: "PRRT_1", body: "Fixed." },
+      });
+      expect(callAt(1).stdin).toBeUndefined();
     }),
   );
 
@@ -4308,6 +4418,24 @@ layer("GitHubPullRequestCli.layer", (it) => {
       expect(callAt(0).args).toContain("repos/acme/web/issues/7/labels/good%20first%20issue");
       expect(callAt(0).args).toContain("DELETE");
       expect(callAt(1).args).toContain("repos/acme/web/issues/7/labels/area%2Fweb");
+    }),
+  );
+
+  it.effect("validates all label names before removing the first label", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      const error = yield* cli
+        .setLabels({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          labels: ["first", "topic/.."],
+          applied: false,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "GitHubCliCommandError" });
+      expect(mockedExecute).not.toHaveBeenCalled();
     }),
   );
 

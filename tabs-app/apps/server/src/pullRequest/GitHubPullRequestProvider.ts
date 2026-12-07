@@ -348,6 +348,9 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("listChangeRequestStats"))),
 
+    getChangeRequestHead: (input) =>
+      cli.getPullRequestHead(input).pipe(Effect.mapError(fail("getChangeRequestHead"))),
+
     getChangeRequestSummary: (input) =>
       cli.getPullRequestSummary(input).pipe(
         // `gh pr view` names the author without an avatar; the login-shaped URL every user
@@ -665,6 +668,7 @@ export const make = Effect.gen(function* () {
           cwd: input.cwd,
           repository: input.repository,
           host: input.host,
+          number: input.number,
           threadId: input.threadId,
           body: input.body,
         })
@@ -689,6 +693,7 @@ export const make = Effect.gen(function* () {
           cwd: input.cwd,
           repository: input.repository,
           host: input.host,
+          number: input.number,
           threadId: input.threadId,
           resolved: input.resolved,
         })

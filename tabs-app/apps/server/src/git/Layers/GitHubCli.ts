@@ -7,6 +7,7 @@ import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { parseStoredReference } from "@tabs/shared/secretProviders/storedReference";
 
 import { runProcess } from "../../processRunner";
+import { buildReviewSubmissionJson } from "../../pullRequest/gitHubPullRequestJson.ts";
 import { SecretResolver } from "../../secrets/SecretResolverCore.ts";
 import { requireSettingsSecret } from "../../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -156,6 +157,7 @@ const RawGitHubPullRequestSchema = Schema.Struct({
   url: TrimmedNonEmptyString,
   baseRefName: TrimmedNonEmptyString,
   headRefName: TrimmedNonEmptyString,
+  headRefOid: Schema.optional(TrimmedNonEmptyString),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   isCrossRepository: Schema.optional(Schema.Boolean),
@@ -510,6 +512,7 @@ function normalizePullRequestSummary(
     url: raw.url,
     baseRefName: raw.baseRefName,
     headRefName: raw.headRefName,
+    ...(raw.headRefOid ? { headSha: raw.headRefOid } : {}),
     state: normalizePullRequestState(raw),
     ...(typeof raw.isCrossRepository === "boolean"
       ? { isCrossRepository: raw.isCrossRepository }
@@ -981,11 +984,34 @@ const makeGitHubCli = Effect.gen(function* () {
           runProcess("gh", input.args, {
             cwd: input.cwd,
             timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+            ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
             ...(env === undefined ? {} : { env }),
           }),
         catch: (error) => normalizeGitHubCliError("execute", error),
       });
     });
+
+  const reviewHead = Effect.fnUntraced(function* (input: {
+    cwd: string;
+    reference: string;
+    expectedHeadSha?: string;
+  }) {
+    const response = yield* execute({
+      cwd: input.cwd,
+      args: ["api", `repos/{owner}/{repo}/pulls/${input.reference}`, "--jq", ".head.sha"],
+    });
+    const head = response.stdout.trim();
+    if (
+      input.expectedHeadSha !== undefined &&
+      (!/^[0-9a-f]{40}$/i.test(head) || head.toLowerCase() !== input.expectedHeadSha.toLowerCase())
+    ) {
+      return yield* new GitHubCliError({
+        operation: "verifyReviewHead",
+        detail: "The pull request head changed. Review the new commits first.",
+      });
+    }
+    return head;
+  });
 
   const cliService = {
     execute,
@@ -1082,7 +1108,7 @@ const makeGitHubCli = Effect.gen(function* () {
           "view",
           input.reference,
           "--json",
-          "number,title,url,baseRefName,headRefName,state,mergedAt,isCrossRepository,headRepository,headRepositoryOwner,isDraft,author,labels,reviewDecision,mergeable,statusCheckRollup,additions,deletions,changedFiles,createdAt,updatedAt,body,reviewRequests,comments,reviews,commits",
+          "number,title,url,baseRefName,headRefName,headRefOid,state,mergedAt,isCrossRepository,headRepository,headRepositoryOwner,isDraft,author,labels,reviewDecision,mergeable,statusCheckRollup,additions,deletions,changedFiles,createdAt,updatedAt,body,reviewRequests,comments,reviews,commits",
         ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -1180,6 +1206,36 @@ const makeGitHubCli = Effect.gen(function* () {
       );
     },
     mutatePullRequest: (input) => {
+      const verdict =
+        input.action === "approve"
+          ? "approve"
+          : input.action === "request_changes"
+            ? "request-changes"
+            : undefined;
+      if (input.expectedHeadSha !== undefined && verdict !== undefined) {
+        return reviewHead(input).pipe(
+          Effect.flatMap((head) =>
+            execute({
+              cwd: input.cwd,
+              args: [
+                "api",
+                "--method",
+                "POST",
+                `repos/{owner}/{repo}/pulls/${input.reference}/reviews`,
+                "--input",
+                "-",
+              ],
+              stdin: buildReviewSubmissionJson({
+                expectedHeadSha: head,
+                verdict,
+                body: input.body ?? "",
+                comments: [],
+              }),
+            }),
+          ),
+          Effect.asVoid,
+        );
+      }
       const args: string[] = ["pr"];
       switch (input.action) {
         case "merge":
@@ -1242,10 +1298,7 @@ const makeGitHubCli = Effect.gen(function* () {
         }
         case "inline_comment":
           return Effect.gen(function* () {
-            const head = yield* execute({
-              cwd: input.cwd,
-              args: ["api", `repos/{owner}/{repo}/pulls/${input.reference}`, "--jq", ".head.sha"],
-            });
+            const head = yield* reviewHead(input);
             yield* execute({
               cwd: input.cwd,
               args: [
@@ -1256,7 +1309,7 @@ const makeGitHubCli = Effect.gen(function* () {
                 "--raw-field",
                 `body=${input.body ?? ""}`,
                 "--raw-field",
-                `commit_id=${head.stdout.trim()}`,
+                `commit_id=${head}`,
                 "--raw-field",
                 `path=${input.path ?? ""}`,
                 "--field",
