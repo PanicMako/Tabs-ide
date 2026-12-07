@@ -6,8 +6,10 @@ import type { ShortcutDetails } from "electron";
 import {
   diskIconPath,
   isOwnedShortcut,
+  refreshWindowsShellIcons,
   updateWindowsIconShortcuts,
   windowsIconDetails,
+  windowsRelaunchCommand,
 } from "./windowsAppIcon";
 const folders: string[] = [];
 afterEach(() => {
@@ -26,12 +28,25 @@ it("resolves Windows icon resources to physical unpacked files", () => {
     ),
   ).toBe("/app/app.asar.unpacked/brand/icon.ico");
 });
-it("sets the existing app identity and a taskbar icon, without changing relaunch arguments", () => {
+it("sets the app identity and taskbar icon, adding relaunch details only when given", () => {
   expect(windowsIconDetails("com.tabs.app", "C:\\Tabs\\brand\\icon.ico")).toEqual({
     appId: "com.tabs.app",
     appIconPath: "C:\\Tabs\\brand\\icon.ico",
     appIconIndex: 0,
   });
+  expect(
+    windowsIconDetails("com.tabs.app", "C:\\Tabs\\brand\\icon.ico", {
+      command: windowsRelaunchCommand("C:\\Tabs\\Tabs.exe"),
+      displayName: "Tabs",
+    }),
+  ).toEqual({
+    appId: "com.tabs.app",
+    appIconPath: "C:\\Tabs\\brand\\icon.ico",
+    appIconIndex: 0,
+    relaunchCommand: '"C:\\Tabs\\Tabs.exe"',
+    relaunchDisplayName: "Tabs",
+  });
+  expect(windowsRelaunchCommand("C:\\Tabs\\Tabs.exe")).toBe('"C:\\Tabs\\Tabs.exe"');
   expect(
     isOwnedShortcut(
       { target: "C:\\Tabs\\Tabs.exe", appUserModelId: "com.tabs.app" },
@@ -68,24 +83,49 @@ it("updates only this installation's shortcuts and preserves their launch config
     iconIndex: 0,
   } as ShortcutDetails;
   const write = vi.fn(() => true);
-  updateWindowsIconShortcuts({
+  const options = {
     roots: [folder, folder],
     executable: details.target,
     appId: details.appUserModelId!,
     icon: "new.ico",
-    read: (path) => {
+    read: (path: string) => {
       if (path.endsWith("Stale.lnk")) throw new Error("stale");
       return path.endsWith("Other.lnk") ? { ...details, target: "C:\\Other\\Tabs.exe" } : details;
     },
     write,
     report: vi.fn(),
-  });
+  };
+  expect(updateWindowsIconShortcuts(options)).toBe(1);
   expect(write).toHaveBeenCalledTimes(1);
   expect(write).toHaveBeenCalledWith(Path.join(folder, "Tabs.lnk"), "update", {
     ...details,
     icon: "new.ico",
     iconIndex: 0,
   });
+  const failingWrite = vi.fn(() => false);
+  const report = vi.fn();
+  expect(updateWindowsIconShortcuts({ ...options, write: failingWrite, report })).toBe(0);
+  expect(report).toHaveBeenCalledTimes(1);
+});
+it("refreshes the Windows shell icon cache with ie4uinit, best effort", () => {
+  const run = vi.fn();
+  refreshWindowsShellIcons(run, "D:\\Win");
+  expect(run).toHaveBeenCalledWith(Path.win32.join("D:\\Win", "System32", "ie4uinit.exe"), [
+    "-show",
+  ]);
+  for (const root of [undefined, ""]) {
+    const fallback = vi.fn();
+    refreshWindowsShellIcons(fallback, root);
+    expect(fallback).toHaveBeenCalledWith(
+      Path.win32.join("C:\\Windows", "System32", "ie4uinit.exe"),
+      ["-show"],
+    );
+  }
+  expect(() =>
+    refreshWindowsShellIcons(() => {
+      throw new Error("missing");
+    }, "C:\\Windows"),
+  ).not.toThrow();
 });
 it("the installer unpacks the logo variants that native Windows APIs load", () => {
   const build = FS.readFileSync(

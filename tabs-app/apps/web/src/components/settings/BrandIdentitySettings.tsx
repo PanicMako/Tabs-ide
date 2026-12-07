@@ -4,6 +4,8 @@ import { TABS_LOGO_VARIANTS, type TabsLogoVariant } from "@tabs/shared/tabsBrand
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { useResolvedBrandVariant } from "../../hooks/useDesktopIconTheme";
 import { TabsBrandMark } from "../TabsBrandMark";
+import { isElectron } from "../../env";
+import { isWindowsPlatform } from "../../lib/utils";
 import { SettingsSection } from "./SettingsLayout";
 import "./brand-identity.css";
 
@@ -14,6 +16,10 @@ const FINISHES: Record<TabsLogoVariant, string> = {
   "ivory-ink": "Dark",
   "blue-ink": "Neon",
 };
+
+// Explorer caches pinned taskbar icons; Tabs refreshes shortcuts, but an existing pin can lag.
+const isWindowsDesktop =
+  isElectron && typeof navigator !== "undefined" && isWindowsPlatform(navigator.platform);
 
 /** Keep artwork mounted at one size; changing finish crossfades without replaying position. */
 function IdentityMark({ variant, label }: { variant: TabsLogoVariant; label: string }) {
@@ -210,6 +216,8 @@ export function BrandIdentitySettings() {
             Hover to explore. Select to apply.
             {!TABS_LOGO_VARIANTS.some((variant) => variant.id === desktopIconTheme) &&
               " Your icon currently follows the appearance setting in General."}
+            {isWindowsDesktop &&
+              " If Tabs is pinned to the taskbar, unpin and pin it again to see the new icon there."}
           </p>
         </div>
 
