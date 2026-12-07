@@ -187,22 +187,28 @@ html
   border-top-right-radius: 0 !important;
 }
 
+/* Add a machine question rows sit between straight hairlines; their highlight uses the tile radius */
+html [data-slot="question-option"] {
+  border-radius: var(--radius-tile) !important;
+}
+
 /* Metrics grid buttons share straight dividing seams */
 html .diagnostics-metrics > button {
   border-radius: 0 !important;
 }
 
-/* An unpadded input that sits inside a field (beside the field's icon without a border of its
-   own, in an input group, or with no surface of its own) takes no radius: the field draws the shape. Rounding the bare input
-   makes the browser clip its caret and first letter against the curve. The shared Input keeps
-   its pill: its own padding holds the caret clear of the curve. */
+/* Round the field shell and keep its editor square. The browser clips the
+   caret and text to the native editor's corners, even with a transparent background.
+   Use data-plain for editors whose surface is drawn by a custom wrapper. */
 html
   :is(
     :has(> svg) > input:not([class*="border"]),
     :has(> svg) > textarea:not([class*="border"]),
-    input[class~="bg-transparent"]:not([data-slot="input"]),
-    textarea[class~="bg-transparent"]:not([data-slot="textarea"]),
-    [data-slot="input-group"] input
+    :is(input, textarea)[data-plain],
+    :is(input, textarea)[class~="bg-transparent"],
+    [data-slot="input-control"] input,
+    [data-slot="textarea-control"] textarea,
+    [data-slot="input-group"] :is(input, textarea)
   ) {
   border-radius: 0 !important;
 }

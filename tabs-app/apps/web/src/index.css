@@ -3315,7 +3315,9 @@ html[data-reduced-motion="reduce"] .new-thread-action::before {
 /* A boxed field gets the joined radius. A borderless editor that sits directly on the surface
  * (`data-plain`) has no box to round, and a radius on it only clips its own caret and first
  * glyph at the left edge. */
-html :is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"]) textarea:not([data-plain]) {
+html
+  :is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"])
+  textarea:not([data-plain], [data-slot="textarea"]) {
   border-radius: var(--radius-joined) !important;
 }
 [data-slot="dialog-header"] {
