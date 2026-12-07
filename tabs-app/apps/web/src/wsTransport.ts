@@ -152,6 +152,16 @@ const rpcError = (value: unknown, fallback: string): Error => {
     typeof value === "object" &&
     value !== null &&
     "_tag" in value &&
+    value._tag === "ServerProviderUpdateError" &&
+    "reason" in value &&
+    typeof value.reason === "string"
+  ) {
+    return Object.assign(new Error(value.reason), value);
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "_tag" in value &&
     (value._tag === "SourceControlRepositoryError" ||
       value._tag === "WorkspaceCompatibilityError" ||
       value._tag === "GitCommandError" ||

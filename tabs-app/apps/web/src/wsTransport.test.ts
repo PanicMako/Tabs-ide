@@ -1167,6 +1167,37 @@ it("sends RPC unary requests and settles typed success and failure exits", async
   transport.dispose();
 });
 
+it("uses the reason from a provider update failure as its message", async () => {
+  const transport = new WsTransport({ url: "ws://localhost/ws", protocol: "rpc" });
+  try {
+    const socket = getSocket();
+    socket.open();
+    const update = transport.request(WS_METHODS.serverUpdateProvider, { provider: "copilot" });
+    const reason = "This provider does not support one-click updates.";
+    socket.serverMessage(
+      JSON.stringify({
+        _tag: "Exit",
+        requestId: "1",
+        exit: {
+          _tag: "Failure",
+          cause: [
+            {
+              _tag: "Fail",
+              error: { _tag: "ServerProviderUpdateError", provider: "copilot", reason },
+            },
+          ],
+        },
+      }),
+    );
+    await expect(update).rejects.toMatchObject({
+      _tag: "ServerProviderUpdateError",
+      message: reason,
+    });
+  } finally {
+    transport.dispose();
+  }
+});
+
 it("acknowledges decoded stream chunks and resumes from the last watermark after reconnect", () => {
   vi.useFakeTimers();
   const transport = new WsTransport({ url: "ws://localhost/ws", protocol: "rpc" });

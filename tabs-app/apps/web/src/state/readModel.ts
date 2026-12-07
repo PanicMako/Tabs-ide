@@ -27,6 +27,7 @@ import type { Project } from "../types";
 import type { ThreadId } from "@tabs/contracts";
 import { appAtomRegistry } from "./atomRegistry";
 import { environmentKind } from "../connection/environmentKind";
+import { useWorkspaceShellStore } from "../workspaceShellStore";
 
 const EMPTY_APP_STATE: AppState = readPersistedAppState();
 
@@ -44,11 +45,21 @@ export function applyShellStreamItemToAtoms(
   item: OrchestrationV2ShellStreamItem,
   environmentId?: EnvironmentId,
 ) {
-  appAtomRegistry.update(readModelStateAtom, (state) => {
-    const next = applyShellStreamItem(state, item, environmentId);
-    persistAppState(next);
-    return next;
-  });
+  const previous = appAtomRegistry.get(readModelStateAtom);
+  const next = applyShellStreamItem(previous, item, environmentId);
+  persistAppState(next);
+  if (next !== previous && item.kind === "thread.removed" && item.location === "active") {
+    const store = useWorkspaceShellStore.getState();
+    for (const project of previous.projects) {
+      if (
+        project.environmentId === environmentId &&
+        store.session.rememberedThreadIdByProjectId[project.id] === item.threadId
+      ) {
+        store.forgetRememberedThread(project.id, item.threadId);
+      }
+    }
+  }
+  appAtomRegistry.set(readModelStateAtom, next);
   if (item.kind === "thread.updated") {
     void import("../composerDraftStore").then(({ clearPromotedDraftThreads }) =>
       clearPromotedDraftThreads(new Set([item.thread.id]), environmentId),
