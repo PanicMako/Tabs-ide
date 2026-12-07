@@ -218,36 +218,22 @@ it.each(["tabs-local", "t3-worker"])(
           .not.toBeInTheDocument();
         await page.getByRole("button", { name: "Toggle checkpoint diff" }).click();
         expect(onToggleDiff).toHaveBeenCalledOnce();
-        const menu = page.getByRole("button", { name: "Git handoff for t3/worker-test" });
-        await menu.click();
-        await expect.element(page.getByRole("menuitem", { name: "Open PR" })).toBeVisible();
-        await page.getByRole("menuitem", { name: /Push branch/ }).click();
+        await page.getByRole("button", { name: "Open pull request" }).click();
+        await page.getByRole("button", { name: "Confirm", exact: true }).click();
         await expect
           .poll(() => branchCalls.runStackedAction.mock.calls)
           .toEqual([
             [
               expect.objectContaining({
                 cwd: "/remote/worktree",
-                action: "commit_push",
+                action: "commit_push_pr",
                 projectId,
                 threadId,
               }),
             ],
           ]);
-        await menu.click();
-        await page.getByRole("menuitem", { name: /Open PR/ }).click();
-        await expect
-          .poll(() => branchCalls.runStackedAction.mock.calls[1])
-          .toEqual([
-            expect.objectContaining({
-              cwd: "/remote/worktree",
-              action: "commit_push_pr",
-              projectId,
-              threadId,
-            }),
-          ]);
-        await menu.click();
-        await page.getByRole("menuitem", { name: /Fetch branch locally/ }).click();
+        await page.getByRole("button", { name: "Other Git steps" }).click();
+        await page.getByRole("menuitem", { name: /Bring to this Mac/ }).click();
         await expect
           .poll(() => branchCalls.fetch.mock.calls)
           .toEqual([

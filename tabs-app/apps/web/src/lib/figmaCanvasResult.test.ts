@@ -1,6 +1,8 @@
 import { EnvironmentId, PreviewTabId, ProjectId, ThreadId } from "@tabs/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { appAtomRegistry } from "~/state/atomRegistry";
+import { beginBrowserProfileDeletion, clientSettingsAtom } from "~/state/settings";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { useWorkspaceShellStore } from "~/workspaceShellStore";
@@ -36,10 +38,20 @@ const receiptFor = (tabId: string) => ({
 });
 
 function mockBridge(tabId: string) {
-  const state = { projectId, sessionId: tabId, profileId: "work", instanceId: "work-instance" };
+  const state = {
+    projectId,
+    sessionId: tabId,
+    profileId: "work",
+    instanceId: "work-instance",
+    currentUrl: frameUrl,
+    loading: false,
+    pageApprovalToken: "verified-frame",
+  };
   const getBrowserSessionState = vi.fn().mockResolvedValue(state);
   const ensureBrowserSession = vi.fn().mockResolvedValue(undefined);
-  const runBrowserAutomation = vi.fn().mockResolvedValue({ url: frameUrl });
+  const runBrowserAutomation = vi
+    .fn()
+    .mockResolvedValue({ url: frameUrl, pageApprovalToken: state.pageApprovalToken });
   const bridge = {
     getBrowserSessionState,
     ensureBrowserSession,
@@ -58,7 +70,11 @@ beforeEach(() => {
   useWorkspaceShellStore.getState().setActiveTool(projectId, "agents");
 });
 
-afterEach(() => vi.unstubAllGlobals());
+const initialSettings = appAtomRegistry.get(clientSettingsAtom);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  appAtomRegistry.set(clientSettingsAtom, initialSettings);
+});
 
 test("restores the exact Work companion tab and reveals an equivalent Figma URL", async () => {
   const surfaces = useCompanionSurfaceStore.getState();
@@ -68,14 +84,17 @@ test("restores the exact Work companion tab and reveals an equivalent Figma URL"
     "https://figma.com/file/main/branch/workBranch/Renamed?mode=design&node-id=21%3A2";
   const tabId = `agents-surface-${work}`;
   const receipt = receiptFor(tabId);
-  const { bridge, getBrowserSessionState, ensureBrowserSession, runBrowserAutomation } =
+  const { bridge, state, getBrowserSessionState, ensureBrowserSession, runBrowserAutomation } =
     mockBridge(tabId);
   vi.stubGlobal("window", { desktopBridge: bridge });
   getFigmaCanvasResult.mockResolvedValue(receipt);
-  getBrowserSessionState.mockResolvedValueOnce({ projectId, sessionId: tabId, currentUrl: null });
+  getBrowserSessionState
+    .mockResolvedValueOnce({ projectId, sessionId: tabId, currentUrl: null })
+    .mockResolvedValueOnce({ ...state, currentUrl: "about:blank" })
+    .mockResolvedValue({ ...state, currentUrl: normalizedFrameUrl });
   runBrowserAutomation.mockImplementationOnce(async () => {
     expect(useCompanionSurfaceStore.getState().workspaces[scope]?.activeId).toBe(personal);
-    return { url: normalizedFrameUrl };
+    return { url: normalizedFrameUrl, pageApprovalToken: state.pageApprovalToken };
   });
 
   await openSavedFigmaCanvasResult(environmentId, threadId, projectId, { operationId }, () => true);
@@ -261,6 +280,85 @@ test.each([
   },
 );
 
+test.each(["before opening", "during the session lookup", "during native verification"])(
+  "rejects a saved frame when its profile was deleted %s",
+  async (when) => {
+    const surfaces = useCompanionSurfaceStore.getState();
+    const work = surfaces.open(scope, "browser", { profileId: "work" });
+    const personal = surfaces.open(scope, "browser", { profileId: "personal", url: frameUrl });
+    const tabId = `agents-surface-${work}`;
+    const { bridge, state, getBrowserSessionState, ensureBrowserSession, runBrowserAutomation } =
+      mockBridge(tabId);
+    const removeProfile = () =>
+      appAtomRegistry.update(clientSettingsAtom, (settings) => ({
+        ...settings,
+        browserProfiles: settings.browserProfiles.filter(({ id }) => id !== "work"),
+      }));
+    if (when === "before opening") removeProfile();
+    if (when === "during the session lookup") {
+      getBrowserSessionState.mockImplementationOnce(async () => {
+        removeProfile();
+        return { projectId, sessionId: tabId, currentUrl: null };
+      });
+    }
+    if (when === "during native verification") {
+      runBrowserAutomation.mockImplementationOnce(async () => {
+        removeProfile();
+        return { url: frameUrl, pageApprovalToken: state.pageApprovalToken };
+      });
+    }
+
+    await expect(
+      revealSavedFigmaCanvasResult(
+        bridge,
+        environmentId,
+        threadId,
+        projectId,
+        receiptFor(tabId),
+        () => true,
+      ),
+    ).rejects.toThrow("original browser tab or profile");
+    expect(ensureBrowserSession).not.toHaveBeenCalled();
+    expect(getBrowserSessionState).toHaveBeenCalledTimes(when === "before opening" ? 0 : 1);
+    expect(runBrowserAutomation).toHaveBeenCalledTimes(
+      when === "during native verification" ? 1 : 0,
+    );
+    const workspace = useCompanionSurfaceStore.getState().workspaces[scope];
+    expect(workspace?.activeId).toBe(personal);
+    expect(workspace?.tabs.find(({ id }) => id === work)?.url).toBeUndefined();
+  },
+);
+
+test("blocks a saved frame while the original profile is being deleted", async () => {
+  const surfaces = useCompanionSurfaceStore.getState();
+  const work = surfaces.open(scope, "browser", { profileId: "work" });
+  const personal = surfaces.open(scope, "browser", { profileId: "personal" });
+  const tabId = `agents-surface-${work}`;
+  const { bridge, getBrowserSessionState, runBrowserAutomation } = mockBridge(tabId);
+  const reveal = () =>
+    revealSavedFigmaCanvasResult(
+      bridge,
+      environmentId,
+      threadId,
+      projectId,
+      receiptFor(tabId),
+      () => true,
+    );
+
+  const endDeletion = beginBrowserProfileDeletion("work")!;
+  try {
+    await expect(reveal()).rejects.toThrow("original browser tab or profile");
+    expect(getBrowserSessionState).not.toHaveBeenCalled();
+    expect(runBrowserAutomation).not.toHaveBeenCalled();
+    expect(useCompanionSurfaceStore.getState().workspaces[scope]?.activeId).toBe(personal);
+  } finally {
+    endDeletion();
+  }
+
+  await reveal();
+  expect(useCompanionSurfaceStore.getState().workspaces[scope]?.activeId).toBe(work);
+});
+
 test("keeps the current tab when native re-entry returns a different Figma node", async () => {
   const surfaces = useCompanionSurfaceStore.getState();
   const work = surfaces.open(scope, "browser", { profileId: "work" });
@@ -304,6 +402,45 @@ test("rejects a companion profile change while native re-entry is pending", asyn
       () => true,
     ),
   ).rejects.toThrow("original browser tab or profile");
+  const workspace = useCompanionSurfaceStore.getState().workspaces[scope];
+  expect(workspace?.activeId).toBe(personal);
+  expect(workspace?.tabs.find(({ id }) => id === work)?.url).toBe(originalUrl);
+});
+
+test.each([
+  { description: "another page", changes: { currentUrl: "https://www.figma.com/files/" } },
+  { description: "a new guest", changes: { instanceId: "replacement-guest" } },
+  { description: "a loading page", changes: { loading: true } },
+  {
+    description: "a completed same-URL reload",
+    changes: { pageApprovalToken: "another-document" },
+  },
+])("rejects $description after native confirms the saved frame", async ({ changes }) => {
+  const surfaces = useCompanionSurfaceStore.getState();
+  const originalUrl = "https://www.figma.com/design/main/branch/workBranch/Design?node-id=12-34";
+  const work = surfaces.open(scope, "browser", { profileId: "work", url: originalUrl });
+  const personal = surfaces.open(scope, "browser", { profileId: "personal", url: frameUrl });
+  const tabId = `agents-surface-${work}`;
+  const { bridge, state, getBrowserSessionState, runBrowserAutomation } = mockBridge(tabId);
+  getBrowserSessionState
+    .mockResolvedValueOnce({
+      ...state,
+      currentUrl: originalUrl,
+      pageApprovalToken: "original-page",
+    })
+    .mockResolvedValue({ ...state, currentUrl: frameUrl, loading: false, ...changes });
+
+  await expect(
+    revealSavedFigmaCanvasResult(
+      bridge,
+      environmentId,
+      threadId,
+      projectId,
+      receiptFor(tabId),
+      () => true,
+    ),
+  ).rejects.toThrow("original browser tab or profile");
+  expect(runBrowserAutomation).toHaveBeenCalledOnce();
   const workspace = useCompanionSurfaceStore.getState().workspaces[scope];
   expect(workspace?.activeId).toBe(personal);
   expect(workspace?.tabs.find(({ id }) => id === work)?.url).toBe(originalUrl);

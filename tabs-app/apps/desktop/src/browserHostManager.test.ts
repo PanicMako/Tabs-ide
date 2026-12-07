@@ -4054,11 +4054,15 @@ describe("reliable browser tabs and agent control", () => {
       });
     });
 
-    it("returns only the live stage without reloading, submitting, or giving agent access", async () => {
+    it("returns the verified stage and current page token without reloading or granting access", async () => {
       const f = await setup();
       const guards = new BrowserSubmissionGuards(() => f.userData);
       guards.set(f.session.partition, f.url, true);
-      await expect(f.enter()).resolves.toEqual({ stage: "certified" });
+      await expect(f.enter()).resolves.toEqual({
+        stage: "certified",
+        pageApprovalToken: f.manager.getSessionState(f.request.projectId, f.request.sessionId)
+          .pageApprovalToken,
+      });
       expect(f.evaluate).toHaveBeenCalledTimes(1);
       expect(f.evaluate.mock.calls[0]![0]).toBe(999);
       expect(f.goToIndex).not.toHaveBeenCalled();
@@ -4080,6 +4084,7 @@ describe("reliable browser tabs and agent control", () => {
       f.visible.status = "Uploaded";
       await expect(f.enter({ ...f.saved, stage: "uploaded" })).resolves.toEqual({
         stage: "uploaded",
+        pageApprovalToken: expect.any(String),
       });
       expect(f.querySelectorAll).not.toHaveBeenCalledWith("#submit");
       expect(f.querySelectorAll).not.toHaveBeenCalledWith("#replacement");
@@ -4138,13 +4143,19 @@ describe("reliable browser tabs and agent control", () => {
       expect(f.evaluate).not.toHaveBeenCalled();
       expect(f.loadURL).not.toHaveBeenCalled();
       Object.assign(f.session, { assignedTaskId: f.request.taskId });
-      await expect(f.enter()).resolves.toEqual({ stage: "certified" });
+      await expect(f.enter()).resolves.toEqual({
+        stage: "certified",
+        pageApprovalToken: expect.any(String),
+      });
       expect(f.session.assignedTaskId).toBe(f.request.taskId);
     });
 
     it("opens the exact saved URL from a blank guest", async () => {
       const f = await setup("about:blank");
-      await expect(f.enter()).resolves.toEqual({ stage: "certified" });
+      await expect(f.enter()).resolves.toEqual({
+        stage: "certified",
+        pageApprovalToken: expect.any(String),
+      });
       expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.url);
       expect(f.session.assignedTaskId).toBeNull();
     });
@@ -4169,7 +4180,10 @@ describe("reliable browser tabs and agent control", () => {
     it("loads the exact saved URL as a new request to avoid replaying a history form submission", async () => {
       const current = "https://app.test/draft/42";
       const f = await setup(current, [current + "?view=review", current]);
-      await expect(f.enter()).resolves.toEqual({ stage: "certified" });
+      await expect(f.enter()).resolves.toEqual({
+        stage: "certified",
+        pageApprovalToken: expect.any(String),
+      });
       expect(f.goToIndex).not.toHaveBeenCalled();
       expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.url);
     });
@@ -4181,7 +4195,10 @@ describe("reliable browser tabs and agent control", () => {
       expect(f.evaluate).not.toHaveBeenCalled();
       Object.assign(f.webContents, { isLoadingMainFrame: () => false });
       f.events.emit("did-finish-load");
-      await expect(opening).resolves.toEqual({ stage: "certified" });
+      await expect(opening).resolves.toEqual({
+        stage: "certified",
+        pageApprovalToken: expect.any(String),
+      });
       expect(f.loadURL).not.toHaveBeenCalled();
     });
 
@@ -4195,7 +4212,7 @@ describe("reliable browser tabs and agent control", () => {
       });
       await expect(
         f.enter({ ...f.saved, stage: "uploaded", pendingAction: "submit" }),
-      ).resolves.toEqual({ stage: "submitted" });
+      ).resolves.toEqual({ stage: "submitted", pageApprovalToken: expect.any(String) });
       expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.url, {
         extraHeaders: "Cache-Control: no-cache\n",
       });
@@ -4238,7 +4255,10 @@ describe("reliable browser tabs and agent control", () => {
           f.visible.status = "Submitted";
           f.events.emit("did-navigate", {}, url);
         });
-        await expect(f.enter(input)).resolves.toEqual({ stage: "submitted" });
+        await expect(f.enter(input)).resolves.toEqual({
+          stage: "submitted",
+          pageApprovalToken: expect.any(String),
+        });
         expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.url, {
           extraHeaders: "Cache-Control: no-cache\n",
         });
@@ -4263,7 +4283,7 @@ describe("reliable browser tabs and agent control", () => {
           stage: "ready_to_upload",
           pendingAction: "upload",
         }),
-      ).resolves.toEqual({ stage: "ready_to_upload" });
+      ).resolves.toEqual({ stage: "ready_to_upload", pageApprovalToken: expect.any(String) });
       expect(f.loadURL).not.toHaveBeenCalled();
     });
 
@@ -4404,6 +4424,7 @@ describe("reliable browser tabs and agent control", () => {
         const read = { disposition: "observed", observation };
         await expect(f.enter({ ...f.saved, definition, stage: "uploaded" })).resolves.toEqual({
           stage: "uploaded",
+          pageApprovalToken: expect.any(String),
         });
         expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.url);
         f.loadURL.mockClear();
@@ -4512,6 +4533,7 @@ describe("reliable browser tabs and agent control", () => {
         ).resolves.toMatchObject(read);
         await expect(f.enter({ ...f.saved, definition, stage: "uploaded" })).resolves.toEqual({
           stage: "uploaded",
+          pageApprovalToken: expect.any(String),
         });
         const evalScript = (code: string) => f.evaluate(999, [{ code }]);
         const binding = { currentId: approval.id, nextId: "forged-approval" };
@@ -4601,7 +4623,10 @@ describe("reliable browser tabs and agent control", () => {
               return evaluated.result.value;
             },
           });
-          await expect(f.enter()).resolves.toEqual({ stage: "published" });
+          await expect(f.enter()).resolves.toEqual({
+            stage: "published",
+            pageApprovalToken: expect.any(String),
+          });
           expect(await page.getByRole("button", { name: "Submit", exact: true }).count()).toBe(1);
           await page.locator("#draft-id").evaluate((element) => {
             element.textContent = "another-draft";
@@ -4765,6 +4790,7 @@ describe("reliable browser tabs and agent control", () => {
             statusText: "Ready to upload",
             identityText: site.definition.resourceId,
             observedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+            pageApprovalToken: expect.any(String),
           });
           expect(loadURL).not.toHaveBeenCalled();
           // The user's reload reads the draft without resending the page's fetch POST.
@@ -4778,6 +4804,7 @@ describe("reliable browser tabs and agent control", () => {
             : site.definition.states.submitted,
           identityText: site.definition.resourceId,
           observedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+          pageApprovalToken: expect.any(String),
         });
         if (direct) expect(loadURL).not.toHaveBeenCalled();
         else
@@ -5823,6 +5850,7 @@ describe("reliable browser tabs and agent control", () => {
       .mockResolvedValueOnce(fileReceipt);
     Object.assign(webContents, {
       getURL: () => session.currentUrl,
+      isLoadingMainFrame: () => session.loading,
       executeJavaScriptInIsolatedWorld: evaluate,
     });
     const internals = manager as unknown as {
@@ -5900,6 +5928,8 @@ describe("reliable browser tabs and agent control", () => {
     session.partition = approvedPartition;
     await expect(manager.runAutomation(openPause)).resolves.toEqual({
       url: session.currentUrl,
+      pageApprovalToken: manager.getSessionState(target.projectId, target.sessionId)
+        .pageApprovalToken,
     });
     await expect(
       manager.runAutomation({
@@ -6008,6 +6038,8 @@ describe("reliable browser tabs and agent control", () => {
     evaluate.mockResolvedValueOnce(verified.fileReceipt).mockResolvedValueOnce("ok");
     await expect(manager.runAutomation(enter)).resolves.toEqual({
       url: originalUrl,
+      pageApprovalToken: manager.getSessionState(target.projectId, target.sessionId)
+        .pageApprovalToken,
     });
     expect(evaluate.mock.calls[11]?.[1][0].code).toContain('"revealFileToken"');
   });
@@ -6820,6 +6852,56 @@ describe("reliable browser tabs and agent control", () => {
     },
   );
 
+  it.skipIf(process.env.TABS_QA_BROWSER !== "1")(
+    "withholds screenshot bytes when the account changes during device authorization",
+    async () => {
+      vi.mocked((BrowserHostManager.prototype as any).readAccountMarker).mockRestore();
+      const userData = await mkdtemp(join(tmpdir(), "tabs-upload-account-"));
+      vi.spyOn(app, "getPath").mockReturnValue(userData);
+      onTestFinished(() => rm(userData, { recursive: true, force: true }));
+      const { chromium } = await import("playwright");
+      const browser = await chromium.launch();
+      onTestFinished(() => browser.close());
+      const page = await browser.newPage();
+      const url = "https://app.test/drafts/new";
+      const f = createEvidenceFixture({ currentUrl: url });
+      Object.assign(f.webContents.session, { storagePath: join(userData, "Work") });
+      await page.route(url, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<header><button aria-label="Account: original@example.test">Account</button></header>
+            <input id="file" type="file" onchange="this.dataset.changed = 'true'">`,
+        }),
+      );
+      await page.goto(url);
+      await connectChromiumPage(page, { evaluate: f.attach });
+      const setAccount = (email: string) =>
+        page.locator("header button").evaluate((button, value) => {
+          button.setAttribute("aria-label", `Account: ${value}`);
+        }, email);
+      const prepare = async () => {
+        const { grantId } = await f.authorize();
+        await f.transfer(grantId, { phase: "inspect" });
+        return grantId;
+      };
+      const grantId = await prepare();
+      const file = page.locator("#file");
+
+      await expect(
+        f.transfer(grantId, {}, async () => {
+          await setAccount("other@example.test");
+          return true;
+        }),
+      ).rejects.toThrow("signed-in account on this page changed");
+      expect(await file.evaluate((input: HTMLInputElement) => input.files?.length)).toBe(0);
+      expect(await file.getAttribute("data-changed")).toBeNull();
+      await setAccount("original@example.test");
+      await expect(f.transfer(await prepare())).resolves.toEqual({ attached: true });
+      expect(await file.evaluate((input: HTMLInputElement) => input.files?.length)).toBe(1);
+      expect(await file.getAttribute("data-changed")).toBe("true");
+    },
+  );
+
   it("checks consent, exact device and single-use receipt before giving a page bytes", async () => {
     const f = createUploadFixture();
     await expect(f.authorize("agent")).rejects.toThrow("approve");
@@ -7537,6 +7619,7 @@ describe("reliable browser tabs and agent control", () => {
         expect(reads).toBe(1);
         await expect(restarted.runAutomation(enter)).resolves.toEqual({
           url: f.address,
+          pageApprovalToken: expect.any(String),
         });
         expect(tab.loadURL).toHaveBeenCalledExactlyOnceWith(f.address);
         expect(reads).toBe(2);
@@ -7792,7 +7875,7 @@ describe("reliable browser tabs and agent control", () => {
         const url = address.replace("35-12", "35-90");
         await vi.waitFor(() => expect(tab.loadURL).toHaveBeenCalledExactlyOnceWith(url));
         tab.events.emit("did-finish-load");
-        await expect(opened).resolves.toEqual({ url });
+        await expect(opened).resolves.toEqual({ url, pageApprovalToken: expect.any(String) });
         expect(
           restarted.getSessionState(f.request.projectId, f.request.sessionId).browserPageAuthorized,
         ).toBe(false);
@@ -7842,7 +7925,11 @@ describe("reliable browser tabs and agent control", () => {
           scripts.some(({ code }) => code.startsWith(pageCheck)),
         );
         finishLoading.resolve();
-        await expect(opened).resolves.toEqual({ url: normalized });
+        const currentPageToken = () =>
+          restarted.getSessionState(request.projectId, request.sessionId).pageApprovalToken;
+        const pageApprovalToken = currentPageToken();
+        expect(pageApprovalToken).toBeTypeOf("string");
+        await expect(opened).resolves.toEqual({ url: normalized, pageApprovalToken });
         expect(checksWhileLoading).toEqual([]);
         expect(preventDefault).not.toHaveBeenCalled();
         expect(tab.loadURL).toHaveBeenCalledExactlyOnceWith(expected);
@@ -7850,7 +7937,10 @@ describe("reliable browser tabs and agent control", () => {
         // Re-enter the current verified node without another navigation.
         await expect(restarted.runAutomation(request)).resolves.toEqual({
           url: normalized,
+          pageApprovalToken,
         });
+        tab.events.emit("did-start-navigation", { isMainFrame: true }, normalized);
+        expect(currentPageToken()).not.toBe(pageApprovalToken);
         expect(tab.loadURL).toHaveBeenCalledOnce();
       });
 
@@ -7938,6 +8028,7 @@ describe("reliable browser tabs and agent control", () => {
 
           await expect(restarted.runAutomation(request)).resolves.toEqual({
             url: normalized,
+            pageApprovalToken: expect.any(String),
           });
           expect(await page.getByLabel("Verified frame").count()).toBe(1);
           await page.evaluate(() => {
@@ -8068,6 +8159,7 @@ describe("reliable browser tabs and agent control", () => {
       await expect(f.capture()).rejects.toThrow("changed");
       await expect(f.enter(f.manager, captured.attachmentId)).resolves.toEqual({
         url: f.address,
+        pageApprovalToken: expect.any(String),
       });
       expect(f.loadURL).toHaveBeenCalledExactlyOnceWith(f.address);
       expect(f.session.controller).toBe("none");
@@ -8140,6 +8232,7 @@ describe("reliable browser tabs and agent control", () => {
       const originalTab = f.tab(restarted, "about:blank");
       await expect(f.enter(restarted, attachmentId)).resolves.toEqual({
         url: f.address,
+        pageApprovalToken: expect.any(String),
       });
       expect(originalTab.loadURL).toHaveBeenCalledExactlyOnceWith(f.address);
     });
@@ -8193,6 +8286,7 @@ describe("reliable browser tabs and agent control", () => {
         await connect(restored, tab);
         await expect(f.enter(restarted, attachmentId)).resolves.toEqual({
           url,
+          pageApprovalToken: expect.any(String),
         });
         expect(restored.url()).toBe(url);
         expect(await restored.locator("#profile").innerText()).toBe("Work");
@@ -8280,11 +8374,46 @@ describe("reliable browser tabs and agent control", () => {
       tab.fields.password = false;
       await expect(f.enter(restarted, attachmentId)).resolves.toEqual({
         url: f.address,
+        pageApprovalToken: expect.any(String),
       });
     });
   });
 
   describe("saved screenshot drafts", () => {
+    it("requires the original observable account when reopening a shared draft after restart", async () => {
+      const originalAccount = "a".repeat(64);
+      let account: string | null = originalAccount;
+      vi.spyOn(BrowserHostManager.prototype as any, "readAccountMarker").mockImplementation(
+        async () => account,
+      );
+      const f = await setup(undefined, undefined, false, { allowPageControl: true });
+      const accountReceipt = (evaluate: typeof f.attach) => {
+        const read = evaluate.getMockImplementation()!;
+        evaluate.mockImplementation(async (world, scripts) => {
+          if (scripts[0]?.code.includes("screenshotAccountMarker"))
+            return { screenshotAccountMarker: account, verified: true };
+          return read(world, scripts);
+        });
+      };
+      accountReceipt(f.attach);
+      await f.verify();
+      const restarted = new BrowserHostManager(() => null);
+      const tab = f.tab(restarted);
+      const evaluate = tab.evaluate.getMockImplementation()!;
+      tab.evaluate.mockImplementation(async (world, scripts) =>
+        scripts[0]?.code.includes("screenshotAccountMarker")
+          ? { screenshotAccountMarker: account, verified: true }
+          : evaluate(world, scripts),
+      );
+
+      account = "b".repeat(64);
+      await expect(f.enter(restarted)).rejects.toThrow("original signed-in account");
+      account = null;
+      await expect(f.enter(restarted)).rejects.toThrow("original signed-in account");
+      account = originalAccount;
+      await expect(f.enter(restarted)).resolves.toMatchObject({ url: f.draftUrl });
+    });
+
     async function setup(
       draftUrl = "https://app.test/drafts/42?view=review#receipt",
       sourceUrl = "https://app.test/drafts/new",
@@ -8295,6 +8424,7 @@ describe("reliable browser tabs and agent control", () => {
         targetPng = "AAAA",
         sessionId = "agents-surface-draft",
         page,
+        allowPageControl = page !== undefined,
         lostSelectionReply,
         interruptSecond,
       }: {
@@ -8303,6 +8433,7 @@ describe("reliable browser tabs and agent control", () => {
         targetPng?: string;
         sessionId?: string;
         page?: import("playwright").Page;
+        allowPageControl?: boolean;
         lostSelectionReply?: "first" | "second";
         interruptSecond?: "takeover" | "revoke-source" | "human-input" | "navigate-then-revoke";
       } = {},
@@ -8324,6 +8455,18 @@ describe("reliable browser tabs and agent control", () => {
       const original = mockNavigation(f.manager, f);
       if (page) await connectChromiumPage(page, { evaluate: f.attach });
       Object.assign(f.webContents.session, { storagePath });
+      const screenshot = Buffer.from("screenshot");
+      const image = vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
+        toPNG: () => screenshot,
+        getSize: () => ({ width: 10, height: 10 }),
+      } as ReturnType<typeof nativeImage.createFromBuffer>);
+      const capture = vi
+        .spyOn(f.manager as any, "captureSessionImage")
+        .mockResolvedValue(screenshot);
+      onTestFinished(() => {
+        image.mockReset();
+        capture.mockRestore();
+      });
       const pageRef = f.manager.getSessionState(f.target.projectId, sessionId).pageRef!;
       let grantId: string;
       let pairedGrantId: string | undefined;
@@ -8416,15 +8559,38 @@ describe("reliable browser tabs and agent control", () => {
         await f.transfer(grantId, source);
         await f.transfer(pairedGrantId, { ...target, png: targetPng });
       } else {
-        ({ grantId } = await f.authorize());
-        if (page)
+        ({ grantId } = await f.authorize(
+          "human",
+          allowPageControl
+            ? {
+                allowPageControl: true,
+                instanceId: f.session.instanceId,
+                pageApprovalToken: f.state().pageApprovalToken,
+              }
+            : undefined,
+        ));
+        let selector: string | undefined;
+        if (page) {
+          const snapshot = (await f.manager.runAutomation({
+            ...f.target,
+            source: "agent",
+            operation: "snapshot",
+          })) as PreviewAutomationSnapshot;
+          const inputs = snapshot.interactiveElements.filter(({ tag }) => tag === "input");
+          expect(inputs.map(({ name }) => name)).toEqual([
+            "Comparison evidence (optional)",
+            "Device evidence",
+          ]);
+          selector = inputs.find(({ name }) => name === "Device evidence")?.selector;
+          expect(selector).toBeTypeOf("string");
           await f.transfer(grantId, {
             phase: "inspect",
-            selector: "#evidence",
+            selector,
           });
+        }
         await f.transfer(grantId, {
           png: sourcePng,
-          ...(page && { selector: "#evidence" }),
+          ...(selector && { selector }),
         });
       }
       const file = join(directory, `screenshot-draft-${grantId}`);
@@ -8432,18 +8598,6 @@ describe("reliable browser tabs and agent control", () => {
       const targetDigest = createHash("sha256")
         .update(Buffer.from(targetPng, "base64"))
         .digest("hex");
-      const screenshot = Buffer.from("screenshot");
-      const image = vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
-        toPNG: () => screenshot,
-        getSize: () => ({ width: 10, height: 10 }),
-      } as ReturnType<typeof nativeImage.createFromBuffer>);
-      const capture = vi
-        .spyOn(f.manager as any, "captureSessionImage")
-        .mockResolvedValue(screenshot);
-      onTestFinished(() => {
-        image.mockReset();
-        capture.mockRestore();
-      });
       const receipt = { text: digest, images: true };
       if (!page)
         f.attach.mockImplementation(async (_world: number, scripts: { code: string }[]) => {
@@ -8811,8 +8965,11 @@ describe("reliable browser tabs and agent control", () => {
         pending: true,
       });
       work.content.text = `${f.digest}\n${f.targetDigest}`;
-      await expect(f.enterComparison(restarted)).resolves.toMatchObject({
+      const recovered = await f.enterComparison(restarted);
+      expect(recovered).toMatchObject({
         url,
+        pageApprovalToken: restarted.getSessionState(f.target.projectId, f.target.sessionId)
+          .pageApprovalToken,
       });
       await expect(f.findComparison(restarted)).resolves.toEqual(target);
       expect(await readdir(f.directory)).toEqual([
@@ -8955,6 +9112,7 @@ describe("reliable browser tabs and agent control", () => {
       "checks the PNG bytes of a single Work draft before saving and after reopening",
       { timeout: 20_000 },
       async () => {
+        vi.mocked((BrowserHostManager.prototype as any).readAccountMarker).mockRestore();
         const { chromium } = await import("playwright");
         const fixtureUrl = new URL("../../server/scripts/fixtures/deviceDraft.ts", import.meta.url);
         const {
@@ -8974,6 +9132,26 @@ describe("reliable browser tabs and agent control", () => {
         onTestFinished(() => browser.close());
         const work = await browser.newContext();
         const personal = await browser.newContext();
+        const originalAccount = "qa-original@example.test";
+        await work.addInitScript((account) => {
+          document.addEventListener("DOMContentLoaded", () => {
+            const header = document.createElement("header");
+            header.innerHTML = `
+              <button type="button" aria-label="Profile">Profile</button>
+              <button type="button" id="account-marker">Account</button>
+              <button type="button" style="opacity: 0" title="Account: hidden@example.test">Hidden</button>
+              <button type="button" aria-hidden="true" title="Account: ignored@example.test">Ignored</button>
+            `;
+            header
+              .querySelector("#account-marker")!
+              .setAttribute("aria-label", `Account: ${account}`);
+            document.body.prepend(header);
+            document.body.insertAdjacentHTML(
+              "beforeend",
+              '<button type="button" title="Account: customer@example.test">Customer</button>',
+            );
+          });
+        }, originalAccount);
         const page = await work.newPage();
         await page.setContent('<body style="background: purple">');
         const substitute = await page.screenshot({
@@ -8998,12 +9176,29 @@ describe("reliable browser tabs and agent control", () => {
           });
         }
         await page.goto(`${site.origin}/Work`);
+        await page.evaluate(() => {
+          const evidence = document.querySelector<HTMLInputElement>("#evidence")!;
+          const comparison = document.querySelector<HTMLInputElement>("#comparison")!;
+          evidence.id = "upload-42";
+          comparison.id = "upload-79";
+          evidence.labels![0]!.before(comparison.labels![0]!);
+        });
         const sourceUrl = page.url();
         const started = performance.now();
         const f = await setup(sourceUrl, sourceUrl, false, {
           sourcePng: png.toString("base64"),
           page,
         });
+        expect(
+          await page
+            .locator("#upload-42")
+            .evaluate((input: HTMLInputElement) => input.files!.length),
+        ).toBe(1);
+        expect(
+          await page
+            .locator("#upload-79")
+            .evaluate((input: HTMLInputElement) => input.files!.length),
+        ).toBe(0);
         await page.getByRole("button", { name: "Save draft" }).click();
         await page.waitForURL("**/draft/*");
         const draftUrl = page.url();
@@ -9043,7 +9238,12 @@ describe("reliable browser tabs and agent control", () => {
         expect(bookmark).toMatchObject({
           url: draftUrl,
           verifyScreenshotImages: true,
+          accountFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/u),
         });
+        expect(JSON.stringify(bookmark)).not.toContain(originalAccount);
+        expect(bookmark.accountFingerprint).not.toBe(
+          createHash("sha256").update(originalAccount).digest("hex"),
+        );
         const reopenedHost = new BrowserHostManager(() => null);
         const restored = await work.newPage();
         const tab = f.tab(reopenedHost);
@@ -9066,6 +9266,29 @@ describe("reliable browser tabs and agent control", () => {
         await expect(f.enter(reopenedHost)).resolves.toMatchObject({
           url: draftUrl,
         });
+        const writeAccount = (label: string) =>
+          restored.locator("#account-marker").evaluate((button, value) => {
+            button.setAttribute("aria-label", value);
+          }, label);
+        const alternateAccount = "qa-alternate@example.test";
+        for (const label of [
+          `Account: ${alternateAccount}`,
+          `Account: ${originalAccount}, ${alternateAccount}`,
+          "Account",
+        ]) {
+          await writeAccount(label);
+          await expect(f.enter(reopenedHost)).rejects.toThrow("original signed-in account");
+        }
+        expect(tab.loadURL).toHaveBeenCalledExactlyOnceWith(draftUrl);
+        await writeAccount(`Account: ${originalAccount}`);
+        await restored.route(asset, async (route) => {
+          await writeAccount(`Account: ${alternateAccount}`);
+          await route.continue();
+        });
+        await expect(f.enter(reopenedHost)).rejects.toThrow("original signed-in account");
+        await restored.unroute(asset);
+        await writeAccount(`Account: ${originalAccount}`);
+        await expect(f.enter(reopenedHost)).resolves.toMatchObject({ url: draftUrl });
         await unlink(f.file);
         await expect(reload()).resolves.not.toHaveProperty("verifiedScreenshotDraft");
 

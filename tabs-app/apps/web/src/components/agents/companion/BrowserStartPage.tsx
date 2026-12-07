@@ -168,6 +168,7 @@ function LocalPages({ home, onStart }: { home: string | null; onStart: (url: str
           }}
         >
           <input
+            data-plain
             autoFocus
             aria-label="Port or address to save"
             placeholder="5173 or localhost:3000/admin"

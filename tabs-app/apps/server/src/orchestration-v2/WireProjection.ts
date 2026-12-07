@@ -173,7 +173,7 @@ function projectBrowserWorkflowResult(
   alreadyProjected: boolean,
 ): BrowserWorkflowResultRef | undefined {
   if (result === undefined) return undefined;
-  const { phase, workflowId, lastVerified } = result;
+  const { phase, workflowId, lastVerified, pendingAttemptId, evidence } = result;
   const stage = Predicate.isObject(lastVerified) ? lastVerified.stage : undefined;
   const pending =
     phase === "uncertain"
@@ -195,7 +195,13 @@ function projectBrowserWorkflowResult(
       ? {
           workflowId,
           stage,
-          ...(pending ? { pendingAction: pending } : {}),
+          ...(evidence === "user" && { evidence }),
+          ...(pending
+            ? {
+                pendingAction: pending,
+                ...(typeof pendingAttemptId === "string" && { pendingAttemptId }),
+              }
+            : {}),
           ...(manualSubmit && { submitRequiresUser: true }),
         }
       : alreadyProjected &&
@@ -213,7 +219,9 @@ function projectBrowserWorkflowResult(
   return {
     workflowId: ref.workflowId,
     stage: ref.stage,
+    ...(ref.evidence === "user" && { evidence: ref.evidence }),
     ...(ref.pendingAction ? { pendingAction: ref.pendingAction } : {}),
+    ...(ref.pendingAction && ref.pendingAttemptId && { pendingAttemptId: ref.pendingAttemptId }),
     ...(ref.submitRequiresUser && { submitRequiresUser: true }),
   };
 }

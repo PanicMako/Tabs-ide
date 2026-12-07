@@ -1,4 +1,4 @@
-import { useServerConfig } from "~/state/settings";
+import { beginBrowserProfileDeletion, useServerConfig } from "~/state/settings";
 import { policyForLockedSetting } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@tabs/shared/preview";
 import {
@@ -129,14 +129,7 @@ export function BrowserProfilesSettings() {
   const projects = useAtomValue(projectsAtom);
   const shellState = useAtomValue(workspaceShellAtom);
 
-  const profiles: readonly BrowserProfileDefinition[] = useMemo(() => {
-    return settings.browserProfiles && settings.browserProfiles.length > 0
-      ? settings.browserProfiles
-      : [
-          { id: "personal", label: "Personal", color: "#3b82f6", createdAt: 0 },
-          { id: "work", label: "Work", color: "#10b981", createdAt: 0 },
-        ];
-  }, [settings.browserProfiles]);
+  const profiles = settings.browserProfiles;
 
   // Compute live usage across all projects in the workspace
   const usageByProfileId = useMemo(() => {
@@ -540,6 +533,8 @@ export function BrowserProfilesSettings() {
     const confirmed = await confirm(message);
     if (!confirmed) return;
 
+    const endDeletion = beginBrowserProfileDeletion(profile.id);
+    if (!endDeletion) return;
     setDeletingProfileId(profile.id);
     try {
       if (window.desktopBridge?.clearBrowserProfileData) {
@@ -573,6 +568,7 @@ export function BrowserProfilesSettings() {
         description: "The profile was kept because its session data could not be cleared safely.",
       });
     } finally {
+      endDeletion();
       setDeletingProfileId(null);
     }
   };

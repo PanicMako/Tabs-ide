@@ -3,6 +3,18 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { screenshotReceiptExpression } from "./deviceScreenshotInput";
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=",
+  "base64",
+);
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 
 describe.skipIf(process.env.TABS_QA_BROWSER !== "1")("generic screenshot image receipt", () => {
   async function open(html: (digest: string) => string, serveImage: boolean, meta = "") {
@@ -10,10 +22,6 @@ describe.skipIf(process.env.TABS_QA_BROWSER !== "1")("generic screenshot image r
     const browser = await chromium.launch();
     onTestFinished(() => browser.close());
     const page = await browser.newPage();
-    await page.setContent('<body style="background: orange">');
-    const png = await page.screenshot({
-      clip: { x: 0, y: 0, width: 8, height: 8 },
-    });
     const digest = sha256(png);
     await page.route("https://app.test/**", (route) => {
       const url = new URL(route.request().url());
@@ -60,4 +68,38 @@ describe.skipIf(process.env.TABS_QA_BROWSER !== "1")("generic screenshot image r
     const other = await open(() => '<img src="/anything/uploaded.png" width="8" height="8">', true);
     await expect(check(other.page, "0".repeat(64))).resolves.toBe(false);
   });
+
+  it.each(["src", "srcset"])(
+    "refuses a receipt when the displayed %s changes during hashing",
+    async (attribute) => {
+      const { page, digest } = await open(
+        () => '<img src="/anything/uploaded.png" width="8" height="8">',
+        true,
+      );
+      const started = deferred();
+      const finish = deferred();
+      await page.route("**/uploaded.png", async (route) => {
+        started.resolve();
+        await finish.promise;
+        await route.fulfill({ contentType: "image/png", body: png });
+      });
+      await page.route("**/replacement.svg", (route) =>
+        route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="blue"/></svg>',
+        }),
+      );
+      const result = check(page, digest);
+      try {
+        await started.promise;
+        await page.locator("img").evaluate(async (image, name) => {
+          image.setAttribute(name, "/anything/replacement.svg");
+          await (image as HTMLImageElement).decode();
+        }, attribute);
+      } finally {
+        finish.resolve();
+      }
+      await expect(result).resolves.toBe(false);
+    },
+  );
 });

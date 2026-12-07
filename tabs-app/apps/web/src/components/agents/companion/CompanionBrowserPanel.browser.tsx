@@ -22,6 +22,7 @@ import {
   getPrimaryEnvironmentId,
 } from "~/connection/environmentApiRegistry";
 import { RightPanelTabs } from "../../RightPanelTabs";
+import { BrowserWorkflowPendingRelease } from "../../chat/BrowserWorkflowPendingRelease";
 import { MessagesTimeline } from "../../chat/MessagesTimeline";
 import { DeviceComparisonDraftLink } from "../../device/DeviceComparisonDraftLink";
 import { DeviceComparisonResultPanel } from "../../device/DeviceComparisonPanel";
@@ -45,12 +46,13 @@ const mockAssets = vi.hoisted(() => ({
   createUrl: vi.fn(),
   primary: "test-env",
 }));
+const getWorkflowResult = vi.hoisted(() => vi.fn());
 vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/connection/environmentApiRegistry")>();
   const api = { assets: { createUrl: mockAssets.createUrl } };
   return {
     ...actual,
-    environmentApi: async () => ({ device: { comparison } }),
+    environmentApi: async () => ({ device: { comparison }, preview: { getWorkflowResult } }),
     connectedEnvironmentApi: (id: string) => (id === mockAssets.primary ? api : null),
   };
 });
@@ -114,6 +116,7 @@ function mockBridge() {
 }
 beforeEach(() => {
   comparison.mockReset().mockResolvedValue({});
+  getWorkflowResult.mockReset().mockResolvedValue({});
   useCompanionSurfaceStore.setState({ workspaces: {} });
   const id = useCompanionSurfaceStore
     .getState()
@@ -141,6 +144,197 @@ function Harness({ visible = true }: { visible?: boolean }) {
     </AppAtomRegistryProvider>
   );
 }
+
+it("does not recreate a companion session from a deleted browser profile", async () => {
+  updateClientSettings((settings) => ({
+    ...settings,
+    browserProfiles: settings.browserProfiles.filter(({ id }) => id !== "work"),
+  }));
+  const storedUrl = "https://example.test/private-work";
+  useCompanionSurfaceStore.getState().open(scope, "browser", { url: storedUrl, profileId: "work" });
+  const view = await render(<Harness />);
+  try {
+    await expect
+      .element(page.getByText("The original browser profile is no longer available."))
+      .toBeVisible();
+    expect(bridge.ensureBrowserSession).not.toHaveBeenCalled();
+    expect(bridge.navigateBrowserSession).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each([false, true])(
+  "sends the exact pending submission attempt (lost answer reply: %s)",
+  async (lostReply) => {
+    const threadId = ThreadId.make("submission-thread");
+    const workflowId = "a".repeat(64);
+    const pendingAttemptId = "pending-submit-attempt";
+    const input = { threadId, workflowId, stage: "uploaded" };
+    const recorded = {
+      stage: "uploaded",
+      resolution: {
+        kind: "confirmNotSent",
+        action: "submit",
+        attemptId: pendingAttemptId,
+        at: "2026-12-02T00:00:00.000Z",
+      },
+    };
+    getWorkflowResult.mockResolvedValueOnce({
+      stage: "uploaded",
+      pendingAction: "submit",
+      pendingAttemptId,
+    });
+    if (lostReply) getWorkflowResult.mockRejectedValueOnce(new Error("Connection dropped"));
+    getWorkflowResult.mockResolvedValueOnce(recorded);
+    const view = await render(
+      <BrowserWorkflowPendingRelease
+        environmentId={testEnvironment}
+        threadId={threadId}
+        result={{ workflowId, stage: "uploaded", pendingAction: "submit", pendingAttemptId }}
+      />,
+    );
+    try {
+      await page.getByRole("button", { name: "It didn't send" }).click();
+      await expect
+        .element(page.getByRole("status"))
+        .toHaveTextContent("You confirmed it did not send");
+      expect(getWorkflowResult.mock.calls).toEqual([
+        [input],
+        [{ ...input, pendingAttemptId, resolvePending: "confirmNotSent" }],
+        ...(lostReply ? [[input]] : []),
+      ]);
+      expect(bridge.runBrowserAutomation).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+    }
+  },
+);
+
+it.each([false, true])(
+  "recovers the pending retry when chat only has the first attempt (lost answer reply: %s)",
+  async (lostReply) => {
+    const threadId = ThreadId.make("submission-thread");
+    const workflowId = "a".repeat(64);
+    const input = { threadId, workflowId, stage: "uploaded" as const };
+    const pendingAttemptId = "retry-submit-attempt";
+    getWorkflowResult.mockResolvedValueOnce({
+      stage: "uploaded",
+      pendingAction: "submit",
+      pendingAttemptId,
+    });
+    if (lostReply) getWorkflowResult.mockRejectedValueOnce(new Error("Connection dropped"));
+    getWorkflowResult.mockResolvedValueOnce({
+      stage: "submitted",
+      resolution: { kind: "confirmSent", action: "submit", attemptId: pendingAttemptId },
+    });
+    const view = await render(
+      <BrowserWorkflowPendingRelease
+        environmentId={testEnvironment}
+        threadId={threadId}
+        result={{
+          workflowId,
+          stage: "uploaded",
+          pendingAction: "submit",
+          pendingAttemptId: "first-attempt",
+        }}
+      />,
+    );
+    try {
+      await expect
+        .element(page.getByRole("status"))
+        .toHaveTextContent("A newer Submit attempt is pending");
+      const confirm = page.getByRole("button", { name: "It sent", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      await confirm.click();
+      await expect.element(page.getByRole("status")).toHaveTextContent("You confirmed it sent");
+      expect(getWorkflowResult.mock.calls).toEqual([
+        [input],
+        [{ ...input, pendingAttemptId, resolvePending: "confirmSent" }],
+        ...(lostReply ? [[input]] : []),
+      ]);
+      expect(bridge.runBrowserAutomation).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+    }
+  },
+);
+
+it("keeps an earlier Upload card read-only when a later Submit is pending", async () => {
+  const threadId = ThreadId.make("submission-thread");
+  const workflowId = "a".repeat(64);
+  getWorkflowResult.mockResolvedValueOnce({
+    stage: "uploaded",
+    pendingAction: "submit",
+    pendingAttemptId: "current-submit-attempt",
+  });
+  const view = await render(
+    <BrowserWorkflowPendingRelease
+      environmentId={testEnvironment}
+      threadId={threadId}
+      result={{
+        workflowId,
+        stage: "ready_to_upload",
+        pendingAction: "upload",
+        pendingAttemptId: "first-upload",
+      }}
+    />,
+  );
+  try {
+    await expect.element(page.getByRole("status")).toHaveTextContent("A newer attempt is pending");
+    await expect
+      .element(page.getByRole("button", { name: "It sent", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "It didn't send", exact: true }))
+      .not.toBeInTheDocument();
+    expect(getWorkflowResult).toHaveBeenCalledExactlyOnceWith({
+      threadId,
+      workflowId,
+      stage: "ready_to_upload",
+    });
+    expect(bridge.runBrowserAutomation).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each([
+  ["pending-submit-attempt", "You confirmed it sent"],
+  ["different-submit-attempt", "Another attempt was resolved"],
+])("reads the saved answer for %s on remount", async (attemptId, label) => {
+  const threadId = ThreadId.make("submission-thread");
+  const workflowId = "a".repeat(64);
+  const pendingAttemptId = "pending-submit-attempt";
+  getWorkflowResult.mockResolvedValue({
+    stage: "submitted",
+    resolution: {
+      kind: "confirmSent",
+      action: "submit",
+      attemptId,
+      at: "2026-12-02T00:00:00.000Z",
+    },
+  });
+  const view = await render(
+    <BrowserWorkflowPendingRelease
+      environmentId={testEnvironment}
+      threadId={threadId}
+      result={{ workflowId, stage: "uploaded", pendingAction: "submit", pendingAttemptId }}
+    />,
+  );
+  try {
+    await expect.element(page.getByRole("status")).toHaveTextContent(label);
+    await expect.element(page.getByRole("button", { name: "It sent" })).not.toBeInTheDocument();
+    expect(getWorkflowResult).toHaveBeenCalledExactlyOnceWith({
+      threadId,
+      workflowId,
+      stage: "uploaded",
+    });
+    expect(bridge.runBrowserAutomation).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
 
 it("opens device review from chat without approving it, on the original source host", async () => {
   const threadId = ThreadId.make("comparison-approval-thread");
@@ -278,6 +472,7 @@ it.each(["verified", "pending"] as const)(
       instanceId: "restored-work-tab",
       profileId: "work",
       currentUrl: draftUrl,
+      pageApprovalToken: "verified-draft",
     };
     let draftAvailable = false;
     bridge.runBrowserAutomation.mockImplementation(async ({ operation }) => {
@@ -289,7 +484,8 @@ it.each(["verified", "pending"] as const)(
               ...(draftStatus === "pending" && { pending: true }),
             }
           : null;
-      if (operation === "enterDeviceComparisonDraft") return { url: draftUrl };
+      if (operation === "enterDeviceComparisonDraft")
+        return { url: draftUrl, pageApprovalToken: workState.pageApprovalToken };
     });
     const run = {
       runId: reference.runId,
@@ -555,9 +751,12 @@ it("opens a verified evidence draft directly from the snapshot in chat", async (
     instanceId: "original-work",
     profileId: "work",
     currentUrl: url,
+    pageApprovalToken: "verified-draft",
   });
   bridge.runBrowserAutomation.mockImplementation(async ({ operation }) =>
-    operation === "findDeviceComparisonDraft" ? { tabId: sessionId, profileId: "work" } : { url },
+    operation === "findDeviceComparisonDraft"
+      ? { tabId: sessionId, profileId: "work" }
+      : { url, pageApprovalToken: "verified-draft" },
   );
   const items = [1, 2].map((ordinal) => ({
     id: `snapshot-${ordinal}`,
@@ -665,13 +864,14 @@ it("restores the exact Work toolbar draft and refreshes its verified status", as
       },
     ],
   }));
+  const restored = {
+    ...emptyBrowserState(projectId, tabId),
+    instanceId: "restored-work-guest",
+    profileId: "work",
+  };
   bridge.getBrowserSessionState
     .mockResolvedValueOnce(emptyBrowserState(projectId, tabId))
-    .mockResolvedValue({
-      ...emptyBrowserState(projectId, tabId),
-      instanceId: "restored-work-guest",
-      profileId: "work",
-    });
+    .mockResolvedValue(restored);
   let verified = false;
   bridge.runBrowserAutomation.mockImplementation(async ({ operation, input }) => {
     if (operation === "findDeviceComparisonDraft") {
@@ -680,7 +880,13 @@ it("restores the exact Work toolbar draft and refreshes its verified status", as
     }
     if (operation === "enterDeviceComparisonDraft") {
       verified = true;
-      return { url };
+      const pageApprovalToken = "verified-draft";
+      bridge.getBrowserSessionState.mockResolvedValue({
+        ...restored,
+        currentUrl: url,
+        pageApprovalToken,
+      });
+      return { url, pageApprovalToken };
     }
     throw new Error("Unexpected browser operation");
   });

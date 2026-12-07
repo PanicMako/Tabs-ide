@@ -6,6 +6,7 @@ import {
 } from "@tabs/contracts";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import { resolveProjectTools, useWorkspaceShellStore } from "~/workspaceShellStore";
 import { projectBrowserSessionId } from "./projectToolAttachmentTargets";
 
@@ -20,6 +21,7 @@ export function findBrowserLocation(
   profileId: string,
   { allowInactiveProject = false }: { allowInactiveProject?: boolean } = {},
 ): BrowserLocation | undefined {
+  if (!isBrowserProfileAvailable(profileId)) return;
   if (tabId.startsWith("agents-surface-")) {
     const tab = useCompanionSurfaceStore
       .getState()
@@ -129,13 +131,12 @@ export async function revealSavedBrowserResult({
     if (!isCurrent()) return;
     requireOriginalLocation();
   }
-  if (
-    state.projectId !== projectId ||
-    state.sessionId !== tabId ||
-    (!state.instanceId && !state.currentUrl) ||
-    (state.profileId ?? "default") !== profileId
-  )
-    throw unavailable();
+  const matchesTarget = (candidate: typeof state) =>
+    candidate.projectId === projectId &&
+    candidate.sessionId === tabId &&
+    (candidate.profileId ?? "default") === profileId &&
+    (!candidate.assignedTaskId || candidate.assignedTaskId === threadId);
+  if (!state.instanceId || !matchesTarget(state)) throw unavailable();
 
   const reopened = await bridge.runBrowserAutomation({
     ...target,
@@ -146,10 +147,30 @@ export async function revealSavedBrowserResult({
   });
   if (!isCurrent()) return;
   requireOriginalLocation();
-  const url =
-    reopened && typeof reopened === "object" && "url" in reopened ? reopened.url : undefined;
-  if (typeof url !== "string" || !validateUrl(url, state.currentUrl))
+  if (
+    !reopened ||
+    typeof reopened !== "object" ||
+    !("url" in reopened) ||
+    typeof reopened.url !== "string" ||
+    !("pageApprovalToken" in reopened) ||
+    typeof reopened.pageApprovalToken !== "string" ||
+    !validateUrl(reopened.url, state.currentUrl)
+  )
     throw new Error(invalidResultMessage);
+  const { url, pageApprovalToken } = reopened;
+
+  const current = await bridge.getBrowserSessionState(target);
+  if (!isCurrent()) return;
+  requireOriginalLocation();
+  if (
+    !matchesTarget(current) ||
+    current.instanceId !== state.instanceId ||
+    current.currentUrl !== url ||
+    current.pageApprovalToken !== pageApprovalToken ||
+    current.loading ||
+    current.resting
+  )
+    throw unavailable();
 
   if (original.kind === "companion") {
     const surfaces = useCompanionSurfaceStore.getState();

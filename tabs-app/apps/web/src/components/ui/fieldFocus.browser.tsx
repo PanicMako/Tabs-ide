@@ -4,6 +4,8 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { previewTheme, restoreThemeSnapshot, snapshotThemeState } from "../../hooks/useTheme";
 import { Input } from "./input";
+import { InputGroup, InputGroupTextarea } from "./input-group";
+import { Textarea } from "./textarea";
 
 it("leaves a field's inner input square so its caret and first letter are not clipped", async () => {
   const view = await render(
@@ -18,6 +20,34 @@ it("leaves a field's inner input square so its caret and first letter are not cl
     await userEvent.click(input);
     await userEvent.keyboard("a");
     expect(getComputedStyle(input).outlineStyle).toBe("none");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("keeps textarea corners clear inside dialogs and field groups", async () => {
+  const view = await render(
+    <div data-slot="dialog-popup">
+      <Textarea aria-label="Notes" />
+      <InputGroup>
+        <InputGroupTextarea aria-label="Review" />
+      </InputGroup>
+      <textarea data-plain aria-label="Plain editor" />
+      <textarea aria-label="Boxed editor" />
+    </div>,
+  );
+  try {
+    for (const name of ["Notes", "Review", "Plain editor"]) {
+      const editor = page.getByRole("textbox", { name }).element();
+      expect(getComputedStyle(editor).borderRadius).toBe("0px");
+    }
+    const notes = page.getByRole("textbox", { name: "Notes" }).element();
+    expect(
+      Number.parseFloat(getComputedStyle(notes.parentElement!).borderTopLeftRadius),
+    ).toBeGreaterThan(0);
+    expect(
+      getComputedStyle(page.getByRole("textbox", { name: "Boxed editor" }).element()).borderRadius,
+    ).toBe("16px");
   } finally {
     await view.unmount();
   }

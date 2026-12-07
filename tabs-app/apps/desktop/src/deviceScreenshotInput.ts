@@ -1,5 +1,10 @@
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@tabs/contracts";
 import { PAGE_READY_FOR_AGENT } from "./browserPageGrant";
+import {
+  HASH_SCREENSHOT_ACCOUNT_IDENTITY,
+  READ_SCREENSHOT_ACCOUNT_IDENTITY,
+  SCREENSHOT_ACCOUNT_CHANGED,
+} from "./browserAccountMarker";
 
 export function hasScreenshotReceipts(text: string, digests: readonly string[]): boolean {
   const remaining = text.slice(0, 20_000).split(/\s+/);
@@ -103,7 +108,7 @@ export const SCREENSHOT_RECEIPT_MAX_CANDIDATES = 40;
 
 /**
  * Generic image receipt: no meta tag or URL convention. Every expected digest must match the
- * bytes of a distinct, visible, same-origin (or page-rendered blob:/data:) image on the page.
+ * bytes of a distinct, visible, same-origin image on the page.
  */
 const VERIFY_PAGE_IMAGES = String.raw`(async (digests) => {
   const pageUrl = location.href;
@@ -117,19 +122,21 @@ const VERIFY_PAGE_IMAGES = String.raw`(async (digests) => {
     image.getClientRects().length > 0 &&
     (typeof image.checkVisibility !== "function" ||
       image.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  const imageUrl = (image) => {
+    try {
+      return new URL(image.currentSrc || image.src, pageUrl);
+    } catch {
+      return null;
+    }
+  };
   const candidates = [];
   for (const image of document.images) {
     if (candidates.length >= maxCandidates) break;
     if (!visible(image)) continue;
-    let source;
-    try {
-      source = new URL(image.currentSrc || image.src, pageUrl);
-    } catch {
-      continue;
-    }
+    const source = imageUrl(image);
     // Only server-served images count. A blob: or data: image can be a local
     // preview of the selected file, which proves nothing about what was saved.
-    if (source.origin !== location.origin || !/^https?:$/.test(source.protocol)) continue;
+    if (!source || source.origin !== location.origin || !/^https?:$/.test(source.protocol)) continue;
     candidates.push({ image, url: source.href });
   }
   if (candidates.length < digests.length) return false;
@@ -184,13 +191,15 @@ const VERIFY_PAGE_IMAGES = String.raw`(async (digests) => {
     );
     const remaining = [...candidates];
     const matched = digests.map((digest) => {
-      const index = remaining.findIndex((entry) => hashes.get(entry.url) === digest);
+      const index = remaining.findIndex(
+        (entry) =>
+          hashes.get(entry.url) === digest &&
+          visible(entry.image) &&
+          imageUrl(entry.image)?.href === entry.url,
+      );
       return index < 0 ? undefined : remaining.splice(index, 1)[0];
     });
-    return (
-      location.href === pageUrl &&
-      matched.every((entry) => entry && visible(entry.image))
-    );
+    return location.href === pageUrl && matched.every(Boolean);
   } catch {
     return false;
   } finally {
@@ -219,11 +228,22 @@ export function screenshotReceiptExpression(
     : `((${SCREENSHOT_RECEIPT_MODE}) === ${JSON.stringify(SCREENSHOT_IMAGE_RECEIPTS)} ? (${imageReceipt}) : (${genericReceipt}))`;
 }
 
-export function selectedDeviceScreenshotScript(url: string, selector: string, id: string) {
+export function selectedDeviceScreenshotScript(
+  url: string,
+  selector: string,
+  id: string,
+  checkAccount = false,
+) {
   return `(() => {
     if (location.href !== ${JSON.stringify(url)} || !(${PAGE_READY_FOR_AGENT})) return false;
     const selection = globalThis.__tabsSelectedScreenshots?.get(${JSON.stringify(id)});
     if (!selection) return false;
+    ${
+      checkAccount
+        ? `if (!selection.account || (${READ_SCREENSHOT_ACCOUNT_IDENTITY})() !== selection.account)
+      return ${JSON.stringify(SCREENSHOT_ACCOUNT_CHANGED)};`
+        : ""
+    }
     const matches = document.querySelectorAll(${JSON.stringify(selector)});
     return matches.length === 1 && matches[0] === selection.field &&
       selection.field.type === "file" && selection.field.files?.length === 1 &&
@@ -239,9 +259,26 @@ export function deviceScreenshotInputScript(
   id: string,
   activeGrants: string[] = [id],
   pairedGrantId?: string,
+  accountMarker?: string,
 ) {
-  return `(() => {
-    if (location.href !== ${JSON.stringify(url)} || !(${PAGE_READY_FOR_AGENT})) return false;
+  const checkPage = `if (location.href !== ${JSON.stringify(url)} || !(${PAGE_READY_FOR_AGENT})) return false;`;
+  // Hash during inspection. The pinned identity stays in the isolated world so the file
+  // assignment can recheck it synchronously just before exposing the bytes.
+  const pinAccount = accountMarker && png === null;
+  return `(${pinAccount ? "async " : ""}() => {
+    ${checkPage}
+    ${
+      pinAccount
+        ? `
+      const readAccount = ${READ_SCREENSHOT_ACCOUNT_IDENTITY};
+      const account = readAccount();
+      const marker = await ${HASH_SCREENSHOT_ACCOUNT_IDENTITY}(account);
+      ${checkPage}
+      if (marker !== ${JSON.stringify(accountMarker)} || readAccount() !== account)
+        return ${JSON.stringify(SCREENSHOT_ACCOUNT_CHANGED)};
+    `
+        : "const account = null;"
+    }
     const selector = ${JSON.stringify(selector)};
     const matches = document.querySelectorAll(selector);
     const field = matches[0];
@@ -253,7 +290,7 @@ export function deviceScreenshotInputScript(
     const fields = globalThis.__tabsScreenshotFields ??= new Map();
     const pairedFields = globalThis.__tabsPairedScreenshotFields ??= new Map();
     const previousPair = pairedFields.get(pairedId);
-    if (pairedId && (fields.get(pairedId) === field || previousPair?.field === field ||
+    if (pairedId && (fields.get(pairedId)?.field === field || previousPair?.field === field ||
         previousPair?.selector === selector))
       return false;
     if (${png === null}) {
@@ -262,19 +299,26 @@ export function deviceScreenshotInputScript(
       for (const [key, previous] of pairedFields.entries())
         if (!active.has(previous.pairedId)) pairedFields.delete(key);
       const previous = fields.get(id);
-      if (previous && previous !== field) return false;
-      fields.set(id, field);
+      if (previous && previous.field !== field) return false;
+      fields.set(id, { field, account });
       return true;
     }
-    if (fields.get(id) !== field) return false;
+    const approved = fields.get(id);
+    if (approved?.field !== field) return false;
     fields.delete(id);
+    ${
+      accountMarker && png !== null
+        ? `if (!approved.account || (${READ_SCREENSHOT_ACCOUNT_IDENTITY})() !== approved.account)
+      return ${JSON.stringify(SCREENSHOT_ACCOUNT_CHANGED)};`
+        : ""
+    }
     const bytes = Uint8Array.from(atob(${JSON.stringify(png)}), c => c.charCodeAt(0));
     const transfer = new DataTransfer();
     transfer.items.add(new File([bytes], ${JSON.stringify(`device-${id}.png`)}, { type: "image/png" }));
     field.files = transfer.files;
     if (field.files.length !== 1 || field.files[0].size !== bytes.length) return false;
     const selected = globalThis.__tabsSelectedScreenshots ??= new Map();
-    selected.set(id, { field, file: field.files[0] });
+    selected.set(id, { field, file: field.files[0], account: approved.account });
     if (selected.size > 32) selected.delete(selected.keys().next().value);
     if (pairedId && !pairedFields.delete(pairedId)) {
       pairedFields.set(id, { field, selector, pairedId });

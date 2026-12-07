@@ -79,14 +79,14 @@ it("keeps profile creation compact, saves generated identifiers and preserves op
     await dialog.getByRole("textbox", { name: "Note (optional)" }).fill("Client tools");
     await dialog.getByRole("button", { name: "Create profile", exact: true }).click();
     expect(mocks.save).toHaveBeenCalledWith({
-      browserProfiles: expect.arrayContaining([
+      browserProfiles: [
         expect.objectContaining({
           id: "client-acme",
           label: "Client Acme",
           color: "#10b981",
           description: "Client tools",
         }),
-      ]),
+      ],
     });
     await expect.element(dialog).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Create Profile", exact: true }).click();

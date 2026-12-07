@@ -7,6 +7,16 @@
 export const ACCOUNT_MARKER_MESSAGE =
   "The signed-in account on this page changed. Review access again.";
 
+export const SAVED_SCREENSHOT_ACCOUNT_MESSAGE =
+  "Open the saved screenshot draft in the original signed-in account.";
+
+export const SCREENSHOT_ACCOUNT_CHANGED = "screenshot-account-changed";
+
+export type ScreenshotAccountBinding = {
+  readonly marker: string;
+  readonly fingerprint: string;
+};
+
 /**
  * Evaluated in the guest. Resolves to comma-separated SHA-256 digests, one per visible identity
  * hint, or null when no hint exists. Hashing each hint separately lets ordinary navigation that
@@ -56,6 +66,41 @@ export const ACCOUNT_MARKER_SCRIPT = String.raw`(async () => {
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
   }));
   return [...new Set(digests)].sort().join(',');
+})()`;
+
+/** Evaluated only within the guest. The raw identity stays local to this script. */
+export const READ_SCREENSHOT_ACCOUNT_IDENTITY = String.raw`(() => {
+  const labels = document.querySelectorAll('[aria-label],[title]');
+  if (labels.length > 2000) return null;
+  const hints = new Set();
+  for (const element of labels) {
+    if (element.closest('[aria-hidden="true"],[inert]') ||
+        !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const inAccountNavigation = element.matches('button,a,[role=button],[role=link]') &&
+      element.closest('header,nav,[role=banner],[role=navigation]');
+    for (const name of ['aria-label', 'title']) {
+      const value = element.getAttribute(name)?.trim() || '';
+      if (!/^(?:signed in as\b|google account\s*:)/i.test(value) &&
+          !(inAccountNavigation && /^(?:(?:current|your)\s+)?(?:account|profile)\s*:/i.test(value))) continue;
+      for (const email of value.match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || [])
+        hints.add(email.toLowerCase());
+    }
+    if (hints.size > 1) return null;
+  }
+  return hints.values().next().value ?? null;
+})`;
+
+export const HASH_SCREENSHOT_ACCOUNT_IDENTITY = String.raw`(async (identity) => {
+  if (!identity || !crypto.subtle) return null;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+})`;
+
+export const SCREENSHOT_ACCOUNT_MARKER_SCRIPT = `(async () => {
+  const read = ${READ_SCREENSHOT_ACCOUNT_IDENTITY};
+  const identity = read();
+  const marker = await ${HASH_SCREENSHOT_ACCOUNT_IDENTITY}(identity);
+  return marker && read() === identity ? marker : null;
 })()`;
 
 export function parseAccountMarker(value: unknown): string | null {

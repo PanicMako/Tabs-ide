@@ -1,13 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** Bind the journal to this installation and Chromium storage partition across desktop restarts. */
-export function browserWorkflowHostKey(
-  userDataDir: string,
-  storagePath: string,
-  createIfMissing = true,
-): string {
+function browserWorkflowInstallationId(userDataDir: string, createIfMissing: boolean): string {
   const file = join(userDataDir, "browser-workflow-host-id");
   const read = () => readFileSync(file, "utf8");
   let installationId: string;
@@ -26,8 +21,29 @@ export function browserWorkflowHostKey(
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(installationId)) {
     throw new Error("The saved browser workflow host identity is invalid.");
   }
+  return installationId;
+}
+
+/** Bind the journal to this installation and Chromium storage partition across desktop restarts. */
+export function browserWorkflowHostKey(
+  userDataDir: string,
+  storagePath: string,
+  createIfMissing = true,
+): string {
+  const installationId = browserWorkflowInstallationId(userDataDir, createIfMissing);
   return createHash("sha256")
     .update(JSON.stringify([installationId, storagePath]))
+    .digest("hex");
+}
+
+export function screenshotAccountFingerprint(
+  userDataDir: string,
+  storagePath: string,
+  origin: string,
+  marker: string,
+) {
+  return createHmac("sha256", browserWorkflowInstallationId(userDataDir, true))
+    .update(JSON.stringify(["screenshot-account", storagePath, origin, marker]))
     .digest("hex");
 }
 

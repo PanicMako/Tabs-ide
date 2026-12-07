@@ -33,6 +33,7 @@ import {
   type TerminalAttachmentTarget,
 } from "./terminalAttachmentTargets";
 import { getThreadTerminalState, terminalActions } from "~/state/terminal";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import { isSavedBrowserAttachmentId, revealSavedBrowserAttachment } from "./savedBrowserAttachment";
 
 export const SURFACE_ATTACHMENT_TYPE = "application/vnd.tabs.surface+json";
@@ -787,6 +788,12 @@ export function revealSurfaceReference(
     )
       throw new Error("Open this page in the Tabs desktop browser.");
     return (async () => {
+      const checkProfile = () => {
+        if (!isBrowserProfileAvailable(identity.profileId))
+          throw new Error("The original browser profile is no longer available.");
+      };
+      if (!stillSelected()) return;
+      checkProfile();
       const saved =
         attachmentId ??
         (isSavedBrowserAttachmentId(grantId)
@@ -801,6 +808,7 @@ export function revealSurfaceReference(
           stillSelected,
         );
         if (!stillSelected()) return;
+        checkProfile();
         if (url !== undefined) {
           store.update(scope, tab.id, { url });
           reveal();
@@ -823,6 +831,7 @@ export function revealSurfaceReference(
         }
       }
       if (!stillSelected()) return;
+      checkProfile();
       await bridge.runBrowserAutomation({
         projectId: location.projectId,
         sessionId: identity.tabId,
@@ -836,7 +845,9 @@ export function revealSurfaceReference(
           ...(pairedGrantId ? { pairedGrantId } : {}),
         },
       });
-      if (stillSelected()) reveal();
+      if (!stillSelected()) return;
+      checkProfile();
+      reveal();
     })();
   }
   reveal();

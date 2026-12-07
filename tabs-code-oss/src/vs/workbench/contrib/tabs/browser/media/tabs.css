@@ -57,8 +57,8 @@ html.tabs-embedded-workbench .monaco-workbench .monaco-action-bar .action-item,
 html.tabs-embedded-workbench .monaco-workbench .part.statusbar .statusbar-item > a,
 html.tabs-embedded-workbench .monaco-workbench .monaco-list .monaco-list-row:not(.separator),
 html.tabs-embedded-workbench .monaco-workbench :is(.monaco-findInput, .suggest-input-container),
-html.tabs-embedded-workbench .monaco-workbench :is(button, select, textarea),
-html.tabs-embedded-workbench .monaco-workbench input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html.tabs-embedded-workbench .monaco-workbench :is(button, select, textarea:not(:where(.monaco-inputbox > .ibwrapper > .input))),
+html.tabs-embedded-workbench .monaco-workbench input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(:where(.monaco-inputbox > .ibwrapper > .input)),
 html.tabs-embedded-workbench .monaco-workbench :is(.scm-editor, .scm-editor-container, .search-widget, .suggest-input-container),
 html.tabs-embedded-workbench .monaco-action-bar .action-item.action-dropdown-item.empty > .action-label,
 html.tabs-embedded-workbench .monaco-menu .action-menu-item,
@@ -74,6 +74,12 @@ html.tabs-embedded-workbench .monaco-workbench .settings-editor .suggest-input-c
 html.tabs-embedded-workbench .monaco-workbench .settings-editor .settings-tabs-widget .action-label,
 html.tabs-embedded-workbench .monaco-workbench .settings-editor :is(.monaco-inputbox, .monaco-select-box, .monaco-button) {
 	border-radius: var(--vscode-cornerRadius-xLarge) !important;
+}
+
+/* The input box owns the shape. A rounded native editor clips the caret. */
+html.tabs-embedded-workbench .monaco-workbench .monaco-inputbox > .ibwrapper > :is(input, textarea).input {
+	border-radius: 0 !important;
+	background-color: transparent !important;
 }
 
 :where(html.tabs-embedded-workbench) .monaco-workbench .monaco-count-badge,
@@ -489,7 +495,7 @@ html.tabs-embedded-workbench .monaco-workbench.floating-panels.noactivitybar .pa
 }
 
 /* Small search/settings fields must not inherit workspace-panel curvature. */
-html.tabs-embedded-workbench .monaco-workbench :is(.settings-editor, .search-view, .search-editor) :is(.monaco-inputbox, .monaco-findInput, .monaco-select-box, .search-widget .replace-input, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea) {
+html.tabs-embedded-workbench .monaco-workbench :is(.settings-editor, .search-view, .search-editor) :is(.monaco-inputbox, .monaco-findInput, .monaco-select-box, .search-widget .replace-input, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(:where(.monaco-inputbox > .ibwrapper > .input)), textarea:not(:where(.monaco-inputbox > .ibwrapper > .input))) {
 	border-radius: var(--vscode-cornerRadius-small) !important;
 }
 

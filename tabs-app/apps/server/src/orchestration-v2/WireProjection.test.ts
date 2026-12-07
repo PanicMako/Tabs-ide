@@ -748,6 +748,13 @@ describe("browser workflow wire output", () => {
     expect(projectTurnItemForWire({ ...item, output })).toHaveProperty("output", expectedOutput);
   });
 
+  it("preserves user evidence on the work-log result", () => {
+    const output = { ...report, phase: "verified", evidence: "user" };
+    const projected = projectTurnItemForWire({ ...item, output });
+    expect(projected).toHaveProperty("output.browserWorkflowResult.evidence", "user");
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+  });
+
   it("projects the original draft when it awaits submission approval", () => {
     const output = {
       ...report,
@@ -781,15 +788,19 @@ describe("browser workflow wire output", () => {
     ["ready_to_upload", "upload"],
     ["uploaded", "submit"],
   ] as const)("links a draft whose %s stage has pending verification", (stage, pendingAction) => {
+    const pendingAttemptId = "current-attempt";
     const uncertain = {
       ...item,
       output: {
         ...report,
         phase: "uncertain",
+        pendingAttemptId,
         lastVerified: { ...report.lastVerified, stage },
       },
     };
-    const expected = { browserWorkflowResult: { workflowId, stage, pendingAction } };
+    const expected = {
+      browserWorkflowResult: { workflowId, stage, pendingAction, pendingAttemptId },
+    };
     const projected = projectTurnItemForWire(uncertain);
     expect(projected).toHaveProperty("output", expected);
     expect(projectTurnItemForWire(projected)).toEqual(projected);

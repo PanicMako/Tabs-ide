@@ -1,6 +1,8 @@
 import { EnvironmentId, PreviewTabId, ProjectId, ThreadId } from "@tabs/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { appAtomRegistry } from "~/state/atomRegistry";
+import { clientSettingsAtom } from "~/state/settings";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { useWorkspaceShellStore } from "~/workspaceShellStore";
@@ -28,6 +30,7 @@ const threadId = ThreadId.make("thread-qa");
 const projectId = ProjectId.make("project");
 const scope = `${environmentId}:${threadId}`;
 const url = "https://fixture.test/draft/42";
+const pageApprovalToken = "verified-document";
 const request = {
   phase: "inspect",
   profileId: "work",
@@ -47,6 +50,7 @@ const request = {
   },
 };
 const initialShell = useWorkspaceShellStore.getState();
+const initialSettings = appAtomRegistry.get(clientSettingsAtom);
 beforeEach(() => {
   add.mockClear();
   getWorkflowResult.mockReset();
@@ -57,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   useWorkspaceShellStore.setState(initialShell);
+  appAtomRegistry.set(clientSettingsAtom, initialSettings);
 });
 
 test("opens a paused draft in the original Work tab when Personal shows the same URL", async () => {
@@ -128,13 +133,15 @@ test("restores only the original Work guest and accepts a newer receipt before a
   };
   const result = { target, definition: request.definition, stage: "uploaded" as const };
   const state = { projectId, sessionId: tabId, instanceId: "work-instance", profileId: "work" };
-  const getBrowserSessionState = vi.fn().mockResolvedValue({ ...state, currentUrl: url });
+  const getBrowserSessionState = vi
+    .fn()
+    .mockResolvedValue({ ...state, currentUrl: url, pageApprovalToken });
   getBrowserSessionState.mockResolvedValueOnce({ projectId, sessionId: tabId, currentUrl: null });
   const ensureBrowserSession = vi.fn().mockResolvedValue(undefined);
   const runBrowserAutomation = vi
     .fn()
     .mockRejectedValueOnce(new Error("Draft identity changed"))
-    .mockResolvedValue({ stage: "submitted" });
+    .mockResolvedValue({ stage: "submitted", pageApprovalToken });
   const bridge = {
     getBrowserSessionState,
     ensureBrowserSession,
@@ -236,6 +243,7 @@ const toolbarState = {
   instanceId: "work-instance",
   assignedTaskId: threadId,
   currentUrl: url,
+  pageApprovalToken,
 };
 const toolbarReference = { workflowId: "b".repeat(64), ...pending };
 
@@ -296,6 +304,7 @@ test("recovers a lost Submit reply after restoring the original Work toolbar gue
     target: toolbarSaved.target,
     stage: "submitted",
     statusText: "Submitted",
+    pageApprovalToken,
   });
   const bridge = {
     getBrowserSessionState,
@@ -320,7 +329,12 @@ test("recovers a lost Submit reply after restoring the original Work toolbar gue
       input: toolbarSaved,
     });
     expect(receipt).toMatchObject({ target: toolbarSaved.target, stage: "submitted" });
-    return { target: toolbarSaved.target, definition: request.definition, ...submitted };
+    return {
+      target: toolbarSaved.target,
+      definition: request.definition,
+      ...submitted,
+      pageApprovalToken,
+    };
   });
 
   await openSavedBrowserWorkflowResult(
@@ -356,59 +370,27 @@ test("recovers a lost Submit reply after restoring the original Work toolbar gue
   );
 });
 
-test("rejects a toolbar profile mismatch before restoring a guest or reading a receipt", async () => {
-  configureToolbar("personal");
-  const before = useWorkspaceShellStore.getState().projectSettingsByProjectId[projectId];
-  const getBrowserSessionState = vi.fn();
-  const ensureBrowserSession = vi.fn();
-  const runBrowserAutomation = vi.fn();
-  const bridge = {
-    getBrowserSessionState,
-    ensureBrowserSession,
-    runBrowserAutomation,
-  } as unknown as NonNullable<Window["desktopBridge"]>;
-  vi.stubGlobal("window", { desktopBridge: bridge });
-  getWorkflowResult.mockResolvedValue(toolbarSaved);
-
-  await expect(
-    openSavedBrowserWorkflowResult(
-      environmentId,
-      threadId,
-      projectId,
-      toolbarReference,
-      () => true,
-    ),
-  ).rejects.toThrow("original browser tab or profile");
-  expect(() =>
-    readBrowserWorkflowReceipt(bridge, environmentId, projectId, {
-      threadId,
-      tabId: toolbarTabId,
-      tabIdExplicit: true,
-      input: toolbarSaved,
-    }),
-  ).toThrow("original browser tab or profile");
-  expect(getWorkflowResult).toHaveBeenCalledTimes(1);
-  expect(getBrowserSessionState).not.toHaveBeenCalled();
-  expect(ensureBrowserSession).not.toHaveBeenCalled();
-  expect(runBrowserAutomation).not.toHaveBeenCalled();
-  expect(useWorkspaceShellStore.getState().projectSettingsByProjectId[projectId]).toBe(before);
-  expect(useWorkspaceShellStore.getState().session.activeToolIdByProjectId[projectId]).toBe(
-    personalToolId,
-  );
-});
-
-test.each([{ currentUrl: "https://fixture.test/draft/43" }, { instanceId: "replacement" }])(
-  "rejects a toolbar guest change after reading the receipt: %j",
-  async (changed) => {
-    configureToolbar();
-    const getBrowserSessionState = vi
-      .fn()
-      .mockResolvedValueOnce(toolbarState)
-      .mockResolvedValueOnce({ ...toolbarState, ...changed });
-    vi.stubGlobal("window", { desktopBridge: { getBrowserSessionState } });
-    getWorkflowResult
-      .mockResolvedValueOnce(toolbarSaved)
-      .mockResolvedValueOnce({ ...toolbarSaved, ...submitted });
+test.each(["mismatch", "deletion"])(
+  "rejects a toolbar profile %s before restoring a guest or reading a receipt",
+  async (reason) => {
+    configureToolbar(reason === "mismatch" ? "personal" : "work");
+    if (reason === "deletion") {
+      appAtomRegistry.update(clientSettingsAtom, (settings) => ({
+        ...settings,
+        browserProfiles: settings.browserProfiles.filter(({ id }) => id !== "work"),
+      }));
+    }
+    const before = useWorkspaceShellStore.getState().projectSettingsByProjectId[projectId];
+    const getBrowserSessionState = vi.fn();
+    const ensureBrowserSession = vi.fn();
+    const runBrowserAutomation = vi.fn();
+    const bridge = {
+      getBrowserSessionState,
+      ensureBrowserSession,
+      runBrowserAutomation,
+    } as unknown as NonNullable<Window["desktopBridge"]>;
+    vi.stubGlobal("window", { desktopBridge: bridge });
+    getWorkflowResult.mockResolvedValue(toolbarSaved);
 
     await expect(
       openSavedBrowserWorkflowResult(
@@ -419,13 +401,85 @@ test.each([{ currentUrl: "https://fixture.test/draft/43" }, { instanceId: "repla
         () => true,
       ),
     ).rejects.toThrow("original browser tab or profile");
-    expect(getWorkflowResult).toHaveBeenCalledTimes(2);
-    expect(add).not.toHaveBeenCalled();
+    expect(() =>
+      readBrowserWorkflowReceipt(bridge, environmentId, projectId, {
+        threadId,
+        tabId: toolbarTabId,
+        tabIdExplicit: true,
+        input: toolbarSaved,
+      }),
+    ).toThrow("original browser tab or profile");
+    expect(getWorkflowResult).toHaveBeenCalledTimes(1);
+    expect(getBrowserSessionState).not.toHaveBeenCalled();
+    expect(ensureBrowserSession).not.toHaveBeenCalled();
+    expect(runBrowserAutomation).not.toHaveBeenCalled();
+    expect(useWorkspaceShellStore.getState().projectSettingsByProjectId[projectId]).toBe(before);
     expect(useWorkspaceShellStore.getState().session.activeToolIdByProjectId[projectId]).toBe(
       personalToolId,
     );
   },
 );
+
+test.each(["unverified-document", undefined])(
+  "rejects a direct workflow reveal with stale or absent page proof (%s)",
+  async (documentToken) => {
+    configureToolbar();
+    const bridge = {
+      getBrowserSessionState: vi.fn().mockResolvedValue(toolbarState),
+      runBrowserAutomation: vi
+        .fn()
+        .mockResolvedValue({ ...submitted, pageApprovalToken: documentToken }),
+    } as unknown as NonNullable<Window["desktopBridge"]>;
+    await expect(
+      revealSavedBrowserWorkflowResult(
+        bridge,
+        environmentId,
+        threadId,
+        projectId,
+        toolbarSaved,
+        () => true,
+      ),
+    ).rejects.toThrow(
+      documentToken ? "original browser tab or profile" : "did not confirm the saved receipt",
+    );
+    expect(useWorkspaceShellStore.getState().session.activeToolIdByProjectId[projectId]).toBe(
+      personalToolId,
+    );
+  },
+);
+
+test.each([
+  { currentUrl: "https://fixture.test/draft/43" },
+  { instanceId: "replacement" },
+  { pageApprovalToken: "reloaded-document" },
+])("rejects a toolbar guest change after reading the receipt: %j", async (changed) => {
+  configureToolbar();
+  const getBrowserSessionState = vi
+    .fn()
+    .mockResolvedValueOnce({ ...toolbarState, pageApprovalToken: "original-document" })
+    .mockResolvedValueOnce({ ...toolbarState, pageApprovalToken: "verified-document", ...changed });
+  vi.stubGlobal("window", { desktopBridge: { getBrowserSessionState } });
+  getWorkflowResult.mockResolvedValueOnce(toolbarSaved).mockResolvedValueOnce({
+    ...toolbarSaved,
+    ...submitted,
+    pageApprovalToken: "verified-document",
+  });
+
+  await expect(
+    openSavedBrowserWorkflowResult(
+      environmentId,
+      threadId,
+      projectId,
+      toolbarReference,
+      () => true,
+    ),
+  ).rejects.toThrow("original browser tab or profile");
+  expect(getWorkflowResult).toHaveBeenCalledTimes(2);
+  expect(add).not.toHaveBeenCalled();
+  expect(useWorkspaceShellStore.getState().session.activeToolIdByProjectId[projectId]).toBe(
+    personalToolId,
+  );
+});
 
 test("opens the paused draft only when the original toolbar guest retains its identity and owner", async () => {
   configureToolbar();
@@ -726,7 +780,7 @@ test.each([
   };
   getWorkflowResult
     .mockResolvedValueOnce({ ...saved, ...before })
-    .mockResolvedValueOnce({ ...saved, ...after });
+    .mockResolvedValueOnce({ ...saved, ...after, pageApprovalToken });
   const workflowId = "a".repeat(64);
   const runBrowserAutomation = vi.fn();
   const previousWindow = globalThis.window;
@@ -739,6 +793,7 @@ test.each([
         currentUrl: url,
         instanceId: "work",
         profileId: "work",
+        pageApprovalToken,
       }),
       runBrowserAutomation,
     },
@@ -799,13 +854,15 @@ const pendingUpload = {
   ...uploadDraft,
   stage: "ready_to_upload",
   pendingAction: "upload",
+  pendingAttemptId: "upload-attempt",
 } as const;
 const verifiedUpload = { ...uploadDraft, stage: "uploaded" } as const;
 
 test.each([
   {
     receipt: pendingUpload,
-    reference: uploadReference,
+    clicked: { workflowId: uploadReference.workflowId, stage: "ready_to_upload" },
+    reference: { ...uploadReference, pendingAttemptId: pendingUpload.pendingAttemptId },
     toast: {
       type: "warning",
       title: "Upload outcome still unverified",
@@ -815,12 +872,13 @@ test.each([
   },
   {
     receipt: verifiedUpload,
+    clicked: uploadReference,
     reference: { workflowId: uploadReference.workflowId, stage: "uploaded" },
     toast: { type: "info", title: "The page shows uploaded", description: "42 · work" },
   },
 ] as const)(
   "checks a pending upload whose receipt reports $receipt.stage",
-  async ({ receipt, reference, toast }) => {
+  async ({ receipt, clicked, reference, toast }) => {
     configureToolbar();
     const runBrowserAutomation = vi.fn();
     vi.stubGlobal("window", {
@@ -829,16 +887,12 @@ test.each([
         runBrowserAutomation,
       },
     });
-    getWorkflowResult.mockResolvedValueOnce(pendingUpload).mockResolvedValueOnce(receipt);
+    getWorkflowResult
+      .mockResolvedValueOnce(pendingUpload)
+      .mockResolvedValueOnce({ ...receipt, pageApprovalToken });
 
     await expect(
-      openSavedBrowserWorkflowResult(
-        environmentId,
-        threadId,
-        projectId,
-        uploadReference,
-        () => true,
-      ),
+      openSavedBrowserWorkflowResult(environmentId, threadId, projectId, clicked, () => true),
     ).resolves.toStrictEqual(reference);
 
     expect(getWorkflowResult.mock.calls).toEqual([
@@ -853,9 +907,40 @@ test.each([
   },
 );
 
+test("recovers a missing pending upload card when the original browser cannot read the receipt", async () => {
+  configureToolbar();
+  const runBrowserAutomation = vi.fn();
+  vi.stubGlobal("window", {
+    desktopBridge: {
+      getBrowserSessionState: vi.fn().mockResolvedValue(toolbarState),
+      runBrowserAutomation,
+    },
+  });
+  getWorkflowResult
+    .mockResolvedValueOnce(pendingUpload)
+    .mockRejectedValueOnce(new Error("Original browser disconnected"));
+  const { workflowId, stage } = uploadReference;
+
+  await expect(
+    openSavedBrowserWorkflowResult(
+      environmentId,
+      threadId,
+      projectId,
+      { workflowId, stage },
+      () => true,
+    ),
+  ).resolves.toEqual({ ...uploadReference, pendingAttemptId: pendingUpload.pendingAttemptId });
+  expect(runBrowserAutomation).not.toHaveBeenCalled();
+  expect(add).toHaveBeenCalledExactlyOnceWith({
+    type: "error",
+    title: "Could not open the browser result",
+    description: "Original browser disconnected",
+  });
+});
+
 test("opens a stale upload link without reconciling a later pending Submit", async () => {
   configureToolbar();
-  const runBrowserAutomation = vi.fn().mockResolvedValue({ stage: "uploaded" });
+  const runBrowserAutomation = vi.fn().mockResolvedValue({ stage: "uploaded", pageApprovalToken });
   vi.stubGlobal("window", {
     desktopBridge: {
       getBrowserSessionState: vi.fn().mockResolvedValue(toolbarState),

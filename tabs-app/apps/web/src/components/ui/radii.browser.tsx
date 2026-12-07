@@ -234,12 +234,14 @@ it.each([
               className="monaco-inputbox"
               style={{ border: "1px solid var(--border)", height: 32 }}
             >
-              <input
-                className="input"
-                aria-label="Search files"
-                defaultValue="README"
-                style={{ width: "100%", height: "100%", background: "transparent" }}
-              />
+              <div className="ibwrapper">
+                <input
+                  className="input"
+                  aria-label="Search files"
+                  defaultValue="README"
+                  style={{ width: "100%", height: "100%", backgroundColor: "inherit" }}
+                />
+              </div>
             </div>
           </div>
           <div className="monaco-list" style={{ marginTop: 8 }}>
@@ -252,7 +254,11 @@ it.each([
           </div>
         </div>
         <div className="search-view">
-          <div className="monaco-inputbox" data-testid="search-field" />
+          <div className="monaco-inputbox" data-testid="search-field">
+            <div className="ibwrapper">
+              <textarea className="input" aria-label="Search workspace" />
+            </div>
+          </div>
         </div>
         <div className="settings-editor">
           <div className="monaco-inputbox" data-testid="settings-field" />
@@ -279,6 +285,12 @@ it.each([
         ).toBe(embedded ? radius : "0px");
       }
       const input = view.container.querySelector<HTMLInputElement>("input")!;
+      if (embedded) {
+        const textarea = view.container.querySelector("textarea")!;
+        expect(getComputedStyle(input).borderRadius).toBe("0px");
+        expect(getComputedStyle(textarea).borderRadius).toBe("0px");
+        expect(getComputedStyle(input).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      }
       input.focus();
       input.setSelectionRange(0, 6);
       expect(input.selectionStart).toBe(0);
@@ -458,7 +470,7 @@ it.each(["true-black", "solarized-light"] as const)(
   },
 );
 
-it("centers text vertically and keeps the control radius in inputs across sizes and flex containers", async () => {
+it("centers a square editor inside the rounded input control across sizes and flex containers", async () => {
   const view = await render(
     <div className="flex flex-col gap-4 p-4">
       <Input data-testid="default-input" defaultValue="npm install" />
@@ -493,11 +505,10 @@ it("centers text vertically and keeps the control radius in inputs across sizes 
       expect(inputStyle.paddingTop).toBe("0px");
       expect(inputStyle.paddingBottom).toBe("0px");
 
-      // The field wrapper keeps the control radius; the bare inner input inherits it.
       expect(controlStyle.borderTopLeftRadius).toBe("36px");
       expect(controlStyle.borderBottomRightRadius).toBe("36px");
-      expect(inputStyle.borderTopLeftRadius).toBe("36px");
-      expect(inputStyle.borderBottomRightRadius).toBe("36px");
+      expect(inputStyle.borderTopLeftRadius).toBe("0px");
+      expect(inputStyle.borderBottomRightRadius).toBe("0px");
     }
   } finally {
     await view.unmount();

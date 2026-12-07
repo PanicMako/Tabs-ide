@@ -35,6 +35,7 @@ import { hasProtectedBrowserUrlState } from "@tabs/shared/preview";
 import { BrowserQuickActionState } from "./browserQuickAction";
 import { type BrowserWorkflowLocalUpload } from "./browserWorkflowPage";
 import { BrowserCdpCoordinator } from "./browserCdpCoordinator";
+import type { ScreenshotAccountBinding } from "./browserAccountMarker";
 
 export const MAX_DEVICE_SCREENSHOT_GRANTS = 8;
 
@@ -46,6 +47,7 @@ export type ScreenshotDraft = {
   url: string;
   pageRef: string;
   digest: string;
+  accountFingerprint?: string;
   comparisonFrame?: DeviceComparisonFrame;
   exactDraftUrl?: true;
   verifyScreenshotImages?: true;
@@ -76,6 +78,7 @@ export type DeviceScreenshotGrant = DeviceScreenshotSource & {
   url: string;
   partition: string;
   epoch: number;
+  account?: ScreenshotAccountBinding;
 };
 
 export type DeviceScreenshotAttempt = {
@@ -505,6 +508,7 @@ export function matchesPairedScreenshotDraft(draft: ScreenshotDraft, candidate: 
     candidate.taskId === draft.taskId &&
     candidate.partition === draft.partition &&
     candidate.url === draft.url &&
+    candidate.accountFingerprint === draft.accountFingerprint &&
     candidate.pageRef === draft.pageRef
   );
 }

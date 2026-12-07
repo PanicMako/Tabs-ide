@@ -1,4 +1,5 @@
 import { resolveSearchUrlTemplate } from "@tabs/shared/preview";
+import { isBuiltInBrowserProfileId } from "@tabs/contracts";
 import type {
   EnvironmentId,
   ThreadId,
@@ -11,6 +12,7 @@ import { BrowserFindBar } from "./BrowserFindBar";
 import { useBrowserShortcuts } from "~/hooks/useBrowserShortcuts";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { useThreadTerminalState } from "~/state/terminal";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import {
   BROWSER_ZOOM_MIN,
   BROWSER_ZOOM_MAX,
@@ -431,9 +433,16 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
           ? await getDesktopHtmlGrant(desktopHtml, target.environmentId)
           : undefined;
       if (disposed) return;
+      const savedProfileId = restoredProfileId.current;
+      if (
+        savedProfileId &&
+        !isBuiltInBrowserProfileId(savedProfileId) &&
+        !isBrowserProfileAvailable(savedProfileId)
+      )
+        throw new Error("The original browser profile is no longer available.");
       await session.start(asset?.url ?? (initialUrl.current || "https://www.google.com"), {
         profileId:
-          restoredProfileId.current ??
+          savedProfileId ??
           newTabProfileId({
             isNewTab: startedAsNewTab.current,
             defaultProfileId: browserDefaults.current.profileId,

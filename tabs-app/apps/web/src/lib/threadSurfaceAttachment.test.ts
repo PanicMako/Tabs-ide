@@ -5,7 +5,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { appAtomRegistry } from "~/state/atomRegistry";
-import { clientSettingsAtom } from "~/state/settings";
+import { beginBrowserProfileDeletion, clientSettingsAtom } from "~/state/settings";
 import * as environments from "~/connection/environmentApiRegistry";
 import * as confirms from "./customConfirm";
 import {
@@ -189,13 +189,19 @@ it("keeps a comparison pair in one attachment and requires both grants for re-en
     tabId: `agents-surface-${work}`,
   });
   expect(reference).not.toHaveProperty("screenshotTransfer");
-  const getBrowserSessionState = vi
-    .fn()
-    .mockResolvedValue({ instanceId: "verified-instance", currentUrl: tab.url });
+  const getBrowserSessionState = vi.fn().mockResolvedValue({
+    projectId: original.projectId,
+    sessionId: `agents-surface-${work}`,
+    profileId: "Work",
+    instanceId: "verified-instance",
+    currentUrl: tab.url,
+    loading: false,
+    pageApprovalToken: "verified-draft",
+  });
   const runBrowserAutomation = vi
     .fn()
     .mockRejectedValueOnce(new Error("Both screenshot receipts are required."))
-    .mockResolvedValueOnce({ url: tab.url });
+    .mockResolvedValueOnce({ url: tab.url, pageApprovalToken: "verified-draft" });
   const panel = useRightPanelStore.getState();
   vi.stubGlobal("window", { desktopBridge: { getBrowserSessionState, runBrowserAutomation } });
   try {
@@ -240,18 +246,23 @@ it("captures an opaque Work document and restores only its logical tab after a r
   });
   const sessionId = `agents-surface-${work}`;
   const attachmentId = "4953a60f-1f5c-49f1-a1dd-43f976e4bece";
-  const getBrowserSessionState = vi.fn().mockResolvedValue({
+  const live = {
+    projectId: original.projectId,
+    sessionId,
     currentUrl: url,
     profileId: "Work",
     pageRef,
     instanceId,
     browserPageAuthorized: true,
     assignedTaskId: original.threadId,
-  });
+    loading: false,
+    pageApprovalToken: "verified-page",
+  };
+  const getBrowserSessionState = vi.fn().mockResolvedValue(live);
   const runBrowserAutomation = vi
     .fn()
     .mockResolvedValueOnce({ attachmentId })
-    .mockResolvedValue({ url });
+    .mockResolvedValue({ url, pageApprovalToken: live.pageApprovalToken });
   const ensureBrowserSession = vi.fn().mockResolvedValue(undefined);
   const panel = useRightPanelStore.getState();
   vi.stubGlobal("window", {
@@ -281,7 +292,11 @@ it("captures an opaque Work document and restores only its logical tab after a r
       input: { pageRef, instanceId, profileId: "Work" },
     });
     store.update(workspace, work, { url: "https://figma.test/design/a-different-file" });
-    getBrowserSessionState.mockResolvedValue({ currentUrl: null });
+    const restored = { ...live, instanceId: "restored-instance" };
+    getBrowserSessionState
+      .mockResolvedValueOnce({ projectId: original.projectId, sessionId, currentUrl: null })
+      .mockResolvedValueOnce({ ...restored, currentUrl: "about:blank" })
+      .mockResolvedValue(restored);
     await revealSurfaceReference(original, reference);
     expect(ensureBrowserSession).toHaveBeenCalledExactlyOnceWith({
       projectId: original.projectId,
@@ -411,12 +426,23 @@ it("reopens a verified screenshot draft after restart without activating an inva
   const reference = JSON.parse(await file.text());
   const draftUrl = "https://app.test/drafts/saved";
   const sessionId = `agents-surface-${work}`;
-  const getBrowserSessionState = vi.fn().mockResolvedValue({ currentUrl: null });
+  const restored = {
+    projectId: original.projectId,
+    sessionId,
+    currentUrl: "about:blank",
+    instanceId: "restored-instance",
+    profileId: "Work",
+    loading: false,
+  };
+  const getBrowserSessionState = vi
+    .fn()
+    .mockResolvedValueOnce({ projectId: original.projectId, sessionId, currentUrl: null })
+    .mockResolvedValue(restored);
   const ensureBrowserSession = vi.fn().mockResolvedValue(undefined);
   const runBrowserAutomation = vi
     .fn()
     .mockRejectedValueOnce(new Error("The saved draft no longer shows its screenshot receipt."))
-    .mockResolvedValueOnce({ url: draftUrl });
+    .mockResolvedValueOnce({ url: draftUrl, pageApprovalToken: "verified-draft" });
   const panel = useRightPanelStore.getState();
   const activeId = () => useCompanionSurfaceStore.getState().workspaces[workspace]?.activeId;
   vi.stubGlobal("window", {
@@ -425,10 +451,10 @@ it("reopens a verified screenshot draft after restart without activating an inva
   try {
     await expect(revealSurfaceReference(original, reference)).rejects.toThrow("screenshot receipt");
     expect(activeId()).toBe(personal);
-    getBrowserSessionState.mockResolvedValue({
-      currentUrl: "about:blank",
-      instanceId: "restored-instance",
-      profileId: "Work",
+    getBrowserSessionState.mockResolvedValueOnce(restored).mockResolvedValue({
+      ...restored,
+      currentUrl: draftUrl,
+      pageApprovalToken: "verified-draft",
     });
     await revealSurfaceReference(original, reference);
     expect(ensureBrowserSession).toHaveBeenCalledExactlyOnceWith({
@@ -458,9 +484,9 @@ it("reopens a verified screenshot draft after restart without activating an inva
     expect(runBrowserAutomation).toHaveBeenCalledTimes(3);
 
     getBrowserSessionState.mockResolvedValue({
+      ...restored,
       currentUrl: tab.url,
       instanceId: "original-instance",
-      profileId: "Work",
     });
     runBrowserAutomation
       .mockResolvedValueOnce(null)
@@ -474,6 +500,25 @@ it("reopens a verified screenshot draft after restart without activating an inva
       operation: "enterAttachedPage",
       input: { grantId, pageRef, profileId: "Work" },
     });
+
+    store.activate(workspace, personal);
+    runBrowserAutomation.mockClear().mockResolvedValueOnce(null);
+    let endDeletion: (() => void) | undefined;
+    getBrowserSessionState
+      .mockResolvedValueOnce({ ...restored, currentUrl: tab.url, instanceId: "original-instance" })
+      .mockImplementationOnce(async () => {
+        endDeletion = beginBrowserProfileDeletion("Work");
+        return { ...restored, currentUrl: tab.url, instanceId: "original-instance" };
+      });
+    try {
+      await expect(revealSurfaceReference(original, reference)).rejects.toThrow(
+        "original browser profile is no longer available",
+      );
+      expect(runBrowserAutomation).toHaveBeenCalledOnce();
+      expect(activeId()).toBe(personal);
+    } finally {
+      endDeletion?.();
+    }
 
     appAtomRegistry.update(clientSettingsAtom, (settings) => ({
       ...settings,
@@ -491,6 +536,68 @@ it("reopens a verified screenshot draft after restart without activating an inva
     useRightPanelStore.setState(panel);
   }
 });
+
+it.each(["page changed", "browser replaced", "main frame loading"])(
+  "leaves the current tab selected when a verified screenshot draft is stale (%s)",
+  async (change) => {
+    const original = { ...location, environmentId: null };
+    const workspace = surfaceScope(original);
+    const store = useCompanionSurfaceStore.getState();
+    const pageRef = "a".repeat(64);
+    const browserInstanceId = "original-instance";
+    const originalUrl = "https://app.test/create";
+    const draftUrl = "https://app.test/drafts/saved";
+    const work = store.open(workspace, "browser", {
+      url: originalUrl,
+      profileId: "Work",
+      pageRef,
+      browserInstanceId,
+    });
+    const personal = store.open(workspace, "browser", { url: draftUrl, profileId: "Personal" });
+    const tab = useCompanionSurfaceStore.getState().workspaces[workspace]!.tabs[0]!;
+    const file = surfaceAttachmentFile(original, tab, {
+      grantId: "4953a60f-1f5c-49f1-a1dd-43f976e4bece",
+      hostId: "fixture-host",
+      deviceId: "disposable-device",
+    })!;
+    const reference = JSON.parse(await file.text());
+    const initial = {
+      projectId: original.projectId,
+      sessionId: `agents-surface-${work}`,
+      instanceId: browserInstanceId,
+      profileId: "Work",
+      currentUrl: originalUrl,
+      loading: false,
+    };
+    const getBrowserSessionState = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValue({
+        ...initial,
+        currentUrl: change === "page changed" ? "https://app.test/other" : draftUrl,
+        instanceId: change === "browser replaced" ? "replacement" : browserInstanceId,
+        loading: change === "main frame loading",
+        pageApprovalToken: "verified-draft",
+      });
+    const runBrowserAutomation = vi
+      .fn()
+      .mockResolvedValue({ url: draftUrl, pageApprovalToken: "verified-draft" });
+    const panel = useRightPanelStore.getState();
+    vi.stubGlobal("window", { desktopBridge: { getBrowserSessionState, runBrowserAutomation } });
+    try {
+      await expect(revealSurfaceReference(original, reference)).rejects.toThrow(
+        "The saved browser attachment is no longer open in its original tab.",
+      );
+      expect(runBrowserAutomation).toHaveBeenCalledOnce();
+      const current = useCompanionSurfaceStore.getState().workspaces[workspace]!;
+      expect(current.activeId).toBe(personal);
+      expect(current.tabs.find(({ id }) => id === work)?.url).toBe(originalUrl);
+    } finally {
+      vi.unstubAllGlobals();
+      useRightPanelStore.setState(panel);
+    }
+  },
+);
 
 it("round-trips the exact tab and account through the environment-scoped composer", async () => {
   const store = useCompanionSurfaceStore.getState();

@@ -15,6 +15,7 @@ export interface BrowserAttachmentBookmark {
   readonly instanceId: string;
   readonly managerId: string;
   readonly url: string;
+  readonly accountFingerprint?: string;
   readonly verifyScreenshotImages?: true;
 }
 
@@ -71,6 +72,9 @@ function readBookmark(file: string): BrowserAttachmentBookmark | undefined {
   if (
     bookmark &&
     BOOKMARK_FIELDS.every((field) => typeof bookmark[field] === "string" && bookmark[field]) &&
+    (bookmark.accountFingerprint === undefined ||
+      (typeof bookmark.accountFingerprint === "string" &&
+        SHA256.test(bookmark.accountFingerprint))) &&
     (bookmark.verifyScreenshotImages === undefined || bookmark.verifyScreenshotImages === true)
   )
     return bookmark;
@@ -192,6 +196,7 @@ export class BrowserAttachmentBookmarks {
       first.pairedGrantId !== second.grantId ||
       second.pairedGrantId !== first.grantId ||
       first.pageRef !== second.pageRef ||
+      first.accountFingerprint !== second.accountFingerprint ||
       BOOKMARK_FIELDS.some((field) => first[field] !== second[field])
     )
       throw new Error("Both screenshot receipts must belong to the same approved draft.");

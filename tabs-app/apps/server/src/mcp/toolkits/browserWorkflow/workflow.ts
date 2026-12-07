@@ -1,6 +1,7 @@
 import {
   BrowserWorkflowDefinition,
   BrowserWorkflowEvidence,
+  BrowserWorkflowPendingResolution,
   BrowserWorkflowReport,
   type BrowserWorkflowReceipt,
   type BrowserWorkflowResultRef,
@@ -41,6 +42,7 @@ const RecordSchema = Schema.Struct({
   /** What the page showed when Upload/Submit was dispatched, so a later label can be tied to it. */
   pendingContext: Schema.optional(
     Schema.Struct({
+      attemptId: Schema.optionalKey(Schema.String),
       action: Schema.Literals(["upload", "submit"]),
       stage: BrowserWorkflowStage,
       statusText: Schema.String,
@@ -50,13 +52,7 @@ const RecordSchema = Schema.Struct({
     }),
   ),
   /** The user's durable decision on an uncertain action. Only the web UI writes this. */
-  resolution: Schema.optional(
-    Schema.Struct({
-      kind: Schema.Literals(["confirmNotSent", "confirmSent"]),
-      action: Schema.Literals(["upload", "submit"]),
-      at: Schema.String,
-    }),
-  ),
+  resolution: Schema.optional(BrowserWorkflowPendingResolution),
   submitRequiresUser: Schema.optional(Schema.Literal(true)),
   awaitingPreflight: Schema.optional(Schema.Literal(true)),
   watch: Schema.optional(Schema.Struct({ until: BrowserWorkflowStage, refresh: Schema.Boolean })),
@@ -134,6 +130,16 @@ export async function readBrowserWorkflowResult(
   return savedResult(record, reference.stage);
 }
 
+function pendingAttemptId(record: WorkflowRecord): string {
+  // Older journals have no attempt ID. Derive a stable ID from the saved reservation.
+  return (
+    record.pendingContext?.attemptId ??
+    createHash("sha256")
+      .update(JSON.stringify([record.target, record.evidence, record.pendingContext]))
+      .digest("hex")
+  );
+}
+
 function savedResult(
   record: WorkflowRecord | undefined,
   stage: BrowserWorkflowStage,
@@ -141,11 +147,21 @@ function savedResult(
   if (!record || rank(record.evidence.stage) < rank(stage))
     throw new BrowserWorkflowError("This saved browser result is unavailable in the thread.");
   const pendingAction = record.pending ? actionForStage(record.evidence.stage) : undefined;
+  const { resolution, evidence } = record;
+  const resolvedStage = resolution?.action === "upload" ? "ready_to_upload" : "uploaded";
+  const currentResolution =
+    !pendingAction &&
+    resolution &&
+    (resolution.kind === "confirmNotSent"
+      ? evidence.stage === resolvedStage
+      : evidence.source === "user" && rank(evidence.stage) === rank(resolvedStage) + 1);
   return {
     target: record.target,
     definition: record.definition,
     stage: record.evidence.stage,
-    ...(pendingAction && { pendingAction }),
+    ...(evidence.source && evidence.source !== "pageLabel" && { evidence: evidence.source }),
+    ...(currentResolution && { resolution }),
+    ...(pendingAction && { pendingAction, pendingAttemptId: pendingAttemptId(record) }),
     ...(record.submitRequiresUser &&
       record.evidence.stage === "uploaded" &&
       !pendingAction && {
@@ -248,6 +264,7 @@ function report(
   phase: BrowserWorkflowReport["phase"],
   reason?: string,
 ): BrowserWorkflowReport {
+  const pendingAction = record.pending ? actionForStage(record.evidence.stage) : undefined;
   return {
     workflowId: id,
     phase,
@@ -261,9 +278,7 @@ function report(
     },
     lastVerified: record.evidence,
     evidence: record.evidence.source ?? "pageLabel",
-    ...(record.pending && actionForStage(record.evidence.stage)
-      ? { pendingAction: actionForStage(record.evidence.stage) as "upload" | "submit" }
-      : {}),
+    ...(pendingAction && { pendingAction, pendingAttemptId: pendingAttemptId(record) }),
     ...(record.watch ? { watchUntil: record.watch.until } : {}),
     ...(record.breakpoint ? { breakpoint: record.breakpoint } : {}),
     ...(reason ? { reason } : {}),
@@ -434,12 +449,15 @@ export async function reconcileBrowserWorkflowSubmission(
         rank(receipt.stage) < rank(saved.stage)
       )
         throw new BrowserWorkflowError("The browser did not confirm the saved receipt.");
+      const pageProof = receipt.pageApprovalToken
+        ? { pageApprovalToken: receipt.pageApprovalToken }
+        : {};
       if (
         checkingEarlierUpload ||
         (!saved.pendingAction && !saved.submitRequiresUser) ||
         receipt.stage === saved.stage
       )
-        return saved;
+        return { ...saved, ...pageProof };
       // A stale label, an earlier read or another draft leaves the action uncertain.
       if (
         record.pending &&
@@ -449,7 +467,7 @@ export async function reconcileBrowserWorkflowSubmission(
           ...(receipt.identityText !== undefined && { identityText: receipt.identityText }),
         })
       )
-        return saved;
+        return { ...saved, ...pageProof };
       const verified = recordReceipt(record, {
         stage: receipt.stage,
         statusSelector: record.definition.statusSelector,
@@ -458,7 +476,7 @@ export async function reconcileBrowserWorkflowSubmission(
         source: "pageLabel",
       });
       await save(verified);
-      return savedResult(verified, reference.stage);
+      return { ...savedResult(verified, reference.stage), ...pageProof };
     },
     true,
   );
@@ -481,10 +499,17 @@ export async function resolveBrowserWorkflowPending(
         throw new BrowserWorkflowError("This saved browser result is unavailable in the thread.");
       savedResult(record, reference.stage);
       const action = record.pending ? actionForStage(record.evidence.stage) : undefined;
-      if (!record.pending || !action)
-        throw new BrowserWorkflowError("No Upload or Submit is waiting for your confirmation.");
+      if (!record.pending || !action || record.evidence.stage !== reference.stage)
+        throw new BrowserWorkflowError(
+          "No Upload or Submit is waiting for your confirmation at this stage.",
+        );
+      const attemptId = pendingAttemptId(record);
+      if (reference.pendingAttemptId !== attemptId)
+        throw new BrowserWorkflowError(
+          "This attempt changed. Run a fresh workflow check for the current attempt before answering.",
+        );
       const at = new Date().toISOString();
-      const resolution = { kind, action, at } as const;
+      const resolution = { kind, action, at, attemptId } as const;
       let next: WorkflowRecord;
       if (kind === "confirmNotSent") {
         next = { ...record, pending: false, pendingContext: undefined, resolution };
@@ -850,6 +875,7 @@ export function makeBrowserWorkflows(stateDir: string, owner: Owner, browser: Br
           ...current.record,
           pending: true,
           pendingContext: {
+            attemptId: randomUUID(),
             action,
             stage: before.stage,
             statusText: before.statusText,

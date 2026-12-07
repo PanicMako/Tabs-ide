@@ -1,7 +1,6 @@
 import { isUserBrowserTab } from "@tabs/shared/preview";
 import { isPrimaryEnvironment } from "~/connection/environmentApiRegistry";
-import { appAtomRegistry } from "../state/atomRegistry";
-import { clientSettingsAtom } from "../state/settings";
+import { isBrowserProfileAvailable } from "~/state/settings";
 import type { SurfaceLocation } from "./threadSurfaceAttachment";
 
 export const isSavedBrowserAttachmentId = (value: unknown): value is string =>
@@ -23,15 +22,12 @@ export async function revealSavedBrowserAttachment(
   )
     throw new Error("Open this page in its original Tabs desktop browser.");
   const checkProfile = () => {
-    if (
-      profileId !== "default" &&
-      !appAtomRegistry.get(clientSettingsAtom).browserProfiles.some(({ id }) => id === profileId)
-    )
+    if (!isBrowserProfileAvailable(profileId))
       throw new Error("The original browser profile is no longer available.");
   };
   checkProfile();
   const target = { projectId: location.projectId, sessionId };
-  const state = await bridge.getBrowserSessionState(target);
+  let state = await bridge.getBrowserSessionState(target);
   if (!isCurrent()) return;
   checkProfile();
   if (!state.instanceId && !state.currentUrl) {
@@ -40,9 +36,19 @@ export async function revealSavedBrowserAttachment(
       ...(partition === undefined ? { profileId } : { partition }),
       initialUrl: "",
     });
+    if (!isCurrent()) return;
+    state = await bridge.getBrowserSessionState(target);
+    if (!isCurrent()) return;
+    checkProfile();
   }
-  if (!isCurrent()) return;
-  checkProfile();
+  const matchesTarget = (candidate: typeof state) =>
+    candidate.projectId === target.projectId &&
+    candidate.sessionId === target.sessionId &&
+    (candidate.profileId ?? "default") === profileId;
+  const unavailable = () =>
+    new Error("The saved browser attachment is no longer open in its original tab.");
+  if (!state.instanceId || !matchesTarget(state)) throw unavailable();
+
   const draft = typeof attachment !== "string";
   const result = await bridge.runBrowserAutomation({
     ...target,
@@ -58,8 +64,24 @@ export async function revealSavedBrowserAttachment(
     typeof result !== "object" ||
     result === null ||
     !("url" in result) ||
-    typeof result.url !== "string"
+    typeof result.url !== "string" ||
+    !("pageApprovalToken" in result) ||
+    typeof result.pageApprovalToken !== "string"
   )
     throw new Error("The browser could not restore the saved attachment.");
+
+  const current = await bridge.getBrowserSessionState(target);
+  if (!isCurrent()) return;
+  checkProfile();
+  if (
+    !matchesTarget(current) ||
+    current.instanceId !== state.instanceId ||
+    current.currentUrl !== result.url ||
+    current.pageApprovalToken !== result.pageApprovalToken ||
+    current.loading ||
+    current.resting ||
+    (current.assignedTaskId && current.assignedTaskId !== location.threadId)
+  )
+    throw unavailable();
   return result.url;
 }

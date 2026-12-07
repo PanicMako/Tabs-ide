@@ -176,11 +176,12 @@ export async function runQuickActionOperation(
       pause.action.id !== input.actionId ||
       session.resting ||
       session.loading ||
+      contents.isLoadingMainFrame() ||
       browserQuickActionPage(url)?.origin !== pause.action.origin ||
       isLikelyAuthenticationUrl(url)
     )
       throw new Error("This Quick Action pause is no longer available in its original tab.");
-    return { url };
+    return { url, pageApprovalToken: this.pageApprovalToken(session) };
   }
   const grant = human ? undefined : state.approval;
   if (
@@ -631,7 +632,8 @@ export async function enterQuickActionFileResult(
       result,
       scope.accountRoute === null && scope.resource === null,
     );
-    return { url: result.url };
+    check();
+    return { url: result.url, pageApprovalToken: this.pageApprovalToken(session) };
   } finally {
     if (session.verificationLease === lease) session.verificationLease = undefined;
   }

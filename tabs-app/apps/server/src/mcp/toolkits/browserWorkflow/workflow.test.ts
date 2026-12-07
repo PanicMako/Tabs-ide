@@ -690,6 +690,7 @@ test("reserves a staged upload, reconciles a lost reply, and keeps Submit separa
       definition: staged.definition,
       stage: "ready_to_upload",
       pendingAction: "upload",
+      pendingAttemptId: expect.any(String),
     };
     const beforeReceipt = await readJournal(directory, workflowId);
     expect(await readBrowserWorkflowResult(directory, journalOwner, reference)).toEqual(draft);
@@ -707,7 +708,11 @@ test("reserves a staged upload, reconciles a lost reply, and keeps Submit separa
       statusText: uploadStates.ready_to_upload,
     } as const;
     const receipt = { target: journalTarget, stage: "uploaded", statusText: "Uploaded" } as const;
-    await expect(reconcile(stale)).resolves.toEqual(draft);
+    const pageApprovalToken = "current-document";
+    await expect(reconcile({ ...stale, pageApprovalToken })).resolves.toEqual({
+      ...draft,
+      pageApprovalToken,
+    });
     await expect(
       reconcile({ ...receipt, target: { ...journalTarget, hostKey: "other-host" } }),
     ).rejects.toThrow("did not confirm");
@@ -718,10 +723,14 @@ test("reserves a staged upload, reconciles a lost reply, and keeps Submit separa
 
     verifiedUpload = true;
     const saved = { target: journalTarget, definition: staged.definition, stage: "uploaded" };
-    await expect(reconcile(receipt)).resolves.toEqual(saved);
+    await expect(reconcile({ ...receipt, pageApprovalToken })).resolves.toEqual({
+      ...saved,
+      pageApprovalToken,
+    });
     expect(await readBrowserWorkflowResult(directory, journalOwner, reference)).toEqual(saved);
     expect(await listBrowserWorkflowWatches(directory, environmentId)).toEqual([]);
     const afterReceipt = await readJournal(directory, workflowId);
+    expect(afterReceipt).not.toContain(pageApprovalToken);
     await expect(reconcile(receipt)).resolves.toEqual(saved);
     await expect(reconcile(stale)).rejects.toThrow("did not confirm");
     expect(await readJournal(directory, workflowId)).toBe(afterReceipt);
@@ -751,9 +760,20 @@ test("reserves a staged upload, reconciles a lost reply, and keeps Submit separa
         journalTarget.projectId,
         readFromOldUploadLink,
       ),
-    ).resolves.toEqual({ ...saved, pendingAction: "submit" });
+    ).resolves.toEqual({ ...saved, pendingAction: "submit", pendingAttemptId: expect.any(String) });
     expect(readFromOldUploadLink).toHaveBeenCalledExactlyOnceWith(saved);
-    expect(await readJournal(directory, workflowId)).toBe(pendingSubmit);
+    for (const confirmation of ["confirmNotSent", "confirmSent"] as const) {
+      await expect(
+        resolveBrowserWorkflowPending(
+          directory,
+          journalOwner,
+          { ...reference, pendingAttemptId: JSON.parse(beforeReceipt).pendingContext.attemptId },
+          journalTarget.projectId,
+          confirmation,
+        ),
+      ).rejects.toThrow("No Upload or Submit is waiting for your confirmation at this stage.");
+      expect(await readJournal(directory, workflowId)).toBe(pendingSubmit);
+    }
     expect(uploads).toBe(1);
     expect(submits).toBe(1);
   } finally {
@@ -954,7 +974,9 @@ test.each(["pending", "manual"] as const)(
         target: journalTarget,
         definition,
         stage: "uploaded",
-        ...(manual ? { submitRequiresUser: true } : { pendingAction: "submit" }),
+        ...(manual
+          ? { submitRequiresUser: true }
+          : { pendingAction: "submit", pendingAttemptId: expect.any(String) }),
       };
       expect(await readBrowserWorkflowResult(directory, journalOwner, reference)).toEqual(draft);
       browser.mockClear();
@@ -2340,6 +2362,11 @@ test("a user can release an uncertain Submit and stale or foreign labels cannot 
     expect(dispatched).toBe(1);
     const context = JSON.parse(await readJournal(directory, workflowId)).pendingContext;
     expect(context).toMatchObject({ action: "submit", stage: "uploaded" });
+    const firstAttempt = {
+      ...reference,
+      pendingAttemptId: (await readBrowserWorkflowResult(directory, journalOwner, reference))
+        .pendingAttemptId!,
+    };
 
     const reconcile = (receipt: Partial<BrowserWorkflowReceipt>) =>
       reconcileBrowserWorkflowSubmission(
@@ -2365,11 +2392,26 @@ test("a user can release an uncertain Submit and stale or foreign labels cannot 
       resolveBrowserWorkflowPending(
         directory,
         journalOwner,
-        reference,
+        firstAttempt,
         target.projectId,
         "confirmNotSent",
       ),
-    ).resolves.toEqual(expect.not.objectContaining({ pendingAction: expect.anything() }));
+    ).resolves.toMatchObject({
+      stage: "uploaded",
+      resolution: {
+        kind: "confirmNotSent",
+        action: "submit",
+        attemptId: firstAttempt.pendingAttemptId,
+      },
+    });
+    expect(await readBrowserWorkflowResult(directory, journalOwner, firstAttempt)).toMatchObject({
+      stage: "uploaded",
+      resolution: {
+        kind: "confirmNotSent",
+        action: "submit",
+        attemptId: firstAttempt.pendingAttemptId,
+      },
+    });
     expect(JSON.parse(await readJournal(directory, workflowId))).toMatchObject({
       pending: false,
       resolution: { kind: "confirmNotSent", action: "submit" },
@@ -2378,7 +2420,7 @@ test("a user can release an uncertain Submit and stale or foreign labels cannot 
       resolveBrowserWorkflowPending(
         directory,
         journalOwner,
-        reference,
+        firstAttempt,
         target.projectId,
         "confirmNotSent",
       ),
@@ -2388,19 +2430,57 @@ test("a user can release an uncertain Submit and stale or foreign labels cannot 
     shown = { stage: "uploaded" };
     expect(await connect().advance(workflowId, "submit")).toMatchObject({ phase: "uncertain" });
     expect(dispatched).toBe(2);
+    expect(
+      await readBrowserWorkflowResult(directory, journalOwner, firstAttempt),
+    ).not.toHaveProperty("resolution");
+    const beforeStaleAnswer = await readJournal(directory, workflowId);
+    await expect(
+      resolveBrowserWorkflowPending(
+        directory,
+        journalOwner,
+        firstAttempt,
+        target.projectId,
+        "confirmSent",
+      ),
+    ).rejects.toThrow("This attempt changed");
+    expect(await readJournal(directory, workflowId)).toBe(beforeStaleAnswer);
+    const secondAttempt = {
+      ...reference,
+      pendingAttemptId: (await readBrowserWorkflowResult(directory, journalOwner, reference))
+        .pendingAttemptId!,
+    };
+    expect(secondAttempt.pendingAttemptId).not.toBe(firstAttempt.pendingAttemptId);
 
     // "It sent" records the user's attestation as evidence.
     await resolveBrowserWorkflowPending(
       directory,
       journalOwner,
-      reference,
+      secondAttempt,
       target.projectId,
       "confirmSent",
     );
+    expect(await readBrowserWorkflowResult(directory, journalOwner, secondAttempt)).toMatchObject({
+      stage: "submitted",
+      evidence: "user",
+      resolution: {
+        kind: "confirmSent",
+        action: "submit",
+        attemptId: secondAttempt.pendingAttemptId,
+      },
+    });
     expect(JSON.parse(await readJournal(directory, workflowId))).toMatchObject({
       pending: false,
       evidence: { stage: "submitted", source: "user" },
       resolution: { kind: "confirmSent" },
+    });
+    shown = { stage: "submitted" };
+    expect(await connect().advance(workflowId, "check")).toMatchObject({
+      lastVerified: { stage: "submitted", source: "pageLabel" },
+    });
+    expect(await readBrowserWorkflowResult(directory, journalOwner, secondAttempt)).toEqual({
+      target,
+      definition: armJournal.definition,
+      stage: "submitted",
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

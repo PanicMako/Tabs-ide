@@ -115,8 +115,9 @@ function setupSavedWorkBrowser(resumeLastVisitedPage: boolean) {
   );
   const runBrowserAutomation = vi.fn<DesktopBridge["runBrowserAutomation"]>(async (request) => {
     if (request.operation === "enterQuickActionFileResult") {
-      nativeState = { ...nativeState, currentUrl: savedUrl };
-      return { url: savedUrl };
+      const pageApprovalToken = "verified-result";
+      nativeState = { ...nativeState, currentUrl: savedUrl, pageApprovalToken };
+      return { url: savedUrl, pageApprovalToken };
     }
   });
   const navigateBrowserSession = vi.fn<DesktopBridge["navigateBrowserSession"]>(async ({ url }) => {
@@ -268,14 +269,14 @@ it("preserves a saved result in the mounted Work browser before its native event
     expect(storedUrl()).toBe(savedUrl);
     expect(ensureBrowserSession).toHaveBeenCalledTimes(1);
     expect(navigateBrowserSession).not.toHaveBeenCalled();
-    // The reveal checks the original session, then the renderer checks the live destination.
-    expect(getBrowserSessionState.mock.calls).toEqual([[target], [target]]);
+    // The reveal checks before and after native verification. The mount then adopts the result.
+    expect(getBrowserSessionState.mock.calls).toEqual([[target], [target], [target]]);
     const reads = await Promise.all(getBrowserSessionState.mock.results.map(({ value }) => value));
-    expect(reads.map(({ currentUrl }) => currentUrl)).toEqual([olderUrl, savedUrl]);
+    expect(reads.map(({ currentUrl }) => currentUrl)).toEqual([olderUrl, savedUrl, savedUrl]);
 
     browser.publishLiveState();
     await expect.element(address).toHaveValue(savedUrl);
-    expect(getBrowserSessionState).toHaveBeenCalledTimes(2);
+    expect(getBrowserSessionState).toHaveBeenCalledTimes(3);
     expect(ensureBrowserSession).toHaveBeenCalledTimes(1);
     expect(navigateBrowserSession).not.toHaveBeenCalled();
 

@@ -1,5 +1,6 @@
 import { isUserBrowserTab } from "@tabs/shared/preview";
 import { PAGE_READY_FOR_AGENT } from "./browserPageGrant";
+import type { ScreenshotAccountBinding } from "./browserAccountMarker";
 import { checkSubmissionGuard } from "./browserSubmissionGuard";
 import { SCREENSHOT_IMAGE_RECEIPTS, SCREENSHOT_RECEIPT_MODE } from "./deviceScreenshotInput";
 import { isPersistentPartition } from "./profileStorage";
@@ -40,6 +41,7 @@ export function bookmarkForScreenshotDraft(
   if (!storagePath || !browserSession.isPersistent()) return;
   return {
     ...this.attachmentBookmark(session, draft.taskId, url, storagePath),
+    ...(draft.accountFingerprint && { accountFingerprint: draft.accountFingerprint }),
     ...(draft.verifyScreenshotImages && {
       verifyScreenshotImages: true as const,
     }),
@@ -293,6 +295,7 @@ export async function authorizeDeviceComparisonEvidence(
         ? (${SCREENSHOT_RECEIPT_MODE}) : null`,
     },
   ]);
+  const account = await this.readScreenshotAccountBinding(contents, url);
   if (
     receiptMode === null ||
     session.pageRevision !== pageRevision ||
@@ -333,6 +336,7 @@ export async function authorizeDeviceComparisonEvidence(
         },
       ],
       retained,
+      account,
     ),
   };
 }
@@ -363,6 +367,7 @@ export function storeDeviceScreenshotGrants(
     | readonly [DeviceScreenshotSource]
     | readonly [DeviceScreenshotSource, DeviceScreenshotSource],
   retained?: readonly DeviceScreenshotGrant[],
+  account?: ScreenshotAccountBinding,
 ) {
   const ids = screenshots.map(() => randomUUID());
   const [firstId, secondId] = ids;
@@ -378,6 +383,7 @@ export function storeDeviceScreenshotGrants(
     grants.set(id, {
       ...screenshot,
       id,
+      ...(account && { account }),
       ...(pairedGrantId ? { pairedGrantId } : {}),
       taskId,
       url,

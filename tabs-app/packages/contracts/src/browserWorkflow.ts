@@ -50,9 +50,23 @@ export const PartnerCenterStatusRef = Schema.Struct({
   ),
 });
 
+/** How the workflow learned its current stage. */
+export const BrowserWorkflowEvidenceSource = Schema.Literals(["pageLabel", "connector", "user"]);
+export type BrowserWorkflowEvidenceSource = typeof BrowserWorkflowEvidenceSource.Type;
+
+export const BrowserWorkflowPendingResolution = Schema.Struct({
+  kind: Schema.Literals(["confirmNotSent", "confirmSent"]),
+  action: Schema.Literals(["upload", "submit"]),
+  at: Schema.String,
+  attemptId: Schema.optionalKey(field),
+});
+
 export const BrowserWorkflowResultRef = Schema.Struct({
   ...browserWorkflowLocation,
   pendingAction: Schema.optionalKey(Schema.Literals(["upload", "submit"])),
+  pendingAttemptId: Schema.optionalKey(field),
+  evidence: Schema.optionalKey(BrowserWorkflowEvidenceSource),
+  resolution: Schema.optionalKey(BrowserWorkflowPendingResolution),
   submitRequiresUser: Schema.optionalKey(Schema.Literal(true)),
   partnerCenter: Schema.optionalKey(PartnerCenterStatusRef),
 });
@@ -62,6 +76,8 @@ export const BrowserWorkflowResultInput = Schema.Struct({
   threadId: ThreadId,
   ...browserWorkflowLocation,
   reconcileSubmission: Schema.optionalKey(Schema.Literal(true)),
+  /** The reservation shown in chat when the user answers resolvePending. */
+  pendingAttemptId: BrowserWorkflowResultRef.fields.pendingAttemptId,
   /**
    * User-only release of an uncertain pending Upload/Submit. The MCP agent tool never exposes
    * this. "confirmNotSent" = "It didn't send"; "confirmSent" = "It sent" (user attestation).
@@ -132,7 +148,12 @@ export const BrowserWorkflowSavedResult = Schema.Struct({
   definition: BrowserWorkflowDefinition,
   stage: BrowserWorkflowStage,
   pendingAction: BrowserWorkflowResultRef.fields.pendingAction,
+  pendingAttemptId: BrowserWorkflowResultRef.fields.pendingAttemptId,
   submitRequiresUser: BrowserWorkflowResultRef.fields.submitRequiresUser,
+  evidence: BrowserWorkflowResultRef.fields.evidence,
+  resolution: BrowserWorkflowResultRef.fields.resolution,
+  /** Live page proof returned only by successful native receipt checks. */
+  pageApprovalToken: Schema.optionalKey(field),
 });
 export type BrowserWorkflowSavedResult = typeof BrowserWorkflowSavedResult.Type;
 
@@ -144,6 +165,7 @@ export const BrowserWorkflowReceipt = Schema.Struct({
   identityText: Schema.optionalKey(field),
   /** When the host read the status. Must not predate the dispatched action. */
   observedAt: Schema.optionalKey(Schema.String),
+  pageApprovalToken: BrowserWorkflowSavedResult.fields.pageApprovalToken,
 });
 export type BrowserWorkflowReceipt = typeof BrowserWorkflowReceipt.Type;
 
@@ -207,10 +229,6 @@ export const BrowserWorkflowResultLocation = Schema.Struct({
 });
 export type BrowserWorkflowResultLocation = typeof BrowserWorkflowResultLocation.Type;
 
-/** Where a stage was learned: a visible page label, a connector API read, or the user's word. */
-export const BrowserWorkflowEvidenceSource = Schema.Literals(["pageLabel", "connector", "user"]);
-export type BrowserWorkflowEvidenceSource = typeof BrowserWorkflowEvidenceSource.Type;
-
 export const BrowserWorkflowEvidence = Schema.Struct({
   stage: BrowserWorkflowStage,
   observedAt: Schema.String,
@@ -239,6 +257,7 @@ export const BrowserWorkflowReport = Schema.Struct({
   evidence: Schema.optional(BrowserWorkflowEvidenceSource),
   /** Set when an Upload/Submit may have reached the site and only the user can release it. */
   pendingAction: Schema.optional(Schema.Literals(["upload", "submit"])),
+  pendingAttemptId: BrowserWorkflowResultRef.fields.pendingAttemptId,
   watchUntil: Schema.optional(BrowserWorkflowStage),
   breakpoint: Schema.optional(
     Schema.Struct({

@@ -570,15 +570,20 @@ it.each([
     const file = projectToolSurfaceAttachmentFile(location, attachment);
     const attachmentId = "4953a60f-1f5c-49f1-a1dd-43f976e4bece";
     const reference = { ...JSON.parse(await file.text()), attachmentId };
-    const ensureBrowserSession = vi.fn(async (_input: { partition?: string }) => {});
+    let live = emptyBrowserState(projectId, sessionId);
+    const ensureBrowserSession = vi.fn(async (_input: { partition?: string }) => {
+      live = { ...state, instanceId: "restored-browser", currentUrl: "about:blank" };
+    });
     const runBrowserAutomation = vi.fn(async () => {
       if (ensureBrowserSession.mock.calls[0]?.[0].partition !== partition)
         throw new Error("The saved browser partition did not match.");
-      return { url };
+      const pageApprovalToken = "verified-page";
+      live = { ...live, currentUrl: url, pageApprovalToken };
+      return { url, pageApprovalToken };
     });
     vi.stubGlobal("window", {
       desktopBridge: {
-        getBrowserSessionState: async () => emptyBrowserState(projectId, sessionId),
+        getBrowserSessionState: async () => live,
         ensureBrowserSession,
         runBrowserAutomation,
       },

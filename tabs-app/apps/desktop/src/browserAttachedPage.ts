@@ -3,6 +3,7 @@ import { matchesPageScope, pageOrigin, READ_BROWSER_SELECTION } from "./browserP
 import { browserWorkflowHostKey } from "./browserWorkflowHostId";
 import { type BrowserAttachmentBookmark } from "./browserAttachmentBookmarks";
 import { checkAttachmentPage } from "./browserScreenshotReceipts";
+import { SAVED_SCREENSHOT_ACCOUNT_MESSAGE } from "./browserAccountMarker";
 import { isLikelyAuthenticationUrl } from "./authClassifier";
 import { isPersistentPartition } from "./profileStorage";
 import { app } from "electron";
@@ -125,6 +126,7 @@ export async function enterAttachedPage(
       !paired ||
       draft.pairedGrantId !== paired.grantId ||
       paired.pairedGrantId !== draft.grantId ||
+      draft.accountFingerprint !== paired.accountFingerprint ||
       draft.verifiedUrl !== paired.verifiedUrl)
   )
     throw new Error("Both screenshot receipts must belong to the same approved draft.");
@@ -171,13 +173,22 @@ export async function enterAttachedPage(
   }
   if (!draft?.verifiedUrl) return { result: "attached_page" };
   const epoch = session.controlEpoch;
+  const pageToken = this.pageApprovalToken(session);
   const stillVerified = await checkAttachmentPage(
     contents,
     draft.verifiedUrl,
     paired ? [draft.digest, paired.digest] : [draft.digest],
     draft.verifyScreenshotImages === true || paired?.verifyScreenshotImages === true,
+    this.screenshotAccountVerifier(contents, draft.verifiedUrl, draft.accountFingerprint),
   );
-  if (stillVerified !== "ready" || !isCurrent(epoch))
+  if (
+    !isCurrent(epoch) ||
+    this.pageApprovalToken(session) !== pageToken ||
+    contents.isLoadingMainFrame()
+  )
+    throw new Error("The saved draft no longer shows the approved screenshot receipt.");
+  if (stillVerified === "wrong_account") throw new Error(SAVED_SCREENSHOT_ACCOUNT_MESSAGE);
+  if (stillVerified !== "ready")
     throw new Error("The saved draft no longer shows the approved screenshot receipt.");
   return { result: "verified_draft", receiptKind: "image" as const };
 }

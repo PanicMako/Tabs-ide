@@ -23,7 +23,12 @@ import { findBrowserLocation } from "./savedBrowserResult";
 const decodeRequest = Schema.decodeUnknownSync(BrowserWorkflowBrowserRequest);
 const decodeResult = Schema.decodeUnknownSync(BrowserWorkflowHostResult);
 const decodeSavedResult = Schema.decodeUnknownSync(BrowserWorkflowSavedResult);
-const isReopenedResult = Schema.is(Schema.Struct({ stage: BrowserWorkflowStage }));
+const isReopenedResult = Schema.is(
+  Schema.Struct({
+    stage: BrowserWorkflowStage,
+    pageApprovalToken: Schema.String.check(Schema.isNonEmpty()),
+  }),
+);
 const manualSubmissionTitle = "Submit in the original draft";
 const unavailable = () =>
   new Error("The original browser tab or profile is unavailable in this thread.");
@@ -161,23 +166,47 @@ export async function openSavedBrowserWorkflowResult(
     reconcile
       ? () => api.preview.getWorkflowResult({ ...input, reconcileSubmission: true })
       : undefined,
-  );
+  ).catch((cause: unknown) => {
+    if (
+      !isCurrent() ||
+      (!result.resolution &&
+        (reference.pendingAttemptId || !result.pendingAction || !result.pendingAttemptId))
+    )
+      throw cause;
+    // The journal can recover a lost tool reply even while the original guest is unavailable.
+    toastManager.add({
+      type: "error",
+      title: "Could not open the browser result",
+      description: cause instanceof Error ? cause.message : String(cause),
+    });
+    return null;
+  });
   const referencedPendingSubmission = reference.pendingAction === "submit";
-  if (!reopened || !isCurrent()) return;
+  if (reopened === undefined || !isCurrent()) return;
   const {
     stage: savedStage,
     pendingAction,
+    pendingAttemptId,
+    evidence,
+    resolution,
     submitRequiresUser,
     definition,
     target,
-  } = reopened.reconciled ?? result;
+  } = reopened?.reconciled ?? result;
   const verified = {
     workflowId: reference.workflowId,
     stage: savedStage,
+    ...(evidence && { evidence }),
+    ...(resolution && { resolution }),
     ...(pendingAction && { pendingAction }),
+    ...(pendingAction && pendingAttemptId && { pendingAttemptId }),
     ...(submitRequiresUser && { submitRequiresUser }),
   };
-  if (!(checkUpload || reconcile || referencedPendingSubmission || reference.submitRequiresUser))
+  if (
+    !reopened ||
+    resolution?.kind === "confirmNotSent" ||
+    !(checkUpload || reconcile || referencedPendingSubmission || reference.submitRequiresUser)
+  )
     return verified;
   const stage = checkUpload ? savedStage : reopened.stage;
   if (checkUpload && stage === "ready_to_upload") {
@@ -286,6 +315,8 @@ export async function revealSavedBrowserWorkflowResult(
     !matchesBrowserSession(verified, result.target, threadId) ||
     verified.instanceId !== state.instanceId ||
     verified.loading ||
+    verified.resting ||
+    verified.pageApprovalToken !== reopened.pageApprovalToken ||
     (verified.profileId ?? "default") !== profileId ||
     verified.currentUrl !== result.definition.url
   )

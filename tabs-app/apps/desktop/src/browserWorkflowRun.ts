@@ -4,6 +4,7 @@ import { browserWorkflowHostKey } from "./browserWorkflowHostId";
 import { type BrowserAttachmentBookmark } from "./browserAttachmentBookmarks";
 import { browserWorkflowPageScript } from "./browserWorkflowPage";
 import { checkAttachmentPage } from "./browserScreenshotReceipts";
+import { SAVED_SCREENSHOT_ACCOUNT_MESSAGE } from "./browserAccountMarker";
 import { isLikelyAuthenticationUrl } from "./authClassifier";
 import { isPersistentPartition } from "./profileStorage";
 import { app } from "electron";
@@ -38,7 +39,7 @@ export async function openSavedAttachment(
     matchesDestination?: (url: string) => boolean;
     verifyResult?: (readPage: (expression: string) => Promise<unknown>) => Promise<void>;
   },
-): Promise<{ url: string }> {
+): Promise<{ url: string; pageApprovalToken: string }> {
   const wrongTab = "Open the saved attachment in its original desktop browser tab and profile.";
   if (
     !saved ||
@@ -94,26 +95,34 @@ export async function openSavedAttachment(
     )
       throw new Error(changed);
   };
-  const checkUnprotectedPage = async (address: string, requiredDigests?: readonly string[]) => {
-    const { pageRevision, mainFrameNavigationRevision, controlEpoch } = session;
+  const checkPage = (address: string, token: string) => {
+    checkSession();
+    if (
+      contents.getURL() !== address ||
+      contents.isLoadingMainFrame() ||
+      this.pageApprovalToken(session) !== token
+    )
+      throw new Error(changed);
+  };
+  const checkUnprotectedPage = async (
+    address: string,
+    requiredDigests?: readonly string[],
+    accountFingerprint?: string,
+  ) => {
+    const token = this.pageApprovalToken(session);
     const page = await checkAttachmentPage(
       contents,
       address,
       requiredDigests,
       saved.verifyScreenshotImages === true,
+      this.screenshotAccountVerifier(contents, address, accountFingerprint),
     );
-    checkSession();
-    if (
-      contents.getURL() !== address ||
-      contents.isLoadingMainFrame() ||
-      session.mainFrameNavigationRevision !== mainFrameNavigationRevision ||
-      session.pageRevision !== pageRevision ||
-      session.controlEpoch !== controlEpoch
-    )
-      throw new Error(changed);
+    checkPage(address, token);
     if (page === "protected") throw new Error(protectedPage);
     if (page === "missing_receipt")
       throw new Error("The saved draft no longer shows the approved screenshot receipt.");
+    if (page === "wrong_account") throw new Error(SAVED_SCREENSHOT_ACCOUNT_MESSAGE);
+    return token;
   };
   session.verificationLease = lease;
   try {
@@ -138,36 +147,29 @@ export async function openSavedAttachment(
     }
     const resultUrl = contents.getURL();
     if (!matchesDestination(resultUrl)) throw new Error(changed);
-    await checkUnprotectedPage(resultUrl, digests);
+    const pageApprovalToken = await checkUnprotectedPage(
+      resultUrl,
+      digests,
+      saved.accountFingerprint,
+    );
     if (options?.verifyResult) {
-      const { controlEpoch, pageRevision } = session;
-      const checkResultPage = () => {
-        checkSession();
-        if (
-          contents.getURL() !== resultUrl ||
-          contents.isLoadingMainFrame() ||
-          session.controlEpoch !== controlEpoch ||
-          session.pageRevision !== pageRevision
-        )
-          throw new Error(changed);
-      };
       await options.verifyResult(async (expression) => {
-        checkResultPage();
+        checkPage(resultUrl, pageApprovalToken);
         const value: unknown = await contents.executeJavaScriptInIsolatedWorld(999, [
           {
             code: `location.href === ${JSON.stringify(resultUrl)} ? (${expression}) : "scope"`,
           },
         ]);
-        checkResultPage();
+        checkPage(resultUrl, pageApprovalToken);
         return value;
       });
     }
-    checkSession();
-    if (contents.getURL() !== resultUrl || contents.isLoadingMainFrame()) throw new Error(changed);
+    checkPage(resultUrl, pageApprovalToken);
     if (placeholder !== undefined && placeholder !== contents.navigationHistory.getActiveIndex())
       contents.navigationHistory.removeEntryAtIndex(placeholder);
     return {
       url: resultUrl,
+      pageApprovalToken,
       ...(digests && { receiptKind: "image" as const }),
     };
   } finally {
@@ -344,7 +346,9 @@ export async function enterBrowserWorkflowResult(
         contents.navigationHistory.removeEntryAtIndex(placeholder);
     }
     const operation = browserWorkflowPageScript(definition, false, true);
+    const pageApprovalToken = this.pageApprovalToken(session);
     const result = await readPage(url, `(${PAGE_READY_FOR_AGENT}) ? (${operation}) : null`);
+    if (this.pageApprovalToken(session) !== pageApprovalToken) throw new Error(changedPage);
     if (result === null) throw new Error(protectedPage);
     const checked = Schema.decodeUnknownSync(BrowserWorkflowPageResult)(result);
     if (checked.disposition !== "observed" || !checked.observation)
@@ -362,6 +366,7 @@ export async function enterBrowserWorkflowResult(
       target,
       stage: observed,
       statusText: checked.observation.statusText,
+      pageApprovalToken,
       ...(checked.observation.identityText !== undefined && {
         identityText: checked.observation.identityText,
       }),

@@ -17,7 +17,11 @@ import { BrowserInputGuard } from "./browserInputGuard";
 import { findInPage, stopFindInPage, type BrowserFindResult } from "./browserFind";
 import { BrowserComparisonController } from "./browserComparisonController";
 import { runBrowserReproduction } from "./browserReproductionRunner";
-import { BrowserSubmissionGuards, browserWorkflowHostKey } from "./browserWorkflowHostId";
+import {
+  BrowserSubmissionGuards,
+  browserWorkflowHostKey,
+  screenshotAccountFingerprint,
+} from "./browserWorkflowHostId";
 import { checkSubmissionGuard, checkSubmissionIdentity } from "./browserSubmissionGuard";
 import {
   BrowserAttachmentBookmarks,
@@ -33,8 +37,11 @@ import {
 import {
   ACCOUNT_MARKER_MESSAGE,
   ACCOUNT_MARKER_SCRIPT,
+  SCREENSHOT_ACCOUNT_CHANGED,
+  SCREENSHOT_ACCOUNT_MARKER_SCRIPT,
   accountMarkerChanged,
   parseAccountMarker,
+  type ScreenshotAccountBinding,
 } from "./browserAccountMarker";
 import {
   checkAttachmentPage,
@@ -1621,6 +1628,7 @@ export class BrowserHostManager {
       session.controlEpoch,
       session.pageRevision ?? 0,
       session.inPageApprovalRevision ?? 0,
+      session.mainFrameNavigationRevision ?? 0,
     ].join(":");
   }
 
@@ -1913,8 +1921,8 @@ export class BrowserHostManager {
     if (request.operation === "readWorkflowReceipt")
       return this.enterBrowserWorkflowResult(session, request);
     if (request.operation === "enterBrowserWorkflowResult") {
-      const { stage } = await this.enterBrowserWorkflowResult(session, request);
-      return { stage };
+      const { stage, pageApprovalToken } = await this.enterBrowserWorkflowResult(session, request);
+      return { stage, pageApprovalToken };
     }
     if (
       request.operation === "browserWorkflow" &&
@@ -2135,6 +2143,32 @@ export class BrowserHostManager {
           : undefined;
       if (session.humanControlLocked && session.assignedTaskId)
         throw new Error("Return control to the thread before granting access.");
+      const forScreenshot = request.operation !== "authorizeBrowserPage";
+      const { pageRevision, inPageApprovalRevision, mainFrameNavigationRevision } = session;
+      const checkScreenshotReview = (controlEpoch: number) => {
+        if (
+          this.sessions.get(session.key) !== session ||
+          session.view.webContents !== contents ||
+          contents.isDestroyed() ||
+          contents.isCrashed() ||
+          contents.isLoadingMainFrame() ||
+          contents.getURL() !== url ||
+          session.loading ||
+          session.verificationLease ||
+          session.pageRevision !== pageRevision ||
+          session.inPageApprovalRevision !== inPageApprovalRevision ||
+          session.mainFrameNavigationRevision !== mainFrameNavigationRevision ||
+          session.controlEpoch !== controlEpoch
+        )
+          throw new Error(
+            "The destination changed during review. Approve the screenshot transfer again.",
+          );
+      };
+      const { controlEpoch } = session;
+      const account = forScreenshot
+        ? await this.readScreenshotAccountBinding(contents, url)
+        : undefined;
+      if (forScreenshot) checkScreenshotReview(controlEpoch);
       const alreadyAllowed = currentThreadPageGrant(session, taskId, url);
       const retainedGrants = pair ? this.currentDeviceScreenshotGrants(session, taskId, url) : [];
       if (pair && retainedGrants.length + pair.length > MAX_DEVICE_SCREENSHOT_GRANTS)
@@ -2159,11 +2193,14 @@ export class BrowserHostManager {
           partition: session.partition,
           scopeLabel: describeBrowserPageScope(scope, session.profileId ?? "default"),
         };
+        const reviewEpoch = session.controlEpoch;
         await this.captureAccountMarker(session, contents);
+        if (forScreenshot) checkScreenshotReview(reviewEpoch);
         if (!alreadyAllowed) {
           // The new grant replaces any demonstration grant, so no guest work is needed.
           if (pair) this.returnControlToAgent(session);
           else await this.resumeAgent(request);
+          if (forScreenshot) checkScreenshotReview((reviewEpoch ?? 0) + 1);
         }
         if (request.operation === "authorizeBrowserPage") {
           if (alreadyAllowed && discardedConsent) this.emitState(session);
@@ -2191,6 +2228,7 @@ export class BrowserHostManager {
         url,
         screenshots,
         pair ? retainedGrants : undefined,
+        account,
       );
       return pair ? { grantIds } : { grantId: grantIds[0]! };
     }
@@ -2656,10 +2694,11 @@ export class BrowserHostManager {
         requireCurrentAttempt(previous);
         const selected = await contents.executeJavaScriptInIsolatedWorld(999, [
           {
-            code: selectedDeviceScreenshotScript(grant.url, selector, grant.id),
+            code: selectedDeviceScreenshotScript(grant.url, selector, grant.id, !!grant.account),
           },
         ]);
         requireCurrentAttempt(previous);
+        if (selected === SCREENSHOT_ACCOUNT_CHANGED) throw new Error(ACCOUNT_MARKER_MESSAGE);
         if (selected !== true)
           throw new Error("The original screenshot selection changed. Inspect the draft.");
         recordSelection(previous);
@@ -2687,10 +2726,12 @@ export class BrowserHostManager {
               grant.id,
               Array.from(session.deviceUploads?.keys() ?? []),
               grant.pairedGrantId,
+              grant.account?.marker,
             ),
           },
         ]);
         requireGrant();
+        if (matched === SCREENSHOT_ACCOUNT_CHANGED) throw new Error(ACCOUNT_MARKER_MESSAGE);
         if (matched !== true)
           throw new Error("Choose one empty enabled file input on the approved page.");
         return {
@@ -2725,6 +2766,7 @@ export class BrowserHostManager {
         grant.id,
         undefined,
         grant.pairedGrantId,
+        grant.account?.marker,
       );
       return trackPageAction(
         session,
@@ -2732,6 +2774,7 @@ export class BrowserHostManager {
         async () => {
           requireGrant();
           const pageRef = this.pageReference(session, grant.url);
+          const pageToken = this.pageApprovalToken(session);
           const bytes = Buffer.from(input.png as string, "base64");
           const attempt: DeviceScreenshotAttempt = {
             grant,
@@ -2743,6 +2786,7 @@ export class BrowserHostManager {
             frame: frame && { ...frame },
             draft: {
               grantId: grant.id,
+              ...(grant.account && { accountFingerprint: grant.account.fingerprint }),
               ...(grant.pairedGrantId ? { pairedGrantId: grant.pairedGrantId } : {}),
               taskId: grant.taskId,
               partition: grant.partition,
@@ -2764,13 +2808,12 @@ export class BrowserHostManager {
             this.storageChanges.has(storage) ||
             this.lastProfileImport.get(storage) !== importTime ||
             this.lastHttpOnlyCookieChange(storage, grant.url) !== cookieTime;
-          // The queue and surface preparation have settled. Recheck the page after the RPC.
+          // Keep the broker's device authorization as the final awaited host check.
           if (!(await authorizeDeviceScreenshot()))
             throw new Error("Device access changed. Approve a new screenshot transfer.");
           if (
             requireGrant() !== grant ||
-            session.instanceId !== attempt.instanceId ||
-            session.pageRevision !== attempt.pageRevision ||
+            this.pageApprovalToken(session) !== pageToken ||
             session.assignedTaskId !== grant.taskId ||
             contents.isLoadingMainFrame() ||
             accountChanged()
@@ -2796,10 +2839,12 @@ export class BrowserHostManager {
             if (attempt.navigationStarted && attempts.get(grant.id) === attempt)
               attempts.delete(grant.id);
           }
-          if (attached === false) attempt.cancelCheckpoint?.();
+          if (attached === false || attached === SCREENSHOT_ACCOUNT_CHANGED)
+            attempt.cancelCheckpoint?.();
           requireCurrentAttempt(attempt);
           if (accountChanged())
             throw new Error("Approve this screenshot transfer again in the destination tab.");
+          if (attached === SCREENSHOT_ACCOUNT_CHANGED) throw new Error(ACCOUNT_MARKER_MESSAGE);
           if (attached !== true)
             throw new Error("No unique enabled file input matched on the approved page.");
           recordSelection(attempt);
@@ -2928,10 +2973,13 @@ export class BrowserHostManager {
           )].slice(0, 200).map((element) => {
             const rect = element.getBoundingClientRect();
             const selectorFor = ${SNAPSHOT_SELECTOR};
+            const fileLabel = element instanceof HTMLInputElement && element.type === "file"
+              ? Array.from(element.labels, (label) => label.innerText.trim()).join(" ").trim()
+              : "";
             return {
               tag: element.tagName.toLowerCase(),
               role: element.getAttribute("role"),
-              name: (element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 500),
+              name: (element.getAttribute("aria-label") || fileLabel || element.textContent || "").trim().slice(0, 500),
               selector: selectorFor(element),
               x: rect.x, y: rect.y, width: rect.width, height: rect.height
             };
@@ -2994,16 +3042,30 @@ export class BrowserHostManager {
               const verifyImages =
                 draft.verifyScreenshotImages === true || paired?.verifyScreenshotImages === true;
               const key = `${verifyImages}:${digests.toSorted().join(":")}`;
-              const checked = receiptChecks.get(key);
+              const accountMatches = this.screenshotAccountVerifier(
+                contents,
+                pageUrl,
+                draft.accountFingerprint,
+              );
+              const checked = accountMatches ? undefined : receiptChecks.get(key);
               if (checked !== undefined) return checked;
-              const imageReady =
-                (await checkAttachmentPage(contents, pageUrl, digests, verifyImages)) === "ready";
-              await checkProtectedPage();
+              if (accountMatches) await checkProtectedPage();
+              const observation = await checkAttachmentPage(
+                contents,
+                pageUrl,
+                digests,
+                verifyImages,
+                accountMatches,
+              );
+              if (!accountMatches) await checkProtectedPage();
               checkSnapshotPage?.();
               if (session.pageRevision !== pageRevision || session.controlEpoch !== controlEpoch)
                 throw new Error("The observed page changed. Take a fresh snapshot.");
-              const kind = classifyScreenshotReceipt(imageReady, page.visibleText, digests);
-              receiptChecks.set(key, kind);
+              const kind =
+                observation === "wrong_account"
+                  ? false
+                  : classifyScreenshotReceipt(observation === "ready", page.visibleText, digests);
+              if (!accountMatches) receiptChecks.set(key, kind);
               return kind;
             };
             // Only a matching image counts as verified; matching page text is reported separately.
@@ -3121,6 +3183,7 @@ export class BrowserHostManager {
                   bookmark.profileId === (session.profileId ?? "default") &&
                   bookmark.instanceId === session.instanceId &&
                   bookmark.managerId === this.attachmentManagerId &&
+                  bookmark.accountFingerprint === draft.accountFingerprint &&
                   bookmark.digests[0] === draft.digest &&
                   bookmark.digests[1] === paired.digest
                 ) {
@@ -4286,14 +4349,53 @@ export class BrowserHostManager {
     return observeProfileSession.apply(this, args);
   }
 
-  private async readAccountMarker(contents: Electron.WebContents): Promise<string | null> {
+  private async readAccountMarker(
+    contents: Electron.WebContents,
+    screenshotUrl?: string,
+  ): Promise<string | null> {
     try {
       return parseAccountMarker(
-        await contents.executeJavaScriptInIsolatedWorld(999, [{ code: ACCOUNT_MARKER_SCRIPT }]),
+        await contents.executeJavaScriptInIsolatedWorld(999, [
+          {
+            code:
+              screenshotUrl === undefined
+                ? ACCOUNT_MARKER_SCRIPT
+                : `location.href === ${JSON.stringify(screenshotUrl)} ? (${SCREENSHOT_ACCOUNT_MARKER_SCRIPT}) : null`,
+          },
+        ]),
       );
     } catch {
       return null;
     }
+  }
+
+  async readScreenshotAccountBinding(
+    contents: Electron.WebContents,
+    url: string,
+  ): Promise<ScreenshotAccountBinding | undefined> {
+    const fingerprint = this.screenshotFingerprintForPage(contents, url);
+    if (!fingerprint) return;
+    const marker = await this.readAccountMarker(contents, url);
+    if (marker) return { marker, fingerprint: fingerprint(marker) };
+  }
+
+  screenshotAccountVerifier(
+    contents: Electron.WebContents,
+    url: string,
+    expected: string | undefined,
+  ): ((marker: string) => boolean) | undefined {
+    if (!expected) return;
+    const fingerprint = this.screenshotFingerprintForPage(contents, url);
+    return (marker) => fingerprint?.(marker) === expected;
+  }
+
+  private screenshotFingerprintForPage(contents: Electron.WebContents, url: string) {
+    const storagePath = contents.session.storagePath;
+    const origin = pageOrigin(url);
+    if (!storagePath || !origin || !contents.session.isPersistent()) return;
+    const userDataDir = app.getPath("userData");
+    return (marker: string) =>
+      screenshotAccountFingerprint(userDataDir, storagePath, origin, marker);
   }
 
   private async captureAccountMarker(
