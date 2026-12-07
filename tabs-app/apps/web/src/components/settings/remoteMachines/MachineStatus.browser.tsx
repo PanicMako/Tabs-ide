@@ -7,6 +7,10 @@ import { render } from "vitest-browser-react";
 import { MachineStatus } from "./MachineStatus";
 import { useMachines } from "./useMachines";
 
+const connectionError = vi.hoisted(
+  () => `Permission denied (publickey). /home/${"worker".repeat(42)}`,
+);
+
 const fixture = vi.hoisted(() => ({
   update: vi.fn(async (_patch: unknown) => true),
   settings: {
@@ -31,7 +35,7 @@ vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
     remoteEnvironmentConnectionErrorsAtom: Atom.make(
-      new Map([["remote", "Permission denied (publickey)."]]) as ReadonlyMap<string, string>,
+      new Map([["remote", connectionError]]) as ReadonlyMap<string, string>,
     ),
     remoteEnvironmentConfigsAtom: Atom.make(new Map()),
     connectedEnvironmentIds: () => ["local"],
@@ -105,6 +109,19 @@ it("keeps the connection and routing explanation readable in a narrow panel", as
     const routing = cells[2]!.getBoundingClientRect();
     expect(routing.top).toBeGreaterThan(connection.bottom);
     expect(row.element().scrollWidth).toBe(row.element().clientWidth);
+
+    await row.click();
+    const details = page.getByRole("region", { name: "Mac mini details" });
+    const error = details.getByText(connectionError, { exact: true });
+    const retry = details.getByRole("button", { name: "Try again with Mac mini" });
+    await expect.element(error).toBeVisible();
+    await expect.element(retry).toBeEnabled();
+    expect(error.element().scrollWidth).toBeLessThanOrEqual(error.element().clientWidth);
+    const errorBounds = error.element().getBoundingClientRect();
+    const retryBounds = retry.element().getBoundingClientRect();
+    expect(errorBounds.right <= retryBounds.left || retryBounds.top >= errorBounds.bottom).toBe(
+      true,
+    );
   } finally {
     await view.unmount();
   }

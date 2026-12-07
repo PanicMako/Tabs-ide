@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useGsapSurface } from "./useGsapSurface";
+import { useGsapEnter, useGsapSurface } from "./useGsapSurface";
 
 const motion = vi.hoisted(() => ({
   active: true,
@@ -26,6 +26,7 @@ vi.mock("../lib/motion", () => ({
 describe("surface motion lifecycle", () => {
   afterEach(() => vi.unstubAllGlobals());
   let notify: () => void;
+  const observe = vi.fn();
   const disconnect = vi.fn();
   const attributes = new Set<string>();
   const parent = { id: "frame" } as unknown as HTMLElement;
@@ -44,7 +45,7 @@ describe("surface motion lifecycle", () => {
         constructor(callback: () => void) {
           notify = callback;
         }
-        observe() {}
+        observe = observe;
         disconnect = disconnect;
       },
     );
@@ -74,7 +75,7 @@ describe("surface motion lifecycle", () => {
     expect(motion.clear).toHaveBeenCalled();
   });
 
-  it("does not animate closed retained popups, instant popups or reduced-motion surfaces", () => {
+  it("does not animate closed retained popups or instant popups", () => {
     attributes.add("data-closed");
     useGsapSurface()(node)?.();
     expect(motion.enter).not.toHaveBeenCalled();
@@ -83,14 +84,22 @@ describe("surface motion lifecycle", () => {
     attributes.add("data-instant");
     useGsapSurface()(node)?.();
     expect(motion.enter).not.toHaveBeenCalled();
+  });
 
-    attributes.clear();
+  it("skips animation and presence tracking when reduced motion is active", () => {
     motion.active = false;
     useGsapSurface()(node)?.();
-    attributes.add("data-ending-style");
-    notify();
+    expect(observe).not.toHaveBeenCalled();
     expect(motion.enter).not.toHaveBeenCalled();
     expect(motion.exit).not.toHaveBeenCalled();
+    expect(motion.clear).not.toHaveBeenCalled();
+  });
+
+  it("plays plain element entrances without observing Base UI state", () => {
+    useGsapEnter()(node)?.();
+    expect(motion.enter).toHaveBeenCalledOnce();
+    expect(observe).not.toHaveBeenCalled();
+    expect(motion.clear).toHaveBeenCalledOnce();
   });
 
   it("animates the painted frame when asked while watching the Base UI element", () => {

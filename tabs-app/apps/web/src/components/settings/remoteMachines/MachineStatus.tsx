@@ -212,7 +212,7 @@ export function MachineStatus({ machines: controller }: { machines: MachinesCont
                         {seen.has(row.id) ? (
                           <div className="mx-3 divide-y divide-border/60 border-t border-border/60">
                             <div className="flex flex-wrap items-start justify-between gap-3 py-4">
-                              <div className="min-w-0 space-y-1">
+                              <div className="min-w-0 flex-[1_1_12rem] space-y-1 wrap-anywhere">
                                 <h4 className="text-sm font-medium text-foreground">
                                   Connection details
                                 </h4>

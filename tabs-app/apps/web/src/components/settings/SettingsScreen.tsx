@@ -5,19 +5,18 @@ import {
   type SettingsPageId,
 } from "~/components/settings/SettingsNavigation";
 import { usePanelAnimationSettings, useSurfaceMotionSettings } from "~/panelAnimations";
-import { playScreenEnter, playScreenExit, type ScreenPart } from "~/lib/motion";
+import { playScreenEnter, type ScreenPart } from "~/lib/motion";
 import { navigateUrgently } from "~/lib/urgentNavigation";
 import { settingsReturnHref } from "~/lib/settingsReturn";
 import { closeSettingsLayer, useSettingsLayerStore } from "~/lib/settingsLayerStore";
-import { useGsapSurface } from "~/hooks/useGsapSurface";
+import { useGsapEnter } from "~/hooks/useGsapSurface";
 import {
-  type ComponentType,
   lazy,
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -50,23 +49,13 @@ import ThreadTerminalDrawer from "~/components/ThreadTerminalDrawer";
 import { DEFAULT_THREAD_TERMINAL_ID } from "~/types";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
-import {
-  cn,
-  getHashAwareSearchParams,
-  isMacPlatform,
-  isPopoutMode,
-  isWindowsPlatform,
-} from "~/lib/utils";
+import { getHashAwareSearchParams, isPopoutMode } from "~/lib/utils";
 import { isElectron } from "~/env";
 import { useWindowControlsInset } from "~/hooks/useWindowControlsInset";
 import { useConfirm } from "~/hooks/useConfirm";
 import { quoteShellArg, resolveAgentCliBinary } from "~/agentCli";
 import { useT } from "~/i18n/I18nProvider";
 
-const isMacDesktop =
-  isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-const isWindowsDesktop =
-  isElectron && typeof navigator !== "undefined" && isWindowsPlatform(navigator.platform);
 import {
   useIsAnyDraftDirty,
   useDirtyDraftSources,
@@ -87,14 +76,7 @@ import {
   type ProviderSettingsKey,
 } from "~/components/settings/providerSettings.shared";
 
-/** Every settings page's chunk loader, so opening Settings can warm them all at idle. */
-const settingsSectionLoaders: Array<() => Promise<unknown>> = [];
-function lazySection<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  settingsSectionLoaders.push(load);
-  return lazy(load);
-}
-
-const NotificationsSettings = lazySection(() =>
+const NotificationsSettings = lazy(() =>
   import("~/components/settings/NotificationsSettings").then((m) => ({
     default: m.NotificationsSettings,
   })),
@@ -128,55 +110,38 @@ function NotificationsBadge() {
   );
 }
 
-const AgentPluginsSettings = lazySection(() =>
+const AgentPluginsSettings = lazy(() =>
   import("~/components/settings/AgentPluginsSettings").then((module) => ({
     default: module.AgentPluginsSettings,
   })),
 );
-const QuickActionsSettings = lazySection(
-  () => import("~/components/settings/QuickActionsSettings"),
-);
-const TerminalCommandsSettings = lazySection(
+const QuickActionsSettings = lazy(() => import("~/components/settings/QuickActionsSettings"));
+const TerminalCommandsSettings = lazy(
   () => import("~/components/settings/TerminalCommandsSettings"),
 );
-const WorkspaceMaintenanceSettings = lazySection(
+const WorkspaceMaintenanceSettings = lazy(
   () => import("~/components/settings/WorkspaceMaintenanceSettings"),
 );
-const GeneralSettings = lazySection(() => import("~/components/settings/GeneralSettings"));
-const DeviceSettings = lazySection(() => import("~/components/settings/DeviceSettings"));
-const LabsSettings = lazySection(() => import("~/components/settings/LabsSettings"));
-const TeammatesSettings = lazySection(() => import("~/components/settings/TeammatesSettings"));
-const ThemesSettings = lazySection(() => import("~/components/settings/ThemesSettings"));
-const AnimationsSettings = lazySection(() => import("~/components/settings/AnimationsSettings"));
-const ProvidersSettings = lazySection(() => import("~/components/settings/ProvidersSettings"));
-const AboutSettings = lazySection(() => import("~/components/settings/AboutSettings"));
-/** One settings page. It glides in when the user switches to it; the first page arrives with the screen. */
-/**
- * How Settings arrives: a short, subtle sequence that starts the moment it is shown — the top
- * bar settles down, the page list slides in from the left one item after another, and the open
- * page rises into place. About a quarter of a second in all. Seconds before the app's motion
- * pace (0.5×).
- */
+const GeneralSettings = lazy(() => import("~/components/settings/GeneralSettings"));
+const DeviceSettings = lazy(() => import("~/components/settings/DeviceSettings"));
+const LabsSettings = lazy(() => import("~/components/settings/LabsSettings"));
+const TeammatesSettings = lazy(() => import("~/components/settings/TeammatesSettings"));
+const ThemesSettings = lazy(() => import("~/components/settings/ThemesSettings"));
+const AnimationsSettings = lazy(() => import("~/components/settings/AnimationsSettings"));
+const ProvidersSettings = lazy(() => import("~/components/settings/ProvidersSettings"));
+const AboutSettings = lazy(() => import("~/components/settings/AboutSettings"));
+
 const SETTINGS_ENTRANCE: ReadonlyArray<ScreenPart> = [
-  { selector: '[data-slot="settings-topbar"]', from: { opacity: 0, y: -6 }, at: 0, duration: 0.5 },
-  { selector: ".settings-navigation-heading", from: { opacity: 0 }, at: 0.02, duration: 0.44 },
   {
-    selector: "[data-settings-nav-item]",
-    from: { opacity: 0, x: -8 },
-    at: 0.03,
-    stagger: 0.012,
-    duration: 0.48,
-  },
-  {
-    selector: '[data-slot="settings-surface"]',
-    from: { opacity: 0, y: 10 },
-    at: 0.05,
-    duration: 0.56,
+    selector: '[data-slot="settings-scroll"]',
+    from: { opacity: 0.6, y: 3 },
+    at: 0,
+    duration: 0.26,
   },
 ];
 
 function SettingsSurface({ children, animate }: { children: React.ReactNode; animate: boolean }) {
-  const ref = useGsapSurface<HTMLDivElement>(undefined, "panel");
+  const ref = useGsapEnter<HTMLDivElement>("panel");
   return (
     <div ref={animate ? ref : undefined} data-slot="settings-surface">
       {children}
@@ -184,42 +149,42 @@ function SettingsSurface({ children, animate }: { children: React.ReactNode; ani
   );
 }
 
-const ProjectWorkspaceSettingsSection = lazySection(() =>
+const ProjectWorkspaceSettingsSection = lazy(() =>
   import("~/components/ProjectWorkspaceSettingsSection").then((m) => ({
     default: m.ProjectWorkspaceSettingsSection,
   })),
 );
-const BrowserProfilesSettings = lazySection(() =>
+const BrowserProfilesSettings = lazy(() =>
   import("~/components/settings/BrowserProfilesSettings").then((m) => ({
     default: m.BrowserProfilesSettings,
   })),
 );
-const KeybindingsSettings = lazySection(() =>
+const KeybindingsSettings = lazy(() =>
   import("~/components/settings/KeybindingsSettings").then((m) => ({
     default: m.KeybindingsSettings,
   })),
 );
-const UsageLimitsPage = lazySection(() =>
+const UsageLimitsPage = lazy(() =>
   import("~/components/settings/usage/UsageLimitsPage").then((m) => ({
     default: m.UsageLimitsPage,
   })),
 );
-const DiagnosticsSettings = lazySection(() =>
+const DiagnosticsSettings = lazy(() =>
   import("~/components/settings/DiagnosticsSettings").then((m) => ({
     default: m.DiagnosticsSettings,
   })),
 );
-const DocumentationSettings = lazySection(() =>
+const DocumentationSettings = lazy(() =>
   import("~/components/settings/DocumentationSettings").then((m) => ({
     default: m.DocumentationSettings,
   })),
 );
-const RemoteMachinesSettings = lazySection(() =>
+const RemoteMachinesSettings = lazy(() =>
   import("~/components/settings/remoteMachines/RemoteMachinesSettings").then((m) => ({
     default: m.RemoteMachinesSettings,
   })),
 );
-const SourceControlSettingsPanel = lazySection(() =>
+const SourceControlSettingsPanel = lazy(() =>
   import("~/components/settings/SourceControlSettings").then((m) => ({
     default: m.SourceControlSettingsPanel,
   })),
@@ -270,10 +235,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   const { updateSettings } = useUpdateSettings();
   const queryClient = useQueryClient();
 
-  const windowControlsInset = useWindowControlsInset(
-    isWindowsDesktop || isMacDesktop,
-    isMacDesktop ? { left: 92, right: 0 } : { left: 0, right: 140 },
-  );
+  const titlebar = useWindowControlsInset(20, 48);
 
   const isPopout = isPopoutMode();
 
@@ -289,6 +251,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   const activeSettingsSection = SETTINGS_NAV.some((item) => item.id === requestedSection)
     ? (requestedSection as SettingsSectionId)
     : ((settingsViewState.activeSection as SettingsSectionId) ?? "general");
+  const loadedSettingsSection = useDeferredValue(activeSettingsSection);
   const setActiveSettingsSection = useCallback(
     (section: SettingsSectionId) => {
       updateSettingsViewState({ activeSection: section });
@@ -296,27 +259,19 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         useSettingsLayerStore.getState().setSection(section);
         return;
       }
-      void navigate({
-        to: "/settings",
-        search: { section },
-        replace: true,
-      });
+      void navigateUrgently(() =>
+        navigate({ to: "/settings", search: { section }, replace: true }),
+      );
     },
     [layer, updateSettingsViewState, navigate],
   );
-  // The open page steps aside before the next one glides in, instead of a hard cut.
   const selectSettingsSection = useCallback(
     (section: SettingsSectionId) => {
       if (section === activeSettingsSection) return;
-      const surface = shellRef.current?.querySelector<HTMLElement>(
-        '[data-slot="settings-surface"]',
-      );
-      void playScreenExit(surface ?? null, { ...surfaceMotion, soft: true }).then(() => {
-        setHasSwitchedSection(true);
-        setActiveSettingsSection(section);
-      });
+      setHasSwitchedSection(true);
+      setActiveSettingsSection(section);
     },
-    [activeSettingsSection, setActiveSettingsSection, surfaceMotion],
+    [activeSettingsSection, setActiveSettingsSection],
   );
 
   // Settings eases in when it opens (see SETTINGS_ENTRANCE).
@@ -325,19 +280,6 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     if (!root || !surfaceMotion.active) return;
     return playScreenEnter(root, SETTINGS_ENTRANCE, surfaceMotion);
     // Plays once, when Settings opens.
-  }, []);
-
-  // Warm every settings page while idle, so switching pages never shows a loading state.
-  useEffect(() => {
-    const warm = () => {
-      for (const load of settingsSectionLoaders) void load().catch(() => undefined);
-    };
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(warm, { timeout: 2000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = window.setTimeout(warm, 600);
-    return () => window.clearTimeout(id);
   }, []);
 
   const openSettingsSection = useCallback(
@@ -678,6 +620,11 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
 
   const activeSectionLabel = SETTINGS_NAV.find((item) => item.id === activeSettingsSection)?.label;
   const localizedSectionLabel = activeSectionLabel ? t(activeSectionLabel) : undefined;
+  const loadingSection = (
+    <SettingsLoadingState
+      label={t("Loading {section}", { section: localizedSectionLabel ?? t("settings") })}
+    />
+  );
 
   if (isPopout) {
     return (
@@ -707,7 +654,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
       >
         {!isElectron && (
           <header data-slot="settings-topbar" className="border-b border-border px-3 py-2 sm:px-5">
-            <div className="flex items-center gap-2">
+            <div className="settings-header-row flex min-w-0 flex-wrap items-center gap-2">
               <SidebarTrigger className="size-7 shrink-0 md:hidden" />
               <Button
                 data-slot="settings-classic-back"
@@ -729,7 +676,10 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                 pageName={localizedSectionLabel}
                 onSettingsHome={() => setActiveSettingsSection("general")}
               />
-              <div id="settings-header-actions" className="ms-auto flex items-center gap-2">
+              <div
+                id="settings-header-actions"
+                className="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2"
+              >
                 <NotificationBellButton
                   active={activeSettingsSection === "notifications"}
                   onOpenSettings={() => setActiveSettingsSection("notifications")}
@@ -743,11 +693,8 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         {isElectron && (
           <div
             data-slot="settings-topbar"
-            className="drag-region flex h-[52px] shrink-0 items-center border-b border-border px-5"
-            style={{
-              paddingLeft: Math.max(20, windowControlsInset.left),
-              paddingRight: Math.max(20, windowControlsInset.right),
-            }}
+            className="settings-header-row drag-region flex min-h-[52px] min-w-0 shrink-0 flex-wrap items-center gap-y-1 border-b border-border px-5 py-1"
+            style={titlebar.style}
           >
             <Button
               data-slot="settings-classic-back"
@@ -770,7 +717,10 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
               pageName={localizedSectionLabel}
               onSettingsHome={() => setActiveSettingsSection("general")}
             />
-            <div id="settings-header-actions" className="ms-auto flex items-center gap-2">
+            <div
+              id="settings-header-actions"
+              className="no-drag ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2"
+            >
               <NotificationBellButton
                 active={activeSettingsSection === "notifications"}
                 onOpenSettings={() => setActiveSettingsSection("notifications")}
@@ -799,85 +749,83 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                 data-slot="settings-content"
                 className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-12"
               >
-                <Suspense
-                  fallback={
-                    <SettingsLoadingState
-                      label={t("Loading {section}", {
-                        section: localizedSectionLabel ?? t("settings"),
-                      })}
-                    />
-                  }
-                >
-                  <SettingsSurface key={activeSettingsSection} animate={hasSwitchedSection}>
-                    {activeSettingsSection === "general" ? <GeneralSettings /> : null}
-                    {activeSettingsSection === "quick-actions" ? <QuickActionsSettings /> : null}
-                    {activeSettingsSection === "terminal-commands" ? (
-                      <TerminalCommandsSettings />
-                    ) : null}
-                    {activeSettingsSection === "maintenance" ? (
-                      <WorkspaceMaintenanceSettings />
-                    ) : null}
-                    {activeSettingsSection === "notifications" ? <NotificationsSettings /> : null}
-                    {activeSettingsSection === "themes" ? <ThemesSettings /> : null}
-                    {activeSettingsSection === "startup-animation" ? <AnimationsSettings /> : null}
-                    {activeSettingsSection === "workspace" ? (
-                      <ProjectWorkspaceSettingsSection
-                        tourTool={readTourProjectTool(routeSearch)}
-                      />
-                    ) : null}
-                    {activeSettingsSection === "profiles" ? <BrowserProfilesSettings /> : null}
-                    {activeSettingsSection === "source-control" ? (
-                      <SourceControlSettingsPanel
-                        startProviderAction={startProviderAction}
-                        providerActionBusy={
-                          providerActionSession !== null || managedProviderActionBusy
-                        }
-                      />
-                    ) : null}
-                    {activeSettingsSection === "connections" ? <RemoteMachinesSettings /> : null}
-                    {activeSettingsSection === "documentation" ? (
-                      <DocumentationSettings onOpenSettingsSection={openSettingsSection} />
-                    ) : null}
-                    {activeSettingsSection === "agent-plugins" ? (
-                      <AgentPluginsSettings
-                        onRunCommand={(command, name) =>
-                          startProviderAction({
-                            provider: "openrouter",
-                            providerName: name,
-                            command,
-                            kind: "plugins",
-                          })
-                        }
-                      />
-                    ) : null}
-                    {activeSettingsSection === "providers" ? (
-                      <ProvidersSettings
-                        refreshProviders={refreshProviders}
-                        isRefreshingProviders={isRefreshingProviders}
-                        startProviderAction={startProviderAction}
-                        providerActionBusy={
-                          providerActionSession !== null || managedProviderActionBusy
-                        }
-                      />
-                    ) : null}
-                    {activeSettingsSection === "keybindings" ? (
-                      <KeybindingsSettings
-                        keybindings={resolvedKeybindings}
-                        onUpsert={handleUpsertKeybinding}
-                        onBatchUpsert={handleBatchUpsertKeybindings}
-                        onBatchRemove={handleBatchRemoveKeybindings}
-                        onRemove={handleRemoveKeybinding}
-                        keybindingsConfigPath={keybindingsConfigPath as string}
-                        availableEditors={(availableEditors as any) ?? []}
-                      />
-                    ) : null}
-                    {activeSettingsSection === "usage" ? <UsageLimitsPage /> : null}
-                    {activeSettingsSection === "diagnostics" ? <DiagnosticsSettings /> : null}
-                    {activeSettingsSection === "about" ? <AboutSettings /> : null}
-                    {activeSettingsSection === "devices" ? <DeviceSettings /> : null}
-                    {activeSettingsSection === "labs" ? <LabsSettings /> : null}
-                    {activeSettingsSection === "teammates" ? <TeammatesSettings /> : null}
-                  </SettingsSurface>
+                <Suspense fallback={loadingSection}>
+                  {loadedSettingsSection !== activeSettingsSection ? (
+                    loadingSection
+                  ) : (
+                    <SettingsSurface key={activeSettingsSection} animate={hasSwitchedSection}>
+                      {activeSettingsSection === "general" ? <GeneralSettings /> : null}
+                      {activeSettingsSection === "quick-actions" ? <QuickActionsSettings /> : null}
+                      {activeSettingsSection === "terminal-commands" ? (
+                        <TerminalCommandsSettings />
+                      ) : null}
+                      {activeSettingsSection === "maintenance" ? (
+                        <WorkspaceMaintenanceSettings />
+                      ) : null}
+                      {activeSettingsSection === "notifications" ? <NotificationsSettings /> : null}
+                      {activeSettingsSection === "themes" ? <ThemesSettings /> : null}
+                      {activeSettingsSection === "startup-animation" ? (
+                        <AnimationsSettings />
+                      ) : null}
+                      {activeSettingsSection === "workspace" ? (
+                        <ProjectWorkspaceSettingsSection
+                          tourTool={readTourProjectTool(routeSearch)}
+                        />
+                      ) : null}
+                      {activeSettingsSection === "profiles" ? <BrowserProfilesSettings /> : null}
+                      {activeSettingsSection === "source-control" ? (
+                        <SourceControlSettingsPanel
+                          startProviderAction={startProviderAction}
+                          providerActionBusy={
+                            providerActionSession !== null || managedProviderActionBusy
+                          }
+                        />
+                      ) : null}
+                      {activeSettingsSection === "connections" ? <RemoteMachinesSettings /> : null}
+                      {activeSettingsSection === "documentation" ? (
+                        <DocumentationSettings onOpenSettingsSection={openSettingsSection} />
+                      ) : null}
+                      {activeSettingsSection === "agent-plugins" ? (
+                        <AgentPluginsSettings
+                          onRunCommand={(command, name) =>
+                            startProviderAction({
+                              provider: "openrouter",
+                              providerName: name,
+                              command,
+                              kind: "plugins",
+                            })
+                          }
+                        />
+                      ) : null}
+                      {activeSettingsSection === "providers" ? (
+                        <ProvidersSettings
+                          refreshProviders={refreshProviders}
+                          isRefreshingProviders={isRefreshingProviders}
+                          startProviderAction={startProviderAction}
+                          providerActionBusy={
+                            providerActionSession !== null || managedProviderActionBusy
+                          }
+                        />
+                      ) : null}
+                      {activeSettingsSection === "keybindings" ? (
+                        <KeybindingsSettings
+                          keybindings={resolvedKeybindings}
+                          onUpsert={handleUpsertKeybinding}
+                          onBatchUpsert={handleBatchUpsertKeybindings}
+                          onBatchRemove={handleBatchRemoveKeybindings}
+                          onRemove={handleRemoveKeybinding}
+                          keybindingsConfigPath={keybindingsConfigPath as string}
+                          availableEditors={(availableEditors as any) ?? []}
+                        />
+                      ) : null}
+                      {activeSettingsSection === "usage" ? <UsageLimitsPage /> : null}
+                      {activeSettingsSection === "diagnostics" ? <DiagnosticsSettings /> : null}
+                      {activeSettingsSection === "about" ? <AboutSettings /> : null}
+                      {activeSettingsSection === "devices" ? <DeviceSettings /> : null}
+                      {activeSettingsSection === "labs" ? <LabsSettings /> : null}
+                      {activeSettingsSection === "teammates" ? <TeammatesSettings /> : null}
+                    </SettingsSurface>
+                  )}
                 </Suspense>
                 <footer data-slot="settings-footer">
                   <span>{t("Built around your workflow.")}</span>

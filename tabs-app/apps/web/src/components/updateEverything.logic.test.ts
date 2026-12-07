@@ -7,7 +7,7 @@ import {
   type UpdateItem,
 } from "./updateEverything.logic";
 
-const provider = (instanceId: string, latest: string | null): ServerProvider =>
+const provider = (instanceId: string, latest: string | null, canUpdate = true): ServerProvider =>
   ({
     instanceId,
     driver: "codex",
@@ -16,7 +16,7 @@ const provider = (instanceId: string, latest: string | null): ServerProvider =>
     installed: true,
     version: "1.0.0",
     versionAdvisory: latest
-      ? { status: "behind_latest", currentVersion: "1.0.0", latestVersion: latest }
+      ? { status: "behind_latest", currentVersion: "1.0.0", latestVersion: latest, canUpdate }
       : { status: "current" },
   }) as unknown as ServerProvider;
 
@@ -101,6 +101,17 @@ describe("runUpdateEverything", () => {
     expect(results.get("b")).toEqual({ status: "done" });
     expect(results.get("app")?.status).toBe("skipped");
     expect(updateApp).not.toHaveBeenCalled();
+  });
+
+  it("leaves manual updates visible without running them or blocking the app update", async () => {
+    const updateProvider = vi.fn(async () => undefined);
+    const updateApp = vi.fn(async () => undefined);
+    const items = buildUpdateEverythingItems(desktop(), [provider("copilot", "2.0.0", false)]);
+    expect(items[0]).toMatchObject({ id: "copilot", canUpdate: false });
+    const results = await runUpdateEverything(items, { updateProvider, updateApp }, () => {});
+    expect(updateProvider).not.toHaveBeenCalled();
+    expect(updateApp).toHaveBeenCalledOnce();
+    expect([...results.keys()]).toEqual(["app"]);
   });
 
   it("reports an app failure without losing the provider results", async () => {

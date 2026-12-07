@@ -22,7 +22,7 @@ export function Hint({
       id={id}
       role={role}
       className={cn(
-        "text-xs leading-relaxed",
+        "min-w-0 wrap-anywhere text-xs leading-relaxed",
         tone === "error"
           ? "text-destructive-foreground"
           : tone === "warning"

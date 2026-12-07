@@ -391,7 +391,7 @@ function DeviceRow({ client, host }: { client: ClientSession; host: HostAccess }
           style={supportingFont}
         >
           <ToneDot tone={client.connected ? "ok" : "off"} />
-          {deviceMeta(client)}
+          <span className="min-w-0 truncate">{deviceMeta(client)}</span>
         </div>
       </div>
     </>
@@ -427,7 +427,7 @@ function DeviceEmpty({ host }: { host: HostAccess }) {
   if (host.loadError) {
     return (
       <div className="flex flex-wrap items-center gap-3 py-3">
-        <p role="alert" className="min-w-0 text-xs text-destructive">
+        <p role="alert" className="min-w-0 wrap-anywhere text-xs text-destructive">
           {host.loadError}
         </p>
         <Button variant="outline" size="xs" onClick={() => void host.refresh()}>

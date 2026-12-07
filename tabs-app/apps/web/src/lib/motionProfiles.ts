@@ -21,8 +21,7 @@ export type MotionKind =
   | "panel"
   | "row"
   | "sidebar"
-  | "part"
-  | "screen";
+  | "part";
 
 export interface MotionLookContext {
   /** Base UI's `data-side`: which side of its trigger a popup sits on. */
@@ -44,19 +43,18 @@ export interface MotionProfile {
 
 /** Reference durations in seconds (entrance, exit), before profile and user pace. */
 export const MOTION_DURATIONS: Record<MotionKind, readonly [number, number]> = {
-  popover: [0.2, 0.12],
-  tooltip: [0.14, 0.08],
-  dialog: [0.26, 0.16],
-  backdrop: [0.2, 0.14],
-  "sheet-left": [0.3, 0.2],
-  "sheet-right": [0.3, 0.2],
-  "sheet-top": [0.3, 0.2],
-  "sheet-bottom": [0.3, 0.2],
-  panel: [0.24, 0],
-  row: [0.28, 0],
-  sidebar: [0.3, 0],
-  part: [0.26, 0],
-  screen: [0, 0.12],
+  popover: [0.18, 0.08],
+  tooltip: [0.12, 0.06],
+  dialog: [0.24, 0.1],
+  backdrop: [0.18, 0.1],
+  "sheet-left": [0.26, 0.12],
+  "sheet-right": [0.26, 0.12],
+  "sheet-top": [0.26, 0.12],
+  "sheet-bottom": [0.26, 0.12],
+  panel: [0.2, 0],
+  row: [0.22, 0],
+  sidebar: [0.24, 0],
+  part: [0.22, 0],
 };
 
 /** Popups start slightly toward their trigger, so they read as coming out of it. */
@@ -97,9 +95,10 @@ export function clipAtRest(radius: number): string {
 
 /** Quick, clean fades: a small scale on popups and dialogs, a short slide on sheets. */
 function crispLook(kind: MotionKind, { amount: a }: MotionLookContext): gsap.TweenVars {
-  if (kind === "popover" || kind === "dialog") return { opacity: 0, scale: 1 - 0.02 * a };
-  if (isSheet(kind)) return { opacity: 0, ...sheetTravel(kind, 10 * a) };
-  return { opacity: 0 };
+  const opacity = kind === "backdrop" || a < 1 ? 0 : 0.7;
+  if (kind === "popover" || kind === "dialog") return { opacity, scale: 1 - 0.015 * a };
+  if (isSheet(kind)) return { opacity, ...sheetTravel(kind, 8 * a) };
+  return { opacity };
 }
 
 /**

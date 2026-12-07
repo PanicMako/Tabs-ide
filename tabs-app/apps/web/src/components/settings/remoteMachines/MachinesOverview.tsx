@@ -309,7 +309,7 @@ function PassportCard({
           </dl>
           {m.error ? (
             <p
-              className="mt-3 line-clamp-2 text-xs text-destructive"
+              className="mt-3 line-clamp-2 wrap-anywhere text-xs text-destructive"
               style={supportingFont}
               title={m.error}
             >
@@ -388,7 +388,11 @@ function PassportCard({
               {KIND_EXPLAINER[m.kind]}
             </p>
             {m.error ? (
-              <p role="alert" className="text-xs text-destructive" style={supportingFont}>
+              <p
+                role="alert"
+                className="wrap-anywhere text-xs text-destructive"
+                style={supportingFont}
+              >
                 {m.error}
               </p>
             ) : null}
@@ -447,7 +451,7 @@ function PassportSkeleton() {
     <div
       role="status"
       aria-label="Loading machines"
-      className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(250px,1fr))]"
+      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4"
     >
       <Skeleton className={cn("w-full rounded-surface", CARD_HEIGHT)} />
       <Skeleton className={cn("hidden w-full rounded-surface sm:block", CARD_HEIGHT)} />
@@ -473,7 +477,7 @@ export function MachinesOverview({
           here.
         </p>
       ) : null}
-      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(250px,1fr))]">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
         {ctrl.machines.map((m) => (
           <PassportCard key={m.id} m={m} work={work.get(m.id) ?? NO_WORK} ctrl={ctrl} />
         ))}

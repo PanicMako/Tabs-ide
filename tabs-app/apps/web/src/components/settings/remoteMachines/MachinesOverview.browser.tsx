@@ -17,19 +17,23 @@ function Overview({ onNavigate }: { onNavigate: (section: string) => void }) {
   return <MachinesOverview ctrl={ctrl} onNavigate={onNavigate} />;
 }
 
-function renderOverview(onNavigate: (section: string) => void = () => undefined) {
+function renderOverview(onNavigate: (section: string) => void = () => undefined, width?: number) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <Overview onNavigate={onNavigate} />
+      <div data-testid="machines-pane" style={{ width }}>
+        <Overview onNavigate={onNavigate} />
+      </div>
     </QueryClientProvider>,
   );
 }
 
 it("shows only this Mac and an add card that invites a first machine", async () => {
-  await renderOverview();
+  await renderOverview(undefined, 228);
   await expect.element(page.getByText(/only this mac for now/i)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Add a machine" }).first()).toBeVisible();
   await expect.element(page.getByText("Needs attention")).not.toBeInTheDocument();
+  const panel = page.getByTestId("machines-pane").element();
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
 });
 
 it("the add card and the links go to the right section", async () => {

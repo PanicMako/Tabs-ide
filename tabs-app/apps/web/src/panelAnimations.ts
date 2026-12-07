@@ -7,9 +7,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PanelAnimationDurationMs, ReducedMotionMode } from "@tabs/contracts/settings";
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  ClientSettings,
+  PanelAnimationDurationMs,
+  ReducedMotionMode,
+} from "@tabs/contracts/settings";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { useClientSettings } from "./state/settings";
+import { clientSettingsAtom } from "./state/settings";
 import { MOTION_PROFILE, type MotionProfile } from "./lib/motionProfiles";
 
 const PanelAnimationSuppressionContext = createContext(false);
@@ -85,27 +90,34 @@ export function resolveEffectiveReducedMotion(
   return systemPrefersReducedMotion;
 }
 
+const selectPanelDuration = (settings: ClientSettings) => settings.panelAnimationDurationMs;
+const selectReducedMotion = (settings: ClientSettings) => settings.reducedMotion;
+
+function useReducedMotion(): boolean {
+  const preference = useAtomValue(clientSettingsAtom, selectReducedMotion);
+  const systemPrefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  return resolveEffectiveReducedMotion(preference, systemPrefersReducedMotion);
+}
+
 export function usePanelAnimationSettings(): {
   active: boolean;
   durationMs: PanelAnimationDurationMs;
   reducedMotion: boolean;
 } {
-  const clientSettings = useClientSettings();
-  const durationMs = clientSettings.panelAnimationDurationMs ?? 150;
-  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const isReduced = resolveEffectiveReducedMotion(
-    clientSettings.reducedMotion,
-    prefersReducedMotion,
-  );
+  const durationMs = useAtomValue(clientSettingsAtom, selectPanelDuration) ?? 150;
+  const isReduced = useReducedMotion();
   const suppressed = useContext(PanelAnimationSuppressionContext);
 
   useEffect(() => {
-    if (typeof document !== "undefined" && document.documentElement) {
-      document.documentElement.style.setProperty(
-        "--panel-animation-duration",
-        `${!isReduced && !suppressed ? durationMs : 0}ms`,
-      );
-      document.documentElement.dataset.reducedMotion = isReduced ? "reduce" : "no-preference";
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    const duration = `${!isReduced && !suppressed ? durationMs : 0}ms`;
+    const reducedMotion = isReduced ? "reduce" : "no-preference";
+    if (root.style.getPropertyValue("--panel-animation-duration") !== duration) {
+      root.style.setProperty("--panel-animation-duration", duration);
+    }
+    if (root.dataset.reducedMotion !== reducedMotion) {
+      root.dataset.reducedMotion = reducedMotion;
     }
   }, [durationMs, isReduced, suppressed]);
 
@@ -130,15 +142,11 @@ export function useSurfaceMotionSettings(): {
   /** The app's motion style. */
   profile: MotionProfile;
 } {
-  const clientSettings = useClientSettings();
-  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const reducedMotion = resolveEffectiveReducedMotion(
-    clientSettings.reducedMotion,
-    prefersReducedMotion,
-  );
+  const durationMs = useAtomValue(clientSettingsAtom, selectPanelDuration);
+  const reducedMotion = useReducedMotion();
   const suppressed = useContext(PanelAnimationSuppressionContext);
   const profile = MOTION_PROFILE;
-  const pace = surfaceMotionPace(clientSettings.panelAnimationDurationMs) * profile.pace;
+  const pace = surfaceMotionPace(durationMs) * profile.pace;
   const seconds = useCallback((value: number) => value * pace, [pace]);
   return useMemo(
     () => ({ active: !reducedMotion && !suppressed, reducedMotion, seconds, profile }),

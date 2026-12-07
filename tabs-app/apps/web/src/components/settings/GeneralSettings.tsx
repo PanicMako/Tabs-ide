@@ -178,7 +178,7 @@ export function GeneralSettings() {
   const t = useT();
   const resetOnboarding = useResetOnboarding();
   const navigate = useNavigate();
-  const { confirm } = useConfirm();
+  const { confirm, confirmDialog } = useConfirm();
   const { setTheme } = useTheme();
   const settings = useSettings();
   const { updateSettings } = useUpdateSettings();
@@ -265,7 +265,7 @@ export function GeneralSettings() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="settings-general space-y-6">
       <SettingsSectionHeader
         title={t("General")}
         description={t(
@@ -1435,6 +1435,7 @@ export function GeneralSettings() {
           }
         />
       </SettingsSection>
+      {confirmDialog}
     </div>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "@tabs/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@tabs/contracts/settings";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
+import gsap from "gsap";
 import { ws, http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,8 +26,11 @@ import { applyTestColorScheme, resetTestColorScheme } from "../../test/colorSche
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { makeAppModelSelection } from "../../modelSelection";
 import { initializeComposerDraftsState } from "../../state/composerDrafts";
+import { registerDraftSource, unregisterDraftSource } from "../../state/settingsDraftRegistry";
 import { initializeWorkspaceShellState } from "../../state/workspaceShell";
 import { useRightPanelStore } from "../../stores/rightPanelStore";
+import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
+import { applyZoomFactor, handleZoomMenuAction, resetZoom } from "../../state/zoom";
 import { useWorkspaceShellStore } from "../../workspaceShellStore";
 import { attachBrowserRpcFixture, browserTestProviders } from "../../test/browserRpcFixture";
 import { getRouter } from "../../router";
@@ -278,6 +282,123 @@ describe("Settings screen in context", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     resetTestColorScheme();
+  });
+
+  it("switches Settings pages even while the animation clock is paused", async () => {
+    const mounted = await mountSettings();
+    try {
+      await expect.element(page.getByRole("slider", { name: "Interface zoom" })).toBeVisible();
+      const nav = page.getByRole("navigation", { name: "Settings pages" });
+      const notifications = nav.getByRole("button", { name: "Notifications", exact: true });
+      const general = nav.getByRole("button", { name: "General", exact: true });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      gsap.globalTimeline.pause();
+      await notifications.click();
+      await expect
+        .element(notifications, { timeout: 1000 })
+        .toHaveAttribute("aria-current", "page");
+      await general.click();
+      await expect.element(general, { timeout: 1000 }).toHaveAttribute("aria-current", "page");
+    } finally {
+      gsap.globalTimeline.resume();
+      vi.useRealTimers();
+      await mounted.cleanup();
+    }
+  });
+
+  it("honors Cancel and Confirm when leaving a Settings draft", async () => {
+    const previousDesign = useSettingsLabsStore.getState().editorialSettings;
+    useSettingsLabsStore.getState().setEditorialSettings(false);
+    const mounted = await mountSettings();
+    const sourceId = "settings-navigation-test";
+    try {
+      registerDraftSource({ sourceId, label: "Workspace preferences", isDirty: true });
+      await expect
+        .element(page.getByRole("status").filter({ hasText: "Unsaved changes" }))
+        .toBeVisible();
+      const toolbar = page.elementLocator(document.querySelector('[data-slot="settings-topbar"]')!);
+      const back = toolbar.getByRole("button", { name: "Back", exact: true });
+      const confirmation = page.getByRole("alertdialog", { name: "Are you sure?" });
+      await back.click();
+      await expect.element(confirmation).toHaveTextContent("Workspace preferences");
+      await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.element(back).toBeVisible();
+      await back.click();
+      await confirmation.getByRole("button", { name: "Confirm", exact: true }).click();
+      await expect
+        .element(page.getByRole("navigation", { name: "Settings pages" }))
+        .not.toBeInTheDocument();
+    } finally {
+      unregisterDraftSource(sourceId);
+      await mounted.cleanup();
+      useSettingsLabsStore.getState().setEditorialSettings(previousDesign);
+    }
+  });
+
+  it("keeps the Settings header and scale controls reachable from 75% to 150%", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const previousDesign = useSettingsLabsStore.getState().editorialSettings;
+    useSettingsLabsStore.getState().setEditorialSettings(true);
+    await page.viewport(720, 900);
+    const mounted = await mountSettings();
+    try {
+      const slider = page.getByRole("slider", { name: "Interface zoom" });
+      await expect.element(slider).toHaveAttribute("aria-valuenow", "100");
+      const header = document.querySelector<HTMLElement>('[data-slot="settings-topbar"]')!;
+      const toolbar = page.elementLocator(header);
+      const bell = toolbar.getByRole("button", { name: /^Notifications(?: \(\d+ unread\))?$/ });
+      const restore = toolbar.getByRole("button", { name: "Restore defaults", exact: true });
+      const back = toolbar.getByRole("button", { name: "Back to workspace", exact: true });
+      await expect.element(restore).toBeVisible();
+      for (const factor of [0.75, 0.9, 1, 1.5]) {
+        applyZoomFactor(factor);
+        await expect.element(slider).toHaveAttribute("aria-valuenow", String(100 * factor));
+        const bounds = header.getBoundingClientRect();
+        const bellBounds = bell.element().getBoundingClientRect();
+        const restoreBounds = restore.element().getBoundingClientRect();
+        expect(bellBounds.right).toBeLessThanOrEqual(restoreBounds.left);
+        expect(restoreBounds.right).toBeLessThanOrEqual(bounds.right);
+        expect(back.element().getBoundingClientRect().right).toBeLessThanOrEqual(bellBounds.left);
+      }
+      const headerBounds = header.getBoundingClientRect();
+
+      await bell.click({ timeout: 5_000 });
+      const history = page.getByRole("dialog", { name: "Notification history" });
+      await expect.element(history).toBeVisible();
+      await expect.poll(() => history.element().getBoundingClientRect().left).toBeGreaterThan(0);
+      expect(history.element().getBoundingClientRect().right).toBeLessThanOrEqual(720);
+      await history
+        .getByRole("button", { name: "Close notification panel" })
+        .click({ timeout: 5_000 });
+      await expect.element(history).not.toBeInTheDocument();
+
+      await restore.click({ timeout: 5_000 });
+      const confirmation = page.getByRole("alertdialog", { name: "Are you sure?" });
+      await expect.element(confirmation).toHaveTextContent("Restore default settings?");
+      await confirmation.getByRole("button", { name: "Cancel" }).click({ timeout: 5_000 });
+      await expect.element(confirmation).not.toBeInTheDocument();
+
+      const scroll = document.querySelector<HTMLElement>('[data-slot="settings-scroll"]')!;
+      scroll.scrollTop = 100;
+      expect(scroll.scrollTop).toBeGreaterThan(0);
+      expect(header.getBoundingClientRect().top).toBe(headerBounds.top);
+      handleZoomMenuAction("zoom-out");
+      await expect.element(slider).toHaveAttribute("aria-valuenow", "125");
+      handleZoomMenuAction("zoom-reset");
+      await expect.element(slider).toHaveAttribute("aria-valuenow", "100");
+
+      const setup = page.getByRole("button", { name: "Re-run Setup Wizard", exact: true });
+      const headerTopAtDefaultScale = header.getBoundingClientRect().top;
+      setup.element().scrollIntoView({ block: "center" });
+      await expect.element(setup).toBeInViewport();
+      expect(header.getBoundingClientRect().top).toBe(headerTopAtDefaultScale);
+    } finally {
+      resetZoom();
+      await mounted.cleanup();
+      useSettingsLabsStore.getState().setEditorialSettings(previousDesign);
+      await page.viewport(viewport.width, viewport.height);
+    }
   });
 
   it("recovers a revoked Codex login from the Connection tab", async () => {

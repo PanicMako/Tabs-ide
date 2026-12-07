@@ -68,16 +68,21 @@ export function UpdateEverythingDialog() {
   // Freeze the list once a run starts so rows do not vanish as each one finishes.
   const shown = running || results.size > 0 ? listed : items;
   const hasApp = shown.some((item) => item.kind === "app");
+  const updateCount = shown.filter((item) => item.kind === "app" || item.canUpdate).length;
+  const close = () => {
+    setOpen(false);
+    setResults(new Map());
+  };
 
   const start = async () => {
     setListed(items);
     setRunning(true);
     try {
-      const api = await environmentApi(null);
       await runUpdateEverything(
         items,
         {
           updateProvider: async (item) => {
+            const api = await environmentApi(null);
             await api.server.updateProvider({
               provider: item.driver,
               instanceId: item.id as never,
@@ -108,58 +113,63 @@ export function UpdateEverythingDialog() {
       open={open}
       onOpenChange={(next) => {
         if (running) return;
-        setOpen(next);
-        if (!next) setResults(new Map());
+        if (next) setOpen(true);
+        else close();
       }}
     >
-      <DialogPopup className="max-w-lg">
-        <DialogHeader>
+      <DialogPopup className="max-w-lg" showCloseButton={!running}>
+        <DialogHeader className="shrink-0">
           <DialogTitle>
             {shown.length === 0 ? "Everything is up to date" : "Update everything"}
           </DialogTitle>
           <DialogDescription>
             {shown.length === 0
               ? "Tabs and every provider are on their latest version."
-              : hasApp
-                ? "Providers update first. Tabs restarts last, so save your work before you start."
-                : "These providers have newer versions. Sessions already running keep their current version."}
+              : updateCount === 0
+                ? "The provider updates below need to be installed manually."
+                : hasApp
+                  ? "Providers update first. Tabs restarts last, so save your work before you start."
+                  : "These providers have newer versions. Sessions already running keep their current version."}
           </DialogDescription>
         </DialogHeader>
         {shown.length > 0 && (
-          <ul aria-label="Available updates" className="m-0 flex list-none flex-col p-0 px-6">
+          <ul
+            aria-label="Available updates"
+            className="@container/update-list m-0 min-h-0 min-w-0 list-none overflow-y-auto overscroll-contain px-6"
+          >
             {shown.map((item) => {
               const result = results.get(item.id);
               return (
                 <li
                   key={item.id}
-                  className="flex items-center gap-3 border-t border-border py-2.5 first:border-t-0"
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_1rem] items-start gap-x-3 gap-y-1 border-t border-border py-2.5 first:border-t-0 @min-[22rem]/update-list:grid-cols-[minmax(0,1fr)_minmax(0,auto)_1rem]"
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-foreground">{item.label}</span>
-                    {result?.message ? (
-                      <span className="block text-xs text-muted-foreground">{result.message}</span>
-                    ) : null}
+                  <span className="col-start-1 row-start-1 min-w-0 wrap-anywhere text-sm text-foreground">
+                    {item.label}
                   </span>
-                  <span className="font-mono text-xs text-muted-foreground">
+                  <span className="col-start-1 row-start-2 min-w-0 max-w-48 self-center wrap-anywhere font-mono text-xs text-muted-foreground @min-[22rem]/update-list:col-start-2 @min-[22rem]/update-list:row-start-1">
                     {describeUpdateItem(item)}
                   </span>
-                  <span className="flex size-4 items-center justify-center">
+                  <span className="col-start-2 row-start-1 flex size-4 self-start items-center justify-center @min-[22rem]/update-list:col-start-3">
                     <StatusMark result={result} />
                   </span>
+                  {result?.message || (item.kind === "provider" && !item.canUpdate) ? (
+                    <span className="col-span-full min-w-0 wrap-anywhere text-xs text-muted-foreground">
+                      {result?.message ?? "Update manually"}
+                    </span>
+                  ) : null}
                 </li>
               );
             })}
           </ul>
         )}
-        <DialogFooter>
-          <Button variant="ghost" disabled={running} onClick={() => setOpen(false)}>
-            {finished ? "Close" : "Not now"}
+        <DialogFooter className="shrink-0">
+          <Button variant="ghost" disabled={running} onClick={close}>
+            {finished || (shown.length > 0 && updateCount === 0) ? "Close" : "Not now"}
           </Button>
-          {shown.length > 0 && !finished && (
+          {updateCount > 0 && !finished && (
             <Button disabled={running} onClick={() => void start()}>
-              {running
-                ? "Updating…"
-                : `Update ${items.length === 1 ? "now" : `all ${items.length}`}`}
+              {running ? "Updating…" : `Update ${updateCount === 1 ? "now" : `all ${updateCount}`}`}
             </Button>
           )}
         </DialogFooter>

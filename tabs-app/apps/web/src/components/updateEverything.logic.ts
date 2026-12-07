@@ -10,6 +10,7 @@ export type UpdateItem =
       readonly from: string | null;
       readonly to: string;
       readonly driver: ProviderDriverKind;
+      readonly canUpdate: boolean;
     }
   | {
       readonly kind: "app";
@@ -33,18 +34,21 @@ export function buildUpdateEverythingItems(
   desktop: DesktopUpdateState | null,
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<UpdateItem> {
-  const driverByInstance = new Map(providers.map((p) => [p.instanceId, p.driver] as const));
+  const providerByInstance = new Map(
+    providers.map((provider) => [String(provider.instanceId), provider]),
+  );
   const items: UpdateItem[] = [];
   for (const candidate of collectProviderUpdateCandidates(providers)) {
-    const driver = driverByInstance.get(candidate.instanceId as never);
-    if (!driver) continue;
+    const provider = providerByInstance.get(candidate.instanceId);
+    if (!provider) continue;
     items.push({
       kind: "provider",
       id: candidate.instanceId,
       label: candidate.displayName,
       from: candidate.currentVersion,
       to: candidate.latestVersion,
-      driver,
+      driver: provider.driver,
+      canUpdate: provider.versionAdvisory?.canUpdate === true,
     });
   }
   if (desktop?.enabled) {
@@ -89,9 +93,10 @@ export async function runUpdateEverything(
     results.set(id, result);
     onStatus(id, result);
   };
-  for (const item of items) set(item.id, { status: "pending" });
+  const actionable = items.filter((item) => item.kind === "app" || item.canUpdate);
+  for (const item of actionable) set(item.id, { status: "pending" });
   let providerFailed = false;
-  for (const item of items) {
+  for (const item of actionable) {
     if (item.kind === "app" && providerFailed) {
       set(item.id, {
         status: "skipped",

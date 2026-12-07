@@ -37,6 +37,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useConfirm } from "../../hooks/useConfirm";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import { cn, getHashAwareSearchParams, isPopoutMode } from "../../lib/utils";
 import { ensureNativeApi } from "../../nativeApi";
 import { formatRelativeTime } from "../../timestampFormat";
@@ -804,11 +805,7 @@ export function DiagnosticsSettings() {
 
   const isPopout = isPopoutMode();
 
-  const isDarwin = useMemo(() => {
-    if (typeof window === "undefined") return false;
-    if (window.desktopBridge?.getClientPlatform?.() === "darwin") return true;
-    return /Mac|iPhone|iPod|iPad/.test(navigator.platform || navigator.userAgent);
-  }, []);
+  const titlebar = useWindowControlsInset(14, 40);
 
   // Data States
   const [telemetry, setTelemetry] = useState<ResourceTelemetrySnapshot | null>(null);
@@ -1076,18 +1073,20 @@ export function DiagnosticsSettings() {
       {/* Native Desktop Popout Window Header (Resources Explorer) */}
       {isPopout ? (
         <header className="drag-region sticky top-0 z-50 flex flex-col w-full border-b border-border/60 bg-background/90 backdrop-blur-md">
-          {/* Top Bar: Title & Window Clearance + Action Buttons */}
-          <div className="flex h-10 w-full items-center justify-between px-3.5">
-            {/* Left: macOS traffic light clearance (pl-[72px] matching traffic lights x:14 y:14) + Title */}
-            <div className={cn("flex items-center gap-2", isDarwin ? "pl-[72px]" : "pl-1")}>
+          <div
+            data-slot="diagnostics-popout-titlebar"
+            className="flex min-w-0 w-full items-center justify-between gap-2"
+            style={titlebar.style}
+          >
+            <div className="flex min-w-0 items-center gap-2">
               <ActivityIcon className="size-3.5 text-foreground/80 shrink-0" />
-              <span className="text-xs font-semibold tracking-tight text-foreground leading-none select-none">
+              <span className="truncate text-xs font-semibold tracking-tight text-foreground leading-none select-none">
                 Diagnostics
               </span>
             </div>
 
             {/* Right: Actions (no-drag) */}
-            <div className="no-drag flex items-center gap-1.5">
+            <div className="no-drag flex min-w-0 flex-wrap items-center gap-1.5">
               <Button
                 size="xs"
                 variant="outline"

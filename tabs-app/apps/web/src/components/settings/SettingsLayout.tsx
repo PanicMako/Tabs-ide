@@ -39,8 +39,13 @@ export function SettingsSubheading({
   const activeFontCombo = useMemo(() => getActiveFontCombo(fontPreferences), [fontPreferences]);
 
   return (
-    <div className={cn("flex items-start justify-between gap-4", className)}>
-      <div className="min-w-0">
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2",
+        className,
+      )}
+    >
+      <div className="min-w-0 wrap-anywhere">
         {activeFontCombo.isNeutral && activeFontCombo.id !== "custom" ? (
           <h3
             data-tour-setup-step={tourSetupStep}
@@ -79,7 +84,7 @@ export function SettingsSubheading({
           </div>
         ) : null}
       </div>
-      {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
+      {headerAction ? <div className="min-w-0 max-w-full wrap-anywhere">{headerAction}</div> : null}
     </div>
   );
 }
@@ -151,18 +156,18 @@ export function SettingsRow({
   const policyId = useId();
   return (
     <div
-      className="border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
+      className="@container/settings-row border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
       role={managedPolicy ? "group" : undefined}
       aria-labelledby={managedPolicy ? titleId : undefined}
       aria-describedby={managedPolicy ? policyId : undefined}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
+      <div className="flex flex-col gap-3 @min-[30rem]/settings-row:flex-row @min-[30rem]/settings-row:flex-wrap @min-[30rem]/settings-row:items-center @min-[30rem]/settings-row:justify-between">
+        <div className="min-w-0 flex-1 space-y-1 wrap-anywhere @min-[30rem]/settings-row:basis-48">
+          <div className="flex min-h-5 flex-wrap items-center gap-1.5">
             <h3
               id={managedPolicy ? titleId : undefined}
-              className="text-[14.5px] font-medium text-foreground flex items-center gap-2 tracking-[0.035em]"
+              className="flex min-w-0 items-center gap-2 text-[14.5px] font-medium tracking-[0.035em] text-foreground"
               style={{
                 fontFamily: "var(--font-row, var(--font-sans))",
                 fontWeight: "var(--font-row-weight, 500)" as React.CSSProperties["fontWeight"],
@@ -212,7 +217,7 @@ export function SettingsRow({
           ) : null}
         </div>
         {control ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 @min-[30rem]/settings-row:w-auto @min-[30rem]/settings-row:justify-end">
             {control}
           </div>
         ) : null}
@@ -273,7 +278,7 @@ export function SettingsPageTitle({
     <h2
       data-slot="settings-page-title"
       className={cn(
-        "text-[28px] leading-relaxed pb-1 text-foreground font-bold",
+        "min-w-0 wrap-anywhere text-[28px] leading-relaxed pb-1 text-foreground font-bold",
         pageHeading.className,
         className,
       )}
@@ -326,10 +331,12 @@ export function SettingsSectionHeader({
             <SettingsPageTitle>{title}</SettingsPageTitle>
           </div>
         </div>
-        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
       </div>
       <p
-        className="w-full mt-1.5 text-sm leading-relaxed text-muted-foreground"
+        className="mt-1.5 w-full wrap-anywhere text-sm leading-relaxed text-muted-foreground"
         style={{
           fontFamily: "var(--font-supporting, var(--font-sans))",
           fontStyle: "var(--font-supporting-style)" as React.CSSProperties["fontStyle"],

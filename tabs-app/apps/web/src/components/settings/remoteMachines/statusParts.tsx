@@ -67,7 +67,7 @@ export function ReasonText({ row }: { row: Machine }) {
         ? "Not connected right now."
         : null);
   return (
-    <div className="flex flex-col gap-0.5 text-xs" style={supportingFont}>
+    <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere text-xs" style={supportingFont}>
       {headline ? (
         <p className={row.error ? "text-destructive" : "text-foreground"}>{headline}</p>
       ) : null}
@@ -85,7 +85,7 @@ export function StatusActions({
 }) {
   const busy = row.state === "connecting";
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex max-w-full flex-wrap items-center gap-2">
       {row.kind !== "t3" ? <EnvironmentTriageButton environmentId={row.id} /> : null}
       {row.isThisMac ? null : (
         <Button
@@ -184,7 +184,7 @@ export function NextTen({ machines }: { machines: readonly BalanceMachine[] }) {
     <div className="flex flex-col gap-2">
       <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm" style={supportingFont}>
         {live.map((m) => (
-          <li key={m.id} className="tabular-nums">
+          <li key={m.id} className="min-w-0 wrap-anywhere tabular-nums">
             <span className="text-foreground">{m.nextTen}</span>{" "}
             <span className="text-muted-foreground">of 10 on {m.label}</span>
           </li>

@@ -10,12 +10,11 @@ import {
 } from "./motionProfiles";
 
 /**
- * A heavy frame (a screen mounting, a big markdown render) must pause motion, not skip it.
- * GSAP's default only smooths stalls over 500ms, so a 200ms mount made a 300ms entrance jump
- * most of the way in on its first frame — the "it just pops" feel. Any stall over ~3 frames now
- * counts as one frame.
+ * Let motion advance with elapsed time during ordinary slow frames. Smoothing
+ * those frames stretches short transitions on slower machines. Bound the time
+ * jump after a longer renderer stall or when the window wakes up.
  */
-gsap.ticker.lagSmoothing(50, 16);
+gsap.ticker.lagSmoothing(250, 50);
 
 /**
  * Every GSAP tween in the app plays this many times faster than it is written. Hand-tuned
@@ -169,25 +168,21 @@ export function clearSurfaceMotion(node: HTMLElement) {
   gsap.set(node, { clearProps: MOTION_CLEAR_PROPS });
 }
 
-/**
- * Plays a screen's exit before the app swaps it for another, so screens hand over instead of
- * cutting. Resolves when the exit has finished (or straight away when motion is off); the
- * caller then swaps the screen. If the screen stays, call `restoreScreen`.
- */
+/** Plays a fading exit before the owner replaces an outgoing screen. */
 export function playScreenExit(
   node: HTMLElement | null,
-  options: MotionContext & { active: boolean; soft?: boolean },
+  options: MotionContext & { active: boolean },
 ): Promise<void> {
   if (!node || !options.active) return Promise.resolve();
-  const duration = options.seconds(MOTION_DURATIONS.screen[1] * (options.soft ? 0.85 : 1));
-  const { look } = lookFor(options.soft ? "part" : "screen", options, node, node, 0.6);
+  const duration = options.seconds(0.1);
+  const { look } = lookFor("part", options, node, node, 0.6);
   return new Promise((resolve) => {
-    let settled = false;
     const done = () => {
-      if (settled) return;
-      settled = true;
+      window.clearTimeout(watchdog);
       resolve();
     };
+    // Let the owner continue if the renderer stops drawing animation frames.
+    const watchdog = window.setTimeout(done, (duration * 1000) / MOTION_TIME_SCALE + 120);
     gsap.to(node, {
       ...look,
       duration,
@@ -196,15 +191,11 @@ export function playScreenExit(
       onComplete: done,
       onInterrupt: done,
     });
-    // Never hold the swap hostage to a tween that did not get a frame.
-    window.setTimeout(done, (duration * 1000) / MOTION_TIME_SCALE + 120);
   });
 }
 
 export function restoreScreen(node: HTMLElement | null) {
-  if (!node) return;
-  gsap.killTweensOf(node);
-  gsap.set(node, { clearProps: MOTION_CLEAR_PROPS });
+  if (node) clearSurfaceMotion(node);
 }
 
 /** Plays the active profile's entrance for a plain element (rows, screens, sidebar content). */

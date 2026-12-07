@@ -374,7 +374,7 @@ export function AddMachine({
         swap();
         return;
       }
-      void playScreenExit(node, { active, seconds, profile, soft: true }).then(() => {
+      void playScreenExit(node, { active, seconds, profile }).then(() => {
         swap();
         restoreScreen(node);
       });
@@ -1365,24 +1365,27 @@ function ProgressAndError({
   return (
     <MotionEnter
       key={error.raw}
-      className="grid gap-2 rounded-[16px] border bg-secondary px-4 py-4"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 rounded-[16px] border bg-secondary px-4 py-4"
       role="alert"
     >
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <TriangleAlertIcon className="size-4 text-destructive-foreground" />
+      <div className="flex items-start gap-2 wrap-anywhere text-sm font-medium">
+        <TriangleAlertIcon
+          aria-hidden="true"
+          className="mt-0.5 size-4 shrink-0 text-destructive-foreground"
+        />
         {error.title}
       </div>
       <Hint>{error.detail}</Hint>
-      <p className="text-xs leading-relaxed" style={supportingFont}>
+      <p className="wrap-anywhere text-xs leading-relaxed" style={supportingFont}>
         <span className="text-muted-foreground">To fix: </span>
         {error.fix}
       </p>
       {error.raw && error.raw !== error.detail ? (
-        <p className="break-words text-[11px] text-muted-foreground/80" style={monoFont}>
+        <p className="wrap-anywhere text-[11px] text-muted-foreground/80" style={monoFont}>
           {error.raw}
         </p>
       ) : null}
-      <div className="mt-1 flex gap-2">
+      <div className="mt-1 flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void c.submit()}>
           Try again
         </Button>

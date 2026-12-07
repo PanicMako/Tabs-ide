@@ -20,19 +20,33 @@ export function useGsapSurface<T extends HTMLElement>(
   options: {
     /** Animate the popup's parent: for popups whose painted frame wraps the Base UI element. */
     animateParent?: boolean;
+    observePresence?: boolean;
   } = {},
 ) {
-  const { animateParent = false } = options;
+  const { animateParent = false, observePresence = true } = options;
   const { active, seconds, profile } = useSurfaceMotionSettings();
   return useCallback(
     (node: T | null) => {
       const forwardedCleanup = typeof forwardedRef === "function" ? forwardedRef(node) : undefined;
       if (forwardedRef && typeof forwardedRef !== "function") forwardedRef.current = node;
       if (!node) return;
+      const releaseRef = () => {
+        if (typeof forwardedCleanup === "function") forwardedCleanup();
+        else if (typeof forwardedRef === "function") forwardedRef(null);
+        else if (forwardedRef) forwardedRef.current = null;
+      };
+      if (!active) return releaseRef;
 
       const spec = getSurfacePreset(preset);
       const motion = { seconds, profile };
       const target = (animateParent ? node.parentElement : node) ?? node;
+      if (!observePresence) {
+        playSurfaceEnter(target, spec, motion, false, node);
+        return () => {
+          clearSurfaceMotion(target);
+          releaseRef();
+        };
+      }
       let wasOpen = false;
       let hold: Animation | null = null;
       let exiting = false;
@@ -50,12 +64,12 @@ export function useGsapSurface<T extends HTMLElement>(
 
         if (open && !wasOpen) {
           cancelHold();
-          if (active && !instant) playSurfaceEnter(target, spec, motion, exiting, node);
+          if (!instant) playSurfaceEnter(target, spec, motion, exiting, node);
           else clearSurfaceMotion(target);
           exiting = false;
         } else if (ending && !exiting) {
           exiting = true;
-          if (active && !instant) hold = playSurfaceExit(target, spec, motion, node)?.hold ?? null;
+          if (!instant) hold = playSurfaceExit(target, spec, motion, node)?.hold ?? null;
         } else if (!open && !ending) {
           cancelHold();
           clearSurfaceMotion(target);
@@ -74,12 +88,10 @@ export function useGsapSurface<T extends HTMLElement>(
         observer?.disconnect();
         cancelHold();
         clearSurfaceMotion(target);
-        if (typeof forwardedCleanup === "function") forwardedCleanup();
-        else if (typeof forwardedRef === "function") forwardedRef(null);
-        else if (forwardedRef) forwardedRef.current = null;
+        releaseRef();
       };
     },
-    [active, animateParent, forwardedRef, preset, profile, seconds],
+    [active, animateParent, forwardedRef, observePresence, preset, profile, seconds],
   );
 }
 
@@ -91,5 +103,5 @@ export function useGsapEnter<T extends HTMLElement>(
   preset: SurfacePreset = "panel",
   forwardedRef?: Ref<T>,
 ) {
-  return useGsapSurface<T>(forwardedRef, preset);
+  return useGsapSurface<T>(forwardedRef, preset, { observePresence: false });
 }

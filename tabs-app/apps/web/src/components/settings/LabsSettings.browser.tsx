@@ -1,6 +1,6 @@
 import "../../index.css";
 import "../../localFonts.css";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -30,6 +30,7 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
   useSettingsLabsStore.getState().setEditorialSettings(false);
   useSettingsLabsStore.getState().setEditorialAppearance("dark");
   await page.viewport(1280, 800);
+  const profilePath = `/Users/test/${"profile".repeat(48)}`;
   const view = await render(
     <SettingsEditorialFrame>
       <header data-slot="settings-topbar">
@@ -39,10 +40,12 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
       <div data-testid="workspace-study-card" className="study-workspace-card">
         Workspace card
       </div>
-      <SettingsSectionHeader title="General" description="Your workflow" />
-      <SettingsSection title="Preferences">
-        <SettingsRow title="Interface scale" description="Find your space" />
-      </SettingsSection>
+      <div data-slot="settings-content" data-testid="layout-test-pane">
+        <SettingsSectionHeader title="General" description="Your workflow" />
+        <SettingsSection title="Preferences">
+          <SettingsRow title="Interface scale" description={profilePath} />
+        </SettingsSection>
+      </div>
     </SettingsEditorialFrame>,
   );
   try {
@@ -84,6 +87,14 @@ it("switches shared settings surfaces together, preserves fonts, and restores th
     const section = panel.closest("section")!;
     expect(getComputedStyle(section).display).toBe("grid");
     expect(getComputedStyle(section).gridTemplateColumns.split(" ")).toHaveLength(2);
+    const pane = page.getByTestId("layout-test-pane").element() as HTMLElement;
+    pane.style.width = "520px";
+    await expect
+      .poll(() => getComputedStyle(section).gridTemplateColumns.split(" "))
+      .toHaveLength(1);
+    const path = page.getByText(profilePath, { exact: true }).element();
+    expect(path.scrollWidth).toBeLessThanOrEqual(path.clientWidth);
+    pane.style.removeProperty("width");
     await page.viewport(900, 800);
     await expect
       .poll(() => getComputedStyle(section).gridTemplateColumns.split(" ").length)
@@ -134,9 +145,25 @@ it("limits the study to Settings while preserving the workspace appearance", asy
   );
   const background = document.documentElement.style.getPropertyValue("--background");
   const originalDark = document.documentElement.classList.contains("dark");
+  const setTheme = vi.fn(async (_payload: unknown) => {});
+  vi.stubGlobal("desktopBridge", { setTheme });
+  refreshTheme();
   try {
+    expect(setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({ themeId: "true-black", appearanceMode: "dark" }),
+    );
     await page.getByRole("switch", { name: "Interface study", exact: true }).click();
+    expect(setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        themeId: "custom",
+        appearanceMode: "dark",
+        customConfig: expect.objectContaining({ baseVariant: "dark" }),
+      }),
+    );
     await page.getByRole("switch", { name: "Settings page only", exact: true }).click();
+    expect(setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({ themeId: "true-black", appearanceMode: "dark" }),
+    );
     expect(document.documentElement.hasAttribute("data-interface-study")).toBe(false);
     expect(document.documentElement.style.getPropertyValue("--background")).toBe(background);
     expect(document.documentElement.classList.contains("dark")).toBe(originalDark);
@@ -175,13 +202,29 @@ it("limits the study to Settings while preserving the workspace appearance", asy
     await expect.element(page.getByRole("button", { name: "Light", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Light", exact: true }).click();
     await expect.element(page.getByTestId("nested-study-appearance")).toHaveTextContent("light");
+    expect(setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        themeId: "custom",
+        preference: "true-black",
+        appearanceMode: "light",
+        customConfig: expect.objectContaining({
+          baseVariant: "light",
+          colors: expect.objectContaining({ card: "#f0efeb" }),
+        }),
+      }),
+    );
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("true-black");
 
     await page.getByRole("switch", { name: "Interface study", exact: true }).click();
     await expect
       .element(page.getByRole("switch", { name: "Settings page only", exact: true }))
       .not.toBeInTheDocument();
     expect(frame.getAttribute("data-settings-design")).toBe("classic");
+    expect(setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({ themeId: "true-black", appearanceMode: "dark" }),
+    );
   } finally {
+    vi.unstubAllGlobals();
     for (const [key, value] of savedThemeStorage) {
       if (value === null) localStorage.removeItem(key);
       else localStorage.setItem(key, value);

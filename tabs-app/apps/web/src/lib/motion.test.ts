@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSurfacePreset, sideOffsetVars, surfaceEnterFrom } from "./motion";
+import { getSurfacePreset, MOTION_TIME_SCALE, sideOffsetVars, surfaceEnterFrom } from "./motion";
 import {
   MOTION_DURATIONS,
   MOTION_PROFILE,
@@ -23,10 +23,10 @@ describe("motion presets", () => {
     const node = { getAttribute: () => "bottom" } as unknown as HTMLElement;
     const motion = { seconds: (v: number) => v, profile: MOTION_PROFILE };
     expect(surfaceEnterFrom(getSurfacePreset("popover"), node, motion)).toEqual({
-      opacity: 0,
-      scale: 0.98,
+      opacity: 0.7,
+      scale: 0.985,
     });
-    expect(surfaceEnterFrom(getSurfacePreset("panel"), node, motion)).toEqual({ opacity: 0 });
+    expect(surfaceEnterFrom(getSurfacePreset("panel"), node, motion)).toEqual({ opacity: 0.7 });
   });
 
   it("keeps exits shorter than entrances so dismissals never drag", () => {
@@ -41,8 +41,8 @@ describe("motion presets", () => {
   it("keeps every interaction inside the quick range", () => {
     for (const kind of ALL_KINDS) {
       const [enter, exit] = MOTION_DURATIONS[kind];
-      expect(enter * MOTION_PROFILE.pace).toBeLessThanOrEqual(0.2);
-      expect(exit * MOTION_PROFILE.pace).toBeLessThanOrEqual(0.12);
+      expect((enter * MOTION_PROFILE.pace) / MOTION_TIME_SCALE).toBeLessThanOrEqual(0.06);
+      expect((exit * MOTION_PROFILE.pace) / MOTION_TIME_SCALE).toBeLessThanOrEqual(0.03);
     }
   });
 
