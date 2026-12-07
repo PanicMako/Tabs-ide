@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createBrowserVoiceInputPlatform } from "../speech/browserVoiceInput";
 import {
   cancelComposerDictation,
@@ -44,6 +45,7 @@ import { setupWorker } from "msw/browser";
 import { page, userEvent } from "vitest/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { act } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeAppModelSelection, typedOptionsToSelections } from "../modelSelection";
@@ -1705,6 +1707,7 @@ describe("ChatView browser behavior (full app)", () => {
     });
     const editor = await waitForComposerEditor();
     await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Reply to question" })).toBeVisible();
     await userEvent.click(editor);
     await userEvent.keyboard("Run the old suite");
     const text = editor.querySelector('[data-lexical-text="true"]')?.firstChild;
@@ -1732,6 +1735,27 @@ describe("ChatView browser behavior (full app)", () => {
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
   });
 
+  it("submits a final suggested answer with one click", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(false);
+      },
+    });
+    const question = page.getByRole("region", { name: "Which settings should I use?" });
+    await expect.element(question).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Reply to question" }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Waiting for your answer")).toBeVisible();
+    await question.getByRole("button", { name: /Default settings/ }).click();
+    await expect
+      .poll(() => wsRequests.filter((request) => request.type === "runtime-request.respond"))
+      .toMatchObject([{ requestId: ANSWER_REQUEST_ID, answers: { first: "default" } }]);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
   it("cancels a late custom-answer transcript when a fixed choice advances the question", async () => {
     const recording = mockDictationTranscription();
     updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
@@ -1744,11 +1768,28 @@ describe("ChatView browser behavior (full app)", () => {
     });
     await page.getByRole("button", { name: /^Dictate/ }).click();
     await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
-    await page.getByRole("button", { name: "Next question" }).click();
+    await page.getByRole("button", { name: "Next question", exact: true }).click();
     await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
 
-    await page.getByRole("button", { name: /Default settings/ }).click();
+    const suggested = page.getByRole("button", { name: /Default settings/ });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => (suggested.element() as HTMLButtonElement).click());
+      expect(
+        page.getByRole("heading", { name: "Which tests should I run?" }).element(),
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
     await expect.element(page.getByText("Which tests should I run?")).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Which tests should I run?" }))
+      .toHaveFocus();
+    await expect
+      .element(page.getByRole("group", { name: "Suggested answers" }))
+      .not.toBeInTheDocument();
     recording.finish("late transcript");
     const nextEditor = await waitForComposerEditor();
     expect(nextEditor.textContent).not.toContain("late transcript");
@@ -1840,6 +1881,32 @@ describe("ChatView browser behavior (full app)", () => {
     expect(inSidebar("Empty thread,")).toBe(false);
     await waitForComposerEditor();
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("focuses and selects the sidebar thread title as soon as Rename opens", async () => {
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const trigger = page.getByRole("button", { name: "Thread actions for Empty thread" });
+    await expect.element(trigger).toBeInTheDocument();
+    (trigger.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    const action = page.getByRole("menuitem", { name: "Rename thread" });
+    await expect.element(action).toBeVisible();
+    flushSync(() => (action.element() as HTMLElement).click());
+
+    const field = page.getByRole("textbox", { name: "Rename thread" });
+    const input = field.element() as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Empty thread".length);
+    await userEvent.keyboard("New title");
+    await expect.element(field).toHaveValue("New title");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    await expect.element(trigger).toBeInTheDocument();
   });
 
   it("confirms promotion from the Scratch thread's keyboard-accessible action menu", async () => {
@@ -2694,6 +2761,32 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  it("pages the active conversation timeline from its focused composer", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+    });
+
+    try {
+      const timeline = await waitForMessageScrollContainer(mounted.host);
+      await waitForAssistantRows(mounted.host, 18);
+      const editor = await waitForComposerEditor();
+      editor.focus();
+      await expect.poll(() => timeline.scrollTop).toBeGreaterThan(timeline.clientHeight);
+      const initialTop = timeline.scrollTop;
+
+      await userEvent.keyboard("{PageUp}");
+      await expect.poll(() => timeline.scrollTop).toBeLessThan(initialTop);
+      const earlierTop = timeline.scrollTop;
+
+      await userEvent.keyboard("{PageDown}");
+      await expect.poll(() => timeline.scrollTop).toBeGreaterThan(earlierTop);
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("renders assistant-heavy timelines without virtual spacer gaps", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -2755,6 +2848,37 @@ describe("ChatView browser behavior (full app)", () => {
     } finally {
       await mounted.cleanup();
     }
+  });
+
+  it("updates the elapsed time on a streaming response without another server event", async () => {
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "elapsed-time-prompt" as MessageId,
+      targetText: "Show elapsed time",
+      messagePairs: 1,
+      sessionStatus: "running",
+    });
+    const createdAt = new Date().toISOString();
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) => ({
+          ...thread,
+          messages: thread.messages.map((message) => ({
+            ...message,
+            createdAt,
+            updatedAt: createdAt,
+            streaming: message.role === "assistant",
+          })),
+        })),
+      },
+    });
+
+    const elapsedText = () =>
+      mounted.host.querySelector("[data-assistant-footer] p")?.textContent ?? "";
+    await expect.poll(elapsedText).toContain(" • ");
+    const initialText = elapsedText();
+    await expect.poll(elapsedText).not.toBe(initialText);
   });
 
   it("keeps user scroll position stable while new assistant content arrives", async () => {
@@ -3448,6 +3572,7 @@ describe("ChatView browser behavior (full app)", () => {
     });
     try {
       const toggle = page.getByRole("button", { name: "Toggle workspace actions" });
+      await expect.element(toggle).toBeVisible();
       if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
       await expect.element(page.getByRole("region", { name: "Workspace actions" })).toBeVisible();
       const rail = document.querySelector<HTMLElement>(".workspace-actions-rail")!;
@@ -3456,6 +3581,38 @@ describe("ChatView browser behavior (full app)", () => {
       await expect.poll(() => Math.round(rail.getBoundingClientRect().width)).toBe(330);
       await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
       await expect.poll(() => Math.round(rail.getBoundingClientRect().width)).toBe(300);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("places workspace actions above the conversation in a narrow pane", async () => {
+    const mounted = await mountChatView({
+      viewport: { name: "narrow-workspace-actions", width: 720, height: 740 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "narrow-workspace-actions" as MessageId,
+        targetText: "hello",
+      }),
+    });
+    try {
+      const toggle = page.getByRole("button", { name: "Toggle workspace actions" });
+      await expect.element(toggle).toBeVisible();
+      if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
+      const rail = page.getByRole("complementary", { name: "Workspace action rail" });
+      const editor = await waitForComposerEditor();
+      await expect.element(rail).toBeVisible();
+      const conversation = document.querySelector<HTMLElement>(".chat-workspace-body")!;
+      await expect
+        .poll(() => rail.element().getBoundingClientRect().bottom)
+        .toBeLessThanOrEqual(conversation.getBoundingClientRect().top);
+      expect(editor.getBoundingClientRect().top).toBeGreaterThan(
+        rail.element().getBoundingClientRect().bottom,
+      );
+      expect(rail.element().getBoundingClientRect().height).toBeLessThanOrEqual(
+        window.innerHeight * 0.3 + 1,
+      );
+      await rail.getByRole("button", { name: "Close workspace card" }).click();
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     } finally {
       await mounted.cleanup();
     }
@@ -3649,9 +3806,33 @@ describe("ChatView browser behavior (full app)", () => {
       }
       const greeting = page.getByRole("heading", { name: "What should we build in Project?" });
       const rail = page.getByRole("complementary", { name: "Workspace action rail" });
+      const canvas = mounted.host.querySelector<HTMLElement>(".chat-workspace-root")!;
+      await expect
+        .poll(() => {
+          const heading = greeting.element().getBoundingClientRect();
+          const workspace = canvas.getBoundingClientRect();
+          return Math.abs(heading.left + heading.width / 2 - workspace.left - workspace.width / 2);
+        })
+        .toBeLessThanOrEqual(1);
       await expect
         .poll(() => greeting.element().getBoundingClientRect().right)
         .toBeLessThanOrEqual(rail.element().getBoundingClientRect().left);
+      const originalDirection = canvas.dir;
+      const originalMaxWidth = canvas.style.maxWidth;
+      try {
+        canvas.style.maxWidth = "740px";
+        canvas.dir = "rtl";
+        await expect.element(greeting).toBeVisible();
+        await expect
+          .poll(() => {
+            const heading = greeting.element().getBoundingClientRect();
+            return heading.top - rail.element().getBoundingClientRect().bottom;
+          })
+          .toBeGreaterThanOrEqual(0);
+      } finally {
+        canvas.dir = originalDirection;
+        canvas.style.maxWidth = originalMaxWidth;
+      }
       expect(page.getByText("Send a message to start the conversation.").query()).toBeNull();
       expect(composerEditor.getBoundingClientRect().height).toBeLessThan(200);
       const send = document.querySelector<HTMLButtonElement>(

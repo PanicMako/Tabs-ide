@@ -9,11 +9,13 @@ function Harness({
   initialValue = "",
   editorRef,
   onCommandKeyDown,
+  pageScrollTarget,
   onValue,
 }: {
   initialValue?: string;
   editorRef?: Ref<ComposerPromptEditorHandle>;
   onCommandKeyDown?: ComponentProps<typeof ComposerPromptEditor>["onCommandKeyDown"];
+  pageScrollTarget?: HTMLElement;
   onValue: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
@@ -28,6 +30,7 @@ function Harness({
       placeholder="Ask anything"
       onRemoveTerminalContext={() => {}}
       onPaste={() => {}}
+      pageScrollTarget={pageScrollTarget}
       {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
       onChange={(next, nextCursor) => {
         setValue(next);
@@ -152,5 +155,107 @@ it.each([
   } finally {
     window.removeEventListener("keydown", appKeyDown);
     await view.unmount();
+  }
+});
+
+function makeScrollableTimeline() {
+  const timeline = document.createElement("div");
+  timeline.style.cssText = "height: 200px; overflow-y: auto";
+  const content = document.createElement("div");
+  content.style.height = "1000px";
+  timeline.append(content);
+  document.body.append(timeline);
+  return timeline;
+}
+
+it("pages the timeline from the composer while keeping focus and the saved text", async () => {
+  const timeline = makeScrollableTimeline();
+  const onValue = vi.fn();
+  const view = await render(
+    <Harness initialValue="keep this draft" pageScrollTarget={timeline} onValue={onValue} />,
+  );
+  try {
+    const editor = document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+    editor.focus();
+    timeline.scrollTop = 600;
+    expect(editor.getAttribute("aria-keyshortcuts")).toContain("PageUp PageDown");
+
+    await userEvent.keyboard("{PageUp}");
+    expect(timeline.scrollTop).toBe(436);
+    await userEvent.keyboard("{PageDown}");
+    expect(timeline.scrollTop).toBe(600);
+    expect(document.activeElement).toBe(editor);
+    expect(editor.textContent).toBe("keep this draft");
+    expect(onValue).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    timeline.remove();
+  }
+});
+
+it("leaves Page Up and Down with the overflowing draft until its own scroll boundary", async () => {
+  const timeline = makeScrollableTimeline();
+  const view = await render(
+    <Harness
+      initialValue={Array.from({ length: 40 }, (_, index) => `draft line ${index}`).join("\n")}
+      pageScrollTarget={timeline}
+      onValue={() => {}}
+    />,
+  );
+  try {
+    const editor = document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+    editor.focus();
+    const maxEditorScroll = editor.scrollHeight - editor.clientHeight;
+    expect(maxEditorScroll).toBeGreaterThan(200);
+    timeline.scrollTop = 400;
+    editor.scrollTop = maxEditorScroll / 2;
+
+    await userEvent.keyboard("{PageUp}");
+    expect(timeline.scrollTop).toBe(400);
+    editor.scrollTop = 0;
+    await userEvent.keyboard("{PageUp}");
+    expect(timeline.scrollTop).toBe(236);
+
+    editor.scrollTop = maxEditorScroll / 2;
+    await userEvent.keyboard("{PageDown}");
+    expect(timeline.scrollTop).toBe(236);
+    editor.scrollTop = maxEditorScroll;
+    await userEvent.keyboard("{PageDown}");
+    expect(timeline.scrollTop).toBe(400);
+  } finally {
+    await view.unmount();
+    timeline.remove();
+  }
+});
+
+it("leaves modified and composing page keys alone", async () => {
+  const timeline = makeScrollableTimeline();
+  const view = await render(<Harness pageScrollTarget={timeline} onValue={() => {}} />);
+  try {
+    const editor = document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+    editor.focus();
+    timeline.scrollTop = 400;
+
+    for (const modifiers of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "PageUp",
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      });
+      editor.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(timeline.scrollTop).toBe(400);
+  } finally {
+    await view.unmount();
+    timeline.remove();
   }
 });

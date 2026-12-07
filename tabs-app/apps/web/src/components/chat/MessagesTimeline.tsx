@@ -154,7 +154,7 @@ interface MessagesTimelineProps {
   completionDividerBeforeEntryId: string | null;
   completionSummary: string | null;
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
-  nowIso: string;
+  nowIso?: string;
   expandedWorkGroups: Record<string, boolean>;
   onToggleWorkGroup: (groupId: string) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
@@ -972,12 +972,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 >
                   <MessageCopyButton text={messageText} variant="ghost" size="icon-xs" />
                   <p className="conv-meta text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
-                    {formatMessageMeta(
-                      row.message.createdAt,
-                      row.message.streaming
-                        ? formatElapsed(row.durationStart, nowIso)
-                        : formatElapsed(row.durationStart, row.message.completedAt),
-                      timestampFormat,
+                    {row.message.streaming ? (
+                      <LiveElapsedText startIso={row.durationStart} nowIso={nowIso}>
+                        {(startTime, currentTime) =>
+                          formatMessageMeta(
+                            row.message.createdAt,
+                            formatElapsed(startTime, currentTime),
+                            timestampFormat,
+                          )
+                        }
+                      </LiveElapsedText>
+                    ) : (
+                      formatMessageMeta(
+                        row.message.createdAt,
+                        formatElapsed(row.durationStart, row.message.completedAt),
+                        timestampFormat,
+                      )
                     )}
                   </p>
                 </div>
@@ -1007,13 +1017,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               <span className="h-1 w-1 rounded-full bg-muted-foreground/40 animate-pulse [animation-delay:400ms]" />
             </span>
             <span>
-              {latestTaskDescription
-                ? row.createdAt
-                  ? `${latestTaskDescription} for ${formatWorkingTimer(row.createdAt, nowIso) ?? "0s"}`
-                  : latestTaskDescription
-                : row.createdAt
-                  ? `Working for ${formatWorkingTimer(row.createdAt, nowIso) ?? "0s"}`
-                  : "Working..."}
+              {row.createdAt ? (
+                <LiveElapsedText startIso={row.createdAt} nowIso={nowIso}>
+                  {(startTime, currentTime) =>
+                    `${latestTaskDescription || "Working"} for ${formatWorkingTimer(startTime, currentTime) ?? "0s"}`
+                  }
+                </LiveElapsedText>
+              ) : (
+                latestTaskDescription || "Working..."
+              )}
             </span>
           </div>
         </div>
@@ -1248,6 +1260,26 @@ export function placeTaskRowsAtTurnEnds(rows: ReadonlyArray<TimelineRow>): Timel
     );
   }
   return positionedRows;
+}
+
+function LiveElapsedText({
+  startIso,
+  nowIso,
+  children,
+}: {
+  startIso: string;
+  nowIso: string | undefined;
+  children: (startIso: string, nowIso: string) => string;
+}) {
+  const [currentTime, setCurrentTime] = useState(() => nowIso ?? new Date().toISOString());
+
+  useEffect(() => {
+    if (nowIso !== undefined) return;
+    const timer = window.setInterval(() => setCurrentTime(new Date().toISOString()), 1000);
+    return () => window.clearInterval(timer);
+  }, [nowIso]);
+
+  return children(startIso, nowIso ?? currentTime);
 }
 
 function formatWorkingTimer(startIso: string, endIso: string): string | null {

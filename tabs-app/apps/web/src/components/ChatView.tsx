@@ -15,6 +15,8 @@ import {
 import type { UsageLimitsReport } from "@tabs/contracts";
 import { deriveDisplayedUserMessageState } from "@tabs/shared/userPromptText";
 import { CheckpointRewindDialog } from "./chat/CheckpointRewindDialog";
+import { IssueTaskContext } from "./chat/IssueTaskContext";
+import { readIssueIntakePrompt } from "./chat/issueIntake";
 import {
   beginCheckpointRewind,
   canRestoreCheckpointFiles,
@@ -916,7 +918,6 @@ export default function ChatView({
   // When set, the thread-change reset effect will open the sidebar instead of closing it.
   // Used by "Implement in a new thread" to carry the sidebar-open intent across navigation.
   const planSidebarOpenOnNextThreadRef = useRef(false);
-  const [nowTick, setNowTick] = useState(() => Date.now());
   const [terminalFocusRequestId, setTerminalFocusRequestId] = useState(0);
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const [pullRequestDialogState, setPullRequestDialogState] =
@@ -1621,14 +1622,23 @@ export default function ChatView({
     if (!host || !header || !root || !workspaceActionsOpen) return;
     const measure = () => {
       const bottom = composer?.getBoundingClientRect().top ?? root.getBoundingClientRect().bottom;
-      host.style.maxHeight = `${Math.max(80, bottom - header.getBoundingClientRect().bottom - 24)}px`;
+      const availableHeight = Math.max(80, bottom - header.getBoundingClientRect().bottom - 24);
+      host.style.setProperty("--workspace-actions-max-height", `${availableHeight}px`);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     observer.observe(root);
     observer.observe(header);
     if (composer) observer.observe(composer);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      host.style.removeProperty("--workspace-actions-max-height");
+    };
   }, [workspaceActionsContainer, workspaceActionsOpen, activeThreadId]);
   const [workspaceAgentContext, setWorkspaceAgentContext] = useState<WorkspaceAgentContext | null>(
     null,
@@ -1906,7 +1916,7 @@ export default function ChatView({
           defaultSelection: draftDefaultSelection,
           fallbackSelection: (environmentSettings ?? settings).fallbackModelSelection ?? null,
           providers: providerStatuses,
-          now: nowTick,
+          now: Date.now(),
         })
       : null;
   const unlockedSelectedProvider = resolveSelectableProvider(
@@ -2064,7 +2074,6 @@ export default function ChatView({
   const isWorking =
     phase === "running" || isSendBusy || isConnecting || isRevertingCheckpoint || isCompacting;
   isWorkingRef.current = isWorking;
-  const nowIso = new Date(nowTick).toISOString();
   const activeWorkStartedAt = deriveActiveWorkStartedAt(
     activeLatestTurn,
     activeThread?.session ?? null,
@@ -2400,6 +2409,14 @@ export default function ChatView({
       }),
     [activeLatestTurn, activeThread?.id, environmentId, latestTurnSettled, threads],
   );
+  const issueIntake = useMemo(() => {
+    for (const message of activeThread?.messages ?? []) {
+      if (message.role !== "user" || !message.text.includes("Acceptance criteria")) continue;
+      const issue = readIssueIntakePrompt(message.text);
+      if (issue) return issue;
+    }
+    return null;
+  }, [activeThread?.messages]);
   const activePlan = useMemo(
     () => deriveActivePlanState(threadActivities, activeLatestTurn?.turnId ?? undefined),
     [activeLatestTurn?.turnId, threadActivities],
@@ -2420,7 +2437,7 @@ export default function ChatView({
     isComposerApprovalState ||
     pendingUserInputs.length > 0 ||
     (showPlanFollowUpPrompt && activeProposedPlan !== null);
-  const composerFooterHasWideActions = showPlanFollowUpPrompt || activePendingProgress !== null;
+  const composerFooterHasWideActions = showPlanFollowUpPrompt;
   const lastSyncedPendingInputRef = useRef<{
     requestId: string | null;
     questionId: string | null;
@@ -4594,16 +4611,6 @@ export default function ChatView({
           }
         }
       : null;
-
-  useEffect(() => {
-    if (phase !== "running") return;
-    const timer = window.setInterval(() => {
-      setNowTick(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [phase]);
 
   const beginSendPhase = useCallback((nextPhase: Exclude<SendPhase, "idle">) => {
     setSendStartedAt((current) => current ?? new Date().toISOString());
@@ -8040,18 +8047,6 @@ export default function ChatView({
         pendingCount={pendingApprovals.length}
       />
     </MotionEnter>
-  ) : pendingUserInputs.length > 0 ? (
-    <MotionEnter key="pending-user-input" className="border-b border-border/65 bg-muted/20">
-      <ComposerPendingUserInputPanel
-        pendingUserInputs={pendingUserInputs}
-        respondingRequestIds={respondingUserInputRequestIds}
-        answers={activePendingDraftAnswers}
-        attachedQuestionIds={attachedQuestionIds}
-        questionIndex={activePendingQuestionIndex}
-        onSelectOption={onSelectActivePendingUserInputOption}
-        onAdvance={onAdvanceActivePendingUserInput}
-      />
-    </MotionEnter>
   ) : showPlanFollowUpPrompt && activeProposedPlan ? (
     <MotionEnter
       key={`plan-follow-up:${activeProposedPlan.id}`}
@@ -8245,6 +8240,13 @@ export default function ChatView({
       </span>
       <ComposerPromptEditor
         ref={composerEditorRef}
+        pageScrollTarget={paintOnlyDisplayedTimeline ? null : messagesScrollElement}
+        ariaLabel={
+          activePendingProgress && !isComposerApprovalState ? "Reply to question" : undefined
+        }
+        className={
+          activePendingProgress && !isComposerApprovalState ? "min-h-8 max-h-32" : undefined
+        }
         suggestions={
           composerMenuOpen && !isComposerApprovalState
             ? {
@@ -8278,7 +8280,9 @@ export default function ChatView({
             ? (activePendingApproval?.detail ?? "Resolve this approval request to continue")
             : activePendingProgress
               ? activePendingAllowsCustomAnswer
-                ? "Type your own answer, or leave this blank to use the selected option"
+                ? activePendingProgress.activeQuestion?.options.length
+                  ? "Or write your own answer"
+                  : "Write your reply"
                 : "Choose one of the available options"
               : showPlanFollowUpPrompt && activeProposedPlan
                 ? "Add feedback to refine the plan, or leave this blank to implement it"
@@ -8336,6 +8340,51 @@ export default function ChatView({
       commitDraft={commitDictationDraft}
     />
   ) : null;
+  const composerQuestionSlot =
+    !activePendingApproval && activePendingUserInput && activePendingProgress?.activeQuestion ? (
+      <ComposerPendingUserInputPanel
+        key={activePendingUserInput.requestId}
+        progress={activePendingProgress}
+        questionCount={activePendingUserInput.questions.length}
+        isResponding={activePendingIsResponding}
+        nextDisabled={
+          activePendingIsResponding ||
+          (questionAttachmentsSupported && !questionAttachmentsReady) ||
+          pendingDictationPhase === "preparing" ||
+          (!pendingDictationActive &&
+            (activePendingProgress.isLastQuestion
+              ? !activePendingResolvedAnswers
+              : !activePendingProgress.canAdvance))
+        }
+        editor={activePendingAllowsCustomAnswer ? composerEditorSlot : null}
+        attachments={composerAttachmentsSlot}
+        tools={
+          canAttachToQuestion || composerDictationSlot ? (
+            <>
+              {canAttachToQuestion && !isT3Worker && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Attach files to this answer"
+                  title="Attach files to this answer"
+                  onClick={() => {
+                    attachmentPickerTarget.current = currentAttachmentTarget;
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <PaperclipIcon aria-hidden="true" />
+                </Button>
+              )}
+              {composerDictationSlot}
+            </>
+          ) : null
+        }
+        onSelectOption={onSelectActivePendingUserInputOption}
+        onAdvance={onAdvanceActivePendingUserInput}
+        onPrevious={onPreviousActivePendingUserInputQuestion}
+      />
+    ) : null;
   const composerPrimaryActionSlot = activePendingApproval ? (
     <ComposerPendingApprovalActions
       requestId={activePendingApproval.requestId}
@@ -8345,40 +8394,6 @@ export default function ChatView({
     />
   ) : isPreparingWorktree ? (
     <span className="text-muted-foreground/70 text-xs">Preparing worktree...</span>
-  ) : activePendingProgress ? (
-    <div className="flex items-center gap-2">
-      {activePendingProgress.questionIndex > 0 ? (
-        <Button
-          size="sm"
-          variant="outline"
-          className="rounded-full"
-          onClick={onPreviousActivePendingUserInputQuestion}
-          disabled={activePendingIsResponding}
-        >
-          Previous
-        </Button>
-      ) : null}
-      <Button
-        type="submit"
-        size="sm"
-        className="rounded-full px-4"
-        disabled={
-          activePendingIsResponding ||
-          (questionAttachmentsSupported && !questionAttachmentsReady) ||
-          pendingDictationPhase === "preparing" ||
-          (!pendingDictationActive &&
-            (activePendingProgress.isLastQuestion
-              ? !activePendingResolvedAnswers
-              : !activePendingProgress.canAdvance))
-        }
-      >
-        {activePendingIsResponding
-          ? "Submitting..."
-          : activePendingProgress.isLastQuestion
-            ? "Submit answers"
-            : "Next question"}
-      </Button>
-    </div>
   ) : phase === "running" ? (
     <div className="flex flex-col items-end gap-1.5">
       {!isT3Worker && runStop.waiting && activeThread && threadApi && stopRunId && (
@@ -8893,10 +8908,12 @@ export default function ChatView({
               planSidebar: composerPlanSidebarSlot,
               contextMeter: composerContextMeterSlot,
               pendingPanels: composerPendingPanelsSlot,
+              pendingQuestion: composerQuestionSlot,
               attachments: composerAttachmentsSlot,
               editor: composerEditorSlot,
               dictation: composerDictationSlot,
-              primaryAction: composerPrimaryActionSlot,
+              primaryAction:
+                composerQuestionSlot && phase !== "running" ? null : composerPrimaryActionSlot,
               lengthValidation: (
                 <>
                   <RelayComposerHint prompt={prompt} />
@@ -8925,9 +8942,9 @@ export default function ChatView({
       {compact ? null : (
         <header
           className={cn(
-            "@container/chat-header transition-colors relative z-30",
+            "chat-workspace-header @container/chat-header relative z-30 shrink-0 transition-colors",
             isSplitActive ? "px-2.5 sm:px-3" : "px-3 sm:px-5",
-            isElectron ? "drag-region flex h-[48px] items-center py-0" : "py-2 sm:py-3",
+            isElectron ? "drag-region flex min-h-12 items-center py-1" : "py-2 sm:py-3",
             isSplitActive && !isActivePane && "opacity-80 hover:opacity-100 transition-opacity",
           )}
         >
@@ -9094,6 +9111,17 @@ export default function ChatView({
                 }
               />
             )}
+            {issueIntake ? (
+              <IssueTaskContext
+                issue={issueIntake}
+                hasPlan={Boolean(sidebarProposedPlan || activePlan)}
+                reviewingPlan={Boolean(sidebarProposedPlan && !sidebarProposedPlan.implementedAt)}
+                hasChanges={activeThread.turnDiffSummaries.some(
+                  (summary) => summary.files.length > 0,
+                )}
+                onOpenPlan={() => setPlanSidebarOpen(true)}
+              />
+            ) : null}
           </div>
           {threadSurface === "cli" && activeProject && !compact ? (
             <AgentCliSurface
@@ -9180,7 +9208,6 @@ export default function ChatView({
                         ? (EMPTY_MAP as Map<MessageId, TurnDiffSummary>)
                         : turnDiffSummaryByAssistantMessageId
                     }
-                    nowIso={nowIso}
                     expandedWorkGroups={expandedWorkGroups}
                     onToggleWorkGroup={onToggleWorkGroup}
                     onOpenTurnDiff={paintOnlyDisplayedTimeline ? noop : onOpenTurnDiff}
@@ -9292,7 +9319,7 @@ export default function ChatView({
                     data-wallpaper-empty-heading="true"
                     className="chat-empty-greeting pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center"
                   >
-                    <h2 className="text-balance text-3xl font-medium tracking-tight text-foreground">
+                    <h2 className="wrap-anywhere text-balance text-3xl font-medium tracking-tight text-foreground">
                       {activeProject?.name
                         ? `What should we build in ${activeProject.name}?`
                         : "What should we build?"}

@@ -1088,6 +1088,7 @@ export interface ComposerPromptEditorHandle {
 }
 
 interface ComposerPromptEditorProps {
+  ariaLabel?: string | undefined;
   suggestions?: { listId: string; activeOptionId?: string | undefined } | undefined;
   value: string;
   cursor: number;
@@ -1096,7 +1097,7 @@ interface ComposerPromptEditorProps {
   disabled: boolean;
   placeholder: string;
   placeholderSuffix?: ReactNode;
-  className?: string;
+  className?: string | undefined;
   historyMessages?: ReadonlyArray<ComposerPromptHistoryMessage> | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
   onChange: (
@@ -1110,6 +1111,7 @@ interface ComposerPromptEditorProps {
     key: "ArrowDown" | "ArrowUp" | "Enter" | "Escape" | "Tab",
     event: KeyboardEvent,
   ) => boolean;
+  pageScrollTarget?: HTMLElement | null | undefined;
   onCitationSubmitAndSend?: () => void;
   onPaste: ClipboardEventHandler<HTMLElement>;
 }
@@ -1485,10 +1487,12 @@ function ComposerPromptEditorInner({
   placeholder,
   placeholderSuffix,
   className,
+  ariaLabel,
   historyMessages,
   onRemoveTerminalContext,
   onChange,
   onCommandKeyDown,
+  pageScrollTarget,
   onCitationSubmitAndSend,
   onPaste,
   editorRef,
@@ -1829,11 +1833,16 @@ function ComposerPromptEditorInner({
                 )}
                 data-testid="composer-editor"
                 data-composer-editable=""
+                aria-label={ariaLabel}
                 aria-placeholder={placeholder}
                 aria-autocomplete="list"
                 aria-controls={suggestions?.listId}
                 aria-activedescendant={suggestions?.activeOptionId}
-                aria-keyshortcuts={markdownControl ? "Alt+F10" : undefined}
+                aria-keyshortcuts={
+                  [markdownControl && "Alt+F10", pageScrollTarget && "PageUp PageDown"]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 placeholder={<span />}
                 onPaste={onPaste}
                 onKeyDownCapture={(event) => {
@@ -1846,6 +1855,34 @@ function ComposerPromptEditorInner({
                   }
                 }}
                 onKeyDown={(event) => {
+                  if (
+                    (event.key === "PageUp" || event.key === "PageDown") &&
+                    pageScrollTarget &&
+                    pageScrollTarget.clientHeight > 0 &&
+                    pageScrollTarget.scrollHeight > pageScrollTarget.clientHeight &&
+                    event.target === event.currentTarget &&
+                    !event.defaultPrevented &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229 &&
+                    !event.altKey &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    !event.shiftKey
+                  ) {
+                    const editable = event.currentTarget;
+                    const pageUp = event.key === "PageUp";
+                    const canScrollEditor = pageUp
+                      ? editable.scrollTop > 1
+                      : editable.scrollTop < editable.scrollHeight - editable.clientHeight - 1;
+                    if (canScrollEditor) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    pageScrollTarget.scrollBy({
+                      top: (pageUp ? -1 : 1) * Math.max(1, pageScrollTarget.clientHeight - 36),
+                      behavior: "instant",
+                    });
+                    return;
+                  }
                   if (event.key !== "F10" || !event.altKey || event.ctrlKey || event.metaKey)
                     return;
                   const button = markdownControlsRef.current?.querySelector("button");
@@ -1931,10 +1968,12 @@ export const ComposerPromptEditor = forwardRef<
     placeholder,
     placeholderSuffix,
     className,
+    ariaLabel,
     historyMessages,
     onRemoveTerminalContext,
     onChange,
     onCommandKeyDown,
+    pageScrollTarget,
     onCitationSubmitAndSend,
     onPaste,
   },
@@ -1976,12 +2015,14 @@ export const ComposerPromptEditor = forwardRef<
         terminalContexts={terminalContexts}
         modelMentionLabels={modelMentionLabels}
         disabled={disabled}
+        ariaLabel={ariaLabel}
         placeholder={placeholder}
         placeholderSuffix={placeholderSuffix}
         {...(historyMessages !== undefined ? { historyMessages } : {})}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}
         onPaste={onPaste}
+        pageScrollTarget={pageScrollTarget}
         {...(onCitationSubmitAndSend ? { onCitationSubmitAndSend } : {})}
         editorRef={ref}
         {...(onCommandKeyDown ? { onCommandKeyDown } : {})}

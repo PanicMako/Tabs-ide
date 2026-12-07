@@ -1265,24 +1265,24 @@ export const ChatHeader = memo(function ChatHeader({
 
           {showChanges && (
             <WorkingTreeChangeBreakdown workingTree={vcs.status?.workingTree}>
-            <button
-              type="button"
-              disabled={!isGitRepo}
-              className="surface-control flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
-              onClick={() => {
-                if (!diffOpen) onToggleDiff();
-              }}
-            >
-              <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
-              <span className="flex-1 text-left">Changes</span>
+              <button
+                type="button"
+                disabled={!isGitRepo}
+                className="surface-control flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
+                onClick={() => {
+                  if (!diffOpen) onToggleDiff();
+                }}
+              >
+                <DiffIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+                <span className="flex-1 text-left">Changes</span>
                 {vcs.status?.workingTree && (
                   <PullRequestDiffStat
                     additions={vcs.status.workingTree.insertions}
                     deletions={vcs.status.workingTree.deletions}
                     className="gap-2 text-[11px] font-medium"
                   />
-              )}
-            </button>
+                )}
+              </button>
             </WorkingTreeChangeBreakdown>
           )}
 
@@ -1370,8 +1370,8 @@ export const ChatHeader = memo(function ChatHeader({
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+      <div className="chat-thread-header-row flex min-w-0 items-center justify-between gap-2">
+        <div className="chat-thread-header-title flex min-w-0 items-center gap-2 overflow-hidden">
           <SidebarTrigger className="size-7 shrink-0 md:hidden" />
           {isSplitActive && (
             <span
@@ -1384,7 +1384,7 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {isEditingTitle ? (
             <div
-              className="flex items-center rounded-lg border border-border bg-background pl-2 pr-1 py-0.5 gap-1.5 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/40"
+              className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border bg-background py-0.5 pl-2 pr-1 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/40"
               onClick={(event) => event.stopPropagation()}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) void commitHeaderRename();
@@ -1409,7 +1409,7 @@ export const ChatHeader = memo(function ChatHeader({
                     void commitHeaderRename();
                   }
                 }}
-                className="h-6 min-w-44 bg-transparent border-none p-0 text-sm font-semibold text-foreground focus:outline-none focus:ring-0"
+                className="h-6 w-44 min-w-0 flex-1 border-none bg-transparent p-0 text-sm font-semibold text-foreground focus:outline-none focus:ring-0"
                 aria-label="Rename thread"
               />
               <div className="flex items-center gap-0.5 shrink-0">
@@ -1481,7 +1481,7 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {!isSplitActive && formattedProjectName && (
             <span
-              className="hidden shrink-0 text-xs font-sans text-muted-foreground/50 sm:inline"
+              className="chat-thread-project-name hidden min-w-0 truncate font-sans text-xs text-muted-foreground/50 sm:inline"
               title={activeProjectName}
             >
               · {formattedProjectName}
@@ -1493,7 +1493,7 @@ export const ChatHeader = memo(function ChatHeader({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="chat-thread-header-actions flex min-w-0 shrink-0 items-center gap-1.5">
           {owningEnvironment &&
             t3Thread?.worktreePath &&
             t3Thread.branch?.startsWith("t3/") &&
