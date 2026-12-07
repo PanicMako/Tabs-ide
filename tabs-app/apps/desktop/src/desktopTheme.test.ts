@@ -18,7 +18,7 @@ describe("desktop theme appearance", () => {
     const config = { baseVariant: "light" };
     expect(isLightDesktopTheme("environment:published-theme", config)).toBe(true);
     expect(resolveCodeOssWorkbenchTheme("environment:published-theme", config)).toBe(
-      "Default Light Modern",
+      "Light Modern",
     );
     expect(isLightDesktopTheme("environment:published-theme", { baseVariant: "dark" })).toBe(false);
   });

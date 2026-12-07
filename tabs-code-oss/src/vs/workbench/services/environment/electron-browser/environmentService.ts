@@ -15,6 +15,8 @@ import { Schemas } from '../../../../base/common/network.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { joinPath } from '../../../../base/common/resources.js';
 import { decodeBase64, VSBuffer } from '../../../../base/common/buffer.js';
+import { ColorScheme } from '../../../../platform/theme/common/theme.js';
+import { IWorkbenchConstructionOptions } from '../../../browser/web.api.js';
 
 export const INativeWorkbenchEnvironmentService = refineServiceDecorator<IEnvironmentService, INativeWorkbenchEnvironmentService>(IEnvironmentService);
 
@@ -69,6 +71,22 @@ export interface INativeWorkbenchEnvironmentService extends IBrowserWorkbenchEnv
 }
 
 export class NativeWorkbenchEnvironmentService extends AbstractNativeEnvironmentService implements INativeWorkbenchEnvironmentService {
+
+	@memoize
+	get options(): IWorkbenchConstructionOptions | undefined {
+		if (typeof this.configuration.userEnv?.TABS_PROJECT_ID !== 'string') {
+			return undefined;
+		}
+
+		// Use the host's defaults during layout restoration, before extensions register.
+		// Profile and workspace settings still take precedence.
+		const product = this.configuration.product as typeof this.configuration.product & Pick<IWorkbenchConstructionOptions, 'configurationDefaults'>;
+		const { dark, highContrast } = this.configuration.colorScheme;
+		const themeType = highContrast
+			? (dark ? ColorScheme.HIGH_CONTRAST_DARK : ColorScheme.HIGH_CONTRAST_LIGHT)
+			: (dark ? ColorScheme.DARK : ColorScheme.LIGHT);
+		return { configurationDefaults: product.configurationDefaults, initialColorTheme: { themeType } };
+	}
 
 	@memoize
 	get mainPid() { return this.configuration.mainPid; }

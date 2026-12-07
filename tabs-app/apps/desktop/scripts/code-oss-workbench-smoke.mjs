@@ -364,6 +364,18 @@ try {
   );
   await poll(
     () =>
+      workbench.evaluate(`(() => {
+        const workbench = document.querySelector('.monaco-workbench.noauxiliarybar');
+        const explorer = workbench?.querySelector('.part.sidebar.left[data-active-composite="workbench.view.explorer"]');
+        return Boolean(explorer?.getBoundingClientRect().width && explorer.textContent.includes('audit.ts'));
+      })()`),
+    "Explorer and workspace files on first open",
+  );
+  console.log(
+    "PASS: first open shows Explorer on the left with files and the secondary sidebar closed",
+  );
+  await poll(
+    () =>
       shell.evaluate(
         `window.desktopBridge.runCodeCommand(${JSON.stringify(projectId)}, "workbench.action.terminal.new")`,
       ),

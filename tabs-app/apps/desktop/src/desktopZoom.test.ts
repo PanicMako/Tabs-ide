@@ -11,22 +11,17 @@ describe("platform-relative desktop zoom", () => {
     expect(desktopZoomFactor("linux", 1.25)).toBe(1.25);
   });
 
-  it("routes Windows menu accelerators through relative zoom and keeps other platform roles", () => {
+  it.each([
+    ["win32", "Ctrl"],
+    ["linux", "Ctrl"],
+    ["darwin", "Cmd"],
+  ] as const)("routes %s menu accelerators through saved zoom", (platform, modifier) => {
     const dispatch = vi.fn();
-    const menu = desktopZoomMenu("win32", dispatch);
+    const menu = desktopZoomMenu(platform, dispatch);
     for (const item of menu) item.click?.(undefined as never, undefined as never, {} as never);
     expect(dispatch.mock.calls).toEqual([["zoom-reset"], ["zoom-in"], ["zoom-in"], ["zoom-out"]]);
-    expect(menu.map((item) => item.accelerator)).toEqual([
-      "Ctrl+0",
-      "Ctrl+=",
-      "Ctrl+Plus",
-      "Ctrl+-",
-    ]);
-    expect(desktopZoomMenu("darwin", dispatch).map((item) => item.role)).toEqual([
-      "resetZoom",
-      "zoomIn",
-      "zoomIn",
-      "zoomOut",
-    ]);
+    expect(menu.map((item) => item.accelerator)).toEqual(
+      ["0", "=", "Plus", "-"].map((key) => `${modifier}+${key}`),
+    );
   });
 });

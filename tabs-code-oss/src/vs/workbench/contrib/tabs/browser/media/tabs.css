@@ -40,6 +40,84 @@ html.tabs-embedded-workbench :is(.quick-input-widget, .suggest-widget, .suggest-
 	--vscode-cornerRadius-xLarge: 8px !important;
 }
 
+html.tabs-embedded-workbench .action-widget.chat-model-picker-widget {
+	--vscode-cornerRadius-large: var(--vscode-cornerRadius-medium) !important;
+	--vscode-cornerRadius-xLarge: var(--vscode-cornerRadius-small) !important;
+}
+
+/* Give the cache notice the same treatment on the list and details pages. */
+html.tabs-embedded-workbench .chat-model-picker-widget :is(.action-list-header, .chat-model-picker-configuration-hint) {
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	background-color: var(--vscode-chat-requestBubbleBackground);
+	color: var(--vscode-menu-foreground);
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 1.45;
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget :is(.action-list-header-text, .chat-model-picker-configuration-hint > .rendered-markdown) {
+	flex: 1;
+	min-width: 0;
+	font-size: inherit;
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .chat-model-picker-configuration-hint > .codicon {
+	flex-shrink: 0;
+	font-size: var(--vscode-codiconFontSize-compact);
+	line-height: inherit;
+	color: var(--vscode-descriptionForeground);
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget :is(.action-list-header, .chat-model-picker-configuration-hint) a[href] {
+	color: var(--vscode-textLink-foreground);
+	text-decoration: underline;
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget :is(.action-list-header, .chat-model-picker-configuration-hint) a[href]:hover {
+	color: var(--vscode-textLink-activeForeground);
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .tabbed-action-list-details-header {
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80) var(--vscode-spacing-size80);
+	margin-bottom: var(--vscode-spacing-size80);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-editorHoverWidget-border);
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .tabbed-action-list-details .chat-model-card {
+	gap: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size80);
+	line-height: 1.45;
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented {
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented > .monaco-button {
+	border-radius: var(--vscode-cornerRadius-xSmall) !important;
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented > .monaco-radio-selection,
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented:not(.selection-indicator-ready) > .monaco-button.active {
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	background-color: color-mix(in srgb, var(--vscode-foreground) 16%, var(--vscode-menu-background)) !important;
+}
+
+/* The selection indicator and focus ring have separate roles, including on the active item. */
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented.selection-indicator-ready > .monaco-button:focus-visible,
+html.tabs-embedded-workbench .chat-model-picker-widget .monaco-custom-radio.segmented > .monaco-button:not(.active):focus-visible {
+	background-color: transparent !important;
+}
+
+html.tabs-embedded-workbench .chat-model-picker-widget :is(.monaco-button, .tabbed-action-list-tabbar-action, .action-list-header-dismiss, .action-list-header a[href], .tabbed-action-list-details a[href], .tabbed-action-list-details .action-label):focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder) !important;
+	outline-offset: calc(-1 * var(--vscode-strokeThickness));
+}
+
 /* Controls share the shell's pill curvature; CSS clamps it to their actual height. */
 :where(html.tabs-embedded-workbench) .monaco-workbench .monaco-button,
 :where(html.tabs-embedded-workbench) .monaco-workbench .monaco-text-button,

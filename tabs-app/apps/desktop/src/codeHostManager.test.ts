@@ -14,15 +14,23 @@ const { webContentsViews, MockWebContentsView } = vi.hoisted(() => {
       on: vi.fn(),
       removeListener: vi.fn(),
       setWindowOpenHandler: vi.fn(),
-      executeJavaScript: vi.fn(async () => null),
+      executeJavaScript: vi.fn(async (): Promise<boolean | null> => null),
       capturePage: vi.fn(async () => ({
         isEmpty: () => false,
-        toDataURL: () => "data:image/png;base64,dGVzdA==",
+        toJPEG: () => Buffer.from("test"),
       })),
+      focus: vi.fn(),
+      isFocused: vi.fn(() => false),
       isDestroyed: vi.fn(() => false),
       isLoading: vi.fn(() => false),
       stop: vi.fn(),
       setBackgroundThrottling: vi.fn(),
+      session: {
+        setPermissionRequestHandler: vi.fn(),
+        setPermissionCheckHandler: vi.fn(),
+        protocol: { isProtocolHandled: vi.fn(() => false), handle: vi.fn() },
+        webRequest: { onErrorOccurred: vi.fn(), onHeadersReceived: vi.fn() },
+      },
     };
 
     readonly loadedUrls: string[] = [];
@@ -33,6 +41,8 @@ const { webContentsViews, MockWebContentsView } = vi.hoisted(() => {
     }
 
     setBackgroundColor(_color: string): void {}
+
+    readonly setVisible = vi.fn();
 
     setBounds(bounds: { x: number; y: number; width: number; height: number }): void {
       this.bounds = bounds;
@@ -46,10 +56,13 @@ const { webContentsViews, MockWebContentsView } = vi.hoisted(() => {
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn(() => "/tmp/mock-user-data") },
+  ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
+  nativeTheme: { shouldUseDarkColors: false, shouldUseHighContrastColors: false },
   session: { fromPartition: vi.fn(() => ({})) },
   WebContentsView: MockWebContentsView,
 }));
 
+import { ipcMain } from "electron";
 import {
   normalizeCodeHostConsoleMessage,
   addDefaultExtensionGallery,
@@ -378,18 +391,14 @@ describe("resolveCodeOssBuiltInExtensionsOverride", () => {
 
 describe("resolveCodeOssWorkbenchTheme", () => {
   it("matches the embedded workbench to light Tabs themes", () => {
-    expect(resolveCodeOssWorkbenchTheme("tabs-light")).toBe("Default Light Modern");
-    expect(resolveCodeOssWorkbenchTheme("solarized-light")).toBe("Default Light Modern");
-    expect(resolveCodeOssWorkbenchTheme("custom", { baseVariant: "light" })).toBe(
-      "Default Light Modern",
-    );
+    expect(resolveCodeOssWorkbenchTheme("tabs-light")).toBe("Light Modern");
+    expect(resolveCodeOssWorkbenchTheme("solarized-light")).toBe("Light Modern");
+    expect(resolveCodeOssWorkbenchTheme("custom", { baseVariant: "light" })).toBe("Light Modern");
   });
 
   it("defaults unknown and dark themes to the dark workbench", () => {
-    expect(resolveCodeOssWorkbenchTheme("tabs-dark")).toBe("Default Dark Modern");
-    expect(resolveCodeOssWorkbenchTheme("custom", { baseVariant: "dark" })).toBe(
-      "Default Dark Modern",
-    );
+    expect(resolveCodeOssWorkbenchTheme("tabs-dark")).toBe("Dark Modern");
+    expect(resolveCodeOssWorkbenchTheme("custom", { baseVariant: "dark" })).toBe("Dark Modern");
   });
 });
 
@@ -409,6 +418,7 @@ function writeVsCodeDesktopCheckout(rootDir: string): void {
 function createMockWindow() {
   const views: InstanceType<typeof MockWebContentsView>[] = [];
   return {
+    webContents: { getZoomFactor: vi.fn(() => 1), focus: vi.fn() },
     contentView: {
       children: views,
       addChildView: vi.fn((view: InstanceType<typeof MockWebContentsView>) => {
@@ -614,6 +624,98 @@ describe("CodeHostManager", () => {
     expect(webContentsViews[0]!.webContents.loadURL).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["before", 0.6375, false],
+    ["after", 0.765, false],
+    ["before", 1, true],
+  ] as const)(
+    "sizes the native editor when bounds arrive %s activation (zoom %s, Settings open: %s)",
+    async (boundsArrival, zoomFactor, settingsOpen) => {
+      const root = makeTempDir("tabs-first-workbench-layout-");
+      const vscodeRoot = Path.join(root, "runtime");
+      writeVsCodeDesktopCheckout(vscodeRoot);
+      FS.writeFileSync(Path.join(vscodeRoot, "package.json"), "{}");
+      const window = createMockWindow();
+      window.webContents.getZoomFactor.mockReturnValue(zoomFactor);
+      const manager = new CodeHostManager(() => window as never, {
+        state: { available: true, mode: "embedded", entry: null, reason: null },
+        runtime: { kind: "desktop-renderer", vscodeRoot, stateDir: Path.join(root, "state") },
+      });
+      const projectId = "code";
+      await manager.ensureSession({ projectId, workspaceRoot: root });
+      const view = webContentsViews[0]!;
+      const bounds = { x: 48, y: 88, width: 880, height: 600 };
+      const expectedBounds = Object.fromEntries(
+        Object.entries(bounds).map(([key, value]) => [key, Math.round(value * zoomFactor)]),
+      );
+      view.webContents.loadURL.mockImplementation(async () => {
+        expect(view.bounds).toEqual(expectedBounds);
+        expect(window.contentView.children).toEqual([]);
+        const windowConfiguration = vi.mocked(ipcMain.handle).mock.calls.at(-1)?.[1];
+        const configuration = await windowConfiguration!(undefined as never);
+        expect(configuration.isCustomZoomLevel).toBe(true);
+        expect(1.2 ** configuration.zoomLevel).toBeCloseTo(zoomFactor);
+        expect(configuration.colorScheme).toEqual({ dark: true, highContrast: false });
+      });
+      let markRendered!: () => void;
+      const rendered = new Promise<boolean>((resolve) => {
+        markRendered = () => resolve(true);
+      });
+      view.webContents.executeJavaScript.mockImplementation(() => rendered);
+
+      if (boundsArrival === "after") await manager.activateSession({ projectId });
+      manager.setBounds({ projectId, ...bounds, visible: true });
+      const activation =
+        boundsArrival === "before" ? manager.activateSession({ projectId }) : undefined;
+      await vi.waitFor(() => expect(view.webContents.executeJavaScript).toHaveBeenCalledOnce());
+      expect(window.contentView.children).toEqual([]);
+
+      if (settingsOpen) manager.setSettingsOpen(true);
+      markRendered();
+      await activation;
+      await vi.waitFor(() => expect(window.contentView.children).toEqual([view]));
+      if (settingsOpen) {
+        expect(view.setVisible).toHaveBeenLastCalledWith(false);
+        expect(view.webContents.focus).not.toHaveBeenCalled();
+        manager.setSettingsOpen(false);
+        expect(view.setVisible).toHaveBeenLastCalledWith(true);
+      }
+      manager.setBounds({ projectId, ...bounds, width: 940, visible: true });
+      expect(view.bounds?.width).toBe(Math.round(940 * zoomFactor));
+      expect(view.webContents.focus).toHaveBeenCalledOnce();
+      expect(view.webContents.loadURL).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("shows Settings over a running editor without capturing, stopping or detaching it", async () => {
+    const window = createMockWindow();
+    const manager = new CodeHostManager(() => window as never, {
+      state: { available: true, mode: "embedded", entry: "http://127.0.0.1:3000", reason: null },
+      runtime: null,
+    });
+    const projectId = "code";
+    await manager.ensureSession({ projectId, workspaceRoot: makeTempDir("tabs-code-settings-") });
+    manager.setBounds({ projectId, x: 0, y: 80, width: 800, height: 600, visible: true });
+    await manager.activateSession({ projectId });
+    const view = webContentsViews[0]!;
+    view.webContents.isFocused.mockReturnValue(true);
+    view.webContents.isLoading.mockReturnValue(true);
+
+    manager.setSettingsOpen(true);
+    expect(view.setVisible).toHaveBeenLastCalledWith(false);
+    expect(window.webContents.focus).toHaveBeenCalledOnce();
+    manager.focusSession(projectId);
+    expect(view.webContents.focus).toHaveBeenCalledOnce();
+
+    manager.setSettingsOpen(false);
+    expect(view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(view.webContents.focus).toHaveBeenCalledTimes(2);
+    expect(window.contentView.children).toEqual([view]);
+    expect(window.contentView.removeChildView).not.toHaveBeenCalled();
+    expect(view.webContents.stop).not.toHaveBeenCalled();
+    expect(view.webContents.capturePage).not.toHaveBeenCalled();
+  });
+
   it.each(["Bloomberg Terminal Alternative", "literal%20folder", "hash#question?", "café folder"])(
     "passes decoded URI components to Code-OSS for %s",
     (folderName) => {
@@ -719,7 +821,9 @@ describe("CodeHostManager", () => {
 
     await manager.ensureSession({ projectId: "capture", workspaceRoot: workspace });
 
-    await expect(manager.captureSession("capture")).resolves.toBe("data:image/png;base64,dGVzdA==");
+    await expect(manager.captureSession("capture")).resolves.toBe(
+      "data:image/jpeg;base64,dGVzdA==",
+    );
     await expect(manager.captureSession("missing")).resolves.toBeNull();
   });
 

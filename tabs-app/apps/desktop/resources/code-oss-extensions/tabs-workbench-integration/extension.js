@@ -1290,7 +1290,7 @@ function startCodeControlChannel(context) {
                   : BUILTIN_THEMES[themeId] || BUILTIN_THEMES["true-black"];
 
               const isLight = activeConfig.baseVariant === "light";
-              const targetTheme = isLight ? "Default Light Modern" : "Default Dark Modern";
+              const targetTheme = isLight ? "Light Modern" : "Dark Modern";
               const workspaceConfig = vscode.workspace.getConfiguration();
               const appearance = { "workbench.colorTheme": targetTheme };
 

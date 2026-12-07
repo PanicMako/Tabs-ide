@@ -288,6 +288,7 @@ type DesktopWindowConfiguration = {
   userEnv: NodeJS.ProcessEnv;
   product: Record<string, unknown>;
   zoomLevel: number;
+  isCustomZoomLevel: boolean;
   codeCachePath: string;
   nls: {
     messages: string[];
@@ -468,14 +469,21 @@ const LEGACY_FORCED_EDITOR_SETTINGS: Record<string, unknown> = {
 function writeMergedJsonFile(pathname: string, patch: Record<string, unknown>): void {
   FS.mkdirSync(Path.dirname(pathname), { recursive: true });
   let current: Record<string, unknown> = {};
+  let currentJson: string | undefined;
   if (isFile(pathname, FS)) {
     try {
       current = JSON.parse(FS.readFileSync(pathname, "utf8")) as Record<string, unknown>;
+      currentJson = JSON.stringify(current, null, 2);
     } catch {
       current = {};
     }
   }
-  FS.writeFileSync(pathname, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`, "utf8");
+  const nextJson = JSON.stringify({ ...current, ...patch }, null, 2);
+  if (nextJson !== currentJson) {
+    // The shared profile is watched by every open Code workspace. Skip writes
+    // that would make them all reload an unchanged configuration.
+    FS.writeFileSync(pathname, `${nextJson}\n`, "utf8");
+  }
 }
 
 export function removeLegacyForcedEditorSettings(
@@ -1084,9 +1092,7 @@ export function resolveCodeOssNodeModulesResource(
 }
 
 export function resolveCodeOssWorkbenchTheme(themeId: string, customConfig?: any): string {
-  return isLightDesktopTheme(themeId, customConfig)
-    ? "Default Light Modern"
-    : "Default Dark Modern";
+  return isLightDesktopTheme(themeId, customConfig) ? "Light Modern" : "Dark Modern";
 }
 
 export class CodeHostManager {
@@ -1095,6 +1101,7 @@ export class CodeHostManager {
   private readonly rendererDiagnosticLastSeen = new Map<string, number>();
   private nextSessionGeneration = 1;
   private activeProjectId: string | null = null;
+  private settingsOpen = false;
   private currentThemeId: string = "tabs-dark";
   private currentCustomConfig: any = null;
   private disposed = false;
@@ -1544,26 +1551,10 @@ export class CodeHostManager {
 
     this.activeProjectId = session.projectId;
     session.lastActivatedAt = Date.now();
-    // While the workbench is still loading, keep its (blank) view off the window
-    // so the web layer's "building your editor" placeholder stays visible; the
-    // view is attached the moment the load resolves.
-    if (session.bounds && session.view && !this.isWorkbenchLoadPending(session)) {
-      this.attachSession(session);
-      session.view.setBounds(session.bounds);
-    }
+    this.attachSessionIfReady(session);
     await this.loadSessionWhenVisible(session);
-    // Keep the view off the window until the workbench has drawn something, so the
-    // web layer's placeholder shows instead of a blank rectangle.
     await session.workbenchRenderedPromise;
-    if (
-      session.bounds &&
-      session.view &&
-      !session.view.webContents.isDestroyed() &&
-      this.activeProjectId === session.projectId
-    ) {
-      this.attachSession(session);
-      session.view.setBounds(session.bounds);
-    }
+    this.attachSessionIfReady(session);
     if (
       this.sessions.get(input.projectId) !== session ||
       session.generation !== generation ||
@@ -1646,12 +1637,30 @@ export class CodeHostManager {
     this.activeProjectId = null;
   }
 
+  setSettingsOpen(open: boolean): void {
+    if (this.settingsOpen === open) return;
+    this.settingsOpen = open;
+    const window = this.getWindow();
+    const view = this.activeProjectId ? this.sessions.get(this.activeProjectId)?.view : null;
+    if (!window || window.isDestroyed?.() || !view || view.webContents.isDestroyed()) return;
+
+    // Settings fully covers the editor. Keep its view attached so opening Settings
+    // cannot stop a just-started workbench or reload the user's editors on Back.
+    const wasFocused = view.webContents.isFocused();
+    view.setVisible(!open);
+    if (!window.contentView.children.includes(view)) return;
+    if (open && wasFocused) window.webContents.focus();
+    if (!open) view.webContents.focus();
+  }
+
   async captureSession(projectId: string): Promise<string | null> {
     const session = this.sessions.get(projectId);
     if (!session?.view || session.view.webContents.isDestroyed()) return null;
     try {
       const image = await session.view.webContents.capturePage();
-      return image.isEmpty() ? null : image.toDataURL();
+      if (image.isEmpty()) return null;
+      // Match Browser's transient backdrop encoding to avoid full-size PNG work on the main thread.
+      return `data:image/jpeg;base64,${image.toJPEG(82).toString("base64")}`;
     } catch (error) {
       writeCodeHostDiagnostic(`[code-oss:${projectId}] session capture failed`, {
         error: error instanceof Error ? error.message : String(error),
@@ -1769,9 +1778,21 @@ export class CodeHostManager {
       }
     }
 
+    const previousBounds = session.bounds;
     session.bounds = { x, y, width, height };
 
     if (session.view) {
+      // Apply the viewport even before activation. Code-OSS uses it to compute
+      // the first layout while the view is detached and still loading.
+      if (
+        !previousBounds ||
+        previousBounds.x !== x ||
+        previousBounds.y !== y ||
+        previousBounds.width !== width ||
+        previousBounds.height !== height
+      ) {
+        session.view.setBounds(session.bounds);
+      }
       const viewWebContents = session.view.webContents as
         | {
             getZoomFactor?: () => number;
@@ -1791,11 +1812,10 @@ export class CodeHostManager {
     }
 
     if (this.activeProjectId === input.projectId) {
-      if (!this.isWorkbenchLoadPending(session)) {
-        this.attachSession(session);
-      }
-      session.view?.setBounds(session.bounds);
-      void this.loadSessionWhenVisible(session);
+      this.attachSessionIfReady(session);
+      void this.loadSessionWhenVisible(session).catch(() => {
+        // The startup failure is recorded by loadSession. Activation can retry.
+      });
     }
   }
 
@@ -1814,18 +1834,32 @@ export class CodeHostManager {
    * that: the editor then pulls in thousands of modules). Bounded, so a workbench
    * that never reports still gets shown.
    */
-  private pollWorkbenchRendered(session: CodeSession): Promise<void> {
+  private pollWorkbenchRendered(session: CodeSession): void {
     const startedAt = Date.now();
-    const probe = "!!document.querySelector('.monaco-workbench .part')";
-    return new Promise<void>((resolve) => {
+    const probe = `(() => {
+      const workbench = document.querySelector('.monaco-workbench');
+      const sidebar = workbench?.querySelector('.part.sidebar');
+      return Boolean(workbench?.querySelector('.part.editor') && (
+        workbench.classList.contains('nosidebar') || sidebar?.hasAttribute('data-active-composite')
+      ));
+    })()`;
+    const promise = new Promise<void>((resolve) => {
+      const isCurrentLoad = () => session.workbenchRenderedPromise === promise;
       const finish = (reason: string) => {
-        session.workbenchRendered = true;
-        writeCodeHostDiagnostic(`[code-oss:${session.projectId}] workbench rendered (${reason})`, {
-          afterMs: Date.now() - startedAt,
-        });
+        if (isCurrentLoad()) {
+          session.workbenchRendered = true;
+          writeCodeHostDiagnostic(
+            `[code-oss:${session.projectId}] workbench rendered (${reason})`,
+            { afterMs: Date.now() - startedAt },
+          );
+          // The first valid bounds can arrive after activation, once the startup
+          // curtain finishes. Attach then even without another resize event.
+          this.attachSessionIfReady(session);
+        }
         resolve();
       };
       const tick = () => {
+        if (!isCurrentLoad()) return resolve();
         const contents = session.view?.webContents;
         if (!contents || contents.isDestroyed()) return finish("gone");
         if (Date.now() - startedAt > CODE_OSS_FIRST_RENDER_TIMEOUT_MS) return finish("timeout");
@@ -1834,8 +1868,9 @@ export class CodeHostManager {
           .then((rendered) => (rendered ? finish("rendered") : setTimeout(tick, 80)))
           .catch(() => setTimeout(tick, 150));
       };
-      tick();
+      queueMicrotask(tick);
     });
+    session.workbenchRenderedPromise = promise;
   }
 
   /**
@@ -2032,6 +2067,8 @@ export class CodeHostManager {
         }
         this.ensureDesktopProtocol(session, desktopRuntime);
         session.desktopLoadPending = false;
+        session.workbenchRendered = false;
+        session.workbenchRenderedPromise = null;
         if (!session.view) {
           throw new Error("Embedded Code-OSS session view is unavailable.");
         }
@@ -2066,8 +2103,7 @@ export class CodeHostManager {
           }
         }
         session.lastLoadedUrl = nextUrl;
-        session.workbenchRendered = false;
-        session.workbenchRenderedPromise = this.pollWorkbenchRendered(session);
+        this.pollWorkbenchRendered(session);
         writeCodeHostDiagnostic(`[code-oss:${session.projectId}] workbench loadURL resolved`, {
           durationMs: Date.now() - loadStartedAt,
         });
@@ -2087,11 +2123,10 @@ export class CodeHostManager {
 
   private async loadSessionWhenVisible(session: CodeSession): Promise<void> {
     const runtime = this.config.runtime;
-    if (!runtime) {
-      return;
-    }
-
-    if (!session.desktopLoadPending) {
+    if (
+      !runtime ||
+      (!session.desktopLoadPending && !this.loadPromiseByProjectId.has(session.projectId))
+    ) {
       return;
     }
 
@@ -2172,24 +2207,40 @@ export class CodeHostManager {
   }
 
   public focusSession(projectId: string): void {
+    if (this.settingsOpen) return;
     const session = this.sessions.get(projectId);
     if (!session || !session.view) return;
     session.view.webContents.focus?.();
   }
 
-  private attachSession(session: CodeSession): void {
+  private attachSessionIfReady(session: CodeSession): void {
+    if (
+      this.activeProjectId !== session.projectId ||
+      this.sessions.get(session.projectId) !== session ||
+      !session.bounds ||
+      !session.view ||
+      session.view.webContents.isDestroyed() ||
+      this.isWorkbenchLoadPending(session)
+    ) {
+      return;
+    }
     const window = this.getWindow();
-    if (!window || !session.view) return;
+    if (!window || window.isDestroyed?.() || window.contentView.children.includes(session.view)) {
+      return;
+    }
     writeCodeHostDiagnostic(`[code-oss:${session.projectId}] attach`, {
       bounds: session.bounds,
       windowContent: window.getContentSize?.(),
     });
+    session.view.setVisible(!this.settingsOpen);
     if (this.stackCoordinator) {
       this.stackCoordinator.attachToolView(session.view);
-    } else if (!window.contentView.children.includes(session.view)) {
+    } else {
       window.contentView.addChildView(session.view);
     }
-    session.view.webContents.focus?.();
+    if (!this.settingsOpen && window.contentView.children.includes(session.view)) {
+      session.view.webContents.focus?.();
+    }
   }
 
   private detachSession(session: CodeSession): void {
@@ -2419,6 +2470,7 @@ export class CodeHostManager {
     const embedExtensionPath = getCodeOssEmbedExtensionPath(__dirname);
     const integrationExtensionPath = getCodeOssIntegrationExtensionPath(__dirname);
     const builtInExtensionsDir = resolveCodeOssBuiltInExtensionsOverride(runtime.vscodeRoot);
+    const highContrast = nativeTheme.shouldUseHighContrastColors;
 
     FS.mkdirSync(Path.join(sessionStateRoot, "logs"), { recursive: true });
     FS.mkdirSync(Path.join(sessionStateRoot, "cache"), { recursive: true });
@@ -2451,7 +2503,10 @@ export class CodeHostManager {
           : null),
       },
       product: this.getProductConfiguration(runtime.vscodeRoot),
-      zoomLevel: 0,
+      // Code-OSS applies its own zoom during bootstrap. Start at the effective
+      // outer window scale, including the Windows baseline, on its first frame.
+      zoomLevel: Math.log(this.getWindow()?.webContents?.getZoomFactor?.() ?? 1) / Math.log(1.2),
+      isCustomZoomLevel: true,
       codeCachePath: Path.join(sessionStateRoot, "cache"),
       nls: {
         messages: this.getNlsMessages(runtime.vscodeRoot),
@@ -2491,8 +2546,8 @@ export class CodeHostManager {
       autoDetectColorScheme: true,
       accessibilitySupport: false,
       colorScheme: {
-        dark: nativeTheme.shouldUseDarkColors,
-        highContrast: nativeTheme.shouldUseHighContrastColors,
+        dark: highContrast ? nativeTheme.shouldUseDarkColors : !this.isCurrentThemeLight(),
+        highContrast,
       },
       policiesData: {},
     };

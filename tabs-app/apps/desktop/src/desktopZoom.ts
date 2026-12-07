@@ -12,25 +12,17 @@ export function desktopZoomMenu(
   platform: NodeJS.Platform,
   dispatch: (action: string) => void,
 ): MenuItemConstructorOptions[] {
-  if (platform !== "win32") {
-    return [
-      { role: "resetZoom" },
-      { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
-      { role: "zoomIn", accelerator: "CmdOrCtrl+Plus", visible: false },
-      { role: "zoomOut" },
-    ];
-  }
-  // Native Electron roles reset to physical 1.0 and bypass the saved relative
-  // percentage. Route Windows accelerators through the same controls as Settings.
+  const modifier = platform === "darwin" ? "Cmd" : "Ctrl";
+  // Use the same saved zoom steps and layout events as Settings on every platform.
   return [
-    { label: "Reset Zoom", accelerator: "Ctrl+0", click: () => dispatch("zoom-reset") },
-    { label: "Zoom In", accelerator: "Ctrl+=", click: () => dispatch("zoom-in") },
+    { label: "Reset Zoom", accelerator: `${modifier}+0`, click: () => dispatch("zoom-reset") },
+    { label: "Zoom In", accelerator: `${modifier}+=`, click: () => dispatch("zoom-in") },
     {
       label: "Zoom In",
-      accelerator: "Ctrl+Plus",
+      accelerator: `${modifier}+Plus`,
       visible: false,
       click: () => dispatch("zoom-in"),
     },
-    { label: "Zoom Out", accelerator: "Ctrl+-", click: () => dispatch("zoom-out") },
+    { label: "Zoom Out", accelerator: `${modifier}+-`, click: () => dispatch("zoom-out") },
   ];
 }

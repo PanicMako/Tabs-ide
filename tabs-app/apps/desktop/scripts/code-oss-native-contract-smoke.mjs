@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile, access } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +11,56 @@ const desktop = fileURLToPath(new URL("..", import.meta.url));
 const runtime = resolve(desktop, "../../../tabs-code-oss");
 const temporary = await mkdtemp(join(tmpdir(), "tabs-codeoss-native-contract-"));
 try {
+  const bootstrapUrl = pathToFileURL(join(runtime, "out", "bootstrap-fork.js"));
+  const extensionHostProbe = spawnSync(
+    createRequire(import.meta.url)("electron"),
+    [
+      "--input-type=module",
+      "--eval",
+      `
+        import assert from "node:assert/strict";
+        import { EventEmitter, once } from "node:events";
+        import { MessageChannel } from "node:worker_threads";
+
+        const bootstrap = new URL(process.argv[1]);
+        const parentPort = new EventEmitter();
+        Object.defineProperty(process, "parentPort", { value: parentPort });
+        await import(bootstrap.href);
+        assert.equal(parentPort.listenerCount("message"), 1, "Extension host did not start");
+
+        const { port1, port2 } = new MessageChannel();
+        const ready = once(port1, "message");
+        parentPort.emit("message", { ports: [port2] });
+        const [message] = await ready;
+        const { VSBuffer } = await import(new URL("vs/base/common/buffer.js", bootstrap));
+        const { isMessageOfType, MessageType } = await import(
+          new URL("vs/workbench/services/extensions/common/extensionHostProtocol.js", bootstrap)
+        );
+        assert.ok(isMessageOfType(VSBuffer.wrap(message), MessageType.Ready));
+        port1.close();
+        port2.close();
+      `,
+      bootstrapUrl.href,
+    ],
+    {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        VSCODE_DEV: "",
+        VSCODE_ESM_ENTRYPOINT: "vs/workbench/api/node/extensionHostProcess",
+        VSCODE_HANDLES_UNCAUGHT_ERRORS: "1",
+        VSCODE_WILL_SEND_MESSAGE_PORT: "1",
+      },
+      stdio: "inherit",
+      timeout: 15_000,
+    },
+  );
+  if (extensionHostProbe.error) throw extensionHostProbe.error;
+  assert.equal(extensionHostProbe.status, 0, "Code-OSS extension host did not reach Ready");
+  console.log(
+    "PASS: Electron bootstraps the real Code-OSS extension host with runtime dependencies",
+  );
+
   const entry = join(temporary, "adapters.ts");
   const bundle = join(temporary, "adapters.mjs");
   await writeFile(
