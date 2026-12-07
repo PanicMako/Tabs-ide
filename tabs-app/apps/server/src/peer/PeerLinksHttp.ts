@@ -3,10 +3,13 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationReadScope,
   AuthPeerOperateScope,
+  AuthPeerManageScope,
   AuthPeerPairClientScope,
   AuthStandardClientScopes,
   AuthPeerReadScope,
   EnvironmentHttpApi,
+  EnvironmentAuthenticatedPrincipal,
+  type EnvironmentSessionPrincipalShape,
   type PeerLinkAccess,
   PeerLinkError,
 } from "@tabs/contracts";
@@ -59,6 +62,16 @@ export const requirePeerSession = Effect.fn("peerLinks.requirePeerSession")(func
   return { ...session, expiresAt: DateTime.toUtc(session.expiresAt) };
 });
 
+function hasPeerManagementGrant(session: EnvironmentSessionPrincipalShape) {
+  return session.method === "bearer-access-token" && session.scopes.has(AuthPeerManageScope);
+}
+
+const requirePeerManagement = Effect.flatMap(EnvironmentAuthenticatedPrincipal, (session) =>
+  session.scopes.has(AuthAccessWriteScope) || hasPeerManagementGrant(session)
+    ? Effect.void
+    : failEnvironmentScopeRequired(AuthPeerManageScope),
+);
+
 export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (handlers) =>
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -68,10 +81,14 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
     return handlers
       .handle("list", () =>
         Effect.gen(function* () {
-          const session = yield* requireEnvironmentScope(AuthAccessReadScope);
+          const session = yield* EnvironmentAuthenticatedPrincipal;
+          const hasGrant = hasPeerManagementGrant(session);
+          if (!hasGrant && !session.scopes.has(AuthAccessReadScope)) {
+            return yield* failEnvironmentScopeRequired(AuthAccessReadScope);
+          }
           yield* noStore;
           const links = yield* peers.list;
-          return { links, canManage: session.scopes.has(AuthAccessWriteScope) };
+          return { links, canManage: hasGrant || session.scopes.has(AuthAccessWriteScope) };
         }),
       )
       .handle("names", () =>
@@ -79,7 +96,7 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
       )
       .handle("invite", ({ payload }) =>
         Effect.gen(function* () {
-          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* requirePeerManagement;
           if (!(yield* peerLinksEnabled)) {
             return yield* new PeerLinkError({
               reason: "disabled",
@@ -107,12 +124,10 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerLinks", (hand
         }),
       )
       .handle("link", ({ payload }) =>
-        requireEnvironmentScope(AuthAccessWriteScope).pipe(Effect.andThen(peers.link(payload))),
+        requirePeerManagement.pipe(Effect.andThen(peers.link(payload))),
       )
       .handle("unlink", ({ payload }) =>
-        requireEnvironmentScope(AuthAccessWriteScope).pipe(
-          Effect.andThen(peers.unlink(payload.environmentId)),
-        ),
+        requirePeerManagement.pipe(Effect.andThen(peers.unlink(payload.environmentId))),
       )
       .handle("session", () =>
         Effect.gen(function* () {

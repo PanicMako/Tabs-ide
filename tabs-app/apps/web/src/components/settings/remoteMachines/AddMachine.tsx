@@ -70,12 +70,15 @@ const QUESTION: Record<Exclude<AddStepId, "ready">, string> = {
 const LABEL: Record<Exclude<AddStepId, "method" | "ready">, string> = {
   address: "Address",
   code: "Pairing code",
-  access: "Settings access",
+  access: "Device access",
   host: "Machine",
 };
 
 const methodInfo = (method: AddMethod): AddMethodInfo =>
   ADD_METHODS.find((entry) => entry.id === method)!;
+
+const accessLabel = (form: AddForm) =>
+  form.peerManagement ? "Linked environments" : form.settingsAccess ? "Settings" : "Run threads";
 
 /** The answer to one step, as the value in its checklist row. */
 function answerOf(c: AddMachineController, step: AddStepId): string {
@@ -90,7 +93,7 @@ function answerOf(c: AddMachineController, step: AddStepId): string {
     case "code":
       return "••••••••";
     case "access":
-      return form.settingsAccess ? "Requested" : "Not requested";
+      return accessLabel(form);
     case "host":
       return `${form.host.trim()}${form.port !== "22" ? ` · port ${form.port}` : ""}`;
     default:
@@ -464,7 +467,7 @@ export function AddMachine({
       // A link for a new address must bring its own code and permissions.
       const patch =
         method === "link"
-          ? { code: "", settingsAccess: false, ...detection.patch }
+          ? { code: "", settingsAccess: false, peerManagement: false, ...detection.patch }
           : detection.patch;
       applyPaste({ ...detection, patch }, method);
       setChosen(method);
@@ -646,7 +649,8 @@ export function AddMachine({
                   advance(steps, index, () => true);
                 }}
                 onAccess={(value) => {
-                  c.setField("settingsAccess", value);
+                  c.setField("settingsAccess", value === "settings");
+                  c.setField("peerManagement", value === "peer-management");
                   advance(steps, index, () => true);
                 }}
               />
@@ -738,10 +742,7 @@ function MachinePreview({
             />
             {form.code.trim() ? <PreviewField label="Pairing code" value="Entered" /> : null}
             {(isDesktop && c.phase.status !== "idle") || (isDesktop && form.code.trim()) ? (
-              <PreviewField
-                label="Settings access"
-                value={form.settingsAccess ? "Requested" : "Not requested"}
-              />
+              <PreviewField label="Device access" value={accessLabel(form)} />
             ) : null}
           </>
         ) : null}
@@ -791,7 +792,7 @@ function Question({
   onTouch: () => void;
   onTidy: () => void;
   onPickHost: (alias: string, port: number | null) => void;
-  onAccess: (value: boolean) => void;
+  onAccess: (value: "standard" | "settings" | "peer-management") => void;
 }) {
   const { form, isDesktop } = c;
   const onEnter = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -934,21 +935,26 @@ function Question({
       {step === "access" ? (
         <div role="group" aria-label={QUESTION.access} className="space-y-2">
           <Hint>
-            For running agents, choose “Just connect.” Request settings access only if you also need
-            to manage that machine from here.
+            Choose the access level that matches the pairing code from the other computer.
           </Hint>
           <OptionRow
             title="Just connect"
             sub="Open projects and run agents."
-            selected={!form.settingsAccess}
+            selected={!form.settingsAccess && !form.peerManagement}
             autoFocus
-            onPick={() => onAccess(false)}
+            onPick={() => onAccess("standard")}
           />
           <OptionRow
             title="Request settings access"
             sub="Use a code made with settings access on that computer."
             selected={form.settingsAccess}
-            onPick={() => onAccess(true)}
+            onPick={() => onAccess("settings")}
+          />
+          <OptionRow
+            title="Request linked-environment access"
+            sub="Invite, link, and unlink environments. Use a matching code and an HTTPS or loopback address."
+            selected={form.peerManagement}
+            onPick={() => onAccess("peer-management")}
           />
           <div className="pt-4">
             <Button type="button" variant="ghost" onClick={onBack}>
@@ -1302,6 +1308,7 @@ function Landing({
   const connected = machine?.connected ?? false;
   const error = machine?.error ?? null;
   const settingsOnly = c.phase.status === "done" && c.phase.settingsAccess;
+  const peerManagement = c.phase.status === "done" && c.phase.peerManagement;
   return (
     <div className="grid gap-4 pt-5" data-testid="add-landing">
       <div className="flex items-center gap-3">
@@ -1324,7 +1331,9 @@ function Landing({
           </Hint>
         </div>
       </div>
-      {settingsOnly ? (
+      {peerManagement ? (
+        <Hint>Linked-environment access was requested. Connect again to use it.</Hint>
+      ) : settingsOnly ? (
         <Hint>Settings access was requested. Connect again to use it.</Hint>
       ) : !connected && !error && !connecting ? (
         <Hint>It is saved but not connected yet. Connect to start using it.</Hint>

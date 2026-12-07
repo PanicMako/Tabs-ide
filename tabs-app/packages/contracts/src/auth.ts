@@ -86,6 +86,7 @@ export const AuthReviewWriteScope = "review:write" as const;
 export const AuthSettingsWriteScope = "settings:write" as const;
 export const AuthAccessReadScope = "access:read" as const;
 export const AuthAccessWriteScope = "access:write" as const;
+export const AuthPeerManageScope = "peer:manage" as const;
 export const AuthRelayReadScope = "relay:read" as const;
 export const AuthRelayWriteScope = "relay:write" as const;
 // Peer sessions use dedicated routes and carry no ordinary client privileges.
@@ -101,6 +102,7 @@ export const AuthEnvironmentScope = Schema.Literals([
   AuthSettingsWriteScope,
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthPeerManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthPeerReadScope,

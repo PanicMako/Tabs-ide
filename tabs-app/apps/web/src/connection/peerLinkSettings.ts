@@ -2,6 +2,7 @@ import { fetchRemoteEnvironmentDescriptor } from "@tabs/client-runtime/environme
 import { makeEnvironmentHttpApiClient } from "@tabs/client-runtime/rpc";
 import {
   AuthAccessWriteScope,
+  AuthPeerManageScope,
   type EnvironmentId,
   PEER_LINKS_PATH,
   PEER_LINK_INVITE_PATH,
@@ -112,9 +113,14 @@ export async function linkConnectedPeerEnvironment(input: {
       }
       const session = await runHttp(api.auth.session({ headers }));
       requireCurrent();
-      if (!session.authenticated || !session.scopes?.includes(AuthAccessWriteScope)) {
+      if (
+        !session.authenticated ||
+        !session.scopes?.some(
+          (scope) => scope === AuthPeerManageScope || scope === AuthAccessWriteScope,
+        )
+      ) {
         throw new ConnectedPeerLinkNeedsCode(
-          "This connection needs permission to manage access on the other machine.",
+          "Reconnect with linked-environment access or enter a pairing code from the other machine.",
         );
       }
       const issued = await runHttp(api.peerLinks.invite({ headers, payload: invite })).catch(() => {

@@ -22,6 +22,7 @@ import {
   removeConnectionFromCatalog,
 } from "@tabs/client-runtime/platform";
 import {
+  AuthPeerManageScope,
   AuthSettingsWriteScope,
   AuthStandardClientScopes,
   type DesktopSshEnvironmentTarget,
@@ -115,24 +116,49 @@ export const DIRECT_SETTINGS_PAIRING_SCOPES = [
   AuthSettingsWriteScope,
 ] as const;
 
+export const DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES = [
+  ...AuthStandardClientScopes,
+  AuthPeerManageScope,
+] as const;
+
 export async function registerManualRemote(input: {
   readonly host: string;
   readonly pairingCode: string;
   readonly requestSettingsAccess?: boolean;
+  readonly requestPeerManagement?: boolean;
 }) {
+  if (input.requestSettingsAccess && input.requestPeerManagement) {
+    throw new Error("Select the permission that matches the pairing code made on the host.");
+  }
+  if (input.requestPeerManagement && !window.desktopBridge) {
+    throw new Error("Pairing with linked-environment access is only available in the desktop app.");
+  }
   if (input.requestSettingsAccess && !window.desktopBridge) {
     throw new Error("Pairing with settings access is only available in the desktop app.");
   }
   const target = resolveRemotePairingTarget(input);
+  if (input.requestPeerManagement && directPeerOrigin(target.httpBaseUrl) === null) {
+    throw new Error(
+      "Use an HTTPS address or an HTTP loopback address for linked-environment access.",
+    );
+  }
   const descriptor = await Effect.runPromise(
     fetchRemoteEnvironmentDescriptor({ httpBaseUrl: target.httpBaseUrl }).pipe(
       Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(
+        FetchHttpClient.RequestInit,
+        input.requestPeerManagement ? restrictedPairingHttpOptions : {},
+      ),
     ),
   );
   return registerRemoteBearerConnection(
     target,
     descriptor,
-    input.requestSettingsAccess ? "settings" : "standard",
+    input.requestPeerManagement
+      ? "peer-management"
+      : input.requestSettingsAccess
+        ? "settings"
+        : "standard",
   );
 }
 
@@ -177,10 +203,15 @@ export async function registerLinkedPeerRemote(input: {
 async function registerRemoteBearerConnection(
   target: ResolvedRemotePairingTarget,
   descriptor: ExecutionEnvironmentDescriptor,
-  mode: "standard" | "settings" | "peer",
+  mode: "standard" | "settings" | "peer" | "peer-management",
 ) {
   const linkedPeer = mode === "peer";
-  const scopes = mode === "settings" ? DIRECT_SETTINGS_PAIRING_SCOPES : AuthStandardClientScopes;
+  const scopes =
+    mode === "peer-management"
+      ? DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES
+      : mode === "settings"
+        ? DIRECT_SETTINGS_PAIRING_SCOPES
+        : AuthStandardClientScopes;
   const access = await Effect.runPromise(
     bootstrapRemoteBearerSession({
       httpBaseUrl: target.httpBaseUrl,
@@ -199,6 +230,11 @@ async function registerRemoteBearerConnection(
         "The owning environment did not accept the pairing code. Get a new code and try again.",
       );
     }
+    if (mode === "peer-management") {
+      throw new Error(
+        "The server did not accept the code with linked-environment access. Make a new code in Connections → Let another device in on the owning desktop.",
+      );
+    }
     if (mode === "settings") {
       throw new Error(
         "The server did not accept the code with settings access. On the owning desktop, open Settings → Connections → Let another device in and make a new code with settings access. If that option is unavailable, update the host or manage issue trackers there.",
@@ -212,6 +248,14 @@ async function registerRemoteBearerConnection(
   ) {
     throw new Error(
       "The server returned a session with different permissions. Update the owning server and make a new code with settings access, or manage issue trackers on the host.",
+    );
+  }
+  if (
+    mode === "peer-management" &&
+    (access.token_type !== "Bearer" || !oauthScopeSetEquals(access.scope, scopes))
+  ) {
+    throw new Error(
+      "The server returned a session with different permissions. Update the owning server and make a new code with linked-environment access.",
     );
   }
   if (linkedPeer && access.token_type !== "Bearer") {

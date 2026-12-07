@@ -1,5 +1,6 @@
 import {
   AuthAccessWriteScope,
+  AuthPeerManageScope,
   AuthSettingsWriteScope,
   EnvironmentId,
   PEER_LINKS_PATH,
@@ -59,6 +60,9 @@ describe("linking from a connected owner", () => {
   } as const;
   function setup({
     hasGrant = true,
+    managementScope = AuthPeerManageScope as
+      | typeof AuthPeerManageScope
+      | typeof AuthAccessWriteScope,
     wrongIdentity = false,
     disconnectAfterInvite = false,
     expiredInvite = false,
@@ -118,7 +122,7 @@ describe("linking from a connected owner", () => {
             sessionMethods: ["bearer-access-token"],
             sessionCookieName: "fixture",
           },
-          scopes: hasGrant ? [AuthAccessWriteScope] : [AuthSettingsWriteScope],
+          scopes: hasGrant ? [managementScope] : [AuthSettingsWriteScope],
         });
       }
       if (url.pathname === PEER_LINK_INVITE_PATH) {
@@ -159,44 +163,47 @@ describe("linking from a connected owner", () => {
     linkBack: { environmentId: local, urls: ["http://localhost:3000", "https://local.example"] },
   };
 
-  it("uses known HTTPS routes and pairs back as a separate link with the selected access", async () => {
-    const { operations, unsubscribe } = setup();
-    await expect(linkConnectedPeerEnvironment(reverse)).resolves.toMatchObject({
-      link: { environmentId: destination },
-      linkBackFailed: false,
-    });
-    expect(operations.filter(({ payload }) => payload !== null)).toEqual([
-      { host: "peer.example", path: PEER_LINK_INVITE_PATH, payload: input.invite },
-      {
-        host: "local.example",
-        path: PEER_LINKS_PATH,
-        payload: {
-          ...input.invite,
-          url: peer,
-          alternateUrls: [alternate],
-          expectedEnvironmentId: destination,
-          pairingCode: "peer-code",
+  it.each([AuthPeerManageScope, AuthAccessWriteScope])(
+    "uses known HTTPS routes and pairs back with the selected access (%s)",
+    async (managementScope) => {
+      const { operations, unsubscribe } = setup({ managementScope });
+      await expect(linkConnectedPeerEnvironment(reverse)).resolves.toMatchObject({
+        link: { environmentId: destination },
+        linkBackFailed: false,
+      });
+      expect(operations.filter(({ payload }) => payload !== null)).toEqual([
+        { host: "peer.example", path: PEER_LINK_INVITE_PATH, payload: input.invite },
+        {
+          host: "local.example",
+          path: PEER_LINKS_PATH,
+          payload: {
+            ...input.invite,
+            url: peer,
+            alternateUrls: [alternate],
+            expectedEnvironmentId: destination,
+            pairingCode: "peer-code",
+          },
         },
-      },
-      { host: "local.example", path: PEER_LINK_INVITE_PATH, payload: { access: "operate" } },
-      {
-        host: "peer.example",
-        path: PEER_LINKS_PATH,
-        payload: {
-          access: "operate",
-          url: "https://local.example",
-          alternateUrls: [],
-          expectedEnvironmentId: local,
-          pairingCode: "return-code",
+        { host: "local.example", path: PEER_LINK_INVITE_PATH, payload: { access: "operate" } },
+        {
+          host: "peer.example",
+          path: PEER_LINKS_PATH,
+          payload: {
+            access: "operate",
+            url: "https://local.example",
+            alternateUrls: [],
+            expectedEnvironmentId: local,
+            pairingCode: "return-code",
+          },
         },
-      },
-    ]);
-    expect(unsubscribe).toHaveBeenCalledOnce();
-  });
+      ]);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each([
     { settings: { wrongIdentity: true }, message: "did not answer as", expectedCalls: 1 },
-    { settings: { hasGrant: false }, message: "permission to manage access", expectedCalls: 2 },
+    { settings: { hasGrant: false }, message: "linked-environment access", expectedCalls: 2 },
     { settings: { disconnectAfterInvite: true }, message: "Reconnect", expectedCalls: 3 },
     { settings: { expiredInvite: true }, message: "expired", expectedCalls: 3 },
   ])(

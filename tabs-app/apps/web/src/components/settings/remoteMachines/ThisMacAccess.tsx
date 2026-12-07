@@ -102,7 +102,7 @@ export function ThisMacAccess() {
   const [requestedLevel, setLevel] = useState<HostAccessLevel>("standard");
   const scope = useId();
   const host = useHostAccess();
-  const level = requestedLevel === "settings" && !host.isDesktop ? "standard" : requestedLevel;
+  const level = host.isDesktop ? requestedLevel : "standard";
   const chosenEndpoint = host.endpoints.find((e) => e.httpBaseUrl === host.chosen);
   const chosenKind = chosenEndpoint?.kind;
   const focus: RingId =

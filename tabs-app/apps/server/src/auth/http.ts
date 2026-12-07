@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPeerReadScope,
+  AuthPeerManageScope,
   AuthPeerOperateScope,
   AuthPeerPairClientScope,
   AuthRelayReadScope,
@@ -336,6 +337,7 @@ export const layer = HttpApiBuilder.group(
                       AuthSettingsWriteScope,
                       AuthAccessReadScope,
                       AuthAccessWriteScope,
+                      AuthPeerManageScope,
                       AuthRelayReadScope,
                       AuthRelayWriteScope,
                       AuthPeerReadScope,
@@ -423,7 +425,11 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_scope");
             }
             for (const delegatedScope of delegatedScopes) {
-              if (!session.scopes.has(delegatedScope)) {
+              // Existing access administrators already have peer management authority.
+              if (
+                !session.scopes.has(delegatedScope) &&
+                !(delegatedScope === AuthPeerManageScope && session.scopes.has(AuthAccessReadScope))
+              ) {
                 return yield* failEnvironmentScopeRequired(delegatedScope);
               }
             }

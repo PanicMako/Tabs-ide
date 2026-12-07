@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthPeerManageScope,
   AuthSessionId,
+  AuthStandardClientScopes,
+  AuthTokenExchangeGrantType,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthHttpApi,
   EnvironmentHttpApi,
@@ -73,7 +78,7 @@ const postJson = (path: string, body: unknown, headers?: Readonly<Record<string,
     body: encodeJson(body),
   });
 
-it.effect("sets the selected browser session cookies through the HTTP route", () =>
+it.effect("sets browser session cookies and exchanges scoped desktop codes through HTTP", () =>
   Effect.gen(function* () {
     const crypto = yield* Crypto.Crypto;
     const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
@@ -137,6 +142,46 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(restrictedCookies).toHaveLength(1);
           expect(restrictedCookies[0]).toMatch(/^t3_session_/);
           expect(restrictedCookies[0]).not.toContain("t3_dev_session_");
+
+          const peerScopes = [...AuthStandardClientScopes, AuthPeerManageScope];
+          const peerPairingResponse = await environmentA.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: peerScopes },
+              { cookie: devCookieHeader },
+            ),
+            requestContext,
+          );
+          expect(peerPairingResponse.status).toBe(200);
+          const peerPairing = (await peerPairingResponse.json()) as { credential: string };
+          const scope = peerScopes.join(" ");
+          const exchanged = await environmentA.handler(
+            new Request("http://127.0.0.1/oauth/token", {
+              method: "POST",
+              body: new URLSearchParams({
+                grant_type: AuthTokenExchangeGrantType,
+                subject_token: peerPairing.credential,
+                subject_token_type: AuthEnvironmentBootstrapTokenType,
+                requested_token_type: AuthAccessTokenType,
+                scope,
+              }),
+            }),
+            requestContext,
+          );
+          expect(exchanged.status).toBe(200);
+          const bearer = (await exchanged.json()) as { access_token: string; scope: string };
+          expect(bearer.scope).toBe(scope);
+          const unauthorized = await environmentA.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: peerScopes },
+              {
+                authorization: `Bearer ${bearer.access_token}`,
+              },
+            ),
+            requestContext,
+          );
+          expect(unauthorized.status).toBe(403);
         }),
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),

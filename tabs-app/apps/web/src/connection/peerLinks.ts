@@ -164,6 +164,17 @@ export const createPeerLinkInvite = (input: typeof PeerLinkInviteInput.Encoded) 
 export const linkPeerEnvironment = (input: typeof PeerLinkCreateInput.Encoded) =>
   requestPeerLinkApi(PEER_LINKS_PATH, PeerLink, input);
 
+const peerUnlinkListeners = new Set<(environmentId: EnvironmentId) => void>();
+
+export function subscribeToPeerEnvironmentUnlinks(
+  listener: (environmentId: EnvironmentId) => void,
+) {
+  peerUnlinkListeners.add(listener);
+  return () => {
+    peerUnlinkListeners.delete(listener);
+  };
+}
+
 export async function unlinkPeerEnvironment(environmentId: EnvironmentId) {
   const result = await requestPeerLinkApi(PEER_LINK_UNLINK_PATH, PeerLinkRemoveResult, {
     environmentId,
@@ -172,6 +183,7 @@ export async function unlinkPeerEnvironment(environmentId: EnvironmentId) {
   if (target?.environmentId === environmentId && isPrimaryEnvironment(target.viaEnvironmentId)) {
     openLinkedThread(null);
   }
+  for (const listener of peerUnlinkListeners) listener(environmentId);
   return result;
 }
 

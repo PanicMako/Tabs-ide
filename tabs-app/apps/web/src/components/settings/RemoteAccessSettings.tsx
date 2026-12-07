@@ -1,4 +1,8 @@
-import { DIRECT_SETTINGS_PAIRING_SCOPES } from "~/connection/manualConnections";
+import {
+  DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES,
+  DIRECT_SETTINGS_PAIRING_SCOPES,
+} from "~/connection/manualConnections";
+import { directPeerOrigin } from "@tabs/shared/hostClassification";
 import type { ServerDirectEndpoint } from "@tabs/contracts";
 import { QrCode } from "@tabs/shared/qrCode";
 import { CheckIcon, CopyIcon, LinkIcon, LoaderCircleIcon, XIcon } from "lucide-react";
@@ -45,7 +49,11 @@ interface ClientSession {
 }
 type FreshPairing = (
   | { readonly kind: "link"; readonly url: string }
-  | { readonly kind: "settings"; readonly address: string; readonly credential: string }
+  | {
+      readonly kind: "settings" | "peer-management";
+      readonly address: string;
+      readonly credential: string;
+    }
 ) & { readonly expiresAt: string };
 
 const REFRESH_MS = 10_000;
@@ -55,7 +63,7 @@ class PairingSettingsRequestError extends Error {}
 /** Calls this window's own server, on the same connection voice input uses. */
 async function accessRequest<T>(
   path: string,
-  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean },
+  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean; peerPairing?: boolean },
 ) {
   const connection = await primaryVoiceConnection();
   const response = await fetch(new URL(path, connection.httpBaseUrl), {
@@ -68,7 +76,7 @@ async function accessRequest<T>(
     },
     ...(init ? { body: JSON.stringify(init.body ?? {}) } : {}),
     credentials: "include",
-    ...(init?.settingsPairing ? { redirect: "error", cache: "no-store" } : {}),
+    ...(init?.settingsPairing || init?.peerPairing ? { redirect: "error", cache: "no-store" } : {}),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
@@ -147,21 +155,28 @@ function PairingCard({ fresh }: { readonly fresh: FreshPairing }) {
     return () => clearInterval(timer);
   }, []);
   const left = secondsUntil(fresh.expiresAt, now);
-  if (fresh.kind === "settings") {
+  if (fresh.kind !== "link") {
     return (
       <div className="space-y-2 border-t border-border px-4 py-4 sm:px-5">
         <p role="status" className="text-[13px] font-medium text-foreground">
           {left > 0
-            ? t("Desktop code with settings access is ready.")
+            ? fresh.kind === "peer-management"
+              ? t("Desktop code with linked-environment access is ready.")
+              : t("Desktop code with settings access is ready.")
             : t("This desktop code expired.")}
         </p>
         {left > 0 && (
           <>
             <p className="text-xs text-muted-foreground">
-              {t(
-                "Enter {address} under Add environment → Remote link on the other device. Paste the code and select Request settings access.",
-                { address: fresh.address },
-              )}
+              {fresh.kind === "peer-management"
+                ? t(
+                    "Enter {address} under Add environment → Remote link on the other device. Paste the code and select Request linked-environment access.",
+                    { address: fresh.address },
+                  )
+                : t(
+                    "Enter {address} under Add environment → Remote link on the other device. Paste the code and select Request settings access.",
+                    { address: fresh.address },
+                  )}
             </p>
             <div className="flex items-center gap-2">
               <CopyButton text={fresh.credential} label={t("Copy pairing code")} />
@@ -236,7 +251,9 @@ export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean
   }, [refresh]);
 
   const createPairing = async (kind: FreshPairing["kind"]) => {
-    if (!chosen || creating) return;
+    if (!chosen || creating || (kind === "peer-management" && directPeerOrigin(chosen) === null)) {
+      return;
+    }
     setCreating(kind);
     try {
       const result = await accessRequest<{ credential: string; expiresAt: string }>(
@@ -246,12 +263,18 @@ export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean
           body:
             kind === "settings"
               ? { scopes: DIRECT_SETTINGS_PAIRING_SCOPES, label: "Desktop settings access" }
-              : {},
+              : kind === "peer-management"
+                ? {
+                    scopes: DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES,
+                    label: "Desktop linked-environment access",
+                  }
+                : {},
           settingsPairing: kind === "settings",
+          peerPairing: kind === "peer-management",
         },
       );
       setFresh(
-        kind === "settings"
+        kind !== "link"
           ? {
               kind,
               address: chosen,
@@ -266,7 +289,12 @@ export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean
       );
       void refresh();
     } catch (error) {
-      if (kind === "settings" && !(error instanceof PairingSettingsRequestError)) {
+      if (kind === "peer-management") {
+        fail(
+          t("Could not make a desktop code"),
+          new Error(t("Use Connections on the owning desktop with permission to manage access.")),
+        );
+      } else if (kind === "settings" && !(error instanceof PairingSettingsRequestError)) {
         fail(t("Could not make a desktop code"), new Error(t("Try again on the owning desktop.")));
       } else {
         fail(
@@ -422,6 +450,29 @@ export function RemoteAccessSection({ isDesktop }: { readonly isDesktop: boolean
         />
       ) : null}
       {fresh?.kind === "settings" ? <PairingCard fresh={fresh} /> : null}
+      {isDesktop ? (
+        <SettingsRow
+          title={t("Linked-environment access")}
+          description={t(
+            "Allows the paired desktop to invite, link, and unlink environments. Choose an HTTPS or loopback address.",
+          )}
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!chosen || directPeerOrigin(chosen) === null || creating !== null}
+              aria-busy={creating === "peer-management"}
+              onClick={() => void createPairing("peer-management")}
+            >
+              {creating === "peer-management" ? (
+                <LoaderCircleIcon className="mr-2 size-3.5 animate-spin" aria-hidden="true" />
+              ) : null}
+              {t("Make code with linked-environment access")}
+            </Button>
+          }
+        />
+      ) : null}
+      {fresh?.kind === "peer-management" ? <PairingCard fresh={fresh} /> : null}
 
       {links.length > 0 ? (
         <div className="border-t border-border px-4 py-3 sm:px-5">

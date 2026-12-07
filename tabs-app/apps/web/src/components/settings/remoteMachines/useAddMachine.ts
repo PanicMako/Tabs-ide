@@ -34,6 +34,7 @@ export type AddPhase =
       readonly status: "done";
       readonly environmentId: string;
       readonly settingsAccess: boolean;
+      readonly peerManagement: boolean;
     };
 
 /**
@@ -103,6 +104,8 @@ export function useAddMachine({
     inFlight.current = true;
     const startedAt = Date.now();
     let lastStep: AddStep = "verify";
+    const settingsAccess = form.method === "link" && form.settingsAccess;
+    const peerManagement = form.method === "link" && form.peerManagement;
     const stage = (label: string, step: AddStep) => {
       lastStep = step;
       if (alive.current) setPhase({ status: "running", stage: label, step, startedAt });
@@ -114,9 +117,10 @@ export function useAddMachine({
         environmentId = await registerManualRemote({
           host: form.address,
           pairingCode: form.code,
-          requestSettingsAccess: form.settingsAccess,
+          requestSettingsAccess: settingsAccess,
+          requestPeerManagement: peerManagement,
         });
-        if (form.settingsAccess) disconnectEnvironmentApi(environmentId);
+        if (settingsAccess || peerManagement) disconnectEnvironmentApi(environmentId);
       } else {
         stage(
           "Signing in over SSH and checking the server. The first time can take a while",
@@ -131,14 +135,17 @@ export function useAddMachine({
       }
       await reload();
       if (alive.current) {
-        setPhase({ status: "done", environmentId, settingsAccess: form.settingsAccess });
+        setPhase({ status: "done", environmentId, settingsAccess, peerManagement });
       }
       toastManager.add({
         type: "success",
-        title:
-          form.settingsAccess && form.method === "link" ? "Settings access saved" : "Machine saved",
+        title: peerManagement
+          ? "Linked-environment access saved"
+          : settingsAccess
+            ? "Settings access saved"
+            : "Machine saved",
         description:
-          form.settingsAccess && form.method === "link"
+          settingsAccess || peerManagement
             ? "Select Connect on the saved machine to use the new permissions."
             : "The machine was verified and saved.",
       });

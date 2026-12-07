@@ -1,4 +1,5 @@
 import {
+  AuthPeerManageScope,
   AuthSettingsWriteScope,
   AuthStandardClientScopes,
   EnvironmentId,
@@ -14,6 +15,7 @@ import {
   PeerThreadAccessError,
   readLinkedThreadTarget,
   streamPeerThread,
+  subscribeToPeerEnvironmentUnlinks,
   unlinkPeerEnvironment,
 } from "./peerLinks";
 
@@ -307,6 +309,34 @@ describe("direct desktop pairing for settings access", () => {
   });
 });
 
+describe("direct desktop pairing for linked-environment access", () => {
+  const scopes = [...AuthStandardClientScopes, AuthPeerManageScope].join(" ");
+  const pairing = { host: peer, pairingCode: "fixture-pairing-code", requestPeerManagement: true };
+
+  it("requests exactly the standard scopes plus peer management", async () => {
+    const exchange = vi.fn(() => bearerResponse(scopes));
+    const { save } = fixture({ exchange });
+    await expect(registerManualRemote(pairing)).resolves.toBe(destination);
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(scopes);
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("declines a broader token without overwriting the saved credentials", async () => {
+    const exchange = vi.fn(() => bearerResponse(`${scopes} access:write`));
+    const { save } = fixture({ exchange });
+    await expect(registerManualRemote(pairing)).rejects.toThrow("different permissions");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("rejects an insecure remote address before sending the code", async () => {
+    const { fetchMock } = fixture();
+    await expect(registerManualRemote({ ...pairing, host: "http://192.168.1.3" })).rejects.toThrow(
+      "HTTPS",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("linked thread authorization failures", () => {
   const target = { environmentId: destination, threadId: ThreadId.makeUnsafe("linked-thread") };
 
@@ -345,16 +375,23 @@ describe("linked thread authorization failures", () => {
     expect(failure).not.toBeInstanceOf(PeerThreadAccessError);
   });
 
-  it("closes only the active matching peer viewer after the server confirms unlink", async () => {
+  it("notifies viewers and closes the matching dialog after the server confirms unlink", async () => {
+    const unlinked = vi.fn();
+    const unsubscribe = subscribeToPeerEnvironmentUnlinks(unlinked);
     try {
       openLinkedThread(target);
+      fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      await expect(unlinkPeerEnvironment(target.environmentId)).rejects.toThrow();
+      expect(unlinked).not.toHaveBeenCalled();
       fetch.mockResolvedValueOnce(Response.json({ removed: true, endedThere: true }));
       await unlinkPeerEnvironment(EnvironmentId.makeUnsafe("a-different-peer"));
       expect(readLinkedThreadTarget()).toEqual(target);
       fetch.mockResolvedValueOnce(Response.json({ removed: true, endedThere: false }));
       await unlinkPeerEnvironment(target.environmentId);
       expect(readLinkedThreadTarget()).toBeNull();
+      expect(unlinked.mock.calls).toEqual([["a-different-peer"], [target.environmentId]]);
     } finally {
+      unsubscribe();
       openLinkedThread(null);
     }
   });

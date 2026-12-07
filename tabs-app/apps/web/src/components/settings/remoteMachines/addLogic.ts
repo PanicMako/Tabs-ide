@@ -14,6 +14,7 @@ export interface AddForm {
   readonly address: string;
   readonly code: string;
   readonly settingsAccess: boolean;
+  readonly peerManagement: boolean;
   readonly host: string;
   readonly port: string;
 }
@@ -23,6 +24,7 @@ export const EMPTY_ADD_FORM: AddForm = {
   address: "",
   code: "",
   settingsAccess: false,
+  peerManagement: false,
   host: "",
   port: "22",
 };
@@ -103,6 +105,9 @@ export function validateAddForm(form: AddForm, isDesktop: boolean): string | nul
     if (!form.code.trim()) return "Enter the pairing code.";
     if (form.settingsAccess && !isDesktop) {
       return "Pairing with settings access is only available in the desktop app.";
+    }
+    if (form.peerManagement && !isDesktop) {
+      return "Pairing with linked-environment access is only available in the desktop app.";
     }
     return null;
   }

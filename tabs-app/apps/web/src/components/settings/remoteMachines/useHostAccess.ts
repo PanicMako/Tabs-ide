@@ -1,8 +1,12 @@
 import type { PeerLinkAccess, PeerLinkSummary, ServerDirectEndpoint } from "@tabs/contracts";
+import { directPeerOrigin } from "@tabs/shared/hostClassification";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { DIRECT_SETTINGS_PAIRING_SCOPES } from "~/connection/manualConnections";
+import {
+  DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES,
+  DIRECT_SETTINGS_PAIRING_SCOPES,
+} from "~/connection/manualConnections";
 import { createPeerLinkInvite, listPeerLinks, unlinkPeerEnvironment } from "~/connection/peerLinks";
 import { useConfirm } from "~/hooks/useConfirm";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
@@ -37,7 +41,7 @@ export interface ClientSession {
 }
 
 /** What a new device may do. "settings" is the desktop code that also lets it edit settings. */
-export type HostAccessLevel = "standard" | "settings";
+export type HostAccessLevel = "standard" | "settings" | "peer-management";
 
 export type FreshPairing = {
   readonly level: HostAccessLevel;
@@ -103,6 +107,12 @@ export const ACCESS_LEVEL_COPY: Record<
     description:
       "Everything on the left, plus Settings: it can edit settings, Linear accounts and project bindings. Needs this desktop app.",
   },
+  "peer-management": {
+    label: "Manage linked environments",
+    short: "Linked environments",
+    description:
+      "Can invite, link, and unlink environments. Use an HTTPS or loopback address and pair from the desktop app.",
+  },
 };
 
 class PairingSettingsRequestError extends Error {}
@@ -110,7 +120,7 @@ class PairingSettingsRequestError extends Error {}
 /** Calls this window's own server, on the same connection voice input uses. */
 async function accessRequest<T>(
   path: string,
-  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean },
+  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean; peerPairing?: boolean },
 ) {
   const connection = await primaryVoiceConnection();
   const response = await fetch(new URL(path, connection.httpBaseUrl), {
@@ -123,7 +133,7 @@ async function accessRequest<T>(
     },
     ...(init ? { body: JSON.stringify(init.body ?? {}) } : {}),
     credentials: "include",
-    ...(init?.settingsPairing ? { redirect: "error", cache: "no-store" } : {}),
+    ...(init?.settingsPairing || init?.peerPairing ? { redirect: "error", cache: "no-store" } : {}),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
@@ -317,7 +327,8 @@ export function useHostAccess() {
 
   const createPairing = useCallback(
     async (level: HostAccessLevel, label?: string) => {
-      if (!chosen || creatingRef.current) return;
+      if (!chosen || creatingRef.current || (level !== "standard" && !isDesktop)) return;
+      if (level === "peer-management" && directPeerOrigin(chosen) === null) return;
       creatingRef.current = true;
       setCreating(level);
       try {
@@ -329,10 +340,16 @@ export function useHostAccess() {
             body:
               level === "settings"
                 ? { scopes: DIRECT_SETTINGS_PAIRING_SCOPES, label: "Desktop settings access" }
-                : trimmed
-                  ? { label: trimmed }
-                  : {},
+                : level === "peer-management"
+                  ? {
+                      scopes: DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES,
+                      label: "Desktop linked-environment access",
+                    }
+                  : trimmed
+                    ? { label: trimmed }
+                    : {},
             settingsPairing: level === "settings",
+            peerPairing: level === "peer-management",
           },
         );
         setFresh({
@@ -349,9 +366,9 @@ export function useHostAccess() {
           fail("Could not make a desktop code", new Error("Try again on the owning desktop."));
         } else {
           fail(
-            level === "settings"
-              ? "Could not make a desktop code"
-              : "Could not make a pairing link",
+            level === "standard"
+              ? "Could not make a pairing link"
+              : "Could not make a desktop code",
             error,
           );
         }
@@ -360,7 +377,7 @@ export function useHostAccess() {
         setCreating(null);
       }
     },
-    [chosen, refresh],
+    [chosen, isDesktop, refresh],
   );
 
   const revokeLink = useCallback(

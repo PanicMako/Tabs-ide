@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAccessWriteScope,
+  AuthPeerManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   AuthPeerOperateScope,
   AuthPeerPairClientScope,
@@ -11,6 +13,8 @@ import {
   EnvironmentPeerLinksHttpApi,
   PEER_LINK_ISSUE_CLIENT_PAIRING_PATH,
   PEER_LINK_PAIR_CLIENT_PATH,
+  PEER_LINK_INVITE_PATH,
+  PEER_LINKS_PATH,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -39,6 +43,9 @@ const expiry = DateTime.makeUnsafe("2125-01-01T00:00:00.000Z");
 async function callPairingRoute(input: {
   readonly path: string;
   readonly scopes: readonly AuthEnvironmentScope[];
+  readonly method?: "GET" | "POST";
+  readonly sessionMethod?: "browser-session-cookie" | "bearer-access-token";
+  readonly payload?: unknown;
   readonly subject?: string;
   readonly browserOrigin?: string;
   readonly requestedId?: string;
@@ -65,7 +72,7 @@ async function callPairingRoute(input: {
       authenticateHttpRequest: () =>
         Effect.succeed({
           sessionId: AuthSessionId.makeUnsafe("test"),
-          method: "bearer-access-token",
+          method: input.sessionMethod ?? "bearer-access-token",
           subject: input.subject ?? PEER_LINK_SUBJECT,
           scopes: input.scopes,
           expiresAt: expiry,
@@ -81,7 +88,7 @@ async function callPairingRoute(input: {
         orchestrationProtocolVersion: 2,
       }),
     }),
-    Layer.mock(PeerLinks)({ pairClient }),
+    Layer.mock(PeerLinks)({ pairClient, list: Effect.succeed([]) }),
     settings,
   );
   const routes = HttpApiBuilder.layer(PairingTestApi).pipe(
@@ -99,12 +106,18 @@ async function callPairingRoute(input: {
   try {
     const response = await handler(
       new Request(`https://peer.example${input.path}`, {
-        method: "POST",
+        method: input.method ?? "POST",
         headers: {
           "content-type": "application/json",
           ...(input.browserOrigin ? { origin: input.browserOrigin } : {}),
         },
-        body: JSON.stringify({ environmentId: input.requestedId ?? environmentId }),
+        ...(input.method === "GET"
+          ? {}
+          : {
+              body: JSON.stringify(
+                input.payload ?? { environmentId: input.requestedId ?? environmentId },
+              ),
+            }),
       }),
       requestContext,
     );
@@ -113,6 +126,40 @@ async function callPairingRoute(input: {
     await dispose();
   }
 }
+
+describe("linked-environment management grant", () => {
+  it("allows a scoped bearer to list links and make a peer invitation", async () => {
+    const input = { scopes: [AuthPeerManageScope], subject: "ordinary-client" };
+    const list = await callPairingRoute({ ...input, method: "GET", path: PEER_LINKS_PATH });
+    expect(list.response.status).toBe(200);
+    expect(list.body).toEqual({ links: [], canManage: true });
+
+    const invite = await callPairingRoute({
+      ...input,
+      path: PEER_LINK_INVITE_PATH,
+      payload: { access: "read" },
+    });
+    expect(invite.response.status).toBe(200);
+    expect(invite.issue).toHaveBeenCalledWith({
+      scopes: [AuthPeerReadScope],
+      subject: PEER_LINK_SUBJECT,
+    });
+  });
+
+  it.each([
+    { scopes: [...AuthStandardClientScopes, AuthSettingsWriteScope] },
+    { scopes: [AuthPeerManageScope], sessionMethod: "browser-session-cookie" as const },
+  ])("denies a peer invitation without a direct management grant (%#)", async (input) => {
+    const result = await callPairingRoute({
+      ...input,
+      subject: "ordinary-client",
+      path: PEER_LINK_INVITE_PATH,
+      payload: { access: "read" },
+    });
+    expect(result.response.status).toBe(403);
+    expect(result.issue).not.toHaveBeenCalled();
+  });
+});
 
 describe("desktop peer client pairing routes", () => {
   it("issues a three-minute standard client credential on the explicitly scoped peer route", async () => {
@@ -155,7 +202,11 @@ describe("desktop peer client pairing routes", () => {
     expect(result.issue).not.toHaveBeenCalled();
   });
 
-  it.each([{ scopes: AuthStandardClientScopes }, { scopes: [AuthAccessWriteScope] }] as const)(
+  it.each([
+    { scopes: AuthStandardClientScopes },
+    { scopes: [AuthAccessWriteScope] },
+    { scopes: [...AuthStandardClientScopes, AuthPeerManageScope] },
+  ] as const)(
     "requires management and standard client scopes to request a credential (%#)",
     async ({ scopes }) => {
       const result = await callPairingRoute({ path: PEER_LINK_PAIR_CLIENT_PATH, scopes });

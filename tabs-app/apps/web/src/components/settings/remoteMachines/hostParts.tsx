@@ -1,3 +1,4 @@
+import { directPeerOrigin } from "@tabs/shared/hostClassification";
 import { QrCode } from "@tabs/shared/qrCode";
 import {
   CheckIcon,
@@ -173,6 +174,11 @@ export function AccessLevelPicker({
                 ? {}
                 : { title: "Open Tabs on the desktop app to make this kind of code." }),
             },
+            {
+              value: "peer-management",
+              label: ACCESS_LEVEL_COPY["peer-management"].short,
+              disabled: !isDesktop,
+            },
           ]}
         />
       </div>
@@ -219,6 +225,8 @@ function PairingCredential({ fresh }: { fresh: FreshPairing }) {
 /** The real one-time code, link and QR for the chosen address, plus the button that makes them. */
 export function PairingPanel({ host, level }: { host: HostAccess; level: HostAccessLevel }) {
   const { fresh, creating, chosen } = host;
+  const needsSecureAddress =
+    level === "peer-management" && chosen !== null && directPeerOrigin(chosen) === null;
   const left = useSecondsLeft(fresh?.expiresAt ?? null);
   const live = fresh && fresh.level === level ? fresh : null;
   const expired = live ? left === 0 : false;
@@ -228,7 +236,7 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
     <Button
       variant={live && !expired ? "outline" : "default"}
       size="sm"
-      disabled={!chosen || creating !== null}
+      disabled={!chosen || needsSecureAddress || creating !== null}
       aria-busy={creating === level}
       onClick={() => void host.createPairing(level)}
     >
@@ -249,6 +257,9 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
         <Hint>
           There is no address to pair with yet. Start Tabs on your network or Tailscale first.
         </Hint>
+      ) : null}
+      {needsSecureAddress ? (
+        <Hint>Choose an HTTPS or loopback address to make this code.</Hint>
       ) : null}
       {live ? (
         <MotionEnter key={live.credential} className="space-y-4">
@@ -282,7 +293,7 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
                 <Hint className="max-w-md">
                   {live.url
                     ? "On the other device, scan the QR code or paste the link into Add a machine. If you have the details separately, choose Enter an address and code."
-                    : `On the other desktop, choose Add a machine, then Enter an address and code. Enter ${live.address}, paste the code, and choose Request settings access.`}
+                    : `On the other desktop, choose Add a machine, then Enter an address and code. Enter ${live.address}, paste the code, and choose ${live.level === "peer-management" ? "Request linked-environment access" : "Request settings access"}.`}
                 </Hint>
               ) : (
                 <Hint>This code expired. Codes work once and last a few minutes.</Hint>

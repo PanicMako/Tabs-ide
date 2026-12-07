@@ -4,10 +4,11 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+const registerRemote = vi.hoisted(() => vi.fn(async () => "env-1"));
 vi.mock("~/connection/manualConnections", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/connection/manualConnections")>()),
   listManualConnections: async () => [],
-  registerManualRemote: async () => "env-1",
+  registerManualRemote: registerRemote,
   registerManualSsh: async () => "env-2",
 }));
 
@@ -124,6 +125,35 @@ it("disables SSH and T3 Code in the web build", async () => {
   await renderAdd();
   await expect.element(page.getByRole("button", { name: /Connect over SSH/ })).toBeDisabled();
   await expect.element(page.getByText(/Needs the Tabs desktop app/).first()).toBeVisible();
+});
+
+it("uses only the chosen linked-environment access when pairing a desktop", async () => {
+  vi.stubGlobal("desktopBridge", {});
+  const view = await renderAdd();
+  try {
+    await linkRow().click();
+    await page
+      .getByLabelText("Remote address", { exact: true })
+      .fill("https://worker.example.test");
+    await userEvent.keyboard("{Enter}");
+    await page.getByLabelText("Pairing code", { exact: true }).fill("test-code");
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("button", { name: /Request linked-environment access/ }).click();
+    await page.getByRole("button", { name: "Test and add" }).click();
+    await expect
+      .poll(() => registerRemote.mock.lastCall)
+      .toEqual([
+        {
+          host: "https://worker.example.test",
+          pairingCode: "test-code",
+          requestSettingsAccess: false,
+          requestPeerManagement: true,
+        },
+      ]);
+  } finally {
+    await view.unmount();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("labels the SSH fields, directs a port error to the port, and offers saved hosts on demand", async () => {

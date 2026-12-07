@@ -87,6 +87,9 @@ export function ConnectionsSettings() {
   const [remoteHost, setRemoteHost] = useState("");
   const [pairingCode, setPairingCode] = useState("");
   const [requestSettingsAccess, setRequestSettingsAccess] = useState(false);
+  const [requestPeerManagement, setRequestPeerManagement] = useState(false);
+  const peerManagementLabelId = useId();
+  const peerManagementDescriptionId = useId();
   const settingsAccessLabelId = useId();
   const settingsAccessDescriptionId = useId();
   const [sshHost, setSshHost] = useState("");
@@ -206,6 +209,7 @@ export function ConnectionsSettings() {
     setIsAddOpen(false);
     setPairingCode("");
     setRequestSettingsAccess(false);
+    setRequestPeerManagement(false);
     setUseT3Server(false);
   };
 
@@ -236,8 +240,9 @@ export function ConnectionsSettings() {
           host: remoteHost,
           pairingCode,
           requestSettingsAccess,
+          requestPeerManagement,
         });
-        if (requestSettingsAccess) {
+        if (requestSettingsAccess || requestPeerManagement) {
           disconnectEnvironmentApi(environmentId);
           setConnectedIds(new Set(connectedEnvironmentIds()));
         }
@@ -261,11 +266,13 @@ export function ConnectionsSettings() {
       toastManager.add({
         type: "success",
         title:
-          addMode === "remote" && requestSettingsAccess
-            ? "Settings access saved"
-            : "Environment connected",
+          addMode === "remote" && requestPeerManagement
+            ? "Linked-environment access saved"
+            : addMode === "remote" && requestSettingsAccess
+              ? "Settings access saved"
+              : "Environment connected",
         description:
-          addMode === "remote" && requestSettingsAccess
+          addMode === "remote" && (requestSettingsAccess || requestPeerManagement)
             ? "Select Connect on the saved environment to use the new permissions."
             : "The remote environment was verified and saved.",
       });
@@ -758,7 +765,10 @@ export function ConnectionsSettings() {
                             aria-describedby={settingsAccessDescriptionId}
                             checked={requestSettingsAccess}
                             disabled={isSavingConnection}
-                            onCheckedChange={setRequestSettingsAccess}
+                            onCheckedChange={(checked) => {
+                              setRequestSettingsAccess(checked);
+                              if (checked) setRequestPeerManagement(false);
+                            }}
                           />
                           <span className="space-y-1">
                             <span
@@ -773,6 +783,31 @@ export function ConnectionsSettings() {
                             >
                               Allows this device to edit settings, including Linear accounts and
                               project bindings. Use a code made with settings access on the host.
+                            </span>
+                          </span>
+                        </label>
+                        <label className="flex cursor-pointer items-start gap-2.5">
+                          <Checkbox
+                            className="mt-0.5"
+                            aria-labelledby={peerManagementLabelId}
+                            aria-describedby={peerManagementDescriptionId}
+                            checked={requestPeerManagement}
+                            disabled={isSavingConnection}
+                            onCheckedChange={(checked) => {
+                              setRequestPeerManagement(checked);
+                              if (checked) setRequestSettingsAccess(false);
+                            }}
+                          />
+                          <span className="space-y-1">
+                            <span id={peerManagementLabelId} className="block text-xs font-semibold">
+                              Request linked-environment access
+                            </span>
+                            <span
+                              id={peerManagementDescriptionId}
+                              className="block text-[11px] text-muted-foreground"
+                            >
+                              Allows this device to invite, link, and unlink environments. Use a
+                              code made with linked-environment access on the host.
                             </span>
                           </span>
                         </label>
