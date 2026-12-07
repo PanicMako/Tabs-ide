@@ -482,6 +482,8 @@ describe("Notification Overlay Integration & Behavior Suite", () => {
 
     expect(html).toMatch(/\.toast-footer\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/);
     expect(html).toContain('<div class="toast-footer">${actionsHtml}${stackBadgeHtml}</div>');
+    expect(html).toMatch(/\.toast-title\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
+    expect(html).toMatch(/\.btn\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/);
     // The badge no longer pins itself to its own line.
     expect(html).not.toMatch(/\.stack-badge\s*\{[^}]*align-self:\s*flex-start/);
   });

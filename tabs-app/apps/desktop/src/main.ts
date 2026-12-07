@@ -59,9 +59,14 @@ import { AgentsWindowManager } from "./agentsWindowManager";
 import { isLightDesktopTheme } from "./desktopTheme";
 import { desktopZoomFactor, desktopZoomMenu } from "./desktopZoom";
 import { resolveDesktopMenuLocale, translateDesktopMenu } from "./desktopMenuI18n";
-import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
+import {
+  publishWindowFullscreen,
+  resolveDesktopTitleBarOptions,
+  updateWindowControlsOverlay,
+} from "./windowTitleBar";
 import { DataRecovery } from "./dataRecovery";
 import { probeBrowserReadiness } from "./browserReadiness";
+import { BROWSER_CAPTURE_PREVIEW_SCHEME, BrowserCapturePreviews } from "./browserCapturePreviews";
 import type {
   BrowserComparisonInput,
   DesktopPreviewTunnelTarget,
@@ -170,6 +175,7 @@ import {
 import { CodeHostManager, resolveCodeHostConfig } from "./codeHostManager";
 import { clearLegacyEditorCaches } from "./editorCache";
 import { BrowserHostManager } from "./browserHostManager";
+import { BrowserRecordingPermission } from "./browserRecordingPermission";
 import {
   DesktopLoopbackTunnel,
   PREVIEW_TUNNEL_ACCESS_RESPONSE_CHANNEL,
@@ -299,6 +305,7 @@ const CODE_HOST_GET_STATE_CHANNEL = "desktop:code-host:get-state";
 const CODE_HOST_ENSURE_SESSION_CHANNEL = "desktop:code-host:ensure-session";
 const CODE_HOST_ACTIVATE_SESSION_CHANNEL = "desktop:code-host:activate-session";
 const CODE_HOST_HIDE_SESSION_CHANNEL = "desktop:code-host:hide-session";
+const CODE_HOST_SETTINGS_OPEN_CHANNEL = "desktop:code-host:settings-open";
 const CODE_HOST_CAPTURE_SESSION_CHANNEL = "desktop:code-host:capture-session";
 const CODE_HOST_OPEN_FILE_CHANNEL = "desktop:code-host:open-file";
 const CODE_HOST_SET_BOUNDS_CHANNEL = "desktop:code-host:set-bounds";
@@ -374,6 +381,11 @@ const BROWSER_HOST_CAPTURE_SESSION_CHANNEL = "desktop:browser-host:capture-sessi
 const BROWSER_HOST_CAPTURE_SCREENSHOT_CHANNEL = "desktop:browser-host:capture-screenshot";
 const BROWSER_HOST_MEDIA_SOURCE_CHANNEL = "desktop:browser-host:media-source";
 const BROWSER_HOST_SAVE_RECORDING_CHANNEL = "desktop:browser-host:save-recording";
+const BROWSER_HOST_EXPORT_CAPTURE_CHANNEL = "desktop:browser-host:export-capture";
+const BROWSER_HOST_LIST_CAPTURES_CHANNEL = "desktop:browser-host:list-captures";
+const BROWSER_HOST_PREVIEW_CAPTURE_CHANNEL = "desktop:browser-host:preview-capture";
+const BROWSER_HOST_OPEN_CAPTURE_CHANNEL = "desktop:browser-host:open-capture";
+const BROWSER_HOST_DELETE_CAPTURES_CHANNEL = "desktop:browser-host:delete-captures";
 const BROWSER_HOST_PICK_ELEMENT_CHANNEL = "desktop:browser-host:pick-element";
 const BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL = "desktop:browser-host:reveal-artifact";
 const BROWSER_HOST_COPY_ARTIFACT_CHANNEL = "desktop:browser-host:copy-artifact";
@@ -793,6 +805,10 @@ const browserHostManager = new BrowserHostManager(
   nativeViewCoordinator,
   loopbackTunnel,
 );
+const browserCapturePreviews = new BrowserCapturePreviews((key) =>
+  browserHostManager.resolveCapturePath(key),
+);
+const browserRecordingPermission = new BrowserRecordingPermission();
 const extensionViewManager = new ExtensionViewManager(
   () => mainWindow,
   nativeViewCoordinator,
@@ -1312,6 +1328,10 @@ function recoverFailedUpdateInstall(message: string): void {
 
 function registerPrivilegedSchemes(): void {
   protocol.registerSchemesAsPrivileged([
+    {
+      scheme: BROWSER_CAPTURE_PREVIEW_SCHEME,
+      privileges: { standard: true, secure: true, stream: true },
+    },
     {
       scheme: "tabs-extension",
       privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -4242,6 +4262,12 @@ function registerIpcHandlers(): void {
     codeHostManager.hideActiveSession();
   });
 
+  ipcMain.removeHandler(CODE_HOST_SETTINGS_OPEN_CHANNEL);
+  handleTabsIpc(CODE_HOST_SETTINGS_OPEN_CHANNEL, (event, open: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof open !== "boolean") return;
+    codeHostManager.setSettingsOpen(open);
+  });
+
   ipcMain.removeHandler(CODE_HOST_CAPTURE_SESSION_CHANNEL);
   handleTabsIpc(CODE_HOST_CAPTURE_SESSION_CHANNEL, async (_event, input: unknown) => {
     if (
@@ -5052,7 +5078,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(BROWSER_HOST_MEDIA_SOURCE_CHANNEL);
-  handleTabsIpc(BROWSER_HOST_MEDIA_SOURCE_CHANNEL, async (_event, input: unknown) => {
+  handleTabsIpc(BROWSER_HOST_MEDIA_SOURCE_CHANNEL, async (event, input: unknown) => {
     if (
       typeof input !== "object" ||
       input === null ||
@@ -5060,10 +5086,17 @@ function registerIpcHandlers(): void {
     ) {
       throw new Error("Invalid browser media-source request.");
     }
-    return browserHostManager.getMediaSourceId({
-      projectId: (input as { projectId: string }).projectId,
-      sessionId: readBrowserSessionId(input),
-    });
+    const frame = event.senderFrame;
+    if (!frame) throw new Error("The browser recording renderer is unavailable.");
+    const sourceId = browserHostManager.getMediaSourceId(
+      {
+        projectId: (input as { projectId: string }).projectId,
+        sessionId: readBrowserSessionId(input),
+      },
+      event.sender,
+    );
+    browserRecordingPermission.authorize(frame);
+    return sourceId;
   });
 
   ipcMain.removeHandler(BROWSER_HOST_SAVE_RECORDING_CHANNEL);
@@ -5127,6 +5160,56 @@ function registerIpcHandlers(): void {
   ipcMain.removeAllListeners(BROWSER_ANNOTATION_GUEST_EVENT);
   ipcMain.on(BROWSER_ANNOTATION_GUEST_EVENT, (event, input: unknown) => {
     browserHostManager.receiveAnnotationEditorEvent(event.sender, event.senderFrame, input);
+  });
+
+  ipcMain.removeHandler(BROWSER_HOST_EXPORT_CAPTURE_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_EXPORT_CAPTURE_CHANNEL, async (_event, input: unknown) => {
+    const exportRequest = input as {
+      path?: unknown;
+      action?: unknown;
+      folder?: unknown;
+      name?: unknown;
+    } | null;
+    if (typeof exportRequest?.path === "string") {
+      const { path, action, folder, name } = exportRequest;
+      if (action === "copy") return browserHostManager.exportCapture({ path, action });
+      if (
+        action === "save" &&
+        typeof folder === "string" &&
+        (name === undefined || typeof name === "string")
+      ) {
+        return browserHostManager.exportCapture({
+          path,
+          action,
+          folder,
+          ...(name !== undefined ? { name } : {}),
+        });
+      }
+    }
+    throw new Error("Invalid browser capture export request.");
+  });
+
+  ipcMain.removeHandler(BROWSER_HOST_LIST_CAPTURES_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_LIST_CAPTURES_CHANNEL, () => browserHostManager.listCaptures());
+
+  ipcMain.removeHandler(BROWSER_HOST_PREVIEW_CAPTURE_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_PREVIEW_CAPTURE_CHANNEL, (_event, key: unknown) => {
+    if (typeof key !== "string") throw new Error("Invalid browser capture selection.");
+    return browserCapturePreviews.createUrl(key);
+  });
+
+  ipcMain.removeHandler(BROWSER_HOST_OPEN_CAPTURE_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_OPEN_CAPTURE_CHANNEL, (_event, name: unknown) => {
+    if (typeof name !== "string") throw new Error("Invalid browser capture name.");
+    return browserHostManager.openCapture(name);
+  });
+
+  ipcMain.removeHandler(BROWSER_HOST_DELETE_CAPTURES_CHANNEL);
+  handleTabsIpc(BROWSER_HOST_DELETE_CAPTURES_CHANNEL, (_event, names: unknown) => {
+    if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) {
+      throw new Error("Invalid browser capture selection.");
+    }
+    return browserHostManager.deleteCaptures(names);
   });
 
   ipcMain.removeHandler(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL);
@@ -5657,6 +5740,7 @@ function createPopoutWindow(
     if (icon) window.setAppDetails(windowsAppDetails(icon));
   }
   popoutWindows.add(window);
+  publishWindowFullscreen(window);
   popoutWindowUrls.set(window, resolvedUrl);
   window.on("closed", () => {
     popoutWindows.delete(window);
@@ -5722,6 +5806,7 @@ function createTabsWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  publishWindowFullscreen(window);
 
   if (process.platform === "win32") {
     const icon = resolveIconPath("ico");
@@ -6465,6 +6550,10 @@ if (clerkBridge.isPrimaryInstance) {
       registerAgentStopAllShortcut();
       configureApplicationMenu();
       registerDesktopProtocol();
+      browserCapturePreviews.register();
+      void browserHostManager.purgeExpiredRecordingCopies().catch((error) => {
+        console.warn("[browser] Could not clear expired recording copies:", error);
+      });
       if (dataRecoveryStartupError) {
         void bootstrap().catch((error) => handleFatalStartupError("recovery", error));
         return;
@@ -6502,9 +6591,20 @@ if (clerkBridge.isPrimaryInstance) {
       session.defaultSession.setPermissionRequestHandler(
         (webContents, permission, callback, details) => {
           if (permission === "media") {
-            const mediaTypes = "mediaTypes" in details ? (details.mediaTypes ?? []) : [];
+            const mediaTypes = "mediaTypes" in details ? details.mediaTypes : undefined;
+            if (webContents && !webContents.isDestroyed() && details.isMainFrame) {
+              const frame = webContents.mainFrame;
+              if (
+                isTrustedTabsSender({ sender: webContents, senderFrame: frame }) &&
+                browserRecordingPermission.consume(frame, mediaTypes)
+              ) {
+                callback(true);
+                return;
+              }
+            }
             callback(
               isAppWindow(webContents) &&
+                mediaTypes !== undefined &&
                 mediaTypes.length > 0 &&
                 mediaTypes.every((type) => type === "audio"),
             );

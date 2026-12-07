@@ -312,17 +312,18 @@
       }
 
       .toast-title {
+        min-width: 0;
         font-size: 13.5px;
         font-weight: 600;
         line-height: 1.35;
-        word-break: break-word;
+        overflow-wrap: anywhere;
       }
 
       .toast-description {
         font-size: 12.5px;
         line-height: 1.4;
         color: var(--muted);
-        word-break: break-word;
+        overflow-wrap: anywhere;
         user-select: text;
         -webkit-user-select: text;
       }
@@ -330,6 +331,8 @@
       .toast-actions {
         display: flex;
         align-items: center;
+        min-width: 0;
+        max-width: 100%;
         gap: 6px;
         margin-top: 8px;
       }
@@ -374,6 +377,9 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
         font-size: 12px;
         font-weight: 500;
         padding: 4px 10px;

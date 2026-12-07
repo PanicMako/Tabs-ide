@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { exposeClerkBridge } from "@clerk/electron/preload";
+import { WINDOW_FULLSCREEN_CHANNEL } from "./windowTitleBar";
 import type {
   CodeRailPresentation,
   DesktopBridge,
@@ -109,6 +110,7 @@ const CODE_HOST_GET_STATE_CHANNEL = "desktop:code-host:get-state";
 const CODE_HOST_ENSURE_SESSION_CHANNEL = "desktop:code-host:ensure-session";
 const CODE_HOST_ACTIVATE_SESSION_CHANNEL = "desktop:code-host:activate-session";
 const CODE_HOST_HIDE_SESSION_CHANNEL = "desktop:code-host:hide-session";
+const CODE_HOST_SETTINGS_OPEN_CHANNEL = "desktop:code-host:settings-open";
 const CODE_HOST_CAPTURE_SESSION_CHANNEL = "desktop:code-host:capture-session";
 const CODE_HOST_OPEN_FILE_CHANNEL = "desktop:code-host:open-file";
 const CODE_HOST_SET_BOUNDS_CHANNEL = "desktop:code-host:set-bounds";
@@ -174,6 +176,11 @@ const BROWSER_HOST_CAPTURE_SESSION_CHANNEL = "desktop:browser-host:capture-sessi
 const BROWSER_HOST_CAPTURE_SCREENSHOT_CHANNEL = "desktop:browser-host:capture-screenshot";
 const BROWSER_HOST_MEDIA_SOURCE_CHANNEL = "desktop:browser-host:media-source";
 const BROWSER_HOST_SAVE_RECORDING_CHANNEL = "desktop:browser-host:save-recording";
+const BROWSER_HOST_EXPORT_CAPTURE_CHANNEL = "desktop:browser-host:export-capture";
+const BROWSER_HOST_LIST_CAPTURES_CHANNEL = "desktop:browser-host:list-captures";
+const BROWSER_HOST_PREVIEW_CAPTURE_CHANNEL = "desktop:browser-host:preview-capture";
+const BROWSER_HOST_OPEN_CAPTURE_CHANNEL = "desktop:browser-host:open-capture";
+const BROWSER_HOST_DELETE_CAPTURES_CHANNEL = "desktop:browser-host:delete-captures";
 const BROWSER_HOST_PICK_ELEMENT_CHANNEL = "desktop:browser-host:pick-element";
 const BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL = "desktop:browser-host:reveal-artifact";
 const BROWSER_HOST_COPY_ARTIFACT_CHANNEL = "desktop:browser-host:copy-artifact";
@@ -231,6 +238,14 @@ ipcRenderer.on(DEVICE_SCREENSHOT_AUTHORIZATION_CHANNEL, (_event, id: unknown) =>
     .catch(() => undefined);
 });
 
+let windowFullscreen: boolean | undefined;
+const fullscreenListeners = new Set<() => void>();
+ipcRenderer.on(WINDOW_FULLSCREEN_CHANNEL, (_event, fullscreen: unknown) => {
+  if (typeof fullscreen !== "boolean" || fullscreen === windowFullscreen) return;
+  windowFullscreen = fullscreen;
+  for (const listener of fullscreenListeners) listener();
+});
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   writeClipboardText: (text) => ipcRenderer.invoke(WRITE_CLIPBOARD_TEXT_CHANNEL, text),
   readClipboardText: (type) => ipcRenderer.invoke(READ_CLIPBOARD_TEXT_CHANNEL, type),
@@ -240,6 +255,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(DESKTOP_CAPTURE_REQUEST_PERMISSION_CHANNEL),
   captureDesktopScreen: (options) => ipcRenderer.invoke(DESKTOP_CAPTURE_SCREEN_CHANNEL, options),
   getClientPlatform: () => process.platform,
+  getWindowFullscreen: () => windowFullscreen,
+  onWindowFullscreenChange: (listener) => {
+    fullscreenListeners.add(listener);
+    return () => void fullscreenListeners.delete(listener);
+  },
   getInstallerCleanupCandidate: () => ipcRenderer.invoke("desktop:installer-cleanup:candidate"),
   trashInstalledDmg: () => ipcRenderer.invoke("desktop:installer-cleanup:trash"),
   getBuildInfo: () => ipcRenderer.invoke("desktop:build-info"),
@@ -404,6 +424,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ensureCodeSession: (input) => ipcRenderer.invoke(CODE_HOST_ENSURE_SESSION_CHANNEL, input),
   activateCodeSession: (input) => ipcRenderer.invoke(CODE_HOST_ACTIVATE_SESSION_CHANNEL, input),
   hideCodeSession: () => ipcRenderer.invoke(CODE_HOST_HIDE_SESSION_CHANNEL),
+  setCodeSettingsOpen: (open) => ipcRenderer.invoke(CODE_HOST_SETTINGS_OPEN_CHANNEL, open),
   captureBrowserSession: (input) => ipcRenderer.invoke(BROWSER_HOST_CAPTURE_SESSION_CHANNEL, input),
   captureCodeSession: (input) => ipcRenderer.invoke(CODE_HOST_CAPTURE_SESSION_CHANNEL, input),
   openCodeFile: (input) => ipcRenderer.invoke(CODE_HOST_OPEN_FILE_CHANNEL, input),
@@ -562,6 +583,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(BROWSER_HOST_CAPTURE_SCREENSHOT_CHANNEL, input),
   getBrowserMediaSourceId: (input) => ipcRenderer.invoke(BROWSER_HOST_MEDIA_SOURCE_CHANNEL, input),
   saveBrowserRecording: (input) => ipcRenderer.invoke(BROWSER_HOST_SAVE_RECORDING_CHANNEL, input),
+  exportBrowserCapture: (input) => ipcRenderer.invoke(BROWSER_HOST_EXPORT_CAPTURE_CHANNEL, input),
+  listBrowserCaptures: () => ipcRenderer.invoke(BROWSER_HOST_LIST_CAPTURES_CHANNEL),
+  getBrowserCapturePreviewUrl: (key) =>
+    ipcRenderer.invoke(BROWSER_HOST_PREVIEW_CAPTURE_CHANNEL, key),
+  openBrowserCapture: (name) => ipcRenderer.invoke(BROWSER_HOST_OPEN_CAPTURE_CHANNEL, name),
+  deleteBrowserCaptures: (names) => ipcRenderer.invoke(BROWSER_HOST_DELETE_CAPTURES_CHANNEL, names),
   pickBrowserElement: (input) => ipcRenderer.invoke(BROWSER_HOST_PICK_ELEMENT_CHANNEL, input),
   browserAnnotationEditor: {
     open: (input) => ipcRenderer.invoke(BROWSER_ANNOTATION_OPEN, input),
