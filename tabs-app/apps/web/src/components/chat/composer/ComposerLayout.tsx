@@ -37,6 +37,7 @@ export interface ComposerSlots {
   readonly planSidebar: ReactNode;
   readonly contextMeter: ReactNode;
   readonly pendingPanels: ReactNode;
+  readonly pendingQuestion?: ReactNode;
   readonly attachments: ReactNode;
   readonly editor: ReactNode;
   readonly dictation: ReactNode;
@@ -291,63 +292,73 @@ export function ComposerLayout(props: ComposerLayoutProps) {
           reducedMotion={reducedMotion}
         />
       )}
-      <div
-        ref={props.cardRef}
-        data-chat-composer-card="true"
-        data-shape="preview"
-        data-compact={props.compact ? "true" : undefined}
-        className={cn(
-          "composer-card",
-          props.isDragOver && "composer-card-drop",
-          props.frameClassName,
-        )}
-      >
-        {slots.banner}
-        {slots.pendingPanels}
-        <div className="composer-prompt">
-          {slots.attachments}
-          <div className="min-w-0">{slots.editor}</div>
+      {slots.pendingQuestion}
+      {slots.pendingQuestion ? (
+        <div className="composer-card composer-waiting" data-shape="preview">
+          <span role="status" className="min-w-0 text-sm text-muted-foreground">
+            {t("Waiting for your answer")}
+          </span>
+          {slots.primaryAction}
         </div>
-        <div ref={props.controlsRef} data-chat-composer-footer="true" className="composer-row">
-          <div className="composer-essentials">
-            <span data-composer-stagger>{slots.model}</span>
-            {props.compact && slots.modeAccess ? (
-              <span data-composer-stagger>{slots.modeAccess}</span>
-            ) : (
-              <>
-                <span data-composer-stagger>
-                  <ModeWord
-                    interactionMode={props.interactionMode}
-                    onToggle={props.onToggleInteractionMode}
-                  />
-                </span>
-                <span className="composer-joiner" data-composer-stagger>
-                  {t("with")}
-                </span>
-                <span data-composer-stagger>{slots.runtime}</span>
-              </>
-            )}
-            {slots.planSidebar}
+      ) : (
+        <div
+          ref={props.cardRef}
+          data-chat-composer-card="true"
+          data-shape="preview"
+          data-compact={props.compact ? "true" : undefined}
+          className={cn(
+            "composer-card",
+            props.isDragOver && "composer-card-drop",
+            props.frameClassName,
+          )}
+        >
+          {slots.banner}
+          {slots.pendingPanels}
+          <div className="composer-prompt">
+            {slots.attachments}
+            <div className="min-w-0">{slots.editor}</div>
           </div>
-          <div className="composer-tools" data-composer-stagger>
-            {slots.contextMeter}
-            <DraftsButton
-              drafts={props.drafts}
-              open={sheet === "drafts"}
-              onToggle={() => toggleSheet("drafts")}
-            />
-            {(attachButton || props.queue) && (
-              <FoldedTools reducedMotion={reducedMotion}>
-                {attachButton}
-                {props.queue && sendLaterButton}
-              </FoldedTools>
-            )}
-            <SpeakOrSend slots={slots} />
+          <div ref={props.controlsRef} data-chat-composer-footer="true" className="composer-row">
+            <div className="composer-essentials">
+              <span data-composer-stagger>{slots.model}</span>
+              {props.compact && slots.modeAccess ? (
+                <span data-composer-stagger>{slots.modeAccess}</span>
+              ) : (
+                <>
+                  <span data-composer-stagger>
+                    <ModeWord
+                      interactionMode={props.interactionMode}
+                      onToggle={props.onToggleInteractionMode}
+                    />
+                  </span>
+                  <span className="composer-joiner" data-composer-stagger>
+                    {t("with")}
+                  </span>
+                  <span data-composer-stagger>{slots.runtime}</span>
+                </>
+              )}
+              {slots.planSidebar}
+            </div>
+            <div className="composer-tools" data-composer-stagger>
+              {slots.contextMeter}
+              <DraftsButton
+                drafts={props.drafts}
+                open={sheet === "drafts"}
+                onToggle={() => toggleSheet("drafts")}
+              />
+              {(attachButton || props.queue) && (
+                <FoldedTools reducedMotion={reducedMotion}>
+                  {attachButton}
+                  {props.queue && sendLaterButton}
+                </FoldedTools>
+              )}
+              <SpeakOrSend slots={slots} />
+            </div>
           </div>
+          <WorkspaceRow slots={slots} />
+          {slots.lengthValidation}
         </div>
-        <WorkspaceRow slots={slots} />
-        {slots.lengthValidation}
-      </div>
+      )}
     </div>
   );
 }

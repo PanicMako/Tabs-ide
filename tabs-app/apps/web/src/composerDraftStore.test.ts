@@ -357,6 +357,74 @@ describe("composerDraftStore syncPersistedAttachments", () => {
   });
 });
 
+describe("composerDraftStore prompt updates", () => {
+  const threadId = ThreadId.makeUnsafe("thread-prompt-updates");
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetComposerDraftStore();
+  });
+
+  afterEach(() => {
+    resetComposerDraftStore();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+
+  it("does not publish a draft update if the editor text is unchanged", () => {
+    const { setPrompt } = useComposerDraftStore.getState();
+    setPrompt(threadId, "draft text");
+    const listener = vi.fn();
+    const unsubscribe = useComposerDraftStore.subscribe(listener);
+
+    setPrompt(threadId, "draft text");
+
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("serializes attached images once after a burst of prompt edits", () => {
+    const { setPrompt } = useComposerDraftStore.getState();
+    setPrompt(threadId, "first draft");
+    const attachment = {
+      id: "draft-image",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,AQID",
+    };
+    const serializeAttachment = vi.fn(() => attachment);
+    useComposerDraftStore.setState((state) => ({
+      draftsByThreadId: {
+        ...state.draftsByThreadId,
+        [threadId]: {
+          ...state.draftsByThreadId[threadId]!,
+          persistedAttachments: [{ ...attachment, toJSON: serializeAttachment }],
+        },
+      },
+    }));
+
+    setPrompt(threadId, "updated draft");
+    setPrompt(threadId, "latest draft");
+
+    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]?.prompt).toBe(
+      "latest draft",
+    );
+    expect(serializeAttachment).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(300);
+
+    expect(serializeAttachment).toHaveBeenCalledTimes(1);
+    expect(
+      useComposerDraftStore.persist.getOptions().storage?.getItem(COMPOSER_DRAFT_STORAGE_KEY),
+    ).toMatchObject({
+      state: {
+        draftsByThreadId: { [threadId]: { prompt: "latest draft", attachments: [attachment] } },
+      },
+    });
+  });
+});
+
 describe("composerDraftStore terminal contexts", () => {
   const threadId = ThreadId.makeUnsafe("thread-dedupe");
 

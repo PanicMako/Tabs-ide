@@ -39,6 +39,100 @@
   backdrop-filter: blur(24px) saturate(1.2);
 }
 
+.composer-question {
+  display: flex;
+  max-height: min(34rem, max(12rem, 62dvh));
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background-color: var(--card);
+  padding: clamp(12px, 2.5vw, 18px);
+}
+
+.composer-question-title {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.composer-question-options {
+  display: grid;
+  gap: 3px;
+}
+
+html .composer-question-option {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-joined) !important;
+  padding: 6px 8px;
+  color: var(--foreground);
+  font-size: 13px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.composer-question-option:enabled {
+  cursor: pointer;
+}
+
+.composer-question-option:enabled:hover,
+.composer-question-option.is-selected {
+  background-color: var(--muted);
+}
+
+.composer-question-option.is-selected {
+  border-color: var(--border);
+}
+
+.composer-question-option:focus-visible,
+.composer-question-reply:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+html .composer-question-option kbd {
+  display: grid;
+  min-width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-joined) !important;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-question-reply {
+  display: flex;
+  min-width: min(100%, 12rem);
+  flex: 1 1 15rem;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-joined);
+  padding: 9px 10px;
+}
+
+.composer-waiting {
+  flex-direction: row;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 5px 14px;
+}
+
 /* The prompt: always the card's full width. */
 .composer-prompt {
   display: flex;

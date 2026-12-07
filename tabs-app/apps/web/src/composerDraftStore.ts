@@ -53,15 +53,17 @@ export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
 const COMPOSER_PERSIST_DEBOUNCE_MS = 300;
 
-const composerDebouncedStorage = createDebouncedStorage(
+const composerJsonStorage = createJSONStorage<PersistedComposerDraftStoreState>(() =>
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
-  COMPOSER_PERSIST_DEBOUNCE_MS,
 );
+// Queue the snapshot before serializing so typing does not re-encode persisted image data.
+const composerDebouncedStorage =
+  composerJsonStorage && createDebouncedStorage(composerJsonStorage, COMPOSER_PERSIST_DEBOUNCE_MS);
 
 // Flush pending composer draft writes before page unload to prevent data loss.
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
-    composerDebouncedStorage.flush();
+    composerDebouncedStorage?.flush();
   });
 }
 
@@ -708,10 +710,7 @@ function legacyToModelSelectionByProvider(
 }
 
 export function deriveEffectiveComposerModelState(input: {
-  draft:
-    | Pick<ComposerThreadDraftState, "modelSelectionByProvider" | "activeProvider">
-    | null
-    | undefined;
+  draft: Pick<ComposerThreadDraftState, "modelSelectionByProvider"> | null | undefined;
   providers: ReadonlyArray<ServerProvider>;
   selectedProvider: ProviderKind;
   threadModelSelection: ModelSelection | null | undefined;
@@ -1369,7 +1368,7 @@ function verifyPersistedAttachments(
 ): void {
   let persistedIdSet = new Set<string>();
   try {
-    composerDebouncedStorage.flush();
+    composerDebouncedStorage?.flush();
     persistedIdSet = new Set(readPersistedAttachmentIdsFromStorage(threadId));
   } catch {
     persistedIdSet = new Set();
@@ -1813,7 +1812,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
         });
       },
       setPrompt: (threadId, prompt) => {
-        if (threadId.length === 0) {
+        if (threadId.length === 0 || (get().draftsByThreadId[threadId]?.prompt ?? "") === prompt) {
           return;
         }
         set((state) => {
@@ -2513,7 +2512,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
     {
       name: COMPOSER_DRAFT_STORAGE_KEY,
       version: COMPOSER_DRAFT_STORAGE_VERSION,
-      storage: createJSONStorage(() => composerDebouncedStorage),
+      storage: composerDebouncedStorage,
       migrate: migratePersistedComposerDraftStoreState,
       partialize: partializeComposerDraftStoreState,
       merge: (persistedState, currentState) => {
@@ -2551,12 +2550,14 @@ export function useEffectiveComposerModelState(input: {
   isNewThread?: boolean;
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
-  const draft = useComposerThreadDraft(input.threadId);
+  const modelSelectionByProvider = useComposerDraftStore(
+    (state) => state.draftsByThreadId[input.threadId]?.modelSelectionByProvider,
+  );
 
   return useMemo(
     () =>
       deriveEffectiveComposerModelState({
-        draft,
+        draft: modelSelectionByProvider ? { modelSelectionByProvider } : null,
         providers: input.providers,
         selectedProvider: input.selectedProvider,
         threadModelSelection: input.threadModelSelection,
@@ -2565,7 +2566,7 @@ export function useEffectiveComposerModelState(input: {
         settings: input.settings,
       }),
     [
-      draft,
+      modelSelectionByProvider,
       input.providers,
       input.settings,
       input.projectModelSelection,

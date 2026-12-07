@@ -1,194 +1,219 @@
-import { type ApprovalRequestId } from "@tabs/contracts";
-import { memo, useCallback, useEffect, useRef } from "react";
-import { type PendingUserInput } from "../../session-logic";
 import {
-  derivePendingUserInputProgress,
-  type PendingUserInputDraftAnswer,
-} from "../../pendingUserInput";
-import { CheckIcon } from "lucide-react";
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MessageCircleQuestionIcon,
+  PencilIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useId,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { cn } from "~/lib/utils";
-import "./conversation-cards.css";
+import { useT } from "~/i18n/I18nProvider";
+import { Button } from "../ui/button";
 
 interface PendingUserInputPanelProps {
-  pendingUserInputs: PendingUserInput[];
-  respondingRequestIds: ApprovalRequestId[];
-  answers: Record<string, PendingUserInputDraftAnswer>;
-  attachedQuestionIds?: ReadonlySet<string>;
-  questionIndex: number;
+  progress: PendingUserInputProgress;
+  questionCount: number;
+  isResponding: boolean;
+  nextDisabled: boolean;
+  editor: ReactNode;
+  attachments?: ReactNode;
+  tools?: ReactNode;
   onSelectOption: (questionId: string, optionLabel: string, optionValue?: string) => void;
   onAdvance: () => void;
+  onPrevious: () => void;
 }
 
-export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
-  pendingUserInputs,
-  respondingRequestIds,
-  answers,
-  attachedQuestionIds,
-  questionIndex,
-  onSelectOption,
-  onAdvance,
-}: PendingUserInputPanelProps) {
-  if (pendingUserInputs.length === 0) return null;
-  const activePrompt = pendingUserInputs[0];
-  if (!activePrompt) return null;
-
-  return (
-    <ComposerPendingUserInputCard
-      key={activePrompt.requestId}
-      prompt={activePrompt}
-      isResponding={respondingRequestIds.includes(activePrompt.requestId)}
-      answers={answers}
-      {...(attachedQuestionIds ? { attachedQuestionIds } : {})}
-      questionIndex={questionIndex}
-      onSelectOption={onSelectOption}
-      onAdvance={onAdvance}
-    />
-  );
-});
-
-const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
-  prompt,
+export function ComposerPendingUserInputPanel({
+  progress,
+  questionCount,
   isResponding,
-  answers,
-  attachedQuestionIds,
-  questionIndex,
+  nextDisabled,
+  editor,
+  attachments,
+  tools,
   onSelectOption,
   onAdvance,
-}: {
-  prompt: PendingUserInput;
-  isResponding: boolean;
-  answers: Record<string, PendingUserInputDraftAnswer>;
-  attachedQuestionIds?: ReadonlySet<string>;
-  questionIndex: number;
-  onSelectOption: (questionId: string, optionLabel: string, optionValue?: string) => void;
-  onAdvance: () => void;
-}) {
-  const progress = derivePendingUserInputProgress(
-    prompt.questions,
-    answers,
-    questionIndex,
-    attachedQuestionIds,
-  );
-  const activeQuestion = progress.activeQuestion;
-  const autoAdvanceTimerRef = useRef<number | null>(null);
-  const onAdvanceRef = useRef(onAdvance);
+  onPrevious,
+}: PendingUserInputPanelProps) {
+  const t = useT();
+  const headingId = useId();
+  const question = progress.activeQuestion;
+  const pendingSelection = useRef<{ questionId: string; label: string } | null>(null);
+  const questionTitle = useRef<HTMLHeadingElement>(null);
+  const focusNextQuestion = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!focusNextQuestion.current) return;
+    focusNextQuestion.current = false;
+    questionTitle.current?.focus();
+  }, [question?.id]);
+
   useEffect(() => {
-    onAdvanceRef.current = onAdvance;
-  }, [onAdvance]);
+    const selection = pendingSelection.current;
+    if (!selection) return;
+    if (selection.questionId !== question?.id || selection.label !== progress.selectedOptionLabel) {
+      pendingSelection.current = null;
+      return;
+    }
+    if (nextDisabled) return;
+    // The selected answer is committed. Advance without waiting on an animation or timer.
+    pendingSelection.current = null;
+    focusNextQuestion.current = !progress.isLastQuestion;
+    onAdvance();
+  }, [nextDisabled, onAdvance, progress, question?.id]);
 
-  // Clear auto-advance timer on unmount
-  useEffect(() => {
-    return () => {
-      if (autoAdvanceTimerRef.current !== null) {
-        window.clearTimeout(autoAdvanceTimerRef.current);
-        autoAdvanceTimerRef.current = null;
-      }
-    };
-  }, [activeQuestion?.id]);
+  if (!question) return null;
 
-  const selectOptionAndAutoAdvance = useCallback(
-    (questionId: string, optionLabel: string, optionValue?: string) => {
-      onSelectOption(questionId, optionLabel, optionValue);
-      if (autoAdvanceTimerRef.current !== null) {
-        window.clearTimeout(autoAdvanceTimerRef.current);
-      }
-      autoAdvanceTimerRef.current = window.setTimeout(() => {
-        autoAdvanceTimerRef.current = null;
-        onAdvanceRef.current();
-      }, 200);
-    },
-    [onSelectOption],
-  );
-
-  // Keyboard shortcut: number keys 1-9 select corresponding option and auto-advance.
-  // Works even when the Lexical composer (contenteditable) has focus — the composer
-  // doubles as a custom-answer field during user input, and when it's empty the digit
-  // keys should pick options instead of typing into the editor.
-  useEffect(() => {
-    if (!activeQuestion || isResponding) return;
-    const handler = (event: globalThis.KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-        return;
-      }
-      // If the user has started typing a custom answer in the contenteditable
-      // composer, let digit keys pass through so they can type numbers.
-      if (target instanceof HTMLElement && target.isContentEditable) {
-        const hasCustomText = progress.customAnswer.length > 0;
-        if (hasCustomText) return;
-      }
-      const digit = Number.parseInt(event.key, 10);
-      if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
-      const optionIndex = digit - 1;
-      if (optionIndex >= activeQuestion.options.length) return;
-      const option = activeQuestion.options[optionIndex];
-      if (!option) return;
-      event.preventDefault();
-      selectOptionAndAutoAdvance(activeQuestion.id, option.label, option.value);
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [activeQuestion, isResponding, selectOptionAndAutoAdvance, progress.customAnswer.length]);
-
-  if (!activeQuestion) {
-    return null;
-  }
+  const submit = () => {
+    pendingSelection.current = null;
+    focusNextQuestion.current = !progress.isLastQuestion;
+    onAdvance();
+  };
+  const selectOption = (option: (typeof question.options)[number]) => {
+    pendingSelection.current = { questionId: question.id, label: option.label };
+    onSelectOption(question.id, option.label, option.value);
+  };
+  const onShortcut = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      isResponding ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      !/^[1-9]$/.test(event.key) ||
+      (event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.matches("input, textarea, select")))
+    ) {
+      return;
+    }
+    const option = question.options[Number(event.key) - 1];
+    if (!option) return;
+    event.preventDefault();
+    selectOption(option);
+  };
 
   return (
-    <div className="px-4 py-3 sm:px-5">
-      <div className="flex items-baseline gap-3">
-        <span className="conv-meta text-[11.5px] font-medium text-muted-foreground">
-            {activeQuestion.header}
-            </span>
-          {prompt.questions.length > 1 ? (
-          <span className="conv-meta ml-auto text-[11.5px] text-muted-foreground/70">
-              {questionIndex + 1}/{prompt.questions.length}
-          </span>
-        ) : null}
-      </div>
-      <p className="mt-1.5 text-sm font-medium leading-snug text-foreground">
-        {activeQuestion.question}
-      </p>
-      <div className="mt-3 space-y-1">
-        {activeQuestion.options.map((option, index) => {
-          const isSelected = progress.selectedOptionLabel === option.label;
-          const shortcutKey = index < 9 ? index + 1 : null;
-          return (
-            <button
-              key={`${activeQuestion.id}:${option.label}`}
-              type="button"
-              disabled={isResponding}
-              aria-pressed={isSelected}
-              onClick={() =>
-                selectOptionAndAutoAdvance(activeQuestion.id, option.label, option.value)
-              }
-              className={cn(
-                "group flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-all duration-150",
-                isSelected
-                  ? "border-primary/40 bg-primary/8 text-foreground"
-                  : "border-transparent bg-muted/20 text-foreground/80 hover:bg-muted/40 hover:border-border/40",
-                isResponding && "opacity-50 cursor-not-allowed",
-              )}
+    <section
+      aria-labelledby={headingId}
+      aria-busy={isResponding}
+      className="composer-question"
+      onKeyDown={onShortcut}
+    >
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+          <MessageCircleQuestionIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="break-words">{question.header}</span>
+        </span>
+        {questionCount > 1 && (
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("Previous question")}
+              onClick={() => {
+                pendingSelection.current = null;
+                focusNextQuestion.current = true;
+                onPrevious();
+              }}
+              disabled={isResponding || progress.questionIndex === 0}
             >
-              {shortcutKey !== null ? (
-                <kbd className="conv-meta flex size-5 shrink-0 items-center justify-center rounded-small border border-border/70 text-[11px] text-muted-foreground">
-                  {shortcutKey}
-                </kbd>
-              ) : null}
-              <div className="min-w-0 flex-1">
-                <span className="text-sm font-medium">{option.label}</span>
-                {option.description && option.description !== option.label ? (
-                  <span className="ml-2 text-xs text-muted-foreground">{option.description}</span>
-                ) : null}
-              </div>
-              {isSelected ? (
-                <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-    </div>
+              <ChevronLeftIcon aria-hidden="true" />
+            </Button>
+            <span aria-live="polite" className="px-1 text-xs tabular-nums text-muted-foreground">
+              {t("{current} of {total}", {
+                current: progress.questionIndex + 1,
+                total: questionCount,
+              })}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("Go to next question")}
+              onClick={submit}
+              disabled={progress.isLastQuestion || nextDisabled}
+            >
+              <ChevronRightIcon aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      </header>
+      <h3
+        ref={questionTitle}
+        id={headingId}
+        tabIndex={-1}
+        className="composer-question-title"
+        aria-live="polite"
+      >
+        {question.question}
+      </h3>
+      {question.options.length > 0 && (
+        <div className="composer-question-options" role="group" aria-label={t("Suggested answers")}>
+          {question.options.map((option, index) => {
+            const isSelected = progress.selectedOptionLabel === option.label;
+            return (
+              <button
+                key={`${question.id}:${option.label}`}
+                type="button"
+                disabled={isResponding}
+                aria-pressed={isSelected}
+                aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+                onClick={() => selectOption(option)}
+                className={cn("composer-question-option", isSelected && "is-selected")}
+              >
+                {index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{option.label}</span>
+                  {option.description && option.description !== option.label && (
+                    <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+                {isSelected && <CheckIcon aria-hidden="true" className="size-4 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {attachments}
+      {(editor || tools || question.options.length === 0) && (
+        <div className="flex flex-wrap items-end justify-end gap-2">
+          {editor && (
+            <div className="composer-question-reply">
+              <PencilIcon
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+              <div className="min-w-0 flex-1">{editor}</div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {tools}
+            <Button size="sm" disabled={nextDisabled} onClick={submit}>
+              {isResponding
+                ? t("Submitting…")
+                : progress.isLastQuestion
+                  ? t("Submit answers")
+                  : t("Next question")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {isResponding && (
+        <span className="sr-only" role="status">
+          {t("Submitting…")}
+        </span>
+      )}
+    </section>
   );
-});
+}
