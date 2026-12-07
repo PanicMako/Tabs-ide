@@ -13,7 +13,10 @@ import {
   type WallpaperControls,
 } from "../../stores/wallpaperControlsStore";
 import { WALLPAPER_PRINT_STYLES } from "../onboarding/wallpaperPrint";
-import { PRINT_STRENGTHS, useWallpaperPrintSettings } from "../onboarding/WallpaperPrintPicker";
+import {
+  WallpaperPrintStrengthControl,
+  useWallpaperPrintSettings,
+} from "../onboarding/WallpaperPrintPicker";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 
@@ -60,25 +63,11 @@ function PrintPicker() {
             );
           })}
         </ul>
-        <div role="radiogroup" aria-label="Print strength" className="mt-2 flex gap-1">
-          {PRINT_STRENGTHS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={print.strength === option.value}
-              onClick={() => print.chooseStrength(option.value)}
-              className={cn(
-                "h-7 flex-1 rounded-lg border px-1 text-[11px]",
-                print.strength === option.value
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <WallpaperPrintStrengthControl
+          value={print.strength}
+          onChange={print.chooseStrength}
+          className="mt-2"
+        />
         <label className="mt-2 flex items-center justify-between px-1 text-xs text-muted-foreground">
           Animate
           <Switch

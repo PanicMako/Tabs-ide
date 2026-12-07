@@ -62,7 +62,6 @@ import { interfaceStudyAccent } from "../lib/interfaceStudy";
 import { useSettingsLabsStore } from "../stores/settingsLabsStore";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
 import "./settings/wallpaper-labs.css";
-import { useGsapInsets } from "../hooks/useGsapInsets";
 import { useGsapEnter } from "../hooks/useGsapSurface";
 import { navigateUrgently } from "../lib/urgentNavigation";
 import { rememberWorkspaceLocation } from "../lib/settingsReturn";
@@ -79,6 +78,7 @@ const LazySettingsScreen = lazy(() =>
 import { playScreenEnter, type ScreenPart } from "../lib/motion";
 import { useSurfaceMotionSettings } from "../panelAnimations";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
+import { useWorkspaceToolIndicator } from "../hooks/useWorkspaceToolIndicator";
 import { BrowserToolbar } from "./browser/BrowserToolbar";
 import { BrowserHandoffControls, BrowserToolActivity } from "./browser/BrowserHandoffControls";
 import { BrowserFindBar } from "./agents/companion/BrowserFindBar";
@@ -107,6 +107,8 @@ import {
   CommandId,
   type DesktopBrowserHostState,
   type DesktopBrowserSessionState,
+  type DesktopPreviewRecordingArtifact,
+  type DesktopPreviewScreenshotArtifact,
   type DesktopCodeHostState,
   type DesktopPreviewTunnelTarget,
   type GitApplyHunkMode,
@@ -129,6 +131,7 @@ import {
 } from "./NativePreviewAutomationHost";
 import { BrowserAnnotationDraft } from "./BrowserAnnotationDraft";
 import { BrowserComparisonView } from "./browser/BrowserComparisonView";
+import { BrowserCaptureDialog } from "./browser/BrowserCaptureDialog";
 import { RecordIssueDialog } from "./browser/RecordIssueDialog";
 import { RunBrowserQuickActionDialog } from "./browser/RunBrowserQuickActionDialog";
 import { ServerReadinessBadge } from "./browser/ServerReadinessBadge";
@@ -168,9 +171,11 @@ import {
   getInFlightSurfaceActivation,
   isPathAlignedWithSurfaceActivation,
   isPathTargetingThread,
+  missingRememberedProjectThread,
 } from "../lib/projectSurfaceCoordinator";
 import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
+import { SettingsLoadingState } from "./settings/SettingsLoadingState";
 import { IssuesDialog } from "./issues/IssuesDialog";
 import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
 import { PeerThreadShareDialog } from "./chat/PeerThreadShareDialog";
@@ -320,7 +325,6 @@ import {
 import {
   cn,
   isConversationPopout,
-  isWindowsPlatform,
   newCommandId,
   newProjectId,
   randomUUID,
@@ -353,13 +357,6 @@ import {
   type NativeWindowUpdate,
 } from "~/lib/nativeWindowHandoff";
 
-// On Windows the native title bar is hidden and the caption buttons are overlaid
-// (Window Controls Overlay) at the top-right, so the top bar reserves space on
-// the right instead of the macOS traffic-light space on the left.
-const isMacDesktop =
-  isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-const isWindowsDesktop =
-  isElectron && typeof navigator !== "undefined" && isWindowsPlatform(navigator.platform);
 import { ensureNativeApi, readNativeApi } from "../nativeApi";
 import { openInPreferredEditor } from "../editorPreferences";
 import { ServerPresetFormFields, resolvePresetIconElement } from "./ServerPresetFormFields";
@@ -372,7 +369,7 @@ import { readModelStateAtom } from "../state/readModel";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { useServerConfig } from "../state/settings";
 import { Badge } from "./ui/badge";
-import { initializeZoom, resetZoom, zoomIn, zoomOut } from "../state/zoom";
+import { resetZoom, zoomIn, zoomOut } from "../state/zoom";
 import { Button } from "./ui/button";
 import { isCommandPaletteOpen, useOpenAddProjectCommandPalette } from "../commandPaletteContext";
 import { WorkspaceWelcomeScreen } from "./WorkspaceWelcomeScreen";
@@ -808,17 +805,13 @@ function WorkspaceThreadCheckout({
     <div
       className={cn(
         "rounded-control border px-3.5 py-2.5 text-xs transition-colors",
-        isBranchMatch
-          ? "border-success/25 bg-success/10"
-          : "border-warning/25 bg-warning/10",
+        isBranchMatch ? "border-success/25 bg-success/10" : "border-warning/25 bg-warning/10",
       )}
     >
       <div
         className={cn(
           "flex items-center gap-1.5 font-semibold leading-none",
-          isBranchMatch
-            ? "text-success"
-            : "text-warning",
+          isBranchMatch ? "text-success" : "text-warning",
         )}
       >
         {isBranchMatch ? (
@@ -835,9 +828,7 @@ function WorkspaceThreadCheckout({
             title={checkedOut}
             className={cn(
               "max-w-[150px] truncate rounded-small px-1.5 py-0.5 font-mono text-[11px] font-medium leading-tight",
-              isBranchMatch
-                ? "bg-success/15 text-success"
-                : "bg-warning/15 text-warning",
+              isBranchMatch ? "bg-success/15 text-success" : "bg-warning/15 text-warning",
             )}
           >
             {checkedOut}
@@ -1426,7 +1417,7 @@ function TabBottomFillets() {
   );
 }
 
-function ProjectTabs(props: {
+export function ProjectTabs(props: {
   environmentId?: string | undefined;
   projects: ReadonlyArray<Project>;
   openProjects: ReadonlyArray<Project>;
@@ -1445,15 +1436,35 @@ function ProjectTabs(props: {
   showWelcome?: boolean;
 }) {
   const t = useT();
-  const windowControlsInset = useWindowControlsInset(
-    isWindowsDesktop || isMacDesktop,
-    isMacDesktop ? { left: 92, right: 0 } : { left: 0, right: 140 },
-  );
-
-  const titlebarRef = useGsapInsets(
-    Math.max(12, windowControlsInset.left),
-    Math.max(12, windowControlsInset.right),
-  );
+  const titlebar = useWindowControlsInset(12);
+  const macCaptionStyle =
+    titlebar.macCaptionCenter === undefined
+      ? undefined
+      : ({
+          minHeight: undefined,
+          "--mac-caption-center": `${titlebar.macCaptionCenter}px`,
+        } as const);
+  const tabLaneRef = useRef<HTMLDivElement>(null);
+  const { activeProjectId, activePendingTabId } = props;
+  useLayoutEffect(() => {
+    const lane = tabLaneRef.current;
+    const active = lane?.querySelector('[data-active="true"]');
+    if (!lane || !active) return;
+    const reveal = () => {
+      const viewport = lane.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      const gutter = Number.parseFloat(getComputedStyle(lane).scrollPaddingLeft);
+      const left = tab.left - viewport.left - gutter;
+      const right = tab.right - viewport.right + gutter;
+      if (left < 0 || tab.width + 2 * gutter > viewport.width) lane.scrollLeft += left;
+      else if (right > 0) lane.scrollLeft += right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(lane);
+    observer.observe(active);
+    return () => observer.disconnect();
+  }, [activeProjectId, activePendingTabId, props.openProjects, props.pendingTabIds]);
 
   // Merge real + pending tabs in a stable order: real projects first (as ordered
   // in openProjects), then pending slots appended at the end.
@@ -1479,101 +1490,166 @@ function ProjectTabs(props: {
 
   return (
     <div
-      ref={titlebarRef}
       data-slot="workspace-tabbar"
+      data-mac-caption={macCaptionStyle ? "" : undefined}
       data-surface={props.showWelcome ? "welcome" : undefined}
       className={cn(
-        "drag-region flex items-end justify-between gap-2 px-3 pt-2 select-none backdrop-blur-md transition-colors duration-200",
+        "drag-region @container/workspace-tabs flex shrink-0 flex-wrap items-end justify-between gap-x-2 gap-y-1 px-3 pt-2 select-none backdrop-blur-md transition-colors duration-150",
         props.hasToolbar ? "border-b-0" : "border-b border-border/80",
         "bg-background/95 text-foreground",
-        // Linux uses native decorations outside the DOM. Overlaid controls on
-        // macOS/Windows report the usable area rather than a presumed side.
-        isWindowsDesktop && "h-[52px] shrink-0",
       )}
-      style={{
-        paddingLeft: Math.max(12, windowControlsInset.left),
-        paddingRight: Math.max(12, windowControlsInset.right),
-      }}
+      style={{ ...titlebar.style, ...macCaptionStyle }}
     >
-      <div className="flex min-w-0 flex-1 items-end gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {tabs.map((entry) => {
-          if (entry.kind === "project") {
-            const { project } = entry;
-            const active = project.id === props.activeProjectId && !props.activePendingTabId;
-            const projectThreads = (props.threads ?? []).filter((t) => t.projectId === project.id);
-            const activityIndicator = !active ? resolveTabActivityIndicator(projectThreads) : null;
-            const isTabIconVisible = projectTabIconOverrides[project.id] ?? showProjectTabIcons;
+      <div
+        data-slot="workspace-project-lane"
+        className="flex min-w-0 flex-[1_1_12rem] items-end gap-2"
+      >
+        <div
+          ref={tabLaneRef}
+          data-slot="workspace-project-track"
+          className="no-drag flex min-w-0 items-end gap-2.5 overflow-x-auto px-2.5 scroll-px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {tabs.map((entry) => {
+            if (entry.kind === "project") {
+              const { project } = entry;
+              const active = project.id === props.activeProjectId && !props.activePendingTabId;
+              const projectThreads = (props.threads ?? []).filter(
+                (t) => t.projectId === project.id,
+              );
+              const activityIndicator = !active
+                ? resolveTabActivityIndicator(projectThreads)
+                : null;
+              const isTabIconVisible = projectTabIconOverrides[project.id] ?? showProjectTabIcons;
+              return (
+                <div
+                  key={project.id}
+                  data-slot="workspace-project-tab"
+                  style={interfaceStudyAccent(project.id)}
+                  data-active={active ? "true" : undefined}
+                  className={cn(
+                    "group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
+                    active
+                      ? cn(
+                          "relative -mb-px border-border bg-card text-card-foreground",
+                          props.hasToolbar ? "border-b-0 shadow-none" : "border-b-card shadow-sm",
+                        )
+                      : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                  )}
+                  onClick={() => props.onActivateProject(project.id)}
+                >
+                  {active && <TabBottomFillets />}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-current={active ? "page" : undefined}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate"
+                        >
+                          {isTabIconVisible && (
+                            <span className="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden">
+                              <ProjectFavicon
+                                project={{
+                                  workspaceRoot: project.cwd,
+                                  title: project.name,
+                                  faviconPath: project.faviconPath,
+                                  projectIcon: project.projectIcon,
+                                  environmentId: project.environmentId,
+                                }}
+                                className="size-3.5"
+                              />
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "min-w-0 flex-1 truncate text-left leading-normal pb-0.5 tracking-tight",
+                              active
+                                ? "font-semibold text-card-foreground"
+                                : "font-medium text-muted-foreground group-hover:text-foreground",
+                            )}
+                          >
+                            {project.name}
+                          </span>
+                        </button>
+                      }
+                    />
+                    <TooltipPopup side="bottom">
+                      <div className="space-y-0.5 max-w-xs">
+                        <p className="font-semibold text-xs">{project.name}</p>
+                        <p className="font-mono text-[10px] text-muted-foreground break-all">
+                          {project.cwd}
+                        </p>
+                      </div>
+                    </TooltipPopup>
+                  </Tooltip>
+                  {activityIndicator && (
+                    <span
+                      className={cn(
+                        "size-2 shrink-0 rounded-full transition",
+                        activityIndicator.dotClass,
+                        activityIndicator.pulse && "animate-pulse",
+                      )}
+                      title={activityIndicator.label}
+                      aria-label={activityIndicator.label}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${t("Close")} ${project.name}`}
+                    className={cn(
+                      "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
+                      active
+                        ? "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
+                    )}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onCloseProject(project.id);
+                    }}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              );
+            }
+
+            // Pending tab chip
+            const { pendingId } = entry;
+            const active = props.activePendingTabId === pendingId;
             return (
               <div
-                key={project.id}
+                key={pendingId}
                 data-slot="workspace-project-tab"
-                style={interfaceStudyAccent(project.id)}
                 data-active={active ? "true" : undefined}
                 className={cn(
-                  "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
+                  "group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
                   active
                     ? cn(
                         "relative -mb-px border-border bg-card text-card-foreground",
-                        props.hasToolbar ? "border-b-0 shadow-none" : "border-b-card shadow-sm",
+                        props.hasToolbar
+                          ? "border-b-0 shadow-none"
+                          : "border-b-card shadow-sm ring-1 ring-border/50",
                       )
                     : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                 )}
-                onClick={() => props.onActivateProject(project.id)}
+                onClick={() => props.onActivatePendingTab(pendingId)}
               >
                 {active && <TabBottomFillets />}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
-                        {isTabIconVisible && (
-                          <span className="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden">
-                            <ProjectFavicon
-                              project={{
-                                workspaceRoot: project.cwd,
-                                title: project.name,
-                                faviconPath: project.faviconPath,
-                                projectIcon: project.projectIcon,
-                                environmentId: project.environmentId,
-                              }}
-                              className="size-3.5"
-                            />
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate text-left leading-normal pb-0.5 tracking-tight",
-                            active
-                              ? "font-semibold text-card-foreground"
-                              : "font-medium text-muted-foreground group-hover:text-foreground",
-                          )}
-                        >
-                          {project.name}
-                        </span>
-                      </div>
-                    }
-                  />
-                  <TooltipPopup side="bottom">
-                    <div className="space-y-0.5 max-w-xs">
-                      <p className="font-semibold text-xs">{project.name}</p>
-                      <p className="font-mono text-[10px] text-muted-foreground break-all">
-                        {project.cwd}
-                      </p>
-                    </div>
-                  </TooltipPopup>
-                </Tooltip>
-                {activityIndicator && (
-                  <span
-                    className={cn(
-                      "size-2 shrink-0 rounded-full transition",
-                      activityIndicator.dotClass,
-                      activityIndicator.pulse && "animate-pulse",
-                    )}
-                    title={activityIndicator.label}
-                    aria-label={activityIndicator.label}
-                  />
-                )}
                 <button
                   type="button"
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-left leading-normal pb-0.5 tracking-tight",
+                    active
+                      ? "font-semibold text-card-foreground"
+                      : "font-medium text-muted-foreground group-hover:text-foreground",
+                  )}
+                >
+                  {t("New Tab")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("Close tab")}
                   className={cn(
                     "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
                     active
@@ -1582,68 +1658,16 @@ function ProjectTabs(props: {
                   )}
                   onClick={(event) => {
                     event.stopPropagation();
-                    props.onCloseProject(project.id);
+                    props.onClosePendingTab(pendingId);
                   }}
                 >
                   <XIcon className="size-3" />
                 </button>
               </div>
             );
-          }
+          })}
+        </div>
 
-          // Pending tab chip
-          const { pendingId } = entry;
-          const active = props.activePendingTabId === pendingId;
-          return (
-            <div
-              key={pendingId}
-              data-slot="workspace-project-tab"
-              data-active={active ? "true" : undefined}
-              className={cn(
-                "drag-region group relative inline-flex min-w-[9.5rem] max-w-[15rem] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer select-none",
-                active
-                  ? cn(
-                      "relative -mb-px border-border bg-card text-card-foreground",
-                      props.hasToolbar
-                        ? "border-b-0 shadow-none"
-                        : "border-b-card shadow-sm ring-1 ring-border/50",
-                    )
-                  : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-              )}
-              onClick={() => props.onActivatePendingTab(pendingId)}
-            >
-              {active && <TabBottomFillets />}
-              <button
-                type="button"
-                className={cn(
-                  "min-w-0 flex-1 truncate text-left leading-normal pb-0.5 tracking-tight",
-                  active
-                    ? "font-semibold text-card-foreground"
-                    : "font-medium text-muted-foreground group-hover:text-foreground",
-                )}
-              >
-                {t("New Tab")}
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "no-drag shrink-0 rounded-md p-1 transition duration-150 cursor-pointer",
-                  active
-                    ? "text-muted-foreground hover:bg-muted hover:text-foreground"
-                    : "text-muted-foreground/60 opacity-60 group-hover:opacity-100 hover:bg-muted/80 hover:text-foreground",
-                )}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onClosePendingTab(pendingId);
-                }}
-              >
-                <XIcon className="size-3" />
-              </button>
-            </div>
-          );
-        })}
-
-        {/* Integrated "+" button */}
         <button
           type="button"
           className="no-drag mb-1 shrink-0 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted/80 hover:text-foreground cursor-pointer"
@@ -1656,8 +1680,14 @@ function ProjectTabs(props: {
       </div>
 
       {props.showSettings ? (
-        <div className="no-drag mb-1 flex shrink-0 items-center gap-1">
-          <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+        <div
+          data-slot="workspace-tab-actions"
+          className="no-drag mb-1 ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1"
+        >
+          <div
+            id="project-toolbar-extra-controls"
+            className="flex min-w-0 max-w-full items-center empty:hidden"
+          />
           <TeammateDock environmentId={props.environmentId} />
           <AgentPhysicalInputIndicator />
           <TitlebarNotificationBell
@@ -1668,11 +1698,12 @@ function ProjectTabs(props: {
             variant="ghost"
             size="sm"
             data-slot="workspace-settings-trigger"
+            aria-label={t("Settings")}
             className="shrink-0 rounded-full text-muted-foreground hover:text-foreground text-xs h-7 px-2.5"
             onClick={props.onOpenSettings}
           >
             <SettingsIcon className="size-3.5" />
-            {t("Settings")}
+            <span className="@max-[32rem]/workspace-tabs:sr-only">{t("Settings")}</span>
           </Button>
         </div>
       ) : null}
@@ -1680,7 +1711,7 @@ function ProjectTabs(props: {
   );
 }
 
-function ProjectToolBar(props: {
+export function ProjectToolBar(props: {
   environmentId?: string | undefined;
   activeToolId: string;
   availableTools: ReadonlyArray<{
@@ -1702,146 +1733,137 @@ function ProjectToolBar(props: {
 }) {
   const t = useT();
   const { toolbarStyle } = useSettings();
+  const design = resolveToolbarStyle(toolbarStyle ?? "solid");
   const activeIndex = props.availableTools.findIndex((t) => t.id === props.activeToolId);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const pillRef = useRef<HTMLDivElement>(null);
+  const { trackRef, indicatorRef } = useWorkspaceToolIndicator<HTMLDivElement>(
+    props.availableTools,
+    props.activeToolId,
+    design,
+  );
 
   const focusAdjacentTool = (direction: -1 | 1) => {
     const tabs = trackRef.current?.querySelectorAll<HTMLButtonElement>(".nav-tab");
     if (!tabs?.length) return;
     const focusedIndex = [...tabs].findIndex((tab) => tab === document.activeElement);
-    const nextIndex = (Math.max(focusedIndex, activeIndex) + direction + tabs.length) % tabs.length;
+    const currentIndex = focusedIndex >= 0 ? focusedIndex : Math.max(activeIndex, 0);
+    const nextIndex = (currentIndex + direction + tabs.length) % tabs.length;
     tabs[nextIndex]?.focus();
   };
-
-  // Move the pill before the browser paints, in the same frame as the tab's own state change.
-  // (A timeout here made the pill trail the click, so the label switched before it moved.)
-  // The very first placement lands without sliding in from the left edge.
-  const pillPlacedRef = useRef(false);
-  useLayoutEffect(() => {
-    const pill = pillRef.current;
-    if (!trackRef.current || !pill || activeIndex === -1) return;
-    const targetTab = trackRef.current.querySelectorAll<HTMLButtonElement>(".nav-tab")[activeIndex];
-    if (!targetTab) return;
-    const firstPlacement = !pillPlacedRef.current;
-    if (firstPlacement) pill.style.transition = "none";
-    pill.style.transform = `translateX(${targetTab.offsetLeft}px)`;
-    pill.style.width = `${targetTab.offsetWidth}px`;
-    if (firstPlacement) {
-      pillPlacedRef.current = true;
-      void pill.offsetWidth;
-      pill.style.transition = "";
-    }
-  }, [activeIndex, props.availableTools, toolbarStyle]);
 
   return (
     <div
       data-slot="workspace-toolbar-shell"
-      className="flex items-center justify-between gap-3 border-b border-border/70 bg-card px-3 py-2"
+      className="@container/workspace-tools flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/70 bg-card px-3 py-2"
     >
-      <div
-        data-slot="workspace-toolbar"
-        style={interfaceStudyAccent(
-          props.availableTools.find((tool) => tool.id === props.activeToolId)?.kind ?? "code",
-        )}
-        ref={trackRef}
-        role="tablist"
-        aria-label={t("Project tools")}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          event.preventDefault();
-          focusAdjacentTool(event.key === "ArrowLeft" ? -1 : 1);
-        }}
-        className={cn(
-          "nav-track",
-          `design-${resolveToolbarStyle(toolbarStyle ?? "solid")}`,
-          "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        )}
-      >
-        <div ref={pillRef} className="active-pill" aria-hidden="true">
-          <div key={props.activeToolId} className="toolbar-pill-effect" data-animate="" />
-        </div>
-        {props.availableTools.map((tool) => {
-          const active = tool.id === props.activeToolId;
-          const isAgentsTool = tool.kind === "agents";
-          const activeProjectThreads =
-            isAgentsTool && !active && props.activeProjectId
-              ? (props.threads ?? []).filter((t) => t.projectId === props.activeProjectId)
-              : [];
-          const toolActivityIndicator =
-            isAgentsTool && !active ? resolveTabActivityIndicator(activeProjectThreads) : null;
-          return (
-            <div
-              key={tool.id}
-              className="inline-flex shrink-0 items-center"
-              data-slot="workspace-tool-tab"
-            >
-              <button
-                type="button"
-                role="tab"
-                data-tool-kind={tool.kind}
-                data-workspace-tool-id={tool.id}
-                draggable={!isAgentsTool && Boolean(props.attachmentFor)}
-                onDragStart={
-                  props.attachmentFor && !isAgentsTool
-                    ? (event) => writeSurfaceDrag(event, props.attachmentFor?.(tool.id) ?? null)
-                    : undefined
-                }
-                data-slot={`workspace-tool-${tool.kind}`}
-                style={interfaceStudyAccent(tool.kind)}
-                aria-selected={active}
-                tabIndex={active ? 0 : -1}
-                onClick={() => props.onSelectTool(tool.id)}
-                className={cn("nav-tab", active && "active")}
+      <div className="flex min-w-0 flex-[1_1_8rem]">
+        <div
+          data-slot="workspace-toolbar"
+          style={interfaceStudyAccent(
+            props.availableTools.find((tool) => tool.id === props.activeToolId)?.kind ?? "code",
+          )}
+          ref={trackRef}
+          role="tablist"
+          aria-label={t("Project tools")}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            focusAdjacentTool(event.key === "ArrowLeft" ? -1 : 1);
+          }}
+          className={cn(
+            "nav-track",
+            `design-${design}`,
+            "min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          )}
+        >
+          <div ref={indicatorRef} className="active-pill" aria-hidden="true">
+            <div key={props.activeToolId} className="toolbar-pill-effect" data-animate="" />
+          </div>
+          {props.availableTools.map((tool) => {
+            const active = tool.id === props.activeToolId;
+            const isAgentsTool = tool.kind === "agents";
+            const activeProjectThreads =
+              isAgentsTool && !active && props.activeProjectId
+                ? (props.threads ?? []).filter((t) => t.projectId === props.activeProjectId)
+                : [];
+            const toolActivityIndicator =
+              isAgentsTool && !active ? resolveTabActivityIndicator(activeProjectThreads) : null;
+            return (
+              <div
+                key={tool.id}
+                className="inline-flex shrink-0 items-center"
+                data-slot="workspace-tool-tab"
               >
-                <span
-                  className={cn(
-                    "nav-tab-icon inline-flex items-center justify-center shrink-0 transition-colors",
-                    active ? "text-foreground font-semibold" : "text-muted-foreground",
-                  )}
+                <button
+                  type="button"
+                  role="tab"
+                  data-tool-kind={tool.kind}
+                  data-workspace-tool-id={tool.id}
+                  draggable={!isAgentsTool && Boolean(props.attachmentFor)}
+                  onDragStart={
+                    props.attachmentFor && !isAgentsTool
+                      ? (event) => writeSurfaceDrag(event, props.attachmentFor?.(tool.id) ?? null)
+                      : undefined
+                  }
+                  data-slot={`workspace-tool-${tool.kind}`}
+                  style={interfaceStudyAccent(tool.kind)}
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => props.onSelectTool(tool.id)}
+                  className={cn("nav-tab", active && "active")}
                 >
-                  {isAgentsTool ? (
-                    <AssistantBubbleIcon className="size-4" />
-                  ) : (
-                    (tool.icon ?? toolIcon(tool.kind))
-                  )}
-                </span>
-                <span>{t(tool.label)}</span>
-                {toolActivityIndicator && (
                   <span
                     className={cn(
-                      "size-1.5 shrink-0 rounded-full ml-1",
-                      toolActivityIndicator.dotClass,
-                      toolActivityIndicator.pulse && "animate-pulse",
+                      "nav-tab-icon inline-flex items-center justify-center shrink-0 transition-colors",
+                      active ? "text-foreground font-semibold" : "text-muted-foreground",
                     )}
-                    title={toolActivityIndicator.label}
-                    aria-label={toolActivityIndicator.label}
-                  />
-                )}
-                {tool.browserActivity && <BrowserToolActivity label={tool.browserActivity} />}
-              </button>
-              <WorkspaceToolActions
-                tool={tool}
-                onClose={props.onCloseTool}
-                onKeep={props.onKeepTool}
-              />
-            </div>
-          );
-        })}
+                  >
+                    {isAgentsTool ? (
+                      <AssistantBubbleIcon className="size-4" />
+                    ) : (
+                      (tool.icon ?? toolIcon(tool.kind))
+                    )}
+                  </span>
+                  <span>{t(tool.label)}</span>
+                  {toolActivityIndicator && (
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full ml-1",
+                        toolActivityIndicator.dotClass,
+                        toolActivityIndicator.pulse && "animate-pulse",
+                      )}
+                      title={toolActivityIndicator.label}
+                      aria-label={toolActivityIndicator.label}
+                    />
+                  )}
+                  {tool.browserActivity && <BrowserToolActivity label={tool.browserActivity} />}
+                </button>
+                <WorkspaceToolActions
+                  tool={tool}
+                  onClose={props.onCloseTool}
+                  onKeep={props.onKeepTool}
+                />
+              </div>
+            );
+          })}
+        </div>
       </div>
-      <div className="flex items-center gap-2">
-        <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+      <div className="ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+        <div
+          id="project-toolbar-extra-controls"
+          className="flex min-w-0 max-w-full items-center empty:hidden"
+        />
         <TeammateDock environmentId={props.environmentId} />
         <Button
           type="button"
           variant="ghost"
           size="sm"
           data-slot="workspace-settings-trigger"
+          aria-label={t("Settings")}
           className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
           onClick={props.onOpenSettings}
         >
           <SettingsIcon className="size-4" />
-          {t("Settings")}
+          <span className="@max-[36rem]/workspace-tools:sr-only">{t("Settings")}</span>
         </Button>
       </div>
     </div>
@@ -1880,57 +1902,20 @@ function splitKeptToolKey(key: string): [string, string] {
   return [key.slice(0, index), key.slice(index + 1)];
 }
 
-/**
- * How a tool arrives when switched to: the agents sidebar settles in a few pixels (the chat
- * itself appears in place), or the tool's surface rises — subtle, about a fifth of a second. Seconds
- * before the app's motion pace (0.5×).
- */
+/** Keep the newly selected tool legible while it settles into place. */
 const TOOL_SWITCH_ENTRANCE: ReadonlyArray<ScreenPart> = [
   {
-    // Agents: only the sidebar settles. The chat area is full of backdrop-blurred glass, and
-    // moving or fading any ancestor of a blur re-renders every blur on every frame — that was
-    // the Agents-only jitter (most visible in light mode). It simply appears, in place.
+    // Moving the chat would also re-render its backdrop filters.
     selector: '[data-tool-surface][data-active="true"] .agents-tab',
-    from: { opacity: 0.4, x: -6 },
+    from: { opacity: 0.75, x: -3 },
     at: 0,
-    duration: 0.4,
+    duration: 0.24,
   },
   {
-    // Any other tool: its whole surface rises.
     selector: '[data-tool-surface][data-active="true"]:not(:has(.agents-tab))',
-    from: { opacity: 0, y: 8 },
+    from: { opacity: 0.75, y: 3 },
     at: 0,
-    duration: 0.5,
-  },
-];
-
-/**
- * How the workspace returns from Settings: the toolbar settles down, the agents sidebar slides in
- * from the left and the work area rises, slightly offset so it reads as one subtle move. Seconds
- * before the app's motion pace (0.5×).
- */
-const WORKSPACE_RETURN_ENTRANCE: ReadonlyArray<ScreenPart> = [
-  {
-    selector: '[data-slot="workspace-toolbar-shell"]',
-    from: { opacity: 0, y: -6 },
-    at: 0,
-    duration: 0.48,
-  },
-  {
-    // Agents: only the sidebar settles. The chat area is full of backdrop-blurred glass, and
-    // moving or fading any ancestor of a blur re-renders every blur on every frame — that was
-    // the Agents-only jitter (most visible in light mode). It simply appears, in place.
-    selector: '[data-tool-surface][data-active="true"] .agents-tab',
-    from: { opacity: 0.4, x: -6 },
-    at: 0,
-    duration: 0.4,
-  },
-  {
-    // Any other tool: its whole surface rises.
-    selector: '[data-tool-surface][data-active="true"]:not(:has(.agents-tab))',
-    from: { opacity: 0, y: 8 },
-    at: 0.04,
-    duration: 0.56,
+    duration: 0.24,
   },
 ];
 
@@ -2212,20 +2197,15 @@ function AgentsThreadList(props: {
   const renamingCommittedRef = useRef(false);
   const canBlurCommitRef = useRef(false);
 
-  useEffect(() => {
-    if (!renamingThreadId) {
+  useLayoutEffect(() => {
+    const input = renamingInputRef.current;
+    if (!renamingThreadId || !input) {
       canBlurCommitRef.current = false;
       return;
     }
-    const timer = setTimeout(() => {
-      const input = renamingInputRef.current;
-      if (input) {
-        input.focus();
-        input.select();
-      }
-      canBlurCommitRef.current = true;
-    }, 60);
-    return () => clearTimeout(timer);
+    input.focus({ preventScroll: true });
+    input.select();
+    canBlurCommitRef.current = true;
   }, [renamingThreadId]);
 
   const startRename = useCallback((thread: Thread) => {
@@ -3979,8 +3959,12 @@ function AgentsThreadList(props: {
                               onPointerLeave={(event) => {
                                 if (event.pointerType !== "mouse") return;
                                 setOpenThreadMenuId(null);
-                                if (document.activeElement instanceof HTMLElement) {
-                                  document.activeElement.blur();
+                                const focused = document.activeElement;
+                                if (
+                                  focused instanceof HTMLElement &&
+                                  event.currentTarget.contains(focused)
+                                ) {
+                                  focused.blur();
                                 }
                               }}
                               className="min-w-48 rounded-xl border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
@@ -5163,6 +5147,7 @@ function DesktopCodeTool(props: { project: Project }) {
     }
 
     let cancelled = false;
+    let cancelStartupWait: (() => void) | undefined;
     setHostReady(false);
     setHostError(null);
     void bridge
@@ -5176,21 +5161,40 @@ function DesktopCodeTool(props: { project: Project }) {
           await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
           hostNode = hostRef.current;
         }
+        if (cancelled) return;
         if (!hostNode) {
           throw new Error("The Code workbench host is unavailable.");
         }
-        const cssZoom = parseFloat(document.documentElement.style.zoom) || 1;
-        const rect = hostNode.getBoundingClientRect();
-        // Still parked behind the splash: the real bounds are sent when it clears.
-        if (!isUnderStartupTransform(hostNode))
-          await bridge.setCodeBounds({
-            projectId: props.project.id,
-            x: rect.x * cssZoom,
-            y: rect.y * cssZoom,
-            width: rect.width * cssZoom,
-            height: rect.height * cssZoom,
-            visible: rect.width > 0 && rect.height > 0,
+
+        const host = hostNode;
+        if (isUnderStartupTransform(host)) {
+          // StartupShell dispatches resize once the workspace reaches its final position.
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              window.removeEventListener("resize", onResize);
+              cancelStartupWait = undefined;
+              resolve();
+            };
+            const onResize = () => {
+              if (!isUnderStartupTransform(host)) finish();
+            };
+            cancelStartupWait = finish;
+            window.addEventListener("resize", onResize);
           });
+        }
+        if (cancelled) return;
+
+        const cssZoom = parseFloat(document.documentElement.style.zoom) || 1;
+        const rect = host.getBoundingClientRect();
+        await bridge.setCodeBounds({
+          projectId: props.project.id,
+          x: rect.x * cssZoom,
+          y: rect.y * cssZoom,
+          width: rect.width * cssZoom,
+          height: rect.height * cssZoom,
+          visible: rect.width > 0 && rect.height > 0,
+        });
+        if (cancelled) return;
         await bridge.activateCodeSession({
           projectId: props.project.id,
         });
@@ -5217,6 +5221,7 @@ function DesktopCodeTool(props: { project: Project }) {
 
     return () => {
       cancelled = true;
+      cancelStartupWait?.();
       // Do not hide here. React Strict Mode and Fast Refresh run effect cleanup
       // while the Code tool is still active; hiding aborts the custom-protocol
       // navigation and leaves an empty workbench. WorkspaceShell's active-tool
@@ -5326,6 +5331,7 @@ function DesktopCodeTool(props: { project: Project }) {
   useNativeSurfaceOverlaySuspension({
     enabled: Boolean(window.desktopBridge && codeHostState?.available),
     surfaceReady: hostReady,
+    ignoreSettingsLayer: Boolean(window.desktopBridge?.setCodeSettingsOpen),
     backdropHost: hostRef,
     captureBackdrop: () =>
       window.desktopBridge!.captureCodeSession({ projectId: props.project.id }),
@@ -8597,9 +8603,7 @@ function GitTool(props: {
                             <span
                               className={cn(
                                 "relative z-10 mt-0.5 size-2.5 rounded-full border bg-card shadow-sm",
-                                commit.isHead
-                                  ? "border-primary bg-primary"
-                                  : "border-primary/40",
+                                commit.isHead ? "border-primary bg-primary" : "border-primary/40",
                               )}
                             />
                           </div>
@@ -9201,6 +9205,9 @@ function DesktopBrowserChrome(props: {
     isNativeBrowserRecordingActive(props.projectId, recordingSessionId),
   );
   const [changingRecording, setChangingRecording] = useState(false);
+  const [finishedCapture, setFinishedCapture] = useState<
+    DesktopPreviewRecordingArtifact | DesktopPreviewScreenshotArtifact | null
+  >(null);
   const [pickingElement, setPickingElement] = useState(false);
   const [clearingBrowserData, setClearingBrowserData] = useState(false);
   const [recordIssueDialogOpen, setRecordIssueDialogOpen] = useState(false);
@@ -9348,29 +9355,7 @@ function DesktopBrowserChrome(props: {
           ? { projectId: props.projectId, sessionId: props.sessionId }
           : { projectId: props.projectId },
       );
-      toastManager.add({
-        type: "success",
-        title: "Browser screenshot saved",
-        description: artifact.path,
-        actionProps: {
-          children: "Copy image",
-          onClick: () => {
-            void bridge.copyBrowserArtifactToClipboard(artifact.path).then(
-              () =>
-                toastManager.add({
-                  type: "success",
-                  title: "Screenshot copied",
-                }),
-              (cause) =>
-                toastManager.add({
-                  type: "error",
-                  title: "Could not copy screenshot",
-                  description: cause instanceof Error ? cause.message : String(cause),
-                }),
-            );
-          },
-        },
-      });
+      setFinishedCapture(artifact);
     } catch (cause) {
       toastManager.add({
         type: "error",
@@ -9392,15 +9377,7 @@ function DesktopBrowserChrome(props: {
           recordingSessionId,
         );
         setRecordingBrowser(false);
-        toastManager.add({
-          type: "success",
-          title: "Browser recording saved",
-          description: artifact.path,
-          actionProps: {
-            children: "Reveal in Finder",
-            onClick: () => void bridge.revealBrowserArtifact(artifact.path),
-          },
-        });
+        setFinishedCapture(artifact);
       } else {
         await startNativeBrowserRecording(bridge, props.projectId, recordingSessionId);
         setRecordingBrowser(true);
@@ -9797,9 +9774,9 @@ function DesktopBrowserChrome(props: {
         </Card>
       ) : props.toolbarTarget ? (
         createPortal(
-          <div className="flex items-center gap-1.5 pr-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 pe-1">
             {activeRecordingControls}
-            <div className="flex items-center rounded-lg border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
+            <div className="flex shrink-0 items-center rounded-lg border border-border/70 bg-card/60 p-0.5 shadow-2xs backdrop-blur-xs">
               <div className="flex items-center">
                 <Tooltip>
                   <TooltipTrigger
@@ -9948,7 +9925,8 @@ function DesktopBrowserChrome(props: {
       )}
       <div className="relative z-0 min-h-0 flex-1 overflow-hidden">
         {props.children}
-        {pendingAnnotation?.projectId === props.projectId && pendingAnnotation.sessionId === props.sessionId ? (
+        {pendingAnnotation?.projectId === props.projectId &&
+        pendingAnnotation.sessionId === props.sessionId ? (
           <BrowserAnnotationDraft
             key={pendingAnnotation.annotation.id}
             projectId={pendingAnnotation.projectId}
@@ -10000,6 +9978,14 @@ function DesktopBrowserChrome(props: {
           profileId={props.sessionState.profileId}
           assignedTaskId={props.sessionState.assignedTaskId}
         />
+        {bridge && finishedCapture ? (
+          <BrowserCaptureDialog
+            key={finishedCapture.id}
+            artifact={finishedCapture}
+            bridge={bridge}
+            onClose={() => setFinishedCapture(null)}
+          />
+        ) : null}
         <BrowserComparisonView
           isOpen={comparisonOpen}
           onOpenChange={setComparisonOpen}
@@ -10452,10 +10438,10 @@ function DesktopBrowserTool(props: {
           </CardHeader>
           <CardContent className="pt-6">
             {isRemoteProject && urlPort !== null ? null : (
-            <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
-              <ExternalLinkIcon className="size-3.5" />
-              Open In Browser
-            </Button>
+              <Button type="button" onClick={() => void api?.shell.openExternal(normalizedUrl)}>
+                <ExternalLinkIcon className="size-3.5" />
+                Open In Browser
+              </Button>
             )}
           </CardContent>
         </Card>
@@ -12623,7 +12609,11 @@ function ServerTool(props: {
   );
 }
 
-export function WorkspaceShell(props: { agentsContent: ReactNode; settingsContent: ReactNode }) {
+export function WorkspaceShell(props: {
+  agentsContent: ReactNode;
+  settingsContent: ReactNode;
+  linkedConversationContent?: ReactNode;
+}) {
   const installedExtensions = useInstalledExtensions();
   useDesktopIconThemeSync();
   useAutoRefreshModelsOnStartup();
@@ -12877,16 +12867,25 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       active = false;
     };
   }, [activeProject?.environmentId]);
-  const openProjects = workspaceState.session.openProjectIds
-    .map((projectId) => projects.find((project) => project.id === projectId) ?? null)
-    .filter((project): project is Project => project !== null);
+  const openProjects = useMemo(
+    () =>
+      workspaceState.session.openProjectIds
+        .map((projectId) => projects.find((project) => project.id === projectId) ?? null)
+        .filter((project): project is Project => project !== null),
+    [projects, workspaceState.session.openProjectIds],
+  );
   const activeProjectSettings = useProjectWorkspaceSettings(activeProject?.id ?? null);
-  const resolvedTools = activeProjectSettings
-    ? resolveProjectTools(activeProjectSettings, installedExtensions, activeProject?.id)
-    : [];
-  const activeProjectTools = isT3Project
-    ? resolvedTools.filter((tool) => tool.kind === "agents")
-    : resolvedTools;
+  const resolvedTools = useMemo(
+    () =>
+      activeProjectSettings
+        ? resolveProjectTools(activeProjectSettings, installedExtensions, activeProject?.id)
+        : [],
+    [activeProjectSettings, installedExtensions, activeProject?.id],
+  );
+  const activeProjectTools = useMemo(
+    () => (isT3Project ? resolvedTools.filter((tool) => tool.kind === "agents") : resolvedTools),
+    [isT3Project, resolvedTools],
+  );
   const activeToolId = activeProject
     ? (activeProjectTools.find(
         (tool) => tool.id === workspaceState.session.activeToolIdByProjectId[activeProject.id],
@@ -13430,14 +13429,23 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
 
   const openAgentsForProject = useCallback(
     async (projectId: ProjectId) => {
-      const targetThreadId = resolveProjectAgentThreadId(
-        projectId,
-        threads,
-        workspaceState.session.rememberedThreadIdByProjectId[projectId] ?? null,
-      );
+      const rememberedThreadId =
+        workspaceState.session.rememberedThreadIdByProjectId[projectId] ?? null;
+      const targetProject = projects.find((project) => project.id === projectId);
       setActiveProject(projectId);
       setActiveTool(projectId, "agents");
-      const targetProject = projects.find((project) => project.id === projectId);
+      if (
+        missingRememberedProjectThread(
+          projectId,
+          targetProject?.environmentId,
+          threads,
+          rememberedThreadId,
+        )
+      ) {
+        await navigate({ to: "/" });
+        return;
+      }
+      const targetThreadId = resolveProjectAgentThreadId(projectId, threads, rememberedThreadId);
       if (targetThreadId && targetProject?.environmentId) {
         await navigate({
           to: "/$environmentId/$threadId",
@@ -13478,11 +13486,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       let api: Awaited<ReturnType<typeof environmentApi>>;
       try {
         api = await environmentApi(thread.environmentId);
-      await api.orchestration.dispatchCommand({
-        type: "thread.delete",
-        commandId: newCommandId(),
-        threadId: thread.id,
-      });
+        await api.orchestration.dispatchCommand({
+          type: "thread.delete",
+          commandId: newCommandId(),
+          threadId: thread.id,
+        });
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -13570,10 +13578,23 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         return;
       }
       if (nextTool.kind === "agents") {
+        const rememberedThreadId =
+          workspaceState.session.rememberedThreadIdByProjectId[activeProject.id] ?? null;
+        if (
+          missingRememberedProjectThread(
+            activeProject.id,
+            activeProject.environmentId,
+            threads,
+            rememberedThreadId,
+          )
+        ) {
+          await navigateUrgently(() => navigate({ to: "/" }));
+          return;
+        }
         const nextThreadId = resolveProjectAgentThreadId(
           activeProject.id,
           threads,
-          workspaceState.session.rememberedThreadIdByProjectId[activeProject.id] ?? null,
+          rememberedThreadId,
         );
         if (nextThreadId && activeProject.environmentId) {
           const environmentId = activeProject.environmentId;
@@ -13852,10 +13873,6 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     isActivePendingTab,
   ]);
 
-  useEffect(() => {
-    initializeZoom();
-  }, []);
-
   // Remembers the last control focused in each workspace area, for F6 to return to.
   useEffect(() => installWorkspaceFocusTracking(), []);
 
@@ -13953,9 +13970,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   );
   const splitGitTerminal = useCallback(
     (direction: TerminalSplitDirection) => {
-    if (!gitTerminalThreadId) return;
+      if (!gitTerminalThreadId) return;
       storeSplitTerminal(gitTerminalThreadId, `terminal-${randomUUID()}`, direction);
-    setShellTerminalFocusRequestId((value) => value + 1);
+      setShellTerminalFocusRequestId((value) => value + 1);
     },
     [gitTerminalThreadId, storeSplitTerminal],
   );
@@ -14108,9 +14125,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   );
   const splitServerTerminal = useCallback(
     (direction: TerminalSplitDirection) => {
-    if (!serverThreadId) return;
+      if (!serverThreadId) return;
       storeSplitTerminal(serverThreadId, `terminal-${randomUUID()}`, direction);
-    setShellTerminalFocusRequestId((value) => value + 1);
+      setShellTerminalFocusRequestId((value) => value + 1);
     },
     [serverThreadId, storeSplitTerminal],
   );
@@ -14892,9 +14909,20 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
   const settingsLayerOpen = useSettingsLayerStore((state) => state.open);
   const settingsLayerMounted = useSettingsLayerStore((state) => state.mounted);
   // This workspace hosts the Settings layer; entry points elsewhere open it instead of routing.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const syncCodeVisibility = (open: boolean) => {
+      void window.desktopBridge?.setCodeSettingsOpen?.(open).catch(() => undefined);
+    };
+    const unsubscribe = useSettingsLayerStore.subscribe((state, previous) => {
+      // Dispatch as soon as the action runs, ahead of rendering Settings.
+      if (state.open !== previous.open) syncCodeVisibility(state.open);
+    });
     useSettingsLayerStore.setState({ hosted: true });
-    return () => useSettingsLayerStore.setState({ hosted: false, open: false });
+    syncCodeVisibility(useSettingsLayerStore.getState().open);
+    return () => {
+      useSettingsLayerStore.setState({ hosted: false, open: false });
+      unsubscribe();
+    };
   }, []);
   const isSettingsShown = isSettingsRoute || settingsLayerOpen;
   const activeToolKind = activeTool?.kind;
@@ -14917,16 +14945,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         : [...keys, activeKeptToolKey].slice(-MAX_KEPT_TOOL_SURFACES),
     );
   }, [activeKeptToolKey]);
-  // Coming back from Settings, the workspace eases in (see WORKSPACE_RETURN_ENTRANCE).
   const shellRootRef = useRef<HTMLDivElement>(null);
-  const wasSettingsShownRef = useRef(isSettingsShown);
-  useLayoutEffect(() => {
-    const cameBack = wasSettingsShownRef.current && !isSettingsShown;
-    wasSettingsShownRef.current = isSettingsShown;
-    const root = shellRootRef.current;
-    if (!cameBack || !root || !surfaceMotion.active) return;
-    return playScreenEnter(root, WORKSPACE_RETURN_ENTRANCE, surfaceMotion);
-  }, [isSettingsShown, surfaceMotion]);
   // A tool switch lands at once, then the new tool eases in (TOOL_SWITCH_ENTRANCE). Editor and
   // browser views are native windows placed by their on-screen box, so they are left still.
   const previousToolIdRef = useRef(activeToolId);
@@ -14940,14 +14959,11 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
     return playScreenEnter(root, TOOL_SWITCH_ENTRANCE, surfaceMotion);
   }, [activeToolId, activeToolKind, isSettingsShown, surfaceMotion]);
 
-  // Warm Settings while idle, so opening it is instant.
+  // Warm the route chunks at idle. The layer's React tree mounts on the first open.
   useEffect(() => {
     if (!threadsHydrated) return;
     const warm = () => {
-      // Pre-render the Settings layer, hidden, so even the first open only has to reveal it.
-      void import("./settings/SettingsScreen")
-        .then(() => useSettingsLayerStore.setState({ mounted: true }))
-        .catch(() => undefined);
+      void import("./settings/SettingsScreen").catch(() => undefined);
       void import("~/components/settings/GeneralSettings").catch(() => undefined);
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -15058,6 +15074,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         revealDelayMs={220}
       />
     );
+  } else if (props.linkedConversationContent) {
+    content = props.linkedConversationContent;
   } else if (!threadsHydrated) {
     content = (
       <PageLoadingState
@@ -16505,7 +16523,9 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
               style={settingsLayerOpen ? undefined : { display: "none" }}
             >
               <Activity mode={settingsLayerOpen ? "visible" : "hidden"}>
-                <Suspense fallback={null}>
+                <Suspense
+                  fallback={<SettingsLoadingState label="Opening Settings" className="flex-1" />}
+                >
                   <LazySettingsScreen layer />
                 </Suspense>
               </Activity>

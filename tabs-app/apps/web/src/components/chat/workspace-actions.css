@@ -120,13 +120,14 @@
   top: 100%;
   right: 16px;
   width: min(var(--workspace-actions-width, 300px), calc(100% - 32px));
-  max-height: calc(100dvh - 320px);
+  max-height: var(--workspace-actions-max-height, calc(100dvh - 320px));
   overflow-x: hidden;
   overflow-y: auto;
   padding: 8px 0 16px;
   /* The chat already shows a bar beside the rail; keep this one out of sight. */
   scrollbar-width: none;
   overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
 }
 .workspace-actions-rail::-webkit-scrollbar {
   display: none;
@@ -253,15 +254,43 @@
     width: min(300px, calc(100% - 32px));
   }
 }
-.chat-workspace-body[data-workspace-open="true"] .chat-empty-greeting {
-  inset-inline-end: calc(var(--workspace-actions-width, 300px) + 16px);
-}
-@container chat-workspace (max-width: 600px) {
-  .chat-workspace-body[data-workspace-open="true"] .chat-empty-greeting {
-    visibility: hidden;
+@container chat-header (width < 380px) {
+  .chat-thread-header-row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .chat-thread-header-title {
+    flex-basis: 100%;
+  }
+  .chat-thread-header-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+    margin-inline-start: auto;
   }
 }
-@container chat-workspace (width > 600px) {
+@container chat-workspace (width <= 760px) {
+  .chat-workspace-header:has(> .workspace-actions-rail:not([hidden])) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .chat-workspace-header > .workspace-actions-rail {
+    position: static;
+    width: 100%;
+    max-height: min(30dvh, 16rem);
+    padding-block: 4px 8px;
+  }
+}
+@container chat-workspace (width > 760px) {
+  .chat-workspace-body[data-workspace-open="true"] .chat-empty-greeting {
+    --greeting-rail-clearance: calc(var(--workspace-actions-width, 300px) + 16px);
+    /* Match the rail's clearance on both sides when the greeting has room. */
+    right: var(--greeting-rail-clearance);
+    left: clamp(
+      0px,
+      calc(100% - var(--greeting-rail-clearance) - 18rem),
+      var(--greeting-rail-clearance)
+    );
+  }
   .chat-workspace-body[data-workspace-open="true"] .chat-status-area {
     --chat-status-rail-clearance: calc(var(--workspace-actions-width, 300px) + 32px);
     max-width: calc(100% - var(--chat-status-rail-clearance) - 16px);

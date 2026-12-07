@@ -22,6 +22,7 @@
     },
     "dev": {
       "dependsOn": ["@tabs/contracts#build"],
+      "passThroughEnv": ["TABS_CODE_OSS_BUILD_DIR"],
       "cache": false,
       "persistent": true
     },

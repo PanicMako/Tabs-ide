@@ -1,4 +1,5 @@
 .workspace-maintenance .wm-content {
+  container: workspace-maintenance / inline-size;
   display: grid;
   gap: 24px;
   min-width: 0;
@@ -11,6 +12,7 @@
 }
 .workspace-maintenance .wm-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
@@ -227,6 +229,7 @@
 }
 .workspace-maintenance .wm-storage-summary dd {
   margin: 7px 0 0;
+  overflow-wrap: anywhere;
   color: var(--foreground);
   font-size: 23px;
   font-weight: 500;
@@ -298,10 +301,11 @@
 }
 .workspace-maintenance .wm-warning {
   padding: 0 18px 12px;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
   font-size: 11px;
 }
-@media (max-width: 640px) {
+@container workspace-maintenance (max-width: 640px) {
   .workspace-maintenance .wm-toolbar {
     align-items: start;
     gap: 12px;
@@ -325,6 +329,8 @@
     flex-wrap: wrap;
   }
   .workspace-maintenance .wm-tree-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
     margin-left: auto;
   }
   .workspace-maintenance .wm-tree-details[open] {
