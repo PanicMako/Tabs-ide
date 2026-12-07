@@ -214,9 +214,9 @@ const DocumentationSettings = lazySection(() =>
     default: m.DocumentationSettings,
   })),
 );
-const ConnectionsSettings = lazySection(() =>
-  import("~/components/settings/ConnectionsSettings").then((m) => ({
-    default: m.ConnectionsSettings,
+const RemoteMachinesSettings = lazySection(() =>
+  import("~/components/settings/remoteMachines/RemoteMachinesSettings").then((m) => ({
+    default: m.RemoteMachinesSettings,
   })),
 );
 const SourceControlSettingsPanel = lazySection(() =>
@@ -834,7 +834,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                         }
                       />
                     ) : null}
-                    {activeSettingsSection === "connections" ? <ConnectionsSettings /> : null}
+                    {activeSettingsSection === "connections" ? <RemoteMachinesSettings /> : null}
                     {activeSettingsSection === "documentation" ? (
                       <DocumentationSettings onOpenSettingsSection={openSettingsSection} />
                     ) : null}

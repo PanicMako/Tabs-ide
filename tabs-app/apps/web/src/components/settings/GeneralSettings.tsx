@@ -1402,7 +1402,7 @@ export function GeneralSettings() {
         <SettingsRow
           title={t("Workspace Tour")}
           description={t(
-            "Learn how to add Browser and Terminal tabs and move between your project tools.",
+            "A short getting-started checklist that ticks itself off as you try each part of Tabs.",
           )}
           control={
             <Button
