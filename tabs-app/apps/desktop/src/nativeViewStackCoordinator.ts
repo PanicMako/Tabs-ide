@@ -11,7 +11,7 @@ export interface NativeViewStackCoordinatorOptions {
  * Layers:
  * - Bottom: Active tool surfaces (CodeHost sessions, BrowserHost sessions, comparisons)
  * - Middle: Automation and transient modal surfaces
- * - Top: Tour mascot
+ * - Top: Tour mascot and the Workspace Tour checklist
  * - Topmost: Notification overlay view
  *
  * Invariant: The notification overlay view is ALWAYS at the highest index in
@@ -21,6 +21,7 @@ export interface NativeViewStackCoordinatorOptions {
 export class NativeViewStackCoordinator {
   private readonly getWindow: () => BrowserWindow | null;
   private tourMascotView: WebContentsView | null = null;
+  private tourChecklistView: WebContentsView | null = null;
   private notificationOverlayView: WebContentsView | null = null;
   private readonly toolViews = new Set<WebContentsView>();
   private readonly automationViews = new Set<WebContentsView>();
@@ -201,9 +202,11 @@ export class NativeViewStackCoordinator {
     const window = this.getWindow();
     if (!window || window.isDestroyed()) return;
     const children = window.contentView.children;
-    const overlays = [this.tourMascotView, this.notificationOverlayView].filter(
-      (view): view is WebContentsView => view !== null && children.includes(view),
-    );
+    const overlays = [
+      this.tourMascotView,
+      this.tourChecklistView,
+      this.notificationOverlayView,
+    ].filter((view): view is WebContentsView => view !== null && children.includes(view));
     if (
       overlays.some((view, index) => children[children.length - overlays.length + index] !== view)
     ) {
@@ -220,6 +223,19 @@ export class NativeViewStackCoordinator {
       if (view) window.contentView.addChildView(view);
     }
     this.tourMascotView = view;
+    this.ensureTopmost();
+  }
+
+  /** The Workspace Tour checklist: above every tool surface, below notifications. */
+  public setTourChecklistView(view: WebContentsView | null): void {
+    const window = this.getWindow();
+    if (window && !window.isDestroyed()) {
+      if (this.tourChecklistView && window.contentView.children.includes(this.tourChecklistView)) {
+        window.contentView.removeChildView(this.tourChecklistView);
+      }
+      if (view) window.contentView.addChildView(view);
+    }
+    this.tourChecklistView = view;
     this.ensureTopmost();
   }
 
@@ -303,6 +319,7 @@ export class NativeViewStackCoordinator {
    */
   public destroy(): void {
     this.setTourMascotView(null);
+    this.setTourChecklistView(null);
     this.removeNotificationOverlayView();
     for (const [contents, handler] of this.focusHandlers) {
       if (!contents.isDestroyed()) {

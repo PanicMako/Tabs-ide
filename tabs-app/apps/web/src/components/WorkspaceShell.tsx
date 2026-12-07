@@ -45,7 +45,11 @@ import {
   type QuickActionId,
 } from "./quick-actions/actions";
 import { useOlderSettledThreads } from "../hooks/useOlderSettledThreads";
-import { DockWorkspace, type DockPreset } from "./dock/DockWorkspace";
+import { DockWorkspace, type DockPreset, type DockWorkspaceProps } from "./dock/DockWorkspace";
+import {
+  DOCK_TERMINAL_SELECTION_ACTION,
+  publishDockTerminalSelection,
+} from "./dock/dockTerminalSelection";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { createScopedComposerDraftActions, scopedComposerThreadId } from "../state/composerDrafts";
 import { resolveProviderIcon } from "./providerIcons";
@@ -372,7 +376,7 @@ import { initializeZoom, resetZoom, zoomIn, zoomOut } from "../state/zoom";
 import { Button } from "./ui/button";
 import { isCommandPaletteOpen, useOpenAddProjectCommandPalette } from "../commandPaletteContext";
 import { WorkspaceWelcomeScreen } from "./WorkspaceWelcomeScreen";
-import { WorkspaceTour } from "./WorkspaceTour";
+import { WorkspaceTourHost } from "./tour/WorkspaceTourHost";
 import { readTourProjectTool, useGuidedTourStore } from "../stores/guidedTourStore";
 import { settingsDraftRegistryAtom } from "../state/settingsDraftRegistry";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
@@ -11755,7 +11759,7 @@ function CustomProcessTool(props: {
 function ServerTool(props: {
   dockApi: React.ComponentProps<typeof DockWorkspace>["api"];
   dockThreadId: string | null;
-  renderDockTerminal: (id: string) => ReactNode;
+  renderDockTerminal: DockWorkspaceProps["renderTerminal"];
   onDockPreview: (preset: DockPreset) => void;
   onDockAddToAgent: (text: string) => Promise<void>;
   project: Project;
@@ -13136,12 +13140,12 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       if (activePendingTabId) {
         // Convert the pending slot into a real project tab.
         resolvePendingTab(activePendingTabId, projectId);
-        setActiveTool(projectId, "code");
+        setActiveTool(projectId, "agents");
         await navigate({ to: "/" });
       } else {
         openProject(projectId);
         setActiveProject(projectId);
-        setActiveTool(projectId, "code");
+        setActiveTool(projectId, "agents");
         await navigate({ to: "/" });
       }
     },
@@ -13355,7 +13359,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         resolvePendingTab(activePendingTabId, projectId);
       }
       setActiveProject(projectId);
-      setActiveTool(projectId, "code");
+      setActiveTool(projectId, "agents");
       await navigate({ to: "/" });
     },
     [
@@ -14616,7 +14620,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
       <ServerTool
         dockApi={activeProjectApi}
         dockThreadId={serverThreadId}
-        renderDockTerminal={(terminalId) =>
+        renderDockTerminal={(terminalId, focusRequestId) =>
           serverThreadId && serverTerminalState ? (
             <ThreadTerminalDrawer
               key={`${serverThreadId}:${terminalId}`}
@@ -14639,11 +14643,8 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
               activeTerminalId={terminalId}
               terminalGroups={[{ id: `dock-${terminalId}`, terminalIds: [terminalId] }]}
               activeTerminalGroupId={`dock-${terminalId}`}
-              focusRequestId={
-                serverTerminalState.activeTerminalId === terminalId
-                  ? shellTerminalFocusRequestId
-                  : 0
-              }
+              autoFocus={focusRequestId !== undefined}
+              focusRequestId={focusRequestId ?? 0}
               terminalLabels={{
                 [terminalId]:
                   activeProjectSettings.serverPresets.find((preset) => preset.id === terminalId)
@@ -14653,7 +14654,15 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
               onActiveTerminalChange={activateServerTerminal}
               onCloseTerminal={closeServerTerminal}
               onHeightChange={setServerTerminalHeight}
-              onAddTerminalContext={() => {}}
+              onAddTerminalContext={(selection) =>
+                publishDockTerminalSelection({
+                  terminalId,
+                  text: selection.text,
+                  lineStart: selection.lineStart,
+                  lineEnd: selection.lineEnd,
+                })
+              }
+              selectionAction={DOCK_TERMINAL_SELECTION_ACTION}
             />
           ) : null
         }
@@ -16423,7 +16432,7 @@ export function WorkspaceShell(props: { agentsContent: ReactNode; settingsConten
         )}
 
         {!shouldHideShellChrome && !isSettingsNavigationPending && threadsHydrated && (
-          <WorkspaceTour
+          <WorkspaceTourHost
             tools={availableTools}
             activeToolId={activeTool?.id}
             hasProject={Boolean(activeProject) && !isActivePendingTab}

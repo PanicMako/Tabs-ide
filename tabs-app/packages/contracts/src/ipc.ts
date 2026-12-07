@@ -1479,15 +1479,28 @@ export const DesktopBrowserAnnotationOpenSchema = Schema.Struct({
   ...DesktopBrowserAnnotationIdentitySchema.fields,
   labels: DesktopBrowserAnnotationLabelsSchema,
   keybindings: ResolvedKeybindingsConfig,
-  controlRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
-  surfaceRadius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
+  controlRadius: Schema.Number.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(32),
+  ),
+  surfaceRadius: Schema.Number.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(32),
+  ),
 });
 export type DesktopBrowserAnnotationOpen = typeof DesktopBrowserAnnotationOpenSchema.Type;
 
 export const DesktopBrowserAnnotationStateSchema = Schema.Struct({
   ...DesktopBrowserAnnotationIdentitySchema.fields,
   available: Schema.Boolean,
-  phase: Schema.Literals(["idle", "error", "preparing", "recording", "transcribing", "post-processing"]),
+  phase: Schema.Literals([
+    "idle",
+    "error",
+    "preparing",
+    "recording",
+    "transcribing",
+    "post-processing",
+  ]),
   status: Schema.NullOr(browserAnnotationLabel),
   shortcutLabel: Schema.NullOr(browserAnnotationLabel),
   draft: Schema.optionalKey(DesktopBrowserAnnotationDraftSchema),
@@ -1509,18 +1522,29 @@ export const DesktopBrowserAnnotationEventSchema = Schema.Struct({
   annotationId: browserAnnotationId,
   draft: DesktopBrowserAnnotationDraftSchema,
   action: Schema.Literals([
-    "focus", "blur", "start", "stop", "cancel-dictation", "skip-cleanup", "key", "attach", "edit", "cancel",
+    "focus",
+    "blur",
+    "start",
+    "stop",
+    "cancel-dictation",
+    "skip-cleanup",
+    "key",
+    "attach",
+    "edit",
+    "cancel",
   ]),
-  key: Schema.optionalKey(Schema.Struct({
-    type: Schema.Literals(["keydown", "keyup"]),
-    key: Schema.String.check(Schema.isMaxLength(32)),
-    code: Schema.String.check(Schema.isMaxLength(32)),
-    metaKey: Schema.Boolean,
-    ctrlKey: Schema.Boolean,
-    shiftKey: Schema.Boolean,
-    altKey: Schema.Boolean,
-    repeat: Schema.Boolean,
-  })),
+  key: Schema.optionalKey(
+    Schema.Struct({
+      type: Schema.Literals(["keydown", "keyup"]),
+      key: Schema.String.check(Schema.isMaxLength(32)),
+      code: Schema.String.check(Schema.isMaxLength(32)),
+      metaKey: Schema.Boolean,
+      ctrlKey: Schema.Boolean,
+      shiftKey: Schema.Boolean,
+      altKey: Schema.Boolean,
+      repeat: Schema.Boolean,
+    }),
+  ),
 });
 export type DesktopBrowserAnnotationEvent = typeof DesktopBrowserAnnotationEventSchema.Type;
 
@@ -2138,6 +2162,12 @@ export interface DesktopBridge {
       event: { type: "resume" } | { type: "move"; position: { x: number; y: number } },
     ) => void,
   ) => () => void;
+  /**
+   * Mirrors the Workspace Tour checklist into a native overlay above Code and Browser.
+   * Resolves false when the overlay is unavailable, so the page keeps showing its own copy.
+   */
+  syncTourChecklist?: (state: TourChecklistOverlayState | null) => Promise<boolean>;
+  onTourChecklistEvent?: (listener: (event: TourChecklistOverlayEvent) => void) => () => void;
   syncNotificationOverlay?: (toasts: readonly NotificationToastPayload[]) => Promise<void>;
   onNotificationOverlayAction?: (
     listener: (action: { toastId: string; actionId: string }) => void,
@@ -3250,3 +3280,34 @@ export interface CodeRailPresentation {
   spotlight: boolean;
   label: { text: string; y: number } | null;
 }
+
+export interface TourChecklistOverlayHead {
+  /** Changes whenever the stylesheets change, so the overlay only reloads them then. */
+  readonly key: string;
+  readonly stylesheets: readonly string[];
+  readonly styles: readonly string[];
+}
+
+export interface TourChecklistOverlayState {
+  /** Present when the overlay's stylesheets must be (re)loaded. */
+  readonly head?: TourChecklistOverlayHead;
+  /** Omitted when only the position changed. */
+  readonly html?: string;
+  readonly rootAttributes?: Readonly<Record<string, string>>;
+  readonly bounds: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+}
+
+export type TourChecklistOverlayEvent =
+  | { readonly type: "click"; readonly ref: number }
+  | { readonly type: "key"; readonly key: string }
+  | {
+      readonly type: "drag";
+      readonly phase: "move" | "end";
+      readonly dx: number;
+      readonly dy: number;
+    };

@@ -1,4 +1,16 @@
-import { diskIconPath, windowsIconDetails, updateWindowsIconShortcuts } from "./windowsAppIcon";
+import {
+  diskIconPath,
+  refreshWindowsShellIcons,
+  updateWindowsIconShortcuts,
+  windowsIconDetails,
+  windowsRelaunchCommand,
+} from "./windowsAppIcon";
+import {
+  applyLinuxIconOverride,
+  linuxDesktopEntryFolders,
+  linuxIconNames,
+  refreshLinuxIconTheme,
+} from "./linuxAppIcon";
 import { installNativeQuickActionsForwarding } from "./nativeQuickActions";
 import { createQuitKeyGate, isQuitChord, type QuitConfirmationMode } from "./quitConfirmation";
 import { isTabsLogoVariant, resolveTabsLogoVariant } from "@tabs/shared/tabsBrand";
@@ -185,6 +197,11 @@ import {
   NotificationOverlayManager,
 } from "./notificationOverlayManager";
 import { TourMascotOverlay } from "./tourMascotOverlay";
+import {
+  TOUR_CHECKLIST_INPUT_CHANNEL,
+  TOUR_CHECKLIST_SYNC_CHANNEL,
+  TourChecklistOverlay,
+} from "./tourChecklistOverlay";
 import {
   ensureRuntimeInstalled,
   isRuntimeInstalled,
@@ -721,6 +738,18 @@ const notificationOverlayManager = new NotificationOverlayManager({
   },
 });
 const tourMascotOverlay = new TourMascotOverlay(() => mainWindow, nativeViewCoordinator);
+const tourChecklistOverlay = new TourChecklistOverlay(
+  () => mainWindow,
+  nativeViewCoordinator,
+  (window) => {
+    try {
+      const page = new URL("/tour-overlay.html", window.webContents.getURL()).href;
+      return isInternalTabsUrl(page) ? page : null;
+    } catch {
+      return null;
+    }
+  },
+);
 const codeControlChannel = new CodeControlChannel();
 const codeHostManager = new CodeHostManager(
   () => mainWindow,
@@ -2087,12 +2116,15 @@ function applyDesktopIconTheme(theme: DesktopIconTheme): void {
       continue;
     }
     window.setIcon(iconPath);
-    if (process.platform === "win32")
-      window.setAppDetails(windowsIconDetails(APP_USER_MODEL_ID, iconPath));
+    if (process.platform === "win32") window.setAppDetails(windowsAppDetails(iconPath));
   }
-  if (process.platform === "win32" && app.isPackaged) {
+  if (process.platform === "linux" && app.isPackaged) {
+    applyLinuxDockIcon(theme, effectiveTheme, iconPath);
+  }
+  // Store packages have no installer shortcuts; their tiles and pins come from the package manifest.
+  if (process.platform === "win32" && app.isPackaged && process.windowsStore !== true) {
     const appData = app.getPath("appData");
-    updateWindowsIconShortcuts({
+    const updatedShortcuts = updateWindowsIconShortcuts({
       roots: [
         app.getPath("desktop"),
         Path.join(appData, "Microsoft/Windows/Start Menu/Programs"),
@@ -2105,7 +2137,67 @@ function applyDesktopIconTheme(theme: DesktopIconTheme): void {
       write: (path, operation, details) => shell.writeShortcutLink(path, operation, details),
       report: writeDesktopLogHeader,
     });
+    // Explorer is never told a shortcut's icon changed; without this the old artwork stays cached.
+    if (updatedShortcuts > 0) refreshWindowsShellIcons(runDetachedIconTool);
   }
+}
+
+/** Fire-and-forget helper for shell icon refresh tools; a missing tool is not an error. */
+function runDetachedIconTool(file: string, args: readonly string[]): void {
+  const child = ChildProcess.execFile(file, [...args], { windowsHide: true }, () => undefined);
+  child.unref();
+}
+
+/** Window identity on Windows. Packaged builds add the relaunch details Windows needs to use the icon. */
+function windowsAppDetails(icon: string): Electron.AppDetailsOptions {
+  return windowsIconDetails(
+    APP_USER_MODEL_ID,
+    icon,
+    // A Store (MSIX) package is launched through its package identity; a relaunch command
+    // pointing into WindowsApps would make pins that cannot start Tabs.
+    app.isPackaged && process.windowsStore !== true
+      ? { command: windowsRelaunchCommand(process.execPath), displayName: APP_DISPLAY_NAME }
+      : undefined,
+  );
+}
+
+let linuxDockIconNames: string[] | null = null;
+
+/**
+ * Linux docks draw the `.desktop` entry's themed icon, so the chosen finish is placed under that
+ * name in the user's icon theme. Following the system appearance restores the installed icon.
+ */
+function applyLinuxDockIcon(
+  preference: DesktopIconTheme,
+  variant: string,
+  sourcePath: string,
+): void {
+  const home = OS.homedir();
+  linuxDockIconNames ??= linuxIconNames({
+    folders: linuxDesktopEntryFolders(process.env, home),
+    executables: [process.execPath, process.env.APPIMAGE ?? ""].filter(Boolean),
+    ...(process.env.APPDIR ? { appDir: process.env.APPDIR } : {}),
+  });
+  const iconsRoot = Path.join(
+    process.env.XDG_DATA_HOME || Path.join(home, ".local/share"),
+    "icons",
+  );
+  const followsSystem = preference === "system";
+  let source: Electron.NativeImage | null = null;
+  const changed = applyLinuxIconOverride({
+    iconsRoot,
+    names: linuxDockIconNames,
+    markerPath: Path.join(STATE_DIR, "linux-dock-icon.json"),
+    key: followsSystem ? "installed" : variant,
+    render: followsSystem
+      ? null
+      : (size) => {
+          source ??= nativeImage.createFromPath(sourcePath);
+          if (source.isEmpty()) return null;
+          return source.resize({ width: size, height: size, quality: "best" }).toPNG();
+        },
+  });
+  if (changed) refreshLinuxIconTheme(iconsRoot, runDetachedIconTool);
 }
 
 function isDirectory(pathname: string): boolean {
@@ -4295,6 +4387,16 @@ function registerIpcHandlers(): void {
     configureApplicationMenu();
   });
 
+  ipcMain.removeHandler(TOUR_CHECKLIST_SYNC_CHANNEL);
+  handleTabsIpc(TOUR_CHECKLIST_SYNC_CHANNEL, (event, state: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+    return tourChecklistOverlay.sync(state);
+  });
+  ipcMain.removeAllListeners(TOUR_CHECKLIST_INPUT_CHANNEL);
+  ipcMain.on(TOUR_CHECKLIST_INPUT_CHANNEL, (event, value: unknown) => {
+    tourChecklistOverlay.input(event.sender, value);
+  });
+
   ipcMain.removeHandler("desktop:tour-mascot:sync");
   handleTabsIpc("desktop:tour-mascot:sync", (event, state: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return false;
@@ -4992,10 +5094,13 @@ function registerIpcHandlers(): void {
     ) {
       throw new Error("Invalid browser element-picker request.");
     }
-    return browserHostManager.pickElement({
-      projectId: (input as { projectId: string }).projectId,
-      sessionId: readBrowserSessionId(input),
-    }, event.sender);
+    return browserHostManager.pickElement(
+      {
+        projectId: (input as { projectId: string }).projectId,
+        sessionId: readBrowserSessionId(input),
+      },
+      event.sender,
+    );
   });
 
   ipcMain.removeHandler(BROWSER_ANNOTATION_OPEN);
@@ -5549,7 +5654,7 @@ function createPopoutWindow(
 
   if (process.platform === "win32") {
     const icon = resolveIconPath("ico");
-    if (icon) window.setAppDetails(windowsIconDetails(APP_USER_MODEL_ID, icon));
+    if (icon) window.setAppDetails(windowsAppDetails(icon));
   }
   popoutWindows.add(window);
   popoutWindowUrls.set(window, resolvedUrl);
@@ -5620,7 +5725,7 @@ function createTabsWindow(): BrowserWindow {
 
   if (process.platform === "win32") {
     const icon = resolveIconPath("ico");
-    if (icon) window.setAppDetails(windowsIconDetails(APP_USER_MODEL_ID, icon));
+    if (icon) window.setAppDetails(windowsAppDetails(icon));
   }
 
   // The renderer draws the (themed) edit menu; Electron only reports what was clicked, including
@@ -5719,6 +5824,7 @@ function createTabsWindow(): BrowserWindow {
       mainWindow = null;
       notificationOverlayManager.destroy();
       tourMascotOverlay.destroy();
+      tourChecklistOverlay.destroy();
       nativeViewCoordinator.destroy();
       for (const popout of popoutWindows) {
         if (!popout.isDestroyed()) {
@@ -6082,6 +6188,23 @@ function waitForCloseScreenPaint(window: BrowserWindow | null): Promise<void> {
   return Promise.race([painted, cap]);
 }
 
+function flushRendererStorageQuietly(): void {
+  try {
+    const storageSession =
+      mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow.webContents.session
+        : session.defaultSession;
+    storageSession.flushStorageData();
+  } catch (error) {
+    writeDesktopLogHeader(`early storage flush failed: ${String(error)}`);
+  }
+}
+
+app.once("will-quit", flushRendererStorageQuietly);
+// Chromium batches DOM storage commits; flush periodically so a crash or
+// kill never loses more than a short window of workspace session state.
+setInterval(flushRendererStorageQuietly, 15_000).unref();
+
 app.on("before-quit", (event) => {
   clearUpdateInstallHandoffTimer();
   if (
@@ -6106,6 +6229,10 @@ app.on("before-quit", (event) => {
   isCleaningUp = true;
   event.preventDefault(); // Hold the quit to perform async cleanup
   isQuitting = true;
+  // Commit the renderer's localStorage (open project tabs, onboarding flag) right
+  // away. The later flush only runs if the long async cleanup finishes, so a
+  // hang, crash or forced exit in between used to lose the latest session.
+  flushRendererStorageQuietly();
   writeDesktopLogHeader("before-quit received, performing async cleanup");
 
   const rendererSettingsFlush =

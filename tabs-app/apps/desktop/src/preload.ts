@@ -571,7 +571,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       const listener = (_event: Electron.IpcRendererEvent, input: DesktopBrowserAnnotationEvent) =>
         callback(input);
       ipcRenderer.on(BROWSER_ANNOTATION_EVENT, listener);
-      return () => { ipcRenderer.removeListener(BROWSER_ANNOTATION_EVENT, listener); };
+      return () => {
+        ipcRenderer.removeListener(BROWSER_ANNOTATION_EVENT, listener);
+      };
     },
   },
   revealBrowserArtifact: (path) => ipcRenderer.invoke(BROWSER_HOST_REVEAL_ARTIFACT_CHANNEL, path),
@@ -711,6 +713,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return Promise.resolve();
   },
   setQuickActionsEnabled: (enabled) => ipcRenderer.invoke("desktop:quick-actions:enabled", enabled),
+  syncTourChecklist: (state) => ipcRenderer.invoke("desktop:tour-checklist:sync", state),
+  onTourChecklistEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) =>
+      listener(value);
+    ipcRenderer.on("desktop:tour-checklist:event", handler);
+    return () => ipcRenderer.removeListener("desktop:tour-checklist:event", handler);
+  },
   syncTourMascot: (state) => ipcRenderer.invoke("desktop:tour-mascot:sync", state),
   onTourMascotEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) =>

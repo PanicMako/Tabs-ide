@@ -79,6 +79,16 @@ contextBridge.exposeInMainWorld("notificationOverlayBridge", {
   },
 });
 
+contextBridge.exposeInMainWorld("tourChecklistBridge", {
+  emit: (value: unknown) => ipcRenderer.send("desktop:tour-checklist:input", value),
+  onContent: (listener: (content: unknown) => void) => {
+    if (typeof listener !== "function") return;
+    ipcRenderer.on("desktop:tour-checklist:content", (_event, content: unknown) =>
+      listener(content),
+    );
+  },
+});
+
 contextBridge.exposeInMainWorld("tourMascotBridge", {
   emit: (value: unknown) => ipcRenderer.send("desktop:tour-mascot:input", value),
 });
